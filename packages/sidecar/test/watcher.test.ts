@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { TalkWatcher, atomicAppWrite, isIgnored, type WatchBatch } from '../src/watcher.ts';
+import { TalkWatcher, atomicAppWrite, isIgnored, watchErrorMessage, type WatchBatch } from '../src/watcher.ts';
+import { TreeWatch } from '../src/tree-watch.ts';
 import { eventually, tempTalk } from './helpers.ts';
 
 describe('isIgnored', () => {
@@ -11,6 +12,39 @@ describe('isIgnored', () => {
     ['beats/line.js~', true], ['beats/.line.js.swp', true], ['.sage/tmp/a.tmp-1-2', true], ['scenes/line.html.tmp.84781.bc19e2d964ab', true], ['scenes/a.tmp.html', false],
     ['scenes/line.html', false], ['talk.json', false], ['assets/faces/a.jpg', false], ['lib/builder.js', false],
   ])('%s -> %s', (rel, want) => expect(isIgnored(rel)).toBe(want));
+});
+
+const hasSetfattr = (() => { try { execFileSync('which', ['setfattr'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+
+describe('TreeWatch (the per-folder watcher used on Linux)', () => {
+  it('skips ignored folders, and reports files in folders created after start', async () => {
+    const t = tempTalk();
+    const seen: (string | null)[] = [];
+    fs.mkdirSync(path.join(t.root, 'build/deep'), { recursive: true });
+    fs.mkdirSync(path.join(t.root, 'node_modules/x'), { recursive: true });
+    const tree = new TreeWatch(t.root, { skipDir: isIgnored, onChange: (r) => seen.push(r), onError: (e) => { throw e; } });
+    try {
+      tree.start();
+      const dirs = tree.size;
+      fs.writeFileSync(path.join(t.root, 'build/deep/x.html'), 'x');
+      fs.mkdirSync(path.join(t.root, 'scenes/extra'));
+      fs.writeFileSync(path.join(t.root, 'scenes/extra/a.html'), 'a');
+      await eventually(() => tree.size === dirs + 1, 4000, 'the new folder is watched');
+      fs.writeFileSync(path.join(t.root, 'scenes/extra/b.html'), 'b');
+      await eventually(() => seen.includes('scenes/extra/b.html'), 4000, 'a file in the new folder');
+      expect(seen.filter((r) => r?.startsWith('build') || r?.startsWith('node_modules'))).toEqual([]);
+      fs.rmSync(path.join(t.root, 'scenes/extra'), { recursive: true });
+      await eventually(() => tree.size === dirs, 4000, 'the removed folder is dropped');
+    } finally { tree.close(); t.cleanup(); }
+  });
+});
+
+describe('watchErrorMessage', () => {
+  it('says how to raise the inotify limit', () => {
+    const e = Object.assign(new Error('ENOSPC: System limit for number of file watchers reached'), { code: 'ENOSPC' });
+    expect(watchErrorMessage(e)).toMatch(/fs\.inotify\.max_user_watches/);
+    expect(watchErrorMessage(Object.assign(new Error('boom'), { code: 'EIO' }))).toBe('watcher error: boom');
+  });
 });
 
 describe('TalkWatcher', () => {
@@ -26,6 +60,15 @@ describe('TalkWatcher', () => {
     return { root: t.root, w, batches };
   }
   const settle = () => new Promise((r) => setTimeout(r, 300)); // let FSEvents deliver the copy's tail
+
+  it('reports a file written into a folder created after start', async () => {
+    const { root, batches } = start();
+    await settle();
+    batches.length = 0;
+    fs.mkdirSync(path.join(root, 'scenes/new'));
+    fs.writeFileSync(path.join(root, 'scenes/new/x.html'), '<p>x</p>');
+    await eventually(() => batches.find((x) => x.external.includes('scenes/new/x.html')), 8000, 'the new file');
+  });
 
   it('labels an unannounced write external, and ignores build/', async () => {
     const { root, batches } = start();
@@ -71,6 +114,9 @@ describe('TalkWatcher', () => {
     const file = path.join(root, 'theme.css');
     fs.chmodSync(file, 0o600); // metadata only, like Dropbox's com.dropbox.attrs rewrite
     if (process.platform === 'darwin') execFileSync('xattr', ['-w', 'com.example.sync', 'x', path.join(root, 'talk.json')]);
+    else if (hasSetfattr) {
+      try { execFileSync('setfattr', ['-n', 'user.sync', '-v', 'x', path.join(root, 'talk.json')], { stdio: 'ignore' }); } catch { /* no user xattrs on this file system */ }
+    }
     await settle();
     expect(batches).toEqual([]);
     fs.appendFileSync(file, '\n/* edit */\n');

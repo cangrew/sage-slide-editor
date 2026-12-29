@@ -1,7 +1,8 @@
 // watcher.ts — the talk folder watcher (PLAN 6.1: the sidecar's watcher is the source of truth
 // for reloads, whoever wrote the file: the app, Claude's Edit tool, talkc, or a terminal).
 //
-// fs.watch(recursive) is FSEvents on macOS. Events are debounced into batches; build/, .sage/,
+// fs.watch(recursive) is FSEvents on macOS (and native on Windows); on Linux the watcher is a
+// TreeWatch (tree-watch.ts), one inotify watch per folder that is not ignored. Events are debounced into batches; build/, .sage/,
 // node_modules/, .git/ and editor litter are ignored. A path counts as app-originated when the
 // sidecar announced the write beforehand (expectWrite) and the file on disk still has exactly
 // the announced content; anything else is external. Matching on content rather than on time
@@ -14,6 +15,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Log } from './rpc.ts';
+import { TreeWatch } from './tree-watch.ts';
 
 const IGNORED_DIRS = new Set(['build', '.sage', 'node_modules', '.git']);
 
@@ -38,6 +40,8 @@ export interface WatchBatch { app: string[]; external: string[]; claude?: string
 
 export interface WatcherOptions {
   debounceMs?: number;
+  /** Defaults to process.platform (tests pin it to exercise the per-folder watcher). */
+  platform?: NodeJS.Platform;
   /** How long an announced write stays claimable (ms). */
   expectTtlMs?: number;
   onBatch: (batch: WatchBatch) => void;
@@ -46,8 +50,25 @@ export interface WatcherOptions {
 
 interface Expected { digest: string | null; until: number; author: WriteAuthor }
 
+const RESTART_MS = 250;
+const RESTART_MAX_MS = 30_000;
+/** Platforms where fs.watch's recursive mode is native (elsewhere it is emulated in JS). */
+const NATIVE_RECURSIVE = new Set<NodeJS.Platform>(['darwin', 'win32']);
+
+/** The log line for a watcher failure, with what to do about the ones a user can fix. */
+export function watchErrorMessage(e: NodeJS.ErrnoException): string {
+  if (e.code === 'ENOSPC') {
+    return `watcher error: ${e.message}. The system's inotify watch limit is used up; raise it with `
+      + '`sudo sysctl fs.inotify.max_user_watches=524288` (and in /etc/sysctl.d to keep it)';
+  }
+  if (e.code === 'EMFILE') return `watcher error: ${e.message}. Too many open files; raise \`ulimit -n\``;
+  return `watcher error: ${e.message}`;
+}
+
 export class TalkWatcher {
-  private fsw: fs.FSWatcher | null = null;
+  private fsw: { close(): void } | null = null;
+  private restartMs = RESTART_MS;
+  private restartTimer: NodeJS.Timeout | null = null;
   private dirty = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private expected = new Map<string, Expected>();
@@ -66,23 +87,57 @@ export class TalkWatcher {
   start() {
     if (this.fsw) return;
     this.seed();
-    this.fsw = fs.watch(this.root, { recursive: true, persistent: false }, (_event, filename) => {
-      if (!filename) return; // some platforms omit it; FSEvents always provides it
-      const rel = filename.toString().split(path.sep).join('/');
+    try {
+      this.fsw = this.open();
+      this.restartMs = RESTART_MS;
+    } catch (e) {
+      this.failed(e as NodeJS.ErrnoException);
+    }
+  }
+
+  private open(): { close(): void } {
+    const onChange = (rel: string | null) => {
+      if (rel === null) { this.rescan(); return; }
       if (isIgnored(rel)) return;
       this.dirty.add(rel);
       this.schedule();
+    };
+    const onError = (e: NodeJS.ErrnoException) => this.failed(e);
+    if (!NATIVE_RECURSIVE.has(this.opts.platform ?? process.platform)) {
+      const tree = new TreeWatch(this.root, { skipDir: isIgnored, onChange, onError });
+      try { tree.start(); } catch (e) { tree.close(); throw e; }
+      return tree;
+    }
+    const w = fs.watch(this.root, { recursive: true, persistent: false }, (_event, filename) => {
+      onChange(filename ? filename.toString().split(path.sep).join('/') : null);
     });
-    this.fsw.on('error', (e) => {
-      this.opts.log?.('error', `watcher error: ${e.message}; restarting`);
-      this.stop();
-      setTimeout(() => this.start(), 250).unref();
-    });
+    w.on('error', (e) => onError(e as NodeJS.ErrnoException));
+    return w;
+  }
+
+  /** Stops, then retries with a doubling delay, so a limit that stays exceeded does not spin. */
+  private failed(e: NodeJS.ErrnoException) {
+    this.opts.log?.('error', `${watchErrorMessage(e)}; retrying in ${this.restartMs / 1000} s`);
+    this.stop();
+    const delay = this.restartMs;
+    this.restartMs = Math.min(RESTART_MAX_MS, this.restartMs * 2);
+    this.restartTimer = setTimeout(() => { this.restartTimer = null; this.start(); }, delay);
+    this.restartTimer.unref();
+  }
+
+  /** A change the watcher could not name: compare every file with what was last seen. */
+  private rescan() {
+    const now = this.snapshot();
+    for (const [rel, sig] of now) if (this.seen.get(rel) !== sig) this.dirty.add(rel);
+    for (const rel of this.seen.keys()) if (!now.has(rel)) this.dirty.add(rel);
+    if (this.dirty.size) this.schedule();
   }
 
   stop() {
     this.fsw?.close();
     this.fsw = null;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.dirty.clear();
@@ -132,7 +187,12 @@ export class TalkWatcher {
 
   /** Records every watched file's signature, so later metadata-only events can be told apart. */
   private seed() {
-    this.seen.clear();
+    this.seen = this.snapshot();
+  }
+
+  /** Every watched file's `size:mtime`, by talk-relative path. */
+  private snapshot(): Map<string, string> {
+    const out = new Map<string, string>();
     const walk = (dir: string, prefix: string) => {
       let entries: fs.Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -141,10 +201,11 @@ export class TalkWatcher {
         if (isIgnored(rel)) continue;
         const abs = path.join(dir, e.name);
         if (e.isDirectory()) walk(abs, rel + '/');
-        else if (e.isFile()) { try { this.seen.set(rel, signature(fs.statSync(abs))); } catch { /* raced a delete */ } }
+        else if (e.isFile()) { try { out.set(rel, signature(fs.statSync(abs))); } catch { /* raced a delete */ } }
       }
     };
     walk(this.root, '');
+    return out;
   }
 
   private schedule() {
