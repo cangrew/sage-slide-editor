@@ -1,7 +1,7 @@
 // The renderer's only way in: one validated `command` channel and a state read. Commands from
 // any frame other than the app's own windows (a film, a material preview) are refused.
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron';
-import { IPC } from '../shared/commands.ts';
+import { IPC } from '../shared/ipc-channels.ts';
 import { runCommand, type CommandHandler } from './command-runner.ts';
 import type { AppState } from '../shared/state.ts';
 import type { Store } from './state/store.ts';

@@ -27,7 +27,26 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { role: 'quit', accelerator: 'CmdOrCtrl+Q' },
       ],
     },
-    { label: '&Edit', submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    {
+      label: '&Edit',
+      submenu: [
+        // Undo routes itself: a focused text field, canvas text with the caret, else the talk's edits.
+        { label: s.editing.textEditing ? 'Undo Typing' : s.editing.undoTitle, accelerator: 'CmdOrCtrl+Z', click: run(host, { type: 'edit.undo' }) },
+        { label: s.editing.redoTitle, accelerator: 'CmdOrCtrl+Shift+Z', click: run(host, { type: 'edit.redo' }) },
+        { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+      ],
+    },
+    {
+      label: '&Play',
+      submenu: [
+        // No accelerators: plain arrows and Return must stay with text fields; the window and the
+        // film handle them (shell/keys.ts, the engine, canvas.js).
+        { label: 'Next Hold	→', enabled: hasTalk, click: run(host, { type: 'canvas.key', name: 'ArrowRight' }) },
+        { label: 'Previous Hold	←', enabled: hasTalk, click: run(host, { type: 'canvas.key', name: 'ArrowLeft' }) },
+        { label: 'Play Through	Return', enabled: hasTalk, click: run(host, { type: 'canvas.key', name: 'Enter' }) },
+      ],
+    },
     { label: '&View', submenu: [{ role: 'toggleDevTools', accelerator: 'CmdOrCtrl+Alt+I' }, { role: 'togglefullscreen' }] },
   ];
 }
@@ -36,7 +55,8 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
 export function buildMenu(host: MenuHost): void {
   let key = '';
   const apply = (s: AppState) => {
-    const next = JSON.stringify([s.document.talk?.root ?? null, s.document.talk?.isPackage ?? null]);
+    const next = JSON.stringify([s.document.talk?.root ?? null, s.document.talk?.isPackage ?? null,
+      s.editing.undoTitle, s.editing.redoTitle, s.editing.textEditing !== null]);
     if (next === key) return;
     key = next;
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(host, s)));

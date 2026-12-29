@@ -3,8 +3,9 @@
 // one slice; slices are replaced, never mutated.
 import type { Diagnostic } from '@sage/app-core/sidecar-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
+import type { CanvasObject, CanvasTextState } from '@sage/app-core/inspector-canvas';
 
-export type { Diagnostic, Hold };
+export type { CanvasObject, CanvasTextState, Diagnostic, Hold };
 
 export interface ChapterView {
   id: string;
@@ -43,6 +44,24 @@ export interface PlaybackState {
   selectedHold: number | null;
 }
 
+export interface EditingState {
+  /** The talk can be edited at all (beat-format, film loaded). */
+  canEdit: boolean;
+  /** The object selected on the canvas (rect: where the format bar floats, in canvas px). */
+  selection: CanvasObject | null;
+  /** The id whose text has the caret. */
+  textEditing: string | null;
+  /** The formatting at the text selection while editing. */
+  textState: CanvasTextState | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoTitle: string;
+  redoTitle: string;
+  busy: boolean;
+  /** Beats changed by Claude or outside the app since they were last looked at. */
+  changedBeats: readonly string[];
+}
+
 export interface SidecarState {
   mode: 'development' | 'bundled' | 'custom' | null;
   running: boolean;
@@ -51,6 +70,7 @@ export interface SidecarState {
 export interface AppState {
   document: DocumentState;
   playback: PlaybackState;
+  editing: EditingState;
   sidecar: SidecarState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
@@ -62,9 +82,15 @@ export const emptyDocument: DocumentState = {
   talk: null, filmURL: null, holds: [], chapters: [], duration: 0, diagnostics: [], generation: 0, offerPackage: false,
 };
 
+export const emptyEditing: EditingState = {
+  canEdit: false, selection: null, textEditing: null, textState: null,
+  canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
+};
+
 export const initialState: AppState = {
   document: emptyDocument,
   playback: { t: 0, playing: false, selectedHold: null },
+  editing: emptyEditing,
   sidecar: { mode: null, running: false },
   status: null,
   error: null,

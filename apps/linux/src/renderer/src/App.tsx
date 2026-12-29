@@ -5,6 +5,7 @@ import { send, useAppState } from './store.ts';
 import { EmptyState } from './shell/EmptyState.tsx';
 import { PackageOffer } from './shell/PackageOffer.tsx';
 import { SplitPane } from './shell/SplitPane.tsx';
+import { CanvasHost } from './canvas/CanvasHost.tsx';
 
 export function App() {
   const s = useAppState();
@@ -26,6 +27,7 @@ export function App() {
       >
         <main className="canvas-column">
           <div className="canvas-area">
+            <CanvasHost />
             {s.error && <ErrorBanner text={s.error} />}
           </div>
           {s.document.offerPackage && <PackageOffer />}

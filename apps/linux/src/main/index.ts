@@ -53,6 +53,7 @@ if (!app.requestSingleInstanceLock()) {
       log,
       selfTest: process.env['SAGE_SELFTEST'] || undefined,
     });
+    main.onSelfTestDone = (failures) => { void main?.shutdown().finally(() => app.exit(failures ? 1 : 0)); };
     main.start(talkFromArgs(process.argv, process.env));
   });
 

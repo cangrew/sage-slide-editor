@@ -1,7 +1,8 @@
 // The app windows' bridge: the renderer reads the state, hears every new state, and sends
 // commands. Nothing else of Electron or Node reaches the page.
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import { IPC, type Command, type CommandResult } from '../shared/commands.ts';
+import { IPC } from '../shared/ipc-channels.ts';
+import type { Command, CommandResult } from '../shared/commands.ts';
 import type { AppState } from '../shared/state.ts';
 
 const api = {

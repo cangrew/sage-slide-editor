@@ -1,11 +1,13 @@
-// Wires the controllers together: the store, settings, sidecar, the talk and (from later phases)
-// the canvas, Claude, themes, publish and presenting controllers, the menu and the IPC.
+// Wires the controllers together: the store, settings, sidecar, the talk, the canvas and
+// editing (and, from later phases, Claude, themes, publish and presenting), the menu and the IPC.
+// Each feature registers its own command handlers.
 import { join } from 'node:path';
-import type { BrowserWindow, WebContents } from 'electron';
+import { webContents, type BrowserWindow, type WebContents } from 'electron';
 import type { KeyValueStore } from '@sage/app-core/platform';
 import type { LocatorInput } from '@sage/app-core/sidecar-locator';
 import type { Command } from '../shared/commands.ts';
 import { initialState, type AppState } from '../shared/state.ts';
+import { CommandRegistry } from './commands.ts';
 import { broadcastState, registerIpc } from './ipc.ts';
 import { appDirs, type AppDirs } from './platform/app-dirs.ts';
 import { electronDesktop } from './platform/desktop.ts';
@@ -13,9 +15,14 @@ import { settingsStore, SETTINGS_FILE } from './platform/settings.ts';
 import { SidecarHost } from './sidecar/sidecar-host.ts';
 import { Store } from './state/store.ts';
 import { TalkController } from './talk/talk-controller.ts';
-import type { FilmRoots } from './films/film-protocol.ts';
+import type { FilmRoots } from './films/film-roots.ts';
+import { FilmRouter } from './films/film-router.ts';
+import { CanvasController } from './canvas/canvas-controller.ts';
+import { EditingController } from './canvas/editing-controller.ts';
+import { canvasScript } from './canvas/canvas-script.ts';
 import { buildMenu } from './menu.ts';
 import { createTalkWindow, type WindowPaths } from './window.ts';
+import { runSelfTest } from './selftest/index.ts';
 
 export interface AppOptions {
   roots: FilmRoots;
@@ -32,15 +39,22 @@ export interface AppOptions {
 
 export class App {
   readonly store = new Store<AppState>(initialState);
+  readonly commands = new CommandRegistry();
   readonly settings: KeyValueStore;
   readonly dirs: AppDirs;
   readonly locator: LocatorInput;
   readonly sidecar: SidecarHost;
+  readonly films = new FilmRouter();
   readonly talk: TalkController;
+  readonly canvas: CanvasController;
+  readonly editing: EditingController;
   window: BrowserWindow | undefined;
+  /** Logs only with SAGE_LOG=debug. */
+  readonly debug: (text: string) => void;
   private readonly disposers: (() => void)[] = [];
 
   constructor(readonly opts: AppOptions) {
+    this.debug = opts.env['SAGE_LOG'] === 'debug' ? opts.log : () => {};
     this.settings = settingsStore(join(opts.userData, SETTINGS_FILE), !!opts.selfTest, (e) => opts.log(`settings: ${e.message}`));
     this.dirs = appDirs(opts.env, opts.home);
     this.locator = { environment: opts.env, resources: opts.resources, executable: opts.executable, home: opts.home };
@@ -49,6 +63,43 @@ export class App {
       store: this.store, settings: this.settings, sidecar: this.sidecar, locator: this.locator,
       desktop: electronDesktop(() => this.window),
     });
+    this.canvas = new CanvasController({ store: this.store, roots: opts.roots, router: this.films, log: this.debug });
+    this.editing = new EditingController({
+      store: this.store, sidecar: this.sidecar, canvas: this.canvas,
+      script: () => canvasScript(this.locator),
+      nativeUndo: (target, redo) => this.nativeUndo(target, redo),
+    });
+    this.canvas.setListener(this.editing);
+    // Order matters: editing learns of an open before the canvas loads the film.
+    this.talk.addHooks(this.editing);
+    this.talk.addHooks(this.canvas);
+    this.registerCommands();
+  }
+
+  private registerCommands(): void {
+    const c = this.commands, talk = this.talk, canvas = this.canvas, editing = this.editing;
+    c.on('talk.openDialog', () => talk.openDialog())
+      .on('talk.newDialog', () => talk.newDialog())
+      .on('talk.open', (m) => talk.open(m.path))
+      .on('talk.close', () => talk.close())
+      .on('talk.reveal', () => talk.reveal())
+      .on('talk.convertToPackage', () => talk.convertToPackage())
+      .on('talk.dismissPackageOffer', () => talk.dismissPackageOffer())
+      .on('status.clearError', () => this.store.set('error', null))
+      .on('canvas.attach', (m) => this.attachCanvas(m.webContentsId))
+      .on('film.next', () => canvas.next())
+      .on('film.prev', () => canvas.prev())
+      .on('film.through', () => canvas.through())
+      .on('film.seek', (m) => canvas.seek(m.t))
+      .on('film.scrub', (m) => canvas.scrub(m.t))
+      .on('hold.select', (m) => canvas.selectHold(m.index))
+      .on('canvas.key', (m) => canvas.key(m.name, m.shift))
+      .on('canvas.format', (m) => editing.format(m.format))
+      .on('canvas.selectObject', (m) => editing.selectObject(m.id))
+      .on('edit.apply', async (m) => { await editing.apply(m.op); })
+      .on('edit.undo', () => editing.undo())
+      .on('edit.redo', () => editing.redo())
+      .on('ui.textFocus', (m) => editing.setTextFieldFocused(m.focused));
   }
 
   start(initialTalk: string | undefined): void {
@@ -56,21 +107,48 @@ export class App {
     this.disposers.push(
       registerIpc({ store: this.store, handle: (c) => this.dispatch(c), trusted: (wc) => this.trusted(wc), log: this.opts.log }),
       broadcastState(this.store, () => (this.window && !this.window.isDestroyed() ? [this.window.webContents] : [])),
+      () => this.films.dispose(),
     );
     this.store.subscribe((s) => this.updateTitle(s));
     if (this.opts.env['SAGE_LOG'] === 'debug') {
-      let last = '';
-      this.store.subscribe((s) => {
-        const line = `state: talk=${s.document.talk?.root ?? '-'} holds=${s.document.holds.length} status=${s.status ?? '-'} error=${s.error ?? '-'}`;
-        if (line !== last) this.opts.log((last = line));
-      });
+      const wc = this.window.webContents;
+      wc.on('console-message', (e) => this.debug(`renderer ${e.level}: ${e.message}`));
+      wc.on('did-attach-webview', (_e, w) => this.debug(`webview attached: ${w.id}`));
+      wc.on('render-process-gone', (_e, d) => this.debug(`renderer gone: ${d.reason}`));
     }
+    if (this.opts.env['SAGE_LOG'] === 'debug') this.logState();
     buildMenu(this);
     if (initialTalk) void this.openPath(initialTalk);
+    if (this.opts.selfTest) {
+      const out = this.opts.selfTest;
+      void runSelfTest(this, out).then((failures) => this.onSelfTestDone?.(failures));
+    }
+  }
+
+  /** Set by index.ts: quits with the self-test's outcome. */
+  onSelfTestDone: ((failures: number) => void) | undefined;
+
+  dispatch(cmd: Command): Promise<void> {
+    return this.commands.dispatch(cmd);
   }
 
   trusted(wc: WebContents): boolean {
     return !!this.window && !this.window.isDestroyed() && wc === this.window.webContents;
+  }
+
+  /** The canvas <webview> of the talk window, and nothing else, may become the canvas film. */
+  private attachCanvas(id: number): void {
+    const wc = webContents.fromId(id);
+    if (!wc || wc.getType() !== 'webview' || !this.window || wc.hostWebContents !== this.window.webContents) {
+      throw new Error('refused: not the talk window\'s canvas');
+    }
+    this.canvas.attach(wc);
+  }
+
+  private nativeUndo(target: 'window' | 'canvas', redo: boolean): void {
+    const wc = target === 'window' ? this.window?.webContents : (this.canvas.filmHost?.contents as WebContents | undefined);
+    if (!wc || wc.isDestroyed()) return;
+    if (redo) wc.redo(); else wc.undo();
   }
 
   focus(): void {
@@ -83,22 +161,18 @@ export class App {
     return this.talk.open(path);
   }
 
-  async dispatch(cmd: Command): Promise<void> {
-    switch (cmd.type) {
-      case 'talk.openDialog': return this.talk.openDialog();
-      case 'talk.newDialog': return this.talk.newDialog();
-      case 'talk.open': return this.talk.open(cmd.path);
-      case 'talk.close': return this.talk.close();
-      case 'talk.reveal': return this.talk.reveal();
-      case 'talk.convertToPackage': return this.talk.convertToPackage();
-      case 'talk.dismissPackageOffer': return this.talk.dismissPackageOffer();
-      case 'status.clearError': this.store.set('error', null); return;
-    }
-  }
-
   private updateTitle(s: AppState): void {
     const t = s.document.talk;
     this.window?.setTitle(t ? `${t.name} - SAGE Talk` : 'SAGE Talk');
+  }
+
+  private logState(): void {
+    let last = '';
+    this.store.subscribe((s) => {
+      const line = `state: talk=${s.document.talk?.root ?? '-'} holds=${s.document.holds.length} t=${s.playback.t.toFixed(2)}`
+        + ` sel=${s.editing.selection?.id ?? '-'} undo=${s.editing.undoTitle} status=${s.status ?? '-'} error=${s.error ?? '-'}`;
+      if (line !== last) this.opts.log((last = line));
+    });
   }
 
   async shutdown(): Promise<void> {
