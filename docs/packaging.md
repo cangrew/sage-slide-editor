@@ -276,3 +276,50 @@ variables launchd gives a Finder launch, so nothing can reach the checkout: no `
 
 Result on this Mac (macOS 27, Chrome installed, signed in to Claude): all 22 checks pass, with
 63 self-test checks inside; the sidecar answers its first request in about 0.3 s.
+
+## Linux
+
+`apps/linux/scripts/package.sh [x64|arm64]` builds `apps/linux/dist/`: an AppImage, a deb and a
+tar.gz, all holding the same unpacked app (`dist/linux-unpacked/`). Unlike the Mac app there is no
+signing; the deb is signed by whatever apt repository serves it.
+
+```
+SAGE Talk (opt/SAGE Talk in the deb)
+  sage-talk                     Electron (main, preloads, renderer in resources/app.asar)
+  chrome-sandbox                Chromium's SUID sandbox helper (the deb sets it up when needed)
+  resources/
+    app.asar                    out/ from electron-vite (the main process bundles @sage/app-core)
+    canvas.js                   the canvas editing overlay
+    node/bin/node               Node 24.22.2 linux-<arch>, pinned and checksum-verified
+    sidecar/                    exactly the Mac layout: dist/, engine/, plugin/, bin/talkc,
+                                node_modules/ (Agent SDK + claude-agent-sdk-linux-<arch>/claude,
+                                playwright-core), manifest.json
+    icons/mime/                 document icons for .talk and .talktheme
+    mime/io.sagelab.talk.xml    shared-mime-info types (the deb installs it)
+```
+
+`scripts/stage-resources.sh` stages `build/resources` (the same steps as the Mac `package.sh`, with
+`sha256sum`, `tar -xJf` and the linux SDK package), `scripts/make-icons.mjs` renders the Mac SVGs
+to hicolor PNGs with resvg, and electron-builder (`electron-builder.yml`) assembles the packages:
+desktop entry (`MimeType=application/x-sage-talk;application/x-sage-talktheme;inode/directory;`),
+icons, and the deb's after-install script (electron-builder's own, plus the MIME types and icons).
+The app finds its bundled sidecar exactly as on the Mac (app-core `SidecarLocator`, with
+`process.resourcesPath` for `Contents/Resources`).
+
+Per-user paths (the sidecar's `platformDirs`; the app pins them in the sidecar's environment):
+
+| What | macOS | Linux |
+|---|---|---|
+| App support (render browser) | `~/Library/Application Support/io.sagelab.talk` | `$XDG_DATA_HOME/io.sagelab.talk` (`~/.local/share/...`) |
+| Theme library | `~/Library/Application Support/SAGE Talk/Themes` | `$XDG_DATA_HOME/sage-talk/themes` |
+| Font cache | `~/Library/Caches/io.sagelab.talk/fonts` | `$XDG_CACHE_HOME/io.sagelab.talk/fonts` |
+| Settings | UserDefaults `io.sagelab.talk` | `~/.config/SAGE Talk/settings.json` (same key names) |
+
+The render browser on Linux is Google Chrome in `/opt/google/chrome` (Playwright channel
+`chrome`), else a system Chromium (`/usr/bin/chromium`, ...; snap and flatpak builds are skipped:
+their sandboxes cannot read the renderer's temp files), else Playwright's headless shell downloaded
+on first use. After the download the sidecar starts it once and reports missing system libraries.
+
+`scripts/package-smoke.sh` extracts the AppImage and runs it with a clean environment: no repository
+paths in the app, a valid desktop entry and MIME types, the deb's contents, the full self-test in
+bundled mode, and `talkc publish` byte-identical to the repository's.

@@ -1,6 +1,7 @@
 # SAGE Talk
 
-A native macOS editor and presenter for animation-first research talks, with Claude built in.
+An editor and presenter for animation-first research talks, with Claude built in: a native macOS app,
+and an Electron app for Linux with the same features.
 
 A SAGE talk is a continuous film with checkpoints: one deterministic animation at a fixed
 1920×1080 stage that pauses at *holds*, one idea per click. Claude writes the motion as code
@@ -43,6 +44,29 @@ first launch.
 
 The app is self-contained: it bundles its own Node.js runtime, the sidecar and the skill, and
 does not need this repository.
+
+### Linux
+
+Requirements: x86-64 Linux with glibc (Ubuntu 22.04 or later, Fedora, Arch, ...), X11 or Wayland.
+Claude features need a Claude login (run `claude` and `/login` in a terminal) or `ANTHROPIC_API_KEY`.
+
+- **AppImage:** download `SAGE-Talk-<version>-x86_64.AppImage` from the latest release, `chmod +x`
+  it and run it. On Ubuntu 24.04 and later, AppArmor blocks Chromium's sandbox inside AppImages;
+  run it with `--no-sandbox`, or use the deb.
+- **deb (Debian, Ubuntu):** `sudo apt install ./SAGE-Talk-<version>-amd64.deb`. It registers the
+  `.talk` and `.talktheme` types and adds "Open with SAGE Talk" for folders.
+- **tar.gz:** unpack anywhere and run `sage-talk`.
+
+Like the Mac app it is self-contained (its own Node.js, the sidecar and the skill). A `.talk` talk
+is a folder: open it with **File ▸ Open Talk…** (a folder picker) or "Open with SAGE Talk" in your
+file manager. Keyboard shortcuts use Ctrl where the Mac uses ⌘, and Alt for ⌥; hold Ctrl while
+dragging on the canvas to turn snapping off.
+
+**Wayland:** the app runs under XWayland by default, because Wayland does not let an app choose
+which display a window opens on, and the audience film must go on the display you pick. Set
+`SAGE_OZONE=wayland` to run natively (the audience window then goes fullscreen wherever the
+compositor puts it). Per-user files follow XDG: themes in `~/.local/share/sage-talk/themes`, the
+render browser in `~/.local/share/io.sagelab.talk`, font downloads in `~/.cache/io.sagelab.talk`.
 
 ### First talk
 
@@ -114,6 +138,11 @@ flowchart LR
 ## Repository layout
 
 ```
+apps/linux/             Electron app for Linux (electron-vite, React, TypeScript)
+  src/main/               main process: app state, sidecar, films, canvas editing, features, self-test
+  src/preload/            app and film bridges (the film one replaces the Mac WKWebView shims)
+  src/renderer/           React UI: talk window, themes, settings, presenter
+  scripts/                package.sh, stage-resources.sh, package-smoke.sh, selftest.sh
 apps/mac/               SwiftUI/AppKit app (SwiftPM)
   Sources/SageTalk/       windows, canvas host, inspector, Claude pane, presenter, self-test
   Sources/SageTalkCore/   AppKit-free models and the sidecar client (unit-tested)
@@ -122,6 +151,7 @@ apps/mac/               SwiftUI/AppKit app (SwiftPM)
   scripts/                bundle.sh, selftest.sh, package.sh, package-smoke.sh, notarize.sh
 packages/
   engine/                 talk.js engine, talk.css, canvas.js editing overlay
+  app-core/               the app's models in TypeScript (port of SageTalkCore, used by apps/linux)
   core/                   sage-talk/1 schema, loader, compiler, validator, source edits, talkc CLI
   render/                 Playwright frame rendering (talkc shoot, Claude's talk_frame)
   sidecar/                the Node process: JSON-RPC server, watcher, themes, Claude bridge
@@ -172,6 +202,22 @@ The development app runs the sidecar straight from this checkout
 next talk you open; Swift changes need `bundle.sh` again. `SAGE_REPO` and `SAGE_NODE` override
 the baked-in repo and Node paths.
 
+### Run the Linux app from source
+
+Prerequisites: Node.js 24 or later, pnpm (Corepack), and for the self-test and packaging
+`xvfb-run`, `desktop-file-validate` and `xmllint`.
+
+```sh
+pnpm install
+pnpm --filter sage-talk-linux dev           # hot-reloading renderer; the sidecar runs from this checkout
+pnpm --filter sage-talk-linux test          # unit tests
+bash apps/linux/scripts/selftest.sh "$(mktemp -d)/ISSTA.talk"   # after copying fixtures/issta26 there
+bash apps/linux/scripts/package.sh && bash apps/linux/scripts/package-smoke.sh
+```
+
+`SAGE_REPO`, `SAGE_NODE`, `SAGE_OPEN`, `SAGE_SELFTEST` and `SAGE_LOG=debug` work as on the Mac.
+See [apps/linux/README.md](apps/linux/README.md).
+
 ### The compiler on the command line
 
 ```sh
@@ -212,8 +258,11 @@ GitHub Actions ([`.github/workflows`](.github/workflows)):
   tests (core, sidecar, engine, render), Swift build and tests, the app self-test on a copy of
   `fixtures/issta26`, the golden-frame comparison against the original deck (Playwright Chromium, every hold ± 0.5 s), and a packaged
   build with its smoke test. The packaged app is uploaded as a build artifact.
-- **Release** (`release.yml`), on a `v*` tag: builds and smoke-tests the app and publishes
-  `SAGE-Talk-<version>.zip` on a GitHub release.
+- **Linux** jobs on `ubuntu-24.04`: the TypeScript tests (the canvas overlay in Chromium and WebKit),
+  the Linux app's self-test under Xvfb, the golden frames, and the AppImage/deb/tar.gz build with its
+  smoke test (uploaded as an artifact).
+- **Release** (`release.yml`), on a `v*` tag: builds and smoke-tests both apps and publishes
+  `SAGE-Talk-<version>.zip` and the Linux packages on a GitHub release.
 
 ```sh
 git tag v0.2.0 && git push origin v0.2.0

@@ -128,3 +128,108 @@ jobs:
           name: SAGE-Talk-${{ github.sha }}
           path: ${{ runner.temp }}/SAGE-Talk.zip
           retention-days: 14
+
+  # ---- Linux (apps/linux, the Electron app) ------------------------------------------------
+  # The TypeScript packages and the Linux app on ubuntu: Playwright brings its own Chromium and
+  # WebKit with the system libraries they need (--with-deps), and the canvas overlay is tested
+  # in both engines (Chromium is the one the Linux app runs).
+  typescript-linux:
+    name: TypeScript on Linux (core, sidecar, engine, render, app-core, Linux app)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm -r --if-present typecheck
+      - run: pnpm --filter @sage/render exec playwright install --with-deps chromium webkit
+      # The browser-equivalence suite finds Playwright's Chromium itself (packages/core/test/chrome.ts).
+      - run: pnpm -r --if-present test
+      - name: Canvas overlay in WebKit too (the Mac app's engine)
+        working-directory: packages/engine
+        run: SAGE_CANVAS_BROWSER=webkit npx vitest run
+
+  selftest-linux:
+    name: Linux app self-test (Xvfb)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm --filter @sage/render exec playwright install --with-deps chromium
+      # The self-test edits the talk it opens: run it on a copy, never on the fixture.
+      - name: Self-test on a copy of fixtures/issta26
+        env:
+          CI: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/talk"
+          cp -R fixtures/issta26 "$RUNNER_TEMP/talk/ISSTA.talk"
+          bash apps/linux/scripts/selftest.sh "$RUNNER_TEMP/talk/ISSTA.talk" "$RUNNER_TEMP/selftest-linux"
+      - name: Upload the self-test renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-linux
+          path: ${{ runner.temp }}/selftest-linux
+          if-no-files-found: ignore
+
+  golden-linux:
+    name: Golden frames on Linux (port vs original deck, Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - name: Install the golden harness and its pinned Chromium
+        working-directory: tests/golden
+        run: npm ci && npx playwright install --with-deps chromium
+      - run: node packages/core/src/cli.ts build fixtures/issta26
+      - name: Shoot and compare
+        working-directory: tests/golden
+        run: |
+          node shoot.mjs ../../fixtures/issta26-original/index.html --engine chromium --holds --around 0.5 --out "$RUNNER_TEMP/golden/original"
+          node shoot.mjs ../../fixtures/issta26/build/index.html --engine chromium --holds --around 0.5 --out "$RUNNER_TEMP/golden/port"
+          node compare.mjs "$RUNNER_TEMP/golden/original" "$RUNNER_TEMP/golden/port" --out "$RUNNER_TEMP/golden/diff" --threshold 0 --aa --fail-above 0.1
+      - name: Upload the contact sheet
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diff-linux
+          path: ${{ runner.temp }}/golden/diff
+          if-no-files-found: ignore
+
+  package-linux:
+    name: Package and smoke-test the Linux app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the package version comes from git describe
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y xvfb desktop-file-utils libxml2-utils
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: bash apps/linux/scripts/package.sh x64
+      - name: Smoke test
+        env:
+          CI: true
+        run: bash apps/linux/scripts/package-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAGE-Talk-linux-${{ github.sha }}
+          path: |
+            apps/linux/dist/*.AppImage
+            apps/linux/dist/*.deb
+            apps/linux/dist/*.tar.gz
+          retention-days: 14
