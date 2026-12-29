@@ -7,6 +7,7 @@ import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
   InspectorFormat, parseCanvasMessage, SpineSnapshot,
 } from '../src/inspector.ts';
+import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
 
 const hold = (index: number, at: number, label: string): Hold => ({ index, at, label, backup: false });
@@ -98,11 +99,11 @@ describe('SpineSnapshot', () => {
 
   it('loads talk.json from a talk folder', () => {
     const dir = mkdtempSync(join(tmpdir(), 'inspector-'));
-    expect(SpineSnapshot.load(dir)).toBeUndefined();
+    expect(loadSpine(dir)).toBeUndefined();
     writeFileSync(join(dir, 'talk.json'), SPINE);
-    expect(SpineSnapshot.load(dir)?.refs.length).toBe(4);
+    expect(loadSpine(dir)?.refs.length).toBe(4);
     writeFileSync(join(dir, 'talk.json'), '{');
-    expect(SpineSnapshot.load(dir)).toBeUndefined();
+    expect(loadSpine(dir)).toBeUndefined();
   });
 });
 

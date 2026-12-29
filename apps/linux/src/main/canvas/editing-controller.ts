@@ -7,6 +7,7 @@ import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
 import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
+import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
 import type { BuiltParams, ChangedParams } from '@sage/app-core/sidecar-protocol';
 import { emptyEditing, type AppState, type EditingState } from '../../shared/state.ts';
@@ -80,7 +81,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
-    this.setSpine(this.root ? SpineSnapshot.load(this.root) : undefined);
+    this.setSpine(this.root ? loadSpine(this.root) : undefined);
   }
 
   closed(): void {
@@ -236,7 +237,7 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   private reloadSpine(): void {
     if (!this.root) return;
-    const fresh = SpineSnapshot.load(this.root);
+    const fresh = loadSpine(this.root);
     if (fresh && this.spineBeforeExternal) {
       this.addChanged(SpineSnapshot.changedBeats(this.spineBeforeExternal, fresh));
       this.spineBeforeExternal = undefined;

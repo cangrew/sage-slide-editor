@@ -36,6 +36,15 @@ Environment: `SAGE_OPEN` (talk to open), `SAGE_SELFTEST` (self-test output folde
 `SAGE_SELFTEST_EXPECT_MODE`, `SAGE_SELFTEST_CLAUDE_TRACE`, `SAGE_REPO`, `SAGE_NODE`,
 `SAGE_LOG=debug`, `SAGE_OZONE=wayland` (run on Wayland natively instead of XWayland).
 
+XWayland is chosen by `packaging/launcher.sh`, which adds `--ozone-platform=x11` in a Wayland
+session that has XWayland. It must be on Electron's command line:
+`app.commandLine.appendSwitch` runs after Electron has picked its platform, which leaves the
+windows on Wayland and the GPU process on X11 (it crashes, and the app falls back to software
+rendering). In the packages the launcher is the `sage-talk` executable (`scripts/after-pack.cjs`
+renames Electron to `sage-talk.bin`); `scripts/selftest.sh` and `scripts/electron-vite.sh` (behind
+`pnpm dev` and `pnpm start`) ask it for the flag with `--print-ozone-flag`. Extra arguments to
+`pnpm dev` go to electron-vite; Electron's go after `--` (`pnpm dev -- --remote-debugging-port=9222`).
+
 ## Differences from the Mac app
 
 - `.talk` packages are folders: the open dialog picks folders, and the desktop entry offers

@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 TALK="$(cd "$1" && pwd)"; OUT="${2:-build/selftest}"
 rm -rf "$OUT"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 npx electron-vite build >/dev/null
-RUN=(node_modules/.bin/electron .)
+# The same --ozone-platform the packaged launcher would add (packaging/launcher.sh).
+RUN=(node_modules/.bin/electron . $(sh packaging/launcher.sh --print-ozone-flag))
 # The SUID sandbox helper is not set up in a checkout; CI containers have no user namespaces.
 [ "${CI:-}" = true ] && RUN+=(--no-sandbox)
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then

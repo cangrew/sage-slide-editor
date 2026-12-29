@@ -285,7 +285,8 @@ signing; the deb is signed by whatever apt repository serves it.
 
 ```
 SAGE Talk (opt/SAGE Talk in the deb)
-  sage-talk                     Electron (main, preloads, renderer in resources/app.asar)
+  sage-talk                     launcher script (packaging/launcher.sh: XWayland on Wayland)
+  sage-talk.bin                 Electron (main, preloads, renderer in resources/app.asar)
   chrome-sandbox                Chromium's SUID sandbox helper (the deb sets it up when needed)
   resources/
     app.asar                    out/ from electron-vite (the main process bundles @sage/app-core)

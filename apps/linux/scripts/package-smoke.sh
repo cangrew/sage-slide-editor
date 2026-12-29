@@ -70,8 +70,13 @@ if [ -n "$DEB" ]; then
   mkdir -p "$WORK/deb" && dpkg-deb -x "$REPO/apps/linux/$DEB" "$WORK/deb"
   check "the deb installs the desktop entry" test -f "$WORK/deb/usr/share/applications/sage-talk.desktop"
   check "the deb carries the document icons" test -f "$WORK/deb/opt/SAGE Talk/resources/icons/mime/application-x-sage-talk-256.png"
+  check "the deb's AppArmor profile covers Electron (sage-talk.bin)" grep -q '"/opt/SAGE Talk/sage-talk.bin"' "$WORK/deb/opt/SAGE Talk/resources/apparmor-profile"
   check "the deb registers the MIME types after install" sh -c "dpkg-deb -e '$REPO/apps/linux/$DEB' '$WORK/deb/DEBIAN' && grep -q io.sagelab.talk.xml '$WORK/deb/DEBIAN/postinst'"
 fi
+
+check "sage-talk is the launcher script" sh -c "head -1 '$APP/sage-talk' | grep -q '^#!/bin/sh'"
+check "Electron sits beside it as sage-talk.bin" sh -c "test -x '$APP/sage-talk.bin' && head -c4 '$APP/sage-talk.bin' | grep -q ELF"
+check "the launcher asks for XWayland on Wayland" sh -c "test \"\$(env -i WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 '$APP/sage-talk' --print-ozone-flag)\" = --ozone-platform=x11"
 
 # ---- 2. the app, self-test mode -----------------------------------------------------------
 RUN=("$APP/sage-talk")

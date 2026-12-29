@@ -7,12 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { app, session, type WebContents } from 'electron';
 import { declareFilmScheme, denyPermissions, FilmRoots, guardFilmSession, serveFilms } from './films/film-protocol.ts';
 import { App } from './app.ts';
+import { MISSING_XWAYLAND_WARNING, missingXWaylandFlag } from './platform/ozone.ts';
 import { FILM_PARTITION } from './window.ts';
 
-// Wayland gives apps no say over which output a window lands on, and the audience film must go on
-// a chosen display: run under XWayland unless asked otherwise (SAGE_OZONE=wayland).
-if (process.platform === 'linux' && process.env['SAGE_OZONE'] !== 'wayland') {
-  app.commandLine.appendSwitch('ozone-platform', 'x11');
+// XWayland on Wayland sessions is chosen by packaging/launcher.sh, before Electron starts; by now
+// it is too late to switch (platform/ozone.ts), so only say what a direct launch loses.
+if (missingXWaylandFlag(process.env, process.argv, process.platform)) {
+  process.stderr.write(`${MISSING_XWAYLAND_WARNING}\n`);
 }
 app.setName('SAGE Talk');
 declareFilmScheme();

@@ -11,6 +11,7 @@ export * from './edit-session.ts';
 export * from './fonts.ts';
 export * from './inspector-canvas.ts';
 export * from './inspector.ts';
+export * from './spine-file.ts';
 export * from './json.ts';
 export * from './materials.ts';
 export * from './navigator.ts';

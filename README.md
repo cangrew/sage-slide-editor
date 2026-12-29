@@ -65,7 +65,8 @@ dragging on the canvas to turn snapping off.
 **Wayland:** the app runs under XWayland by default, because Wayland does not let an app choose
 which display a window opens on, and the audience film must go on the display you pick. Set
 `SAGE_OZONE=wayland` to run natively (the audience window then goes fullscreen wherever the
-compositor puts it). Per-user files follow XDG: themes in `~/.local/share/sage-talk/themes`, the
+compositor puts it). The `sage-talk` command is a small launcher that makes this choice before
+Electron starts; running the Electron binary (`sage-talk.bin`) directly skips it. Per-user files follow XDG: themes in `~/.local/share/sage-talk/themes`, the
 render browser in `~/.local/share/io.sagelab.talk`, font downloads in `~/.cache/io.sagelab.talk`.
 
 ### First talk

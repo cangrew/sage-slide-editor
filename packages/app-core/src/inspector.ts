@@ -1,9 +1,9 @@
 // Models behind the inspector, the canvas bridge and the navigator's beat menu (port of
 // Inspector.swift; PLAN 5.2, 5.4): the spine as the inspector reads it, field formatting, and
 // beat operations as talk.edit ops. The canvas overlay's messages live in inspector-canvas.ts.
+// The renderer imports this module, so it stays free of Node APIs: reading talk.json from disk is
+// spine-file.ts.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
 import type { EditOp, NewBeat } from './edit-protocol.ts';
 import { jsonEqual } from './json.ts';
@@ -72,11 +72,6 @@ export class SpineSnapshot {
 
   static tryParse(text: string): SpineSnapshot | undefined {
     try { return SpineSnapshot.parse(text); } catch { return undefined; }
-  }
-
-  /** The talk's spine, or undefined when talk.json is missing or malformed. */
-  static load(talkRoot: string): SpineSnapshot | undefined {
-    try { return SpineSnapshot.parse(readFileSync(join(talkRoot, 'talk.json'), 'utf8')); } catch { return undefined; }
   }
 
   /** A beat by `chapter.beat` ref, with its chapter and position. */
