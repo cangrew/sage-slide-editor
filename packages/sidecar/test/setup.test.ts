@@ -10,7 +10,7 @@ import {
   type SetupMethodName, type SetupNotificationName, type SetupProgressParams,
 } from '../src/protocol.ts';
 import { MANIFEST_FORMAT, resolveRuntime, shellDir, type Runtime } from '../src/runtime.ts';
-import { checkAuth, checkSetup, classifyAuth, installBrowser, parseInstallLine } from '../src/setup.ts';
+import { checkAuth, checkSetup, claudePackages, classifyAuth, findShell, installBrowser, parseInstallLine, probeShell } from '../src/setup.ts';
 import { eventually, REPO_ROOT, RPC_FIXTURES } from './helpers.ts';
 
 function parseFixtureName(file: string) {
@@ -132,11 +132,49 @@ describe('installBrowser', () => {
     } finally { t.cleanup(); }
   });
 
+  it('reports missing system libraries found by the launch probe instead of success', async () => {
+    const t = tempBundle();
+    try {
+      const probed: string[] = [];
+      const r = await installBrowser(t.rt, {
+        onProgress: () => {}, env: { SAGE_RENDER_BROWSER: 'chromium' }, command: { file: process.execPath, args: [t.fake] },
+        probe: (dir) => { probed.push(dir); return 'needs libnss3.so'; },
+      });
+      expect(probed).toEqual([shellDir(t.rt.browsersPath!, '9999')]);
+      expect(r).toMatchObject({ ok: false, message: 'needs libnss3.so', browser: { state: 'installed' } });
+    } finally { t.cleanup(); }
+  });
+
   it('is refused in development', async () => {
     const rt = resolveRuntime({ entry: path.join(REPO_ROOT, 'packages/sidecar/src/main.ts'), env: {} });
     const r = await installBrowser(rt, { onProgress: () => {}, env: {} });
     expect(r.ok).toBe(false);
     expect(r.browser.canInstall).toBe(false);
+  });
+});
+
+describe('the launch probe', () => {
+  it('finds the shell in its OS subfolder and reports the libraries the loader could not find', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-probe-'));
+    try {
+      expect(probeShell(dir)).toBeNull(); // no executable: nothing to probe
+      const sub = path.join(dir, 'chrome-headless-shell-linux64');
+      fs.mkdirSync(sub);
+      const exe = path.join(sub, 'chrome-headless-shell');
+      fs.writeFileSync(exe, '#!/bin/sh\necho "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file" >&2\nexit 127\n', { mode: 0o755 });
+      expect(findShell(dir)).toBe(exe);
+      expect(probeShell(dir)).toMatch(/missing: libnss3\.so\./);
+      fs.writeFileSync(exe, '#!/bin/sh\necho "Chromium 1.0"\n', { mode: 0o755 });
+      expect(probeShell(dir)).toBeNull();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('claudePackages', () => {
+  it('tries the musl build first on musl Linux', () => {
+    expect(claudePackages('linux', 'x64', false)).toEqual(['@anthropic-ai/claude-agent-sdk-linux-x64']);
+    expect(claudePackages('linux', 'arm64', true)).toEqual(['@anthropic-ai/claude-agent-sdk-linux-arm64-musl', '@anthropic-ai/claude-agent-sdk-linux-arm64']);
+    expect(claudePackages('darwin', 'arm64', false)).toEqual(['@anthropic-ai/claude-agent-sdk-darwin-arm64']);
   });
 });
 

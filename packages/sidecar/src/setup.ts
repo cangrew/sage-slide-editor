@@ -4,7 +4,8 @@
 // The Claude auth check never sends a prompt: it starts the Agent SDK in streaming-input mode
 // with an input stream that yields nothing, asks the CLI for `accountInfo()` (answered from the
 // local initialize handshake), and closes it. No model call, so no cost.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,12 +67,27 @@ export async function checkAuth(env: NodeJS.ProcessEnv, cwd: string, fn: Account
   }
 }
 
+/** True on a musl libc Linux (Alpine and friends): glibc reports its version, musl does not. */
+export function isMusl(platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== 'linux') return false;
+  const header = (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header;
+  return !header?.glibcVersionRuntime;
+}
+
+/** The SDK's native package names to try for this platform, most specific first. */
+export function claudePackages(platform: NodeJS.Platform = process.platform, arch: string = process.arch, musl: boolean = isMusl(platform)): string[] {
+  const base = `@anthropic-ai/claude-agent-sdk-${platform}-${arch}`;
+  return musl ? [`${base}-musl`, base] : [base];
+}
+
 /** The SDK's native claude binary for this platform, when installed. */
 export function claudeBinary(from: string = import.meta.url): string | null {
-  try {
-    const sdk = createRequire(from).resolve('@anthropic-ai/claude-agent-sdk');
-    return createRequire(sdk).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`);
-  } catch { return null; }
+  let sdk: string;
+  try { sdk = createRequire(from).resolve('@anthropic-ai/claude-agent-sdk'); } catch { return null; }
+  for (const pkg of claudePackages()) {
+    try { return createRequire(sdk).resolve(`${pkg}/claude`); } catch { /* try the next */ }
+  }
+  return null;
 }
 
 export interface CheckOptions {
@@ -129,6 +145,42 @@ export interface InstallOptions {
   /** Overrides the installer command (tests). */
   command?: { file: string; args: string[] };
   env?: NodeJS.ProcessEnv;
+  /** Overrides the post-install launch probe (tests); null means the browser starts. */
+  probe?: (dir: string) => string | null;
+}
+
+const SHELL_NAMES = new Set(['chrome-headless-shell', 'headless_shell']);
+const PROBE_TIMEOUT_MS = 15_000;
+
+/** The headless shell executable inside an install folder (its subfolder name varies by OS). */
+export function findShell(dir: string, depth = 2): string | null {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
+  const hit = entries.find((e) => e.isFile() && SHELL_NAMES.has(e.name));
+  if (hit) return path.join(dir, hit.name);
+  if (depth <= 0) return null;
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const found = findShell(path.join(dir, e.name), depth - 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Starts the downloaded shell once (`--version`), so missing system libraries are reported now
+ * rather than as a failing frame later. On Linux the download does not bring them along.
+ * Returns null when it starts, else what went wrong.
+ */
+export function probeShell(dir: string): string | null {
+  const exe = findShell(dir);
+  if (!exe) return null; // nothing to probe (another layout): trust INSTALLATION_COMPLETE
+  const r = spawnSync(exe, ['--version'], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
+  if (r.status === 0) return null;
+  const out = `${r.stderr ?? ''}${r.stdout ?? ''}`;
+  const libs = [...out.matchAll(/error while loading shared libraries: ([^:\s]+)/g)].map((m) => m[1]!);
+  if (libs.length) return `The render browser needs system libraries that are missing: ${libs.join(', ')}. Install them with your package manager (Playwright lists them: npx playwright install-deps chromium).`;
+  return `The render browser did not start: ${(r.error?.message ?? out.trim().split('\n')[0]) || `exit ${r.status}`}`;
 }
 
 export async function installBrowser(rt: Runtime, opts: InstallOptions): Promise<SetupInstallResult> {
@@ -164,6 +216,8 @@ export async function installBrowser(rt: Runtime, opts: InstallOptions): Promise
   });
   const browser = browserStatus(rt, env);
   if (code === 0 && browser.state !== 'missing') {
+    const problem = browser.state === 'installed' && browser.path ? (opts.probe ?? probeShell)(browser.path) : null;
+    if (problem) return { ok: false, message: problem, browser };
     opts.onProgress({ task: 'browser', fraction: 1, message: 'The render browser is installed' });
     return { ok: true, browser };
   }
