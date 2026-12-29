@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   OnboardingModel, SidecarSetupService, authStep, browserStep, LOGIN_CAVEAT, ONBOARDING_COMPLETED_KEY,
-  type OnboardingStep, type SetupService, type SidecarConfiguration,
+  type OnboardingStep, type SetupService, type SidecarSummary,
 } from '../src/onboarding.ts';
 import { SidecarClient, SidecarError } from '../src/sidecar-client.ts';
 import * as S from '../src/setup-protocol.ts';
@@ -37,7 +37,7 @@ function result(auth: S.AuthStatus, browser: S.BrowserStatus = chrome, problems:
   return { mode: 'bundled', version: 'v0.6.0', node: 'v24.22.2', nodePath: '/bin/sh', problems, claudeBinary: '/x/claude', talkc: '/x/talkc', browser, auth };
 }
 
-const config: SidecarConfiguration = { mode: 'bundled', executable: '/bin/sh' };
+const config: SidecarSummary = { mode: 'bundled', executable: '/bin/sh' };
 
 /** /bin/sh stands in for node: the model only checks that the executable exists. */
 function model(svc: FakeService, over: Partial<ConstructorParameters<typeof OnboardingModel>[0]> = {}): OnboardingModel {

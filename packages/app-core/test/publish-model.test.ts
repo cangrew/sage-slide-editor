@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { memoryStore } from '../src/platform.ts';
 import * as P from '../src/publish-protocol.ts';
-import { type ExportState, ExportFiles, PublishModel, SiteSettings, exportFraction, exportLabel, megabytes, pushHint, shellQuote, slugify, formatDuration } from '../src/publish-model.ts';
+import { type ExportState, ExportFiles, PublishModel, SiteSettings, exportFraction, exportLabel, megabytes, pushHint, shellQuote, talkSlug, formatDuration } from '../src/publish-model.ts';
 import { rpcFault } from '../src/sidecar-client.ts';
 import { tempDir } from './support/temp.ts';
 
@@ -104,9 +104,9 @@ describe('PublishModel', () => {
     expect(m.outputPath).toBe('build/public/….html');
     m.reset(undefined);
     expect(m.state.slug).toBe('');
-    expect(slugify('Café: Déjà vu!')).toBe('cafe-deja-vu');
-    expect(slugify('!!!')).toBe('talk');
-    expect(slugify('v1.2 Final')).toBe('v1.2-final');
+    expect(talkSlug('Café: Déjà vu!')).toBe('cafe-deja-vu');
+    expect(talkSlug('!!!')).toBe('talk');
+    expect(talkSlug('v1.2 Final')).toBe('v1.2-final');
   });
 
   it('publishes and shows warnings', async () => {

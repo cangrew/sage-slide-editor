@@ -1,0 +1,36 @@
+// Everything app-core exports; the per-feature protocol modules as namespaces (their Method,
+// Notification, ErrorCode and schemas tables share names). Subpath imports (@sage/app-core/<module>) also work.
+export * from './chat-markdown.ts';
+export * from './claude-chat.ts';
+export * from './claude-format.ts';
+export * as ClaudeProtocol from './claude-protocol.ts';
+export * from './css-color.ts';
+export * from './display-assignment.ts';
+export * from './edit-protocol.ts';
+export * from './edit-session.ts';
+export * from './fonts.ts';
+export * from './inspector-canvas.ts';
+export * from './inspector.ts';
+export * from './json.ts';
+export * from './materials.ts';
+export * from './navigator.ts';
+export * from './new-talk.ts';
+export * from './onboarding.ts';
+export * from './platform.ts';
+export * from './presenter.ts';
+export * from './process-transport.ts';
+export * from './publish-model.ts';
+export * as PublishProtocol from './publish-protocol.ts';
+export * from './rpc.ts';
+export * as SetupProtocol from './setup-protocol.ts';
+export * from './sidecar-client.ts';
+export * from './sidecar-locator.ts';
+export * from './sidecar-protocol.ts';
+export * from './sidecar-supervisor.ts';
+export * from './talk-folder.ts';
+export * from './talk-package.ts';
+export * from './theme-library.ts';
+export * as ThemeProtocol from './theme-protocol.ts';
+export * from './themes-model.ts';
+export * from './thumbnail-cache.ts';
+export * from './transport.ts';

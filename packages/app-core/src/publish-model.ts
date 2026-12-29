@@ -147,7 +147,7 @@ export class PublishModel {
   /** A new talk was opened: forget the last one's results. */
   reset(talkFolder: string | undefined, title = ''): void {
     this.update({
-      slug: talkFolder === undefined ? '' : slugify(TalkPackage.name(talkFolder)), paperEntry: '', talkTitle: title,
+      slug: talkFolder === undefined ? '' : talkSlug(TalkPackage.name(talkFolder)), paperEntry: '', talkTitle: title,
       phase: IDLE, result: undefined, export: undefined, stages: {},
       qrPaper: '', qrSlides: '', qrPackage: '', qrPhase: IDLE, qrFiles: [],
     });
@@ -326,7 +326,7 @@ export class PublishModel {
 // Helpers
 
 /** A file-name slug for a talk: ASCII letters and digits, dots, single dashes; "talk" when nothing is left. */
-export function slugify(s: string): string {
+export function talkSlug(s: string): string {
   const folded = s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   let out = '';
   for (const ch of folded) {

@@ -5,7 +5,7 @@
 
 import type { JSONValue } from './json.ts';
 import { tryDecode } from './json.ts';
-import type { SidecarMode } from './process-transport.ts';
+import type { SidecarConfiguration, SidecarMode } from './process-transport.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 import * as S from './setup-protocol.ts';
 
@@ -66,12 +66,9 @@ export class SidecarSetupService implements SetupService {
 }
 
 /** Where the sidecar runs from: the mode, and the Node executable that starts it. */
-export interface SidecarConfiguration {
-  mode: SidecarMode;
-  executable: string;
-}
+export type SidecarSummary = Pick<SidecarConfiguration, 'mode' | 'executable'>;
 
-export type LocateResult = { ok: true; configuration: SidecarConfiguration } | { ok: false; message: string };
+export type LocateResult = { ok: true; configuration: SidecarSummary } | { ok: false; message: string };
 
 export interface OnboardingState {
   steps: readonly OnboardingStep[];
@@ -88,7 +85,7 @@ export interface OnboardingState {
 export interface OnboardingOptions {
   /** Re-locates the sidecar for each run (the configuration may change after a fix). */
   locate: () => LocateResult;
-  makeService: (configuration: SidecarConfiguration) => SetupService;
+  makeService: (configuration: SidecarSummary) => SetupService;
   /** True when the path is an executable file (fs access check, injected). */
   isExecutable: (path: string) => boolean;
   /** A millisecond clock (performance.now by default). */

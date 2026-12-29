@@ -6,10 +6,10 @@
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { WireHold } from './sidecar-protocol.ts';
+import type { TalkKind, WireHold } from './sidecar-protocol.ts';
 import { TalkPackage } from './talk-package.ts';
 
-export type TalkKind = 'beatFormat' | 'legacy';
+export type { TalkKind };
 
 export interface TalkFolder {
   readonly root: string;
