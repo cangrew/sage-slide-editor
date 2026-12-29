@@ -37,6 +37,8 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     const roots = new FilmRoots();
     serveFilms(session.fromPartition(FILM_PARTITION), roots);
+    // The app windows show thumbnails and material previews from registered folders too.
+    serveFilms(session.defaultSession, roots);
     const dev = !app.isPackaged && process.env['ELECTRON_RENDERER_URL'];
     main = new App({
       roots,

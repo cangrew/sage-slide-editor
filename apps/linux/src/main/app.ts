@@ -16,6 +16,7 @@ import { SidecarHost } from './sidecar/sidecar-host.ts';
 import { Store } from './state/store.ts';
 import { TalkController } from './talk/talk-controller.ts';
 import type { FilmRoots } from './films/film-roots.ts';
+import type { ThumbnailsApi } from './thumbs/api.ts';
 import { FilmRouter } from './films/film-router.ts';
 import { CanvasController } from './canvas/canvas-controller.ts';
 import { EditingController } from './canvas/editing-controller.ts';
@@ -55,6 +56,8 @@ export class App {
   readonly canvas: CanvasController;
   readonly editing: EditingController;
   window: BrowserWindow | undefined;
+  /** Set by the thumbs feature once it is installed. */
+  thumbnails: ThumbnailsApi | undefined;
   /** Every window of the React app (the talk window and the features' own), by view. */
   readonly views = new Map<AppView, BrowserWindow>();
   /** Logs only with SAGE_LOG=debug. */
