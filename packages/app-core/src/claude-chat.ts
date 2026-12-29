@@ -1,0 +1,307 @@
+// The chat pane's model (PLAN 6.3; port of ClaudeChat.swift): the transcript built from claude.*
+// notifications, the pending permission requests behind app.ask, cost and context, and the
+// canvas-follow switch. The state is a readonly snapshot replaced on every change; the pane
+// subscribes to it. Inline Markdown lives in chat-markdown.ts and the footer text helpers in
+// claude-format.ts.
+
+import { resolve } from 'node:path';
+import {
+  ClaudeNotification, STANDARD_MODEL, isModel, schemas,
+  type AskDecision, type AskParams, type ClaudeState, type Effort, type Model, type SendParams, type ToolParams,
+} from './claude-protocol.ts';
+import type { JSONValue } from './json.ts';
+import { tryDecode } from './json.ts';
+import { attachmentPath } from './materials.ts';
+import type { KeyValueStore } from './platform.ts';
+
+export type ToolRow = Readonly<ToolParams>;
+
+export type ChatEntry =
+  | { readonly kind: 'user'; readonly id: number; readonly text: string }
+  | { readonly kind: 'assistant'; readonly id: number; readonly text: string }
+  | { readonly kind: 'tool'; readonly row: ToolRow }
+  /** A status line in the transcript: a stop, an error, the budget. */
+  | { readonly kind: 'notice'; readonly id: number; readonly text: string; readonly isError: boolean };
+
+/** A stable key for a transcript entry. */
+export function entryId(e: ChatEntry): string {
+  switch (e.kind) {
+    case 'user': return `u${e.id}`;
+    case 'assistant': return `a${e.id}`;
+    case 'tool': return `t${e.row.id}`;
+    case 'notice': return `n${e.id}`;
+  }
+}
+
+export interface PermissionRequest {
+  readonly id: number;
+  readonly ask: AskParams;
+}
+
+/** Sends commands to the sidecar (the window model wires it to the SidecarClient). */
+export interface ChatCommands {
+  send(params: SendParams): Promise<void>;
+  interrupt(): Promise<void>;
+  reset(): Promise<void>;
+}
+
+export interface ChatState {
+  readonly entries: readonly ChatEntry[];
+  /** The sidecar's conversation state (Swift: `state`). */
+  readonly phase: ClaudeState;
+  readonly statusMessage: string | undefined;
+  readonly model: string | undefined;
+  readonly sessionId: string | undefined;
+  readonly skillLoaded: boolean | undefined;
+  /** USD of the last request, and of this conversation since the app opened it. */
+  readonly lastCost: number | undefined;
+  readonly sessionCost: number;
+  readonly contextTokens: number | undefined;
+  /** Permission cards, oldest first; the first is shown. */
+  readonly permissions: readonly PermissionRequest[];
+  /** The beat Claude last edited (navigator highlight, canvas follow). */
+  readonly lastEditedBeat: string | undefined;
+  /** When false the user pinned the canvas: Claude's edits and talk_goto do not move it. */
+  readonly followsClaude: boolean;
+  readonly draft: string;
+  /** Reasoning effort sent with every message (the footer control). */
+  readonly effort: Effort;
+  /** The model sent with every message (the pane's model menu). */
+  readonly chosenModel: Model;
+  /** Files attached to the next message (paths as the prompt will name them). */
+  readonly attachments: readonly string[];
+  /** The talk folder: attachments inside it or next to it are named relative to it. */
+  readonly attachmentBase: string | undefined;
+  /** Rows the user expanded. */
+  readonly expanded: ReadonlySet<string>;
+}
+
+/** Tools whose finished row names a beat Claude changed: file edits and the app's spine tools. */
+export const EDITING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'talk_insert_beat', 'talk_set_notes']);
+
+/** The KeyValueStore key remembering the chosen model across launches. */
+export const MODEL_KEY = 'claude.model';
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export class ClaudeChat {
+  /** Sends commands to the sidecar; without it nothing can be sent. */
+  commands: ChatCommands | undefined;
+  /** Called when Claude finished an edit to a beat (and the canvas should follow it). */
+  onEditedBeat: ((beat: string) => void) | undefined;
+
+  private current: ChatState;
+  private readonly listeners = new Set<(s: ChatState) => void>();
+  private nextId = 0;
+  private readonly waiting = new Map<number, (d: AskDecision) => void>();
+
+  /** `store` remembers the chosen model (the app passes its settings; tests pass none or their own). */
+  constructor(private readonly store?: KeyValueStore) {
+    const saved = store?.get(MODEL_KEY);
+    this.current = {
+      entries: [], phase: 'idle', statusMessage: undefined, model: undefined, sessionId: undefined, skillLoaded: undefined,
+      lastCost: undefined, sessionCost: 0, contextTokens: undefined, permissions: [], lastEditedBeat: undefined,
+      followsClaude: true, draft: '', effort: 'high', chosenModel: isModel(saved) ? saved : STANDARD_MODEL,
+      attachments: [], attachmentBase: undefined, expanded: new Set(),
+    };
+  }
+
+  get state(): ChatState { return this.current; }
+
+  subscribe(listener: (s: ChatState) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private update(patch: Partial<ChatState>): void {
+    this.current = { ...this.current, ...patch };
+    for (const l of [...this.listeners]) l(this.current);
+  }
+
+  private take(): number { this.nextId += 1; return this.nextId; }
+
+  get isBusy(): boolean { return this.current.phase === 'running' || this.current.phase === 'starting'; }
+  get pendingPermission(): PermissionRequest | undefined { return this.current.permissions[0]; }
+  get canSend(): boolean { return this.current.draft.trim() !== '' && this.commands !== undefined; }
+
+  // Settings the pane edits.
+
+  setDraft(draft: string): void { this.update({ draft }); }
+  setEffort(effort: Effort): void { this.update({ effort }); }
+  setFollowsClaude(followsClaude: boolean): void { this.update({ followsClaude }); }
+  setAttachmentBase(attachmentBase: string | undefined): void { this.update({ attachmentBase }); }
+
+  setChosenModel(chosenModel: Model): void {
+    this.store?.set(MODEL_KEY, chosenModel);
+    this.update({ chosenModel });
+  }
+
+  /** Expands the row `id`, or collapses it when it is expanded. */
+  toggleExpanded(id: string): void {
+    const expanded = new Set(this.current.expanded);
+    if (!expanded.delete(id)) expanded.add(id);
+    this.update({ expanded });
+  }
+
+  // Notifications
+
+  /** Applies one claude.* notification. Unknown methods and undecodable params are ignored. */
+  apply(method: string, params: JSONValue | undefined): void {
+    switch (method) {
+      case ClaudeNotification.status: return this.applyStatus(params);
+      case ClaudeNotification.delta: {
+        const p = tryDecode(schemas.deltaParams, params);
+        if (p) this.appendText(p.text);
+        return;
+      }
+      case ClaudeNotification.tool: {
+        const p = tryDecode(schemas.toolParams, params);
+        if (p) this.upsert(p);
+        return;
+      }
+      case ClaudeNotification.result: return this.applyResult(params);
+      default:
+    }
+  }
+
+  private applyStatus(params: JSONValue | undefined): void {
+    const p = tryDecode(schemas.statusParams, params);
+    if (!p) return;
+    const c = this.current;
+    this.update({
+      phase: p.state,
+      sessionId: p.sessionId ?? c.sessionId,
+      model: p.model ?? c.model,
+      skillLoaded: p.skillLoaded ?? c.skillLoaded,
+      statusMessage: p.message !== undefined || p.state === 'idle' ? p.message : c.statusMessage,
+    });
+    if (p.state === 'error' && p.message !== undefined) this.notice(p.message, true);
+  }
+
+  private applyResult(params: JSONValue | undefined): void {
+    const p = tryDecode(schemas.resultParams, params);
+    if (!p) return;
+    this.update({
+      lastCost: p.cost,
+      sessionCost: p.totalCost,
+      contextTokens: p.usage.contextTokens > 0 ? p.usage.contextTokens : this.current.contextTokens,
+      sessionId: p.sessionId,
+    });
+    if (p.error) this.notice(p.error.message, p.error.kind !== 'interrupted');
+    this.denyAll(); // A request that ended leaves no question open.
+  }
+
+  private appendText(text: string): void {
+    const last = this.current.entries.at(-1);
+    if (last?.kind === 'assistant') {
+      this.update({ entries: [...this.current.entries.slice(0, -1), { ...last, text: last.text + text }] });
+    } else {
+      this.update({ entries: [...this.current.entries, { kind: 'assistant', id: this.take(), text: text.replace(/^\n+/, '') }] });
+    }
+  }
+
+  private upsert(row: ToolRow): void {
+    const entries = this.current.entries;
+    const at = entries.findLastIndex((e) => e.kind === 'tool' && e.row.id === row.id);
+    const entry: ChatEntry = { kind: 'tool', row };
+    this.update({ entries: at < 0 ? [...entries, entry] : entries.map((e, i) => (i === at ? entry : e)) });
+    if (row.status === 'done' && row.beat !== undefined && EDITING_TOOLS.has(row.name)) {
+      this.update({ lastEditedBeat: row.beat });
+      if (this.current.followsClaude) this.onEditedBeat?.(row.beat);
+    }
+  }
+
+  private notice(text: string, isError: boolean): void {
+    this.update({ entries: [...this.current.entries, { kind: 'notice', id: this.take(), text, isError }] });
+  }
+
+  // Permissions (app.ask)
+
+  /** Shows a permission card and waits for the user's answer. */
+  ask(params: AskParams): Promise<AskDecision> {
+    const id = this.take();
+    return new Promise((resolve) => {
+      this.waiting.set(id, resolve);
+      this.update({ permissions: [...this.current.permissions, { id, ask: params }] });
+    });
+  }
+
+  /** The user's answer to the card `id` (the first pending one when undefined). */
+  answer(id: number | undefined, decision: AskDecision): void {
+    const target = id ?? this.current.permissions[0]?.id;
+    if (target === undefined) return;
+    this.update({ permissions: this.current.permissions.filter((p) => p.id !== target) });
+    const resolve = this.waiting.get(target);
+    this.waiting.delete(target);
+    resolve?.(decision);
+  }
+
+  private denyAll(): void {
+    for (const p of this.current.permissions) this.answer(p.id, 'deny');
+  }
+
+  // Commands
+
+  /**
+   * Adds a file to the next message (dropped from the Materials sidebar or the file manager). The
+   * path is relative to the attachment base (the talk) when that reads better; duplicates are ignored.
+   */
+  attach(file: string): void {
+    const base = this.current.attachmentBase;
+    const p = base === undefined ? resolve(file) : attachmentPath(file, base);
+    if (!this.current.attachments.includes(p)) this.update({ attachments: [...this.current.attachments, p] });
+  }
+
+  detach(path: string): void {
+    this.update({ attachments: this.current.attachments.filter((a) => a !== path) });
+  }
+
+  /** Sends the draft with the attached files. The user's message goes into the transcript at once. */
+  async send(): Promise<void> {
+    const text = this.current.draft.trim();
+    const commands = this.commands;
+    if (text === '' || !commands) return;
+    const { attachments, effort, chosenModel } = this.current;
+    const shown = attachments.length === 0 ? text : `${text}\n\nAttached: ${attachments.join(', ')}`;
+    this.update({
+      draft: '', attachments: [], phase: 'running',
+      entries: [...this.current.entries, { kind: 'user', id: this.take(), text: shown }],
+    });
+    const params: SendParams = { text, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }), effort, model: chosenModel };
+    try {
+      await commands.send(params);
+    } catch (e) {
+      this.update({ phase: 'error' });
+      this.notice(`Could not send: ${errorText(e)}`, true);
+    }
+  }
+
+  async stop(): Promise<void> {
+    try {
+      await this.commands?.interrupt();
+    } catch {
+      // Nothing to interrupt, or the sidecar is gone: the status notifications say what happened.
+    }
+  }
+
+  async newConversation(): Promise<void> {
+    const commands = this.commands;
+    if (!commands) return;
+    this.denyAll();
+    try {
+      await commands.reset();
+    } catch {
+      // The sidecar is gone: the transcript is cleared anyway, and the next send starts fresh.
+    }
+    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined });
+  }
+
+  /** Empties the transcript and the status (self-test, previews). */
+  clear(): void {
+    this.denyAll();
+    this.update({
+      entries: [], phase: 'idle', statusMessage: undefined, lastCost: undefined, sessionCost: 0, contextTokens: undefined,
+      lastEditedBeat: undefined, expanded: new Set(), attachments: [],
+    });
+  }
+}
