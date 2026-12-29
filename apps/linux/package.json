@@ -10,21 +10,25 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
-  },
-  "dependencies": {
-    "@sage/app-core": "workspace:*",
-    "zod": "^4.6.7",
-    "@sage/sidecar": "workspace:*"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "package": "bash scripts/package.sh",
+    "selftest": "bash scripts/selftest.sh"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "@sage/app-core": "workspace:*",
+    "@sage/sidecar": "workspace:*",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "vite": "8.4.6"
-  }
+    "vite": "8.4.6",
+    "zod": "^4.6.7"
+  },
+  "author": "SAGE Lab",
+  "homepage": "https://github.com/SageSELab/sage-slide-editor"
 }

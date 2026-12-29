@@ -16,7 +16,9 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
+      "@resvg/resvg-js",
       "electron",
+      "electron-builder",
       "esbuild"
     ]
   }

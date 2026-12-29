@@ -1,6 +1,7 @@
 // SAGE Talk for Linux: the main process. It owns all app state (like the Mac app's
 // TalkWindowModel), the sidecar, and every film; windows only render state and send commands.
-import { homedir } from 'node:os';
+import { mkdtempSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { app, session, type WebContents } from 'electron';
 import { declareFilmScheme, FilmRoots, serveFilms } from './films/film-protocol.ts';
@@ -15,6 +16,11 @@ if (process.platform === 'linux' && process.env['SAGE_OZONE'] !== 'wayland') {
 app.setName('SAGE Talk');
 declareFilmScheme();
 
+// A self-test is self-contained: its own settings folder, and no single-instance lock, so it can
+// run beside the user's app or other self-tests (CI runs several).
+const SELF_TEST = process.env['SAGE_SELFTEST'] || undefined;
+if (SELF_TEST) app.setPath('userData', mkdtempSync(join(tmpdir(), 'sage-selftest-userdata-')));
+
 /** The talk to open: SAGE_OPEN, else the first argument that is not a flag. */
 export function talkFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
   if (env['SAGE_OPEN']) return env['SAGE_OPEN'];
@@ -24,7 +30,7 @@ export function talkFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv): s
 
 const log = (text: string) => { process.stderr.write(text.endsWith('\n') ? text : `${text}\n`); };
 
-if (!app.requestSingleInstanceLock()) {
+if (!SELF_TEST && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let main: App | undefined;
@@ -53,7 +59,7 @@ if (!app.requestSingleInstanceLock()) {
         rendererFile: join(import.meta.dirname, '../renderer/index.html'),
       },
       log,
-      selfTest: process.env['SAGE_SELFTEST'] || undefined,
+      selfTest: SELF_TEST,
     });
     main.onSelfTestDone = (failures) => { void main?.shutdown().finally(() => app.exit(failures ? 1 : 0)); };
     main.start(talkFromArgs(process.argv, process.env));

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- shared-mime-info types for SAGE Talk documents. Both are folders (Linux has no document
+     packages), told apart by their extension; most file managers still show them as folders,
+     and the desktop entry also offers "Open with SAGE Talk" for any folder. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-sage-talk">
+    <comment>SAGE Talk</comment>
+    <sub-class-of type="inode/directory"/>
+    <generic-icon name="application-x-sage-talk"/>
+    <glob pattern="*.talk"/>
+  </mime-type>
+  <mime-type type="application/x-sage-talktheme">
+    <comment>SAGE Talk Theme</comment>
+    <sub-class-of type="inode/directory"/>
+    <generic-icon name="application-x-sage-talktheme"/>
+    <glob pattern="*.talktheme"/>
+  </mime-type>
+</mime-info>
