@@ -1,0 +1,132 @@
+// The same tests/rpc/*.json fixtures the sidecar's vitest suite validates (PLAN 12.5): each one
+// must decode into an RPCMessage and re-encode to the same JSON, and its payload must round-trip
+// through the typed schema for its method, so a field renamed or added on either side fails.
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
+import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
+import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { stableStringify, type JSONValue } from '../src/json.ts';
+import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
+
+const names = fixtureNames();
+
+/** Decodes into the schema's type and re-encodes; strict equality catches unknown and missing fields. */
+function roundTrip(value: JSONValue | undefined, schema: z.ZodType) {
+  expect(value).toBeDefined();
+  expect(schema.parse(value)).toStrictEqual(value);
+}
+
+function checkParams(method: string, params: JSONValue | undefined) {
+  switch (method) {
+    case Method.open: return roundTrip(params, P.openParams);
+    case Method.watch: return roundTrip(params, P.watchParams);
+    case Method.edit: return roundTrip(params, editOpSchema);
+    case Method.revert: return roundTrip(params, inverseSchema);
+    default:
+      // Parameterless methods: absent, or an empty object.
+      expect(params === undefined || stableStringify(params) === '{}', `${method} takes no params`).toBe(true);
+  }
+}
+
+function checkResult(method: string, result: JSONValue | undefined) {
+  const schema = {
+    [Method.ping]: P.pingResult,
+    [Method.shutdown]: P.empty,
+    [Method.close]: P.empty,
+    [Method.open]: P.openResult,
+    [Method.build]: P.buildResult,
+    [Method.layout]: P.layoutResult,
+    [Method.watch]: P.watchResult,
+    [Method.edit]: editResultSchema,
+    [Method.revert]: editResultSchema,
+  }[method];
+  expect(schema, `no typed schema for ${method} result`).toBeDefined();
+  roundTrip(result, schema!);
+}
+
+describe('RPC fixtures', () => {
+  it('are present', () => {
+    expect(names.length, `expected tests/rpc fixtures at ${rpcDir}`).toBeGreaterThan(20);
+  });
+
+  it.each(names)('%s round-trips through RPCMessage', (name) => {
+    const raw = fixtureText(name);
+    const original = JSON.parse(raw) as unknown;
+    const message = decodeMessage(raw);
+    const line = encodeLine(message);
+    expect(line.endsWith('\n')).toBe(true);
+    expect(line.slice(0, -1)).not.toContain('\n');
+    expect(JSON.parse(line)).toStrictEqual(original);
+
+    const parsed = parseFixtureName(name);
+    expect(parsed).toBeDefined();
+    const { method, kind } = parsed!;
+    switch (kind) {
+      case 'request': expect(message.id !== undefined && message.method === method).toBe(true); break;
+      case 'notification': expect(message.id === undefined && message.method === method).toBe(true); break;
+      case 'response': expect(isResponse(message) && message.result !== undefined && message.error === undefined).toBe(true); break;
+      case 'error': expect(message.method === undefined && message.result === undefined && message.error !== undefined).toBe(true); break;
+    }
+  });
+
+  it.each(names)('%s payload round-trips through its typed schema', (name) => {
+    const message = decodeMessage(fixtureText(name));
+    const { method, kind } = parseFixtureName(name)!;
+    switch (kind) {
+      case 'request': return checkParams(method, message.params);
+      case 'response': return checkResult(method, message.result);
+      case 'notification':
+        if (method === Notification.changed) return roundTrip(message.params, P.changedParams);
+        if (method === Notification.built) return roundTrip(message.params, P.builtParams);
+        throw new Error(`no typed schema for notification ${method}`);
+      case 'error':
+        expect(Object.values(ErrorCode), `unknown error code ${message.error!.code}`).toContain(message.error!.code);
+    }
+  });
+
+  it('cover every method and notification', () => {
+    const parsed = names.map(parseFixtureName).filter((p) => p !== undefined);
+    const has = (method: string, kind: string) => parsed.some((p) => p.method === method && p.kind === kind);
+    for (const m of [Method.ping, Method.shutdown, Method.open, Method.close, Method.build, Method.layout, Method.watch, Method.edit, Method.revert]) {
+      expect(has(m, 'request'), `${m} request fixture`).toBe(true);
+      expect(has(m, 'response'), `${m} response fixture`).toBe(true);
+    }
+    for (const n of [Notification.changed, Notification.built]) expect(has(n, 'notification'), `${n} fixture`).toBe(true);
+  });
+
+  it('have a request fixture for every edit op', () => {
+    const seen = new Set<string>();
+    for (const name of names.filter((n) => n.startsWith('talk.edit.request.'))) {
+      seen.add(editOpSchema.parse(decodeMessage(fixtureText(name)).params).op);
+    }
+    expect([...seen].sort()).toStrictEqual([...EDIT_OP_NAMES].sort());
+  });
+
+  it('edit ops keep explicit nulls', () => {
+    const op = { op: 'setStyle', args: { id: 'a', style: { left: 10, fontSize: null } } } as const;
+    const json = JSON.stringify(editOpSchema.parse(op));
+    expect(json).toContain('"fontSize":null');
+    expect(json).not.toContain('width');
+    expect(JSON.stringify(editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b', hold: null } }))).toContain('"hold":null');
+    expect(() => editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b' } })).toThrow();
+  });
+
+  it('text style keys round-trip the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-text.json') as { params: unknown }).params);
+    const style = { color: '#ff2d78', textAlign: 'center', fontWeight: 700, fontStyle: 'italic', fontFamily: '"Inter Tight", sans-serif', textDecoration: null };
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 't-g', style } });
+    expect(isTextFormat(style)).toBe(true);
+    expect(isTextFormat(styleArgsPx({ left: 1 }))).toBe(false);
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { fontWeight: '700' } } })).toBe('Bold');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+  });
+
+  it('parse error keeps a null id', () => {
+    const message = decodeMessage(fixtureText('error.parse-error.json'));
+    expect(message.id).toBeUndefined();
+    expect(encodeLine(message)).toContain('"id":null');
+  });
+});
