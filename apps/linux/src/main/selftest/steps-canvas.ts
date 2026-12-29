@@ -6,6 +6,7 @@ import { join, relative } from 'node:path';
 import { navigatorSections } from '@sage/app-core/navigator';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
+import { thumbnailsSettled } from './steps-thumbs.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
@@ -95,6 +96,9 @@ export async function roundTripStep(app: App, ctx: SelfTestContext): Promise<voi
     const opened = await waitFor(60, () => booted(app) && app.store.state.document.holds.length >= 2 && app.store.state.document.talk?.root.endsWith('/talk') === true);
     ctx.check(opened, 'round trip: temp copy opened');
     if (!opened) return;
+    app.thumbnails?.requestAll();
+    await waitFor(120, () => thumbnailsSettled(app));
+    const before = { rendered: app.store.state.thumbs.rendered, adopted: app.store.state.thumbs.adopted };
     const target = app.store.state.document.holds[1]!.at;
     app.canvas.scrub(target);
     await waitFor(5, () => near(app.store.state.playback.t, target));
@@ -119,6 +123,14 @@ export async function roundTripStep(app: App, ctx: SelfTestContext): Promise<voi
     ctx.check(near(t, target), `round trip: canvas came back at t=${target} (got ${t})`);
     ctx.check(shows === true, 'round trip: canvas shows the edited text');
     await shot(app, ctx, 'canvas-after-edit.png');
+
+    app.thumbnails?.requestAll();
+    const thumbs = await waitFor(120, () => thumbnailsSettled(app));
+    const th = app.store.state.thumbs, n = app.store.state.document.holds.length;
+    const rendered = th.rendered - before.rendered, adopted = th.adopted - before.adopted;
+    log.push(`after the rebuild: ${rendered} thumbnails re-rendered, ${adopted} adopted unchanged`);
+    ctx.check(thumbs && rendered > 0 && rendered < Math.floor(n / 2) && rendered + adopted === n,
+      `round trip: only changed thumbnails re-rendered (${rendered} of ${n})`);
   } finally {
     ctx.write('roundtrip.txt', log.join('\n') + '\n');
     remove();
