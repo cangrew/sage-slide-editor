@@ -1,10 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.tsx';
+import { View } from './views.tsx';
 import './styles.css';
 import { installWindowKeys } from './shell/keys.ts';
 
 installWindowKeys();
 
 const root = document.getElementById('root');
-if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);
+if (root) createRoot(root).render(<StrictMode><View /></StrictMode>);

@@ -1,18 +1,29 @@
 // The application menu (SageTalkApp.swift's commands). Ctrl stands in for the Mac's Command.
 import { Menu, type MenuItemConstructorOptions } from 'electron';
-import type { Command } from '../shared/commands.ts';
 import type { AppState } from '../shared/state.ts';
+import { run, type MenuExtras, type MenuHost } from './menu-types.ts';
+import { thumbsMenu, thumbsMenuKey } from './thumbs/menu.ts';
+import { claudeMenu, claudeMenuKey } from './claude/menu.ts';
+import { themesMenu, themesMenuKey } from './themes/menu.ts';
+import { publishMenu, publishMenuKey } from './publish/menu.ts';
+import { presentMenu, presentMenuKey } from './present/menu.ts';
 
-export interface MenuHost {
-  readonly store: { state: AppState; subscribe(l: (s: AppState) => void): () => void };
-  dispatch(cmd: Command): Promise<void>;
+export type { MenuHost } from './menu-types.ts';
+
+const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu];
+const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey];
+
+function extras(host: MenuHost, s: AppState): Required<MenuExtras> {
+  const all = FEATURE_MENUS.map((m) => m(host, s));
+  const pick = (k: keyof MenuExtras) => all.flatMap((e) => e[k] ?? []);
+  return { file: pick('file'), edit: pick('edit'), format: pick('format'), play: pick('play'), view: pick('view'), help: pick('help') };
 }
-
-const run = (host: MenuHost, cmd: Command) => () => { void host.dispatch(cmd); };
 
 export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOptions[] {
   const hasTalk = !!s.document.talk;
   const canConvert = hasTalk && s.document.talk?.kind === 'beatFormat' && !s.document.talk.isPackage;
+  const x = extras(host, s);
+  const section = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] => (items.length ? [{ type: 'separator' }, ...items] : []);
   return [
     {
       label: '&File',
@@ -22,6 +33,7 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { type: 'separator' },
         { label: 'Show in File Manager', accelerator: 'CmdOrCtrl+Shift+R', enabled: hasTalk, click: run(host, { type: 'talk.reveal' }) },
         { label: 'Convert to .talk Package…', enabled: canConvert, click: run(host, { type: 'talk.convertToPackage' }) },
+        ...section(x.file),
         { type: 'separator' },
         { label: 'Close Talk', accelerator: 'CmdOrCtrl+W', enabled: hasTalk, click: run(host, { type: 'talk.close' }) },
         { role: 'quit', accelerator: 'CmdOrCtrl+Q' },
@@ -35,6 +47,7 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { label: s.editing.redoTitle, accelerator: 'CmdOrCtrl+Shift+Z', click: run(host, { type: 'edit.redo' }) },
         { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+        ...section(x.edit),
       ],
     },
     {
@@ -45,9 +58,12 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { label: 'Next Hold	→', enabled: hasTalk, click: run(host, { type: 'canvas.key', name: 'ArrowRight' }) },
         { label: 'Previous Hold	←', enabled: hasTalk, click: run(host, { type: 'canvas.key', name: 'ArrowLeft' }) },
         { label: 'Play Through	Return', enabled: hasTalk, click: run(host, { type: 'canvas.key', name: 'Enter' }) },
+        ...section(x.play),
       ],
     },
-    { label: '&View', submenu: [{ role: 'toggleDevTools', accelerator: 'CmdOrCtrl+Alt+I' }, { role: 'togglefullscreen' }] },
+    ...(x.format.length ? [{ label: 'F&ormat', submenu: x.format }] : []),
+    { label: '&View', submenu: [{ role: 'toggleDevTools', accelerator: 'CmdOrCtrl+Alt+I' }, { role: 'togglefullscreen' }, ...section(x.view)] },
+    ...(x.help.length ? [{ label: '&Help', submenu: x.help }] : []),
   ];
 }
 
@@ -56,7 +72,7 @@ export function buildMenu(host: MenuHost): void {
   let key = '';
   const apply = (s: AppState) => {
     const next = JSON.stringify([s.document.talk?.root ?? null, s.document.talk?.isPackage ?? null,
-      s.editing.undoTitle, s.editing.redoTitle, s.editing.textEditing !== null]);
+      s.editing.undoTitle, s.editing.redoTitle, s.editing.textEditing !== null, FEATURE_KEYS.map((k) => k(s))]);
     if (next === key) return;
     key = next;
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(host, s)));

@@ -18,10 +18,31 @@ export function preloadPath(paths: WindowPaths, name: 'app' | 'film'): string {
   return join(paths.preloadDir, `${name}.cjs`);
 }
 
+/** A renderer view: 'talk' is the talk window; features add their own (themes, settings, presenter). */
+export type AppView = 'talk' | 'themes' | 'settings' | 'presenter';
+
+export interface AppWindowOptions {
+  view: AppView;
+  width: number;
+  height: number;
+  minWidth?: number;
+  minHeight?: number;
+  title: string;
+  show?: boolean;
+  parent?: BrowserWindow;
+  /** Extra BrowserWindow options (x, y, frame, ...). */
+  extra?: Electron.BrowserWindowConstructorOptions;
+}
+
 export function createTalkWindow(paths: WindowPaths, show = true): BrowserWindow {
+  return createAppWindow(paths, { view: 'talk', width: 1440, height: 900, minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT, title: 'SAGE Talk', show });
+}
+
+/** A window of the React app showing `view` (?view=...), with the app preload and film webviews. */
+export function createAppWindow(paths: WindowPaths, o: AppWindowOptions): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT,
-    title: 'SAGE Talk', show: false, backgroundColor: '#1e1e1e',
+    width: o.width, height: o.height, minWidth: o.minWidth ?? 400, minHeight: o.minHeight ?? 300,
+    title: o.title, show: false, backgroundColor: '#1e1e1e', ...(o.parent ? { parent: o.parent } : {}), ...o.extra,
     webPreferences: {
       preload: preloadPath(paths, 'app'),
       contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: true, spellcheck: false,
@@ -39,9 +60,9 @@ export function createTalkWindow(paths: WindowPaths, show = true): BrowserWindow
     prefs.backgroundThrottling = false;
   });
   win.webContents.on('did-attach-webview', (_e, wc) => guardFilm(wc));
-  if (paths.rendererUrl) void win.loadURL(paths.rendererUrl);
-  else void win.loadFile(paths.rendererFile);
-  if (show) win.once('ready-to-show', () => win.show());
+  if (paths.rendererUrl) void win.loadURL(`${paths.rendererUrl}?view=${o.view}`);
+  else void win.loadFile(paths.rendererFile, { query: { view: o.view } });
+  if (o.show ?? true) win.once('ready-to-show', () => win.show());
   return win;
 }
 

@@ -21,7 +21,13 @@ import { CanvasController } from './canvas/canvas-controller.ts';
 import { EditingController } from './canvas/editing-controller.ts';
 import { canvasScript } from './canvas/canvas-script.ts';
 import { buildMenu } from './menu.ts';
-import { createTalkWindow, type WindowPaths } from './window.ts';
+import { createAppWindow, createTalkWindow, type AppView, type AppWindowOptions, type WindowPaths } from './window.ts';
+import { installThumbs } from './thumbs/install.ts';
+import { installClaude } from './claude/install.ts';
+import { installThemes } from './themes/install.ts';
+import { installPublish } from './publish/install.ts';
+import { installPresent } from './present/install.ts';
+
 import { runSelfTest } from './selftest/index.ts';
 
 export interface AppOptions {
@@ -49,6 +55,8 @@ export class App {
   readonly canvas: CanvasController;
   readonly editing: EditingController;
   window: BrowserWindow | undefined;
+  /** Every window of the React app (the talk window and the features' own), by view. */
+  readonly views = new Map<AppView, BrowserWindow>();
   /** Logs only with SAGE_LOG=debug. */
   readonly debug: (text: string) => void;
   private readonly disposers: (() => void)[] = [];
@@ -74,6 +82,11 @@ export class App {
     this.talk.addHooks(this.editing);
     this.talk.addHooks(this.canvas);
     this.registerCommands();
+    installThumbs(this);
+    installClaude(this);
+    installThemes(this);
+    installPublish(this);
+    installPresent(this);
   }
 
   private registerCommands(): void {
@@ -104,9 +117,10 @@ export class App {
 
   start(initialTalk: string | undefined): void {
     this.window = createTalkWindow(this.opts.paths, !this.opts.selfTest);
+    this.track('talk', this.window);
     this.disposers.push(
       registerIpc({ store: this.store, handle: (c) => this.dispatch(c), trusted: (wc) => this.trusted(wc), log: this.opts.log }),
-      broadcastState(this.store, () => (this.window && !this.window.isDestroyed() ? [this.window.webContents] : [])),
+      broadcastState(this.store, () => [...this.views.values()].filter((w) => !w.isDestroyed()).map((w) => w.webContents)),
       () => this.films.dispose(),
     );
     this.store.subscribe((s) => this.updateTitle(s));
@@ -132,9 +146,28 @@ export class App {
     return this.commands.dispatch(cmd);
   }
 
+  /** Only the app's own windows may send commands (never a film or a preview). */
   trusted(wc: WebContents): boolean {
-    return !!this.window && !this.window.isDestroyed() && wc === this.window.webContents;
+    for (const w of this.views.values()) if (!w.isDestroyed() && w.webContents === wc) return true;
+    return false;
   }
+
+  private track(view: AppView, w: BrowserWindow): void {
+    this.views.set(view, w);
+    w.on('closed', () => { if (this.views.get(view) === w) this.views.delete(view); });
+  }
+
+  /** Opens (or focuses) a feature window; the self-test keeps them hidden. */
+  openView(o: AppWindowOptions): BrowserWindow {
+    const open = this.views.get(o.view);
+    if (open && !open.isDestroyed()) { if (!this.opts.selfTest) open.show(); open.focus(); return open; }
+    const w = createAppWindow(this.opts.paths, { ...o, show: (o.show ?? true) && !this.opts.selfTest });
+    this.track(o.view, w);
+    return w;
+  }
+
+  /** True when running the self-test (windows stay hidden; nothing persists). */
+  get selfTesting(): boolean { return !!this.opts.selfTest; }
 
   /** The canvas <webview> of the talk window, and nothing else, may become the canvas film. */
   private attachCanvas(id: number): void {

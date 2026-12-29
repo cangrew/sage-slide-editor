@@ -6,6 +6,12 @@ import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasObject, CanvasTextState } from '@sage/app-core/inspector-canvas';
 
 export type { CanvasObject, CanvasTextState, Diagnostic, Hold };
+import { initialThumbs, type ThumbsState } from './state/thumbs.ts';
+import { initialClaude, type ClaudeState } from './state/claude.ts';
+import { initialThemes, type ThemesState } from './state/themes.ts';
+import { initialPublish, type PublishState } from './state/publish.ts';
+import { initialPresent, type PresentState } from './state/present.ts';
+
 
 export interface ChapterView {
   id: string;
@@ -72,6 +78,11 @@ export interface AppState {
   playback: PlaybackState;
   editing: EditingState;
   sidecar: SidecarState;
+  thumbs: ThumbsState;
+  claude: ClaudeState;
+  themes: ThemesState;
+  publish: PublishState;
+  present: PresentState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
   /** The banner over the canvas (the last good film stays visible under it). */
@@ -92,6 +103,11 @@ export const initialState: AppState = {
   playback: { t: 0, playing: false, selectedHold: null },
   editing: emptyEditing,
   sidecar: { mode: null, running: false },
+  thumbs: initialThumbs,
+  claude: initialClaude,
+  themes: initialThemes,
+  publish: initialPublish,
+  present: initialPresent,
   status: null,
   error: null,
 };

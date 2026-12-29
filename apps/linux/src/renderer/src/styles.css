@@ -40,3 +40,10 @@ button:disabled { opacity: .45; cursor: default; }
 .format-bar .size { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; }
 .format-bar .size span { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
 .format-bar .font { padding: 0 8px; color: var(--muted); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pane { display: flex; flex-direction: column; }
+.pane-body { flex: 1; min-height: 0; overflow: auto; }
+.tabs { display: flex; gap: 2px; margin: 8px; padding: 2px; background: var(--bg); border-radius: var(--radius); }
+.tabs button { flex: 1; padding: 3px 8px; background: transparent; border: 0; color: var(--muted); }
+.tabs button.on { background: var(--panel-2); color: var(--text); }
+.placeholder { padding: 16px; color: var(--muted); }

@@ -4,10 +4,21 @@
 import { z } from 'zod';
 import { canvasCommands } from './commands/canvas.ts';
 import { talkCommands } from './commands/talk.ts';
+import { thumbsCommands } from './commands/thumbs.ts';
+import { claudeCommands } from './commands/claude.ts';
+import { themesCommands } from './commands/themes.ts';
+import { publishCommands } from './commands/publish.ts';
+import { presentCommands } from './commands/present.ts';
+
 
 export const commandSchema = z.discriminatedUnion('type', [
   ...talkCommands,
   ...canvasCommands,
+  ...thumbsCommands,
+  ...claudeCommands,
+  ...themesCommands,
+  ...publishCommands,
+  ...presentCommands,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
