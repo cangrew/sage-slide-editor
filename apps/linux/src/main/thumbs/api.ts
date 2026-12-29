@@ -6,4 +6,6 @@ export interface ThumbnailsApi {
   url(hold: Hold): string | undefined;
   /** Renders every hold that has no fresh thumbnail yet. */
   requestAll(): void;
+  /** Stops rendering and closes the hidden thumbnail film (the app is quitting). */
+  dispose(): void;
 }

@@ -213,6 +213,7 @@ export class App {
 
   async shutdown(): Promise<void> {
     for (const d of this.disposers.splice(0)) d();
+    this.thumbnails?.dispose();
     await this.sidecar.shutdown();
   }
 }

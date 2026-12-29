@@ -37,6 +37,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private textFieldFocused = false;
   private colorTimer: NodeJS.Timeout | undefined;
   private suspended = false;
+  private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -58,19 +59,31 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   get currentSpine(): SpineSnapshot | undefined { return this.spine; }
 
+  /** Hears every new spine (talk.json read again after an open, an edit or a rebuild). */
+  onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
+    this.spineListener = listener;
+    listener(this.spine);
+  }
+
+  private setSpine(spine: SpineSnapshot | undefined): void {
+    if (spine === this.spine) return;
+    this.spine = spine;
+    this.spineListener?.(spine);
+  }
+
   // --- talk hooks --------------------------------------------------------------------
 
   opened(_t: TalkFolder, film: OpenedFilm): void {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
-    this.spine = this.root ? SpineSnapshot.load(this.root) : undefined;
+    this.setSpine(this.root ? SpineSnapshot.load(this.root) : undefined);
   }
 
   closed(): void {
     this.edits.service = undefined;
     this.root = undefined;
-    this.spine = undefined;
+    this.setSpine(undefined);
   }
 
   rebuilt(_b: BuiltParams): void {
@@ -225,7 +238,7 @@ export class EditingController implements CanvasListener, TalkHooks {
       this.addChanged(SpineSnapshot.changedBeats(this.spineBeforeExternal, fresh));
       this.spineBeforeExternal = undefined;
     }
-    this.spine = fresh ?? this.spine;
+    this.setSpine(fresh ?? this.spine);
   }
 
   private addChanged(beats: ReadonlySet<string>): void {
