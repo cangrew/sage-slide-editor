@@ -104,7 +104,7 @@ describe('SidecarClient', () => {
 
   it('surfaces notifications in order', async () => {
     const f = new FakeFactory();
-    const client = new SidecarClient({ transport: f.make });
+    const client = new SidecarClient({ transport: f.make, log: () => {} });
     const log = watch(client);
     client.start();
     // Two notifications split across chunks, the second mid-line.
