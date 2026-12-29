@@ -40,7 +40,8 @@ export function FormatBar({ rect, host }: { rect: CanvasRect; host: RefObject<We
           {a === 'left' ? '⯇' : a === 'center' ? '≡' : '⯈'}
         </button>
       ))}
-      <span className="font" title="Font">{family}</span>
+      <button type="button" className="font" title="Choose a font" aria-label={`Font: ${family}`}
+        onClick={() => send({ type: 'fonts.picker.open', owner: 'element' })}>{family}</button>
     </div>
   );
 }
