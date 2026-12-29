@@ -1,0 +1,71 @@
+// SAGE Talk for Linux: the main process. It owns all app state (like the Mac app's
+// TalkWindowModel), the sidecar, and every film; windows only render state and send commands.
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { app, session, type WebContents } from 'electron';
+import { declareFilmScheme, FilmRoots, serveFilms } from './films/film-protocol.ts';
+import { App } from './app.ts';
+import { FILM_PARTITION } from './window.ts';
+
+// Wayland gives apps no say over which output a window lands on, and the audience film must go on
+// a chosen display: run under XWayland unless asked otherwise (SAGE_OZONE=wayland).
+if (process.platform === 'linux' && process.env['SAGE_OZONE'] !== 'wayland') {
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
+}
+app.setName('SAGE Talk');
+declareFilmScheme();
+
+/** The talk to open: SAGE_OPEN, else the first argument that is not a flag. */
+export function talkFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
+  if (env['SAGE_OPEN']) return env['SAGE_OPEN'];
+  const args = argv.slice(app.isPackaged ? 1 : 2);
+  return args.find((a) => !a.startsWith('-') && a !== '.');
+}
+
+const log = (text: string) => { process.stderr.write(text.endsWith('\n') ? text : `${text}\n`); };
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  let main: App | undefined;
+  app.on('second-instance', (_e, argv) => {
+    const path = talkFromArgs(argv, {});
+    main?.focus();
+    if (path) void main?.openPath(path);
+  });
+
+  void app.whenReady().then(() => {
+    const roots = new FilmRoots();
+    serveFilms(session.fromPartition(FILM_PARTITION), roots);
+    const dev = !app.isPackaged && process.env['ELECTRON_RENDERER_URL'];
+    main = new App({
+      roots,
+      home: homedir(),
+      env: process.env,
+      userData: app.getPath('userData'),
+      resources: app.isPackaged ? process.resourcesPath : undefined,
+      executable: process.execPath,
+      paths: {
+        preloadDir: join(import.meta.dirname, '../preload'),
+        rendererUrl: dev || undefined,
+        rendererFile: join(import.meta.dirname, '../renderer/index.html'),
+      },
+      log,
+      selfTest: process.env['SAGE_SELFTEST'] || undefined,
+    });
+    main.start(talkFromArgs(process.argv, process.env));
+  });
+
+  let quitting = false;
+  app.on('before-quit', (e) => {
+    if (quitting || !main) return;
+    e.preventDefault();
+    quitting = true;
+    void main.shutdown().finally(() => app.exit(0));
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('web-contents-created', (_e, wc: WebContents) => {
+    // Nothing the app hosts may open a new window by itself.
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  });
+}
