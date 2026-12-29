@@ -8,7 +8,14 @@
 set -e
 [ -f "$1" ] || { echo "shoot-phone: no such film: $1" >&2; exit 1; }
 F="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"; OUT="${2:-$(dirname "$F")}"
-CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+# Google Chrome (or Chromium on Linux); CHROME overrides.
+if [ -z "${CHROME:-}" ]; then
+  for c in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" /opt/google/chrome/chrome \
+           "$(command -v google-chrome-stable)" "$(command -v google-chrome)" "$(command -v chromium)" "$(command -v chromium-browser)"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then CHROME="$c"; break; fi
+  done
+fi
+[ -n "${CHROME:-}" ] || { echo "Google Chrome or Chromium not found; set CHROME" >&2; exit 1; }
 B="$(basename "$F" .html)"
 for spec in "upright 500 900" "sideways 844 390" "embedded 500 281"; do
   set -- $spec

@@ -8,8 +8,8 @@
 // the host writes the source through the sidecar (talk.edit) and reloads. Nothing here writes
 // files.
 //
-// Messages (posted to window.webkit.messageHandlers.sage as {kind: 'canvas', ...msg}, or to
-// opts.post(msg)). Numbers are stage px (the 1920x1080 stage); left/top are the element's
+// Messages (posted as {kind: 'canvas', ...msg} to window.sageHost.post, which the Linux app's
+// preload provides, else to window.webkit.messageHandlers.sage on the Mac; or to opts.post(msg)). Numbers are stage px (the 1920x1080 stage); left/top are the element's
 // CSS left/top (its offset parent's coordinates, which for a top-level positioned object are
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
@@ -103,8 +103,9 @@
       this.stage = document.querySelector('.stage');
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
-      // snap: the smart-guide distance in screen px
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null }, opts);
+      // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey').
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey' }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -160,7 +161,11 @@
 
     post(msg) {
       if (this.opts?.post) return this.opts.post(msg);
-      try { window.webkit.messageHandlers.sage.postMessage(Object.assign({ kind: 'canvas' }, msg)); } catch (e) { /* no host */ }
+      const wrapped = Object.assign({ kind: 'canvas' }, msg);
+      try {
+        if (window.sageHost?.post) window.sageHost.post(wrapped);
+        else window.webkit.messageHandlers.sage.postMessage(wrapped);
+      } catch (e) { /* no host */ }
     },
 
     // --- play state ------------------------------------------------------------------------
@@ -712,7 +717,7 @@
       d.moved = true;
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
-      const mods = { snap: !e.metaKey, shift: e.shiftKey, alt: e.altKey };
+      const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -1127,12 +1132,21 @@
     },
 
     onSelectionChange() {
-      const ed = this.editing;
-      if (!ed) return;
-      const s = getSelection();
-      if (s?.rangeCount && ed.el.contains(s.getRangeAt(0).commonAncestorContainer)) ed.range = s.getRangeAt(0).cloneRange();
+      if (!this.editing) return;
+      this.syncRange();
       cancelAnimationFrame(this._fmt);
       this._fmt = requestAnimationFrame(() => this.postFormat());
+    },
+
+    /**
+     * Records the live text selection as the edit's range when it is inside the edited element.
+     * Chromium delivers selectionchange asynchronously, so a shortcut pressed right after a
+     * selection can arrive before the event: commands read the selection through here first.
+     */
+    syncRange() {
+      const ed = this.editing;
+      const s = getSelection();
+      if (ed && s?.rangeCount && ed.el.contains(s.getRangeAt(0).commonAncestorContainer)) ed.range = s.getRangeAt(0).cloneRange();
     },
 
     /** The formatting at the text selection (while editing). */
@@ -1177,6 +1191,7 @@
       const el = this.el(this.sel);
       if (!el || this.suspended) return null;
       if (this.editing?.el === el && INLINE_CMDS[cmd]) {
+        this.syncRange();
         const r = this.restoreRange();
         if (r && !r.collapsed) {
           try {

@@ -8,7 +8,14 @@ T="$(cd "$1" && pwd -P)"; SLUG="$(basename "$T" .talk)"
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 OUT="${2:?the folder to write the PDF into}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd -P)"
 TALKC="$HERE/../../academic-talk-film/scripts/talkc.sh"
-CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# Google Chrome (or Chromium on Linux); CHROME overrides.
+if [ -z "${CHROME:-}" ]; then
+  for c in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" /opt/google/chrome/chrome \
+           "$(command -v google-chrome-stable)" "$(command -v google-chrome)" "$(command -v chromium)" "$(command -v chromium-browser)"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then CHROME="$c"; break; fi
+  done
+fi
+[ -n "${CHROME:-}" ] || { echo "Google Chrome or Chromium not found; set CHROME" >&2; exit 1; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 bash "$TALKC" build "$T" >/dev/null
 bash "$TALKC" layout "$T" | while read -r n at label; do

@@ -7,7 +7,30 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-export const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const LINUX_CHROMES = ['/opt/google/chrome/chrome', '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+
+/** Playwright's full Chromium in its default Linux cache (newest revision), when downloaded. */
+function playwrightChromium(): string | null {
+  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'ms-playwright');
+  let dirs: string[];
+  try { dirs = fs.readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)); } catch { return null; }
+  dirs.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  for (const d of dirs) {
+    const exe = path.join(cache, d, 'chrome-linux64', 'chrome');
+    if (fs.existsSync(exe)) return exe;
+  }
+  return null;
+}
+
+/** CHROME_BIN, else Google Chrome on macOS, else a system or Playwright Chromium on Linux. */
+function findChrome(): string {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
+  if (process.platform === 'darwin') return MAC_CHROME;
+  return LINUX_CHROMES.find((p) => fs.existsSync(p)) ?? playwrightChromium() ?? MAC_CHROME;
+}
+
+export const CHROME = findChrome();
 export const hasChrome = fs.existsSync(CHROME);
 
 async function chrome(args: string[]) {

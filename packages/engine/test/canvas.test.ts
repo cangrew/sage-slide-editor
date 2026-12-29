@@ -1,4 +1,4 @@
-// canvas.js in Playwright WebKit (PLAN 12.4): hit testing, drag with and without snapping,
+// canvas.js in Playwright WebKit or Chromium (PLAN 12.4): hit testing, drag with and without snapping,
 // resize keeping the opposite edge, in-place text commit/cancel/refusal, keyboard-only
 // operation, and the exact messages the host receives. A synthetic stage gives exact geometry;
 // the compiled ISSTA fixture checks hit testing against real motion and text.
@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { webkit, type Browser, type Page } from 'playwright';
+import { chromium, webkit, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +16,11 @@ const REPO = path.resolve(HERE, '../../..');
 const SRC = path.join(REPO, 'packages/engine/src');
 const CANVAS_JS = path.join(SRC, 'canvas.js');
 const run = promisify(execFile);
+/**
+ * The engine the overlay is tested in: WebKit (the Mac app's WKWebView) by default on macOS,
+ * Chromium (the Linux app's Electron) elsewhere. SAGE_CANVAS_BROWSER picks one explicitly.
+ */
+const ENGINE = process.env.SAGE_CANVAS_BROWSER ?? (process.platform === 'darwin' ? 'webkit' : 'chromium');
 
 type Msg = Record<string, unknown> & { type: string };
 let browser: Browser;
@@ -70,7 +75,7 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(tmp, 'synthetic.html'), SYNTHETIC);
   fs.writeFileSync(path.join(tmp, 'flow.html'), FLOW);
   await run(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'build')]);
-  browser = await webkit.launch();
+  browser = await (ENGINE === 'chromium' ? chromium : webkit).launch();
 });
 afterAll(async () => {
   await browser?.close();
@@ -285,6 +290,23 @@ describe('selection, move and resize', () => {
     const from4 = await at(p, 700, 150);
     await drag(p, from4, -32, 0, true); // Cmd: left 598 stays, though #b's edge is 2 px away
     expect(await msgs(p)).toEqual([{ type: 'move', id: 'a', left: 598, top: 103 }]);
+    await p.close();
+  });
+
+  it('noSnapKey picks the modifier that turns snapping off (Ctrl in the Linux app)', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => { const C = (window as any).SageCanvas; C.disable(); C.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, noSnapKey: 'ctrlKey' }); });
+    await drag(p, await at(p, 150, 150), 37, 3);
+    await msgs(p);
+    const ctrlDrag = async (dx: number) => {
+      await p.keyboard.down('Control');
+      await drag(p, await at(p, 190, 150), dx, 0);
+      await p.keyboard.up('Control');
+    };
+    await ctrlDrag(258); // right edge 595, 5 px from #b's left edge: Ctrl keeps it unsnapped
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'a', left: 395, top: 103 }]);
+    await drag(p, await at(p, 450, 150), 3, 0, true); // Meta no longer means "no snap": 398 snaps to 400
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'a', left: 400, top: 103 }]);
     await p.close();
   });
 
