@@ -15,8 +15,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { platformDirs } from './platform-dirs.ts';
 
-export const BUNDLE_ID = 'io.sagelab.talk';
+export { BUNDLE_ID, platformDirs, type PlatformDirs } from './platform-dirs.ts';
 export const MANIFEST_FORMAT = 'sage-sidecar/1';
 /** Engine files core copies or inlines (compile + publish). */
 export const ENGINE_REQUIRED = ['talk.js', 'talk.css', 'edit.js', 'talk-layout.js'];
@@ -46,7 +47,7 @@ export interface Runtime {
   binDir: string | null;
   /** playwright-core's folder, when it can be found (its cli installs browsers). */
   playwrightCore: string | null;
-  /** ~/Library/Application Support/io.sagelab.talk, or SAGE_APP_SUPPORT. */
+  /** SAGE_APP_SUPPORT, else ~/Library/Application Support/io.sagelab.talk (macOS) or $XDG_DATA_HOME/io.sagelab.talk. */
   appSupport: string;
   /** Where downloaded browsers go (PLAYWRIGHT_BROWSERS_PATH); bundled only. */
   browsersPath: string | null;
@@ -72,6 +73,8 @@ export interface ResolveInput {
   env?: NodeJS.ProcessEnv;
   home?: string | undefined;
   fsx?: Fsx;
+  /** Defaults to process.platform (tests pin it). */
+  platform?: NodeJS.Platform;
 }
 
 function parseManifest(text: string | null): Manifest | null {
@@ -90,7 +93,7 @@ export function resolveRuntime(input: ResolveInput): Runtime {
   // Both layouts keep the entry one folder below the sidecar root (src/ or dist/).
   const root = path.dirname(path.dirname(fsx.realpath(input.entry)));
   const manifest = parseManifest(fsx.readText(path.join(root, 'manifest.json')));
-  const appSupport = env.SAGE_APP_SUPPORT || path.join(home, 'Library', 'Application Support', BUNDLE_ID);
+  const appSupport = env.SAGE_APP_SUPPORT || platformDirs(env, home, input.platform).appSupport;
   if (manifest) {
     const pluginDir = env.SAGE_PLUGIN_DIR || path.join(root, 'plugin');
     return {
@@ -149,6 +152,13 @@ export function runtimeProblems(rt: Runtime, fsx: Fsx = realFs): string[] {
 // ---------------------------------------------------------------------------------------
 
 export const CHROME_APP = 'Google Chrome.app/Contents/MacOS/Google Chrome';
+/** Where Google Chrome's own packages install it on Linux: Playwright's 'chrome' channel looks here. */
+export const LINUX_CHROME = '/opt/google/chrome/chrome';
+/**
+ * Other system Chromes on Linux, launched by path. Snap and Flatpak builds are left out on
+ * purpose: their sandboxes cannot read the temporary files the renderer writes.
+ */
+export const LINUX_CHROME_PATHS = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 
 export type BrowserState = 'chrome' | 'installed' | 'missing';
 
@@ -178,12 +188,29 @@ export interface BrowserInput {
   env?: NodeJS.ProcessEnv;
   home?: string | undefined;
   fsx?: Fsx;
+  platform?: NodeJS.Platform;
+}
+
+/** An installed Google Chrome (or system Chromium on Linux) to render with, when there is one. */
+function systemChrome(platform: NodeJS.Platform, home: string, fsx: Fsx): BrowserChoice | null {
+  if (platform === 'darwin') {
+    const system = path.join('/Applications', CHROME_APP);
+    if (fsx.exists(system)) return { state: 'chrome', path: system, env: { SAGE_RENDER_CHANNEL: 'chrome' } };
+    const user = path.join(home, 'Applications', CHROME_APP);
+    if (fsx.exists(user)) return { state: 'chrome', path: user, env: { SAGE_RENDER_EXECUTABLE: user } };
+    return null;
+  }
+  if (platform !== 'linux') return null;
+  if (fsx.exists(LINUX_CHROME)) return { state: 'chrome', path: LINUX_CHROME, env: { SAGE_RENDER_CHANNEL: 'chrome' } };
+  const found = LINUX_CHROME_PATHS.find((p) => fsx.exists(p));
+  return found ? { state: 'chrome', path: found, env: { SAGE_RENDER_EXECUTABLE: found } } : null;
 }
 
 /**
  * Chooses the render browser. `SAGE_RENDER_BROWSER=chromium` skips Chrome (to test the download
- * path); `=chrome` insists on it. Chrome in /Applications is launched by Playwright's channel
- * 'chrome'; one in ~/Applications by path.
+ * path); `=chrome` insists on it. Chrome in /Applications (macOS) or /opt/google/chrome (Linux)
+ * is launched by Playwright's channel 'chrome'; one in ~/Applications or another system Chromium
+ * on Linux by path.
  */
 export function chooseBrowser(input: BrowserInput): BrowserChoice {
   const env = input.env ?? process.env;
@@ -191,10 +218,8 @@ export function chooseBrowser(input: BrowserInput): BrowserChoice {
   const home = input.home ?? os.homedir();
   const force = env.SAGE_RENDER_BROWSER;
   if (force !== 'chromium') {
-    const system = path.join('/Applications', CHROME_APP);
-    if (fsx.exists(system)) return { state: 'chrome', path: system, env: { SAGE_RENDER_CHANNEL: 'chrome' } };
-    const user = path.join(home, 'Applications', CHROME_APP);
-    if (fsx.exists(user)) return { state: 'chrome', path: user, env: { SAGE_RENDER_EXECUTABLE: user } };
+    const chrome = systemChrome(input.platform ?? process.platform, home, fsx);
+    if (chrome) return chrome;
   }
   const browsersEnv: Record<string, string> = input.browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: input.browsersPath } : {};
   if (force !== 'chrome' && input.browsersPath && input.revision) {
@@ -210,7 +235,7 @@ export function chooseBrowser(input: BrowserInput): BrowserChoice {
  * Bash, talkc): the engine and plugin folders, the browser choice, and bin/ first on PATH.
  * A development runtime changes nothing. Values already set win.
  */
-export function applyRuntime(rt: Runtime, env: NodeJS.ProcessEnv = process.env, fsx: Fsx = realFs, home?: string): BrowserChoice | null {
+export function applyRuntime(rt: Runtime, env: NodeJS.ProcessEnv = process.env, fsx: Fsx = realFs, home?: string, platform?: NodeJS.Platform): BrowserChoice | null {
   if (rt.mode !== 'bundled') return null;
   env.SAGE_ENGINE_DIR ||= rt.engineDir;
   env.SAGE_PLUGIN_DIR ||= rt.pluginDir;
@@ -219,7 +244,7 @@ export function applyRuntime(rt: Runtime, env: NodeJS.ProcessEnv = process.env, 
     const parts = (env.PATH ?? '').split(':').filter(Boolean);
     if (parts[0] !== rt.binDir) env.PATH = [rt.binDir, ...parts.filter((p) => p !== rt.binDir)].join(':');
   }
-  return applyBrowser(rt, env, fsx, home);
+  return applyBrowser(rt, env, fsx, home, platform);
 }
 
 /**
@@ -227,14 +252,14 @@ export function applyRuntime(rt: Runtime, env: NodeJS.ProcessEnv = process.env, 
  * exported and the report is what the repository's tests use: Playwright's Chromium in its
  * default cache (or PLAYWRIGHT_BROWSERS_PATH).
  */
-export function applyBrowser(rt: Runtime, env: NodeJS.ProcessEnv = process.env, fsx: Fsx = realFs, home?: string): BrowserChoice {
+export function applyBrowser(rt: Runtime, env: NodeJS.ProcessEnv = process.env, fsx: Fsx = realFs, home?: string, platform?: NodeJS.Platform): BrowserChoice {
   const revision = rt.manifest?.chromiumRevision ?? chromiumRevision(rt.playwrightCore, fsx);
   if (rt.mode !== 'bundled') {
-    const cache = rt.browsersPath ?? path.join(home ?? os.homedir(), 'Library', 'Caches', 'ms-playwright');
-    const c = chooseBrowser({ browsersPath: cache, revision, env: { SAGE_RENDER_BROWSER: 'chromium' }, fsx, home });
+    const cache = rt.browsersPath ?? platformDirs(env, home ?? os.homedir(), platform).playwrightCache;
+    const c = chooseBrowser({ browsersPath: cache, revision, env: { SAGE_RENDER_BROWSER: 'chromium' }, fsx, home, ...(platform ? { platform } : {}) });
     return { ...c, env: {} };
   }
-  const choice = chooseBrowser({ browsersPath: rt.browsersPath, revision, env, fsx, home });
+  const choice = chooseBrowser({ browsersPath: rt.browsersPath, revision, env, fsx, home, ...(platform ? { platform } : {}) });
   delete env.SAGE_RENDER_CHANNEL;
   delete env.SAGE_RENDER_EXECUTABLE;
   Object.assign(env, choice.env);

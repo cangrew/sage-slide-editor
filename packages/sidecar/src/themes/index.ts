@@ -19,13 +19,17 @@ import {
   type ThemeSaveParams, type ThemeSaveResult, type ThemeValidateParams, type ThemeValidateResult,
 } from '../protocol.ts';
 import type { WriteAuthor } from '../watcher.ts';
+import { platformDirs } from '../platform-dirs.ts';
 import { FontCatalog, FontError, fallbackFor } from './fonts.ts';
 
 export { FontCatalog, FontError, fallbackFor } from './fonts.ts';
 
-/** The app's theme library: ~/Library/Application Support/SAGE Talk/Themes, or SAGE_THEME_LIBRARY. */
-export function defaultThemeLibrary(env: Record<string, string | undefined> = process.env): string {
-  return env.SAGE_THEME_LIBRARY || path.join(os.homedir(), 'Library', 'Application Support', 'SAGE Talk', 'Themes');
+/**
+ * The app's theme library: SAGE_THEME_LIBRARY, else ~/Library/Application Support/SAGE Talk/Themes
+ * (macOS) or $XDG_DATA_HOME/sage-talk/themes.
+ */
+export function defaultThemeLibrary(env: Record<string, string | undefined> = process.env, home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string {
+  return env.SAGE_THEME_LIBRARY || platformDirs(env, home, platform).themeLibrary;
 }
 /** The built-in themes, in the skill: <plugin>/skills/academic-talk-film/assets/themes. */
 export function builtinThemesDir(pluginDir: string): string {

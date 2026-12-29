@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fontFileName } from '@sage/core';
+import { platformDirs } from '../platform-dirs.ts';
 
 export const CATALOG_URL = 'https://api.fontsource.org/v1/fonts';
 export const fileUrl = (id: string, subset: string, weight: number, style: string) =>
@@ -40,9 +41,9 @@ export class FontError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'FontError'; }
 }
 
-/** ~/Library/Caches/io.sagelab.talk/fonts, or SAGE_FONT_CACHE. */
-export function defaultFontCache(env: Record<string, string | undefined> = process.env): string {
-  return env.SAGE_FONT_CACHE || path.join(os.homedir(), 'Library', 'Caches', 'io.sagelab.talk', 'fonts');
+/** SAGE_FONT_CACHE, else ~/Library/Caches/io.sagelab.talk/fonts (macOS) or $XDG_CACHE_HOME/io.sagelab.talk/fonts. */
+export function defaultFontCache(env: Record<string, string | undefined> = process.env, home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string {
+  return env.SAGE_FONT_CACHE || path.join(platformDirs(env, home, platform).caches, 'fonts');
 }
 
 /** Shown for an empty query: well-made families that suit slides. */

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   applyBrowser, applyRuntime, chooseBrowser, chromiumRevision, resolveRuntime, runtimeProblems, shellDir,
-  CHROME_APP, MANIFEST_FORMAT, type Fsx,
+  CHROME_APP, LINUX_CHROME, MANIFEST_FORMAT, platformDirs, type Fsx,
 } from '../src/runtime.ts';
 import { REPO_ROOT } from './helpers.ts';
 
@@ -34,7 +34,7 @@ const bundled = (extra: Record<string, string> = {}) => fakeFs({
 describe('resolveRuntime, bundled', () => {
   it('finds everything inside the app from the entry alone (no repo, no env)', () => {
     const fsx = bundled();
-    const rt = resolveRuntime({ entry: `${APP}/dist/main.mjs`, env: {}, home: '/Users/k', fsx });
+    const rt = resolveRuntime({ entry: `${APP}/dist/main.mjs`, env: {}, home: '/Users/k', fsx, platform: 'darwin' });
     expect(rt).toEqual({
       mode: 'bundled',
       root: APP,
@@ -48,6 +48,14 @@ describe('resolveRuntime, bundled', () => {
       manifest: JSON.parse(MANIFEST),
     });
     expect(runtimeProblems(rt, fsx)).toEqual([]);
+  });
+
+  it('keeps per-user data under XDG_DATA_HOME on Linux', () => {
+    const at = (env: NodeJS.ProcessEnv) => resolveRuntime({ entry: `${APP}/dist/main.mjs`, env, home: '/home/k', fsx: bundled(), platform: 'linux' });
+    expect([at({}).appSupport, at({}).browsersPath]).toEqual(['/home/k/.local/share/io.sagelab.talk', '/home/k/.local/share/io.sagelab.talk/ms-playwright']);
+    expect(at({ XDG_DATA_HOME: '/data' }).appSupport).toBe('/data/io.sagelab.talk');
+    // The spec says relative values are ignored.
+    expect(at({ XDG_DATA_HOME: 'rel' }).appSupport).toBe('/home/k/.local/share/io.sagelab.talk');
   });
 
   it('the talkc entry resolves the same runtime', () => {
@@ -110,12 +118,12 @@ describe('chooseBrowser', () => {
   const done = `${shellDir(pw, '1248')}/INSTALLATION_COMPLETE`;
   it('prefers Google Chrome in /Applications (channel chrome)', () => {
     const fsx = fakeFs({ [`/Applications/${CHROME_APP}`]: '', [done]: '' });
-    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx }))
+    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx, platform: 'darwin' }))
       .toEqual({ state: 'chrome', path: `/Applications/${CHROME_APP}`, env: { SAGE_RENDER_CHANNEL: 'chrome' } });
   });
   it('then Chrome in ~/Applications (by path)', () => {
     const fsx = fakeFs({ [`/h/Applications/${CHROME_APP}`]: '' });
-    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx }))
+    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx, platform: 'darwin' }))
       .toEqual({ state: 'chrome', path: `/h/Applications/${CHROME_APP}`, env: { SAGE_RENDER_EXECUTABLE: `/h/Applications/${CHROME_APP}` } });
   });
   it('then the downloaded headless shell, once its install completed', () => {
@@ -132,18 +140,43 @@ describe('chooseBrowser', () => {
   });
   it('SAGE_RENDER_BROWSER forces one or the other', () => {
     const fsx = fakeFs({ [`/Applications/${CHROME_APP}`]: '', [done]: '' });
-    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: { SAGE_RENDER_BROWSER: 'chromium' }, home: '/h', fsx }).state).toBe('installed');
+    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: { SAGE_RENDER_BROWSER: 'chromium' }, home: '/h', fsx, platform: 'darwin' }).state).toBe('installed');
     const noChrome = fakeFs({ [done]: '' });
     expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: { SAGE_RENDER_BROWSER: 'chrome' }, home: '/h', fsx: noChrome }).state).toBe('missing');
+  });
+  it('on Linux, prefers /opt/google/chrome (channel chrome), then a system Chromium by path', () => {
+    const linux = (files: Record<string, string>) => chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx: fakeFs(files), platform: 'linux' });
+    expect(linux({ [LINUX_CHROME]: '', '/usr/bin/chromium': '' })).toEqual({ state: 'chrome', path: LINUX_CHROME, env: { SAGE_RENDER_CHANNEL: 'chrome' } });
+    expect(linux({ '/usr/bin/chromium': '', [done]: '' })).toEqual({ state: 'chrome', path: '/usr/bin/chromium', env: { SAGE_RENDER_EXECUTABLE: '/usr/bin/chromium' } });
+    expect(linux({ '/snap/bin/chromium': '', [done]: '' }).state).toBe('installed');
+    // A macOS Chrome path means nothing on Linux.
+    expect(linux({ [`/Applications/${CHROME_APP}`]: '' }).state).toBe('missing');
+  });
+});
+
+describe('platformDirs', () => {
+  it('uses the Library folders on macOS and XDG folders elsewhere', () => {
+    expect(platformDirs({}, '/Users/k', 'darwin')).toEqual({
+      appSupport: '/Users/k/Library/Application Support/io.sagelab.talk',
+      caches: '/Users/k/Library/Caches/io.sagelab.talk',
+      themeLibrary: '/Users/k/Library/Application Support/SAGE Talk/Themes',
+      playwrightCache: '/Users/k/Library/Caches/ms-playwright',
+    });
+    expect(platformDirs({ XDG_CACHE_HOME: '/c' }, '/home/k', 'linux')).toEqual({
+      appSupport: '/home/k/.local/share/io.sagelab.talk',
+      caches: '/c/io.sagelab.talk',
+      themeLibrary: '/home/k/.local/share/sage-talk/themes',
+      playwrightCache: '/c/ms-playwright',
+    });
   });
 });
 
 describe('applyRuntime, bundled', () => {
   it('exports engine, plugin, node, PATH and the browser choice; set values win', () => {
     const fsx = bundled({ [`/Applications/${CHROME_APP}`]: '' });
-    const rt = resolveRuntime({ entry: `${APP}/dist/main.mjs`, env: {}, home: '/h', fsx });
+    const rt = resolveRuntime({ entry: `${APP}/dist/main.mjs`, env: {}, home: '/h', fsx, platform: 'darwin' });
     const env: NodeJS.ProcessEnv = { PATH: `/usr/bin:${APP}/bin:/bin`, SAGE_PLUGIN_DIR: '/mine' };
-    const choice = applyRuntime(rt, env, fsx, '/h');
+    const choice = applyRuntime(rt, env, fsx, '/h', 'darwin');
     expect(choice?.state).toBe('chrome');
     expect(env).toEqual({
       PATH: `${APP}/bin:/usr/bin:/bin`,
