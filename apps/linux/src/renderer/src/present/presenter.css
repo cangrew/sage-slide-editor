@@ -1,0 +1,169 @@
+/* The presenter window: dark, large type, readable from a lectern. */
+.pv-root {
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px;
+  background: #121212;
+  color: #fff;
+  overflow: hidden;
+  font-family: system-ui, sans-serif;
+  user-select: none;
+}
+
+.pv-caption {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.pv-header {
+  display: flex;
+  align-items: flex-end;
+  gap: 30px;
+}
+
+.pv-clock {
+  font-size: 44px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-stat-value {
+  font-size: 30px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-tone-warn { color: #ff9f0a; }
+.pv-tone-over { color: #ff453a; }
+
+.pv-spacer { flex: 1; }
+
+.pv-displays {
+  background: transparent;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pv-displays:hover { background: rgba(255, 255, 255, 0.08); }
+
+.pv-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.pv-badge { font-size: 12px; font-weight: 700; }
+.pv-presenting { color: #30d158; }
+.pv-rehearsing { color: #ff9f0a; }
+
+.pv-position {
+  color: rgba(255, 255, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-films {
+  display: flex;
+  gap: 22px;
+  align-items: flex-start;
+  max-height: 420px;
+  min-height: 0;
+}
+
+.pv-now {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pv-frame {
+  aspect-ratio: 16 / 9;
+  max-height: 390px;
+  max-width: calc(390px * 16 / 9);
+  border-radius: 6px;
+  overflow: hidden;
+  outline: 1px solid rgba(255, 255, 255, 0.15);
+  outline-offset: -1px;
+  background: #000;
+}
+
+/* The mirror only shows the frame: clicks on it must not move its film. */
+.pv-mirror {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.pv-next {
+  width: 320px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pv-card {
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pv-card img { width: 100%; height: 100%; object-fit: cover; }
+
+.pv-card-label {
+  color: rgba(255, 255, 255, 0.55);
+  padding: 12px;
+  text-align: center;
+}
+
+.pv-next-label {
+  font-size: 20px;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pv-notes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pv-current { font-size: 22px; font-weight: 700; }
+
+.pv-notes-text {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 26px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.pv-muted { color: rgba(255, 255, 255, 0.55); }
+
+.pv-legend {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.55);
+}
