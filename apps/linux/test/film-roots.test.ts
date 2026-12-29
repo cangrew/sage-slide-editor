@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FilmRoots, resolveFilmFile } from '../src/main/films/film-roots.ts';
+import { FilmRoots, filmRequestAllowed, resolveFilmFile } from '../src/main/films/film-roots.ts';
 
 let base = '';
 let talk = '';
@@ -51,5 +51,28 @@ describe('resolveFilmFile', () => {
     const roots = new FilmRoots();
     const id = roots.add(talk);
     expect(resolveFilmFile(roots, url.replace('ID', id))).toBeNull();
+  });
+});
+
+describe('filmRequestAllowed', () => {
+  it('lets a film page load from any talk folder but keeps everything inside it to that folder', () => {
+    const roots = new FilmRoots('t');
+    const a = roots.add(talk);
+    const other = join(base, 'Other.talk');
+    mkdirSync(other);
+    const b = roots.add(other);
+    const page = `sage-film://${a}/build/index.html?t=0`;
+    expect(filmRequestAllowed(roots, page, true, 'about:blank')).toBe(true);
+    expect(filmRequestAllowed(roots, `sage-film://${a}/build/assets/a%20b.png`, false, page)).toBe(true);
+    expect(filmRequestAllowed(roots, `sage-film://${b}/build/index.html`, false, page)).toBe(false); // an iframe or fetch into another root
+    expect(filmRequestAllowed(roots, 'sage-film://a1/x.png', false, page)).toBe(false); // an app-window root
+    expect(filmRequestAllowed(roots, 'sage-film://t99/x', true, undefined)).toBe(false);
+    expect(filmRequestAllowed(roots, 'https://example.org/font.woff2', false, page)).toBe(true); // left to other guards
+  });
+
+  it('gives each registry its own id prefix', () => {
+    const app = new FilmRoots('a');
+    expect(app.add(talk)).toBe('a1');
+    expect(() => new FilmRoots('ab')).toThrow(/bad root prefix/);
   });
 });

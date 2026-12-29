@@ -17,7 +17,7 @@ export function installClaude(app: App): void {
     settings: app.settings,
     client: async () => (await app.sidecar.ensure()).client,
     seek: (t) => app.canvas.seek(t),
-    roots: app.opts.roots,
+    roots: app.opts.appRoots,
     shell: { reveal: (p) => shell.showItemInFolder(p), open: (p) => shell.openPath(p) },
   });
   controllers.set(app, claude);

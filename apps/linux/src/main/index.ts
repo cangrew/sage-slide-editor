@@ -3,8 +3,9 @@
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { app, session, type WebContents } from 'electron';
-import { declareFilmScheme, FilmRoots, serveFilms } from './films/film-protocol.ts';
+import { declareFilmScheme, denyPermissions, FilmRoots, guardFilmSession, serveFilms } from './films/film-protocol.ts';
 import { App } from './app.ts';
 import { FILM_PARTITION } from './window.ts';
 
@@ -21,11 +22,18 @@ declareFilmScheme();
 const SELF_TEST = process.env['SAGE_SELFTEST'] || undefined;
 if (SELF_TEST) app.setPath('userData', mkdtempSync(join(tmpdir(), 'sage-selftest-userdata-')));
 
+/** A path from the command line; file managers pass file:// URIs (the desktop entry's %U). */
+export function argPath(arg: string): string {
+  if (!arg.startsWith('file:')) return arg;
+  try { return fileURLToPath(arg); } catch { return arg; }
+}
+
 /** The talk to open: SAGE_OPEN, else the first argument that is not a flag. */
 export function talkFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
   if (env['SAGE_OPEN']) return env['SAGE_OPEN'];
   const args = argv.slice(app.isPackaged ? 1 : 2);
-  return args.find((a) => !a.startsWith('-') && a !== '.');
+  const found = args.find((a) => !a.startsWith('-') && a !== '.');
+  return found === undefined ? undefined : argPath(found);
 }
 
 const log = (text: string) => { process.stderr.write(text.endsWith('\n') ? text : `${text}\n`); };
@@ -41,13 +49,19 @@ if (!SELF_TEST && !app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(() => {
-    const roots = new FilmRoots();
-    serveFilms(session.fromPartition(FILM_PARTITION), roots);
-    // The app windows show thumbnails and material previews from registered folders too.
-    serveFilms(session.defaultSession, roots);
+    // Films read only talk folders (and each only its own); the app windows read the folders
+    // the app registers for them (thumbnails, material previews, theme fonts) and talk folders.
+    const roots = new FilmRoots('t');
+    const appRoots = new FilmRoots('a');
+    const film = session.fromPartition(FILM_PARTITION);
+    serveFilms(film, roots);
+    guardFilmSession(film, roots);
+    serveFilms(session.defaultSession, appRoots);
+    denyPermissions(session.defaultSession);
     const dev = !app.isPackaged && process.env['ELECTRON_RENDERER_URL'];
     main = new App({
       roots,
+      appRoots,
       home: homedir(),
       env: process.env,
       userData: app.getPath('userData'),
@@ -61,6 +75,7 @@ if (!SELF_TEST && !app.requestSingleInstanceLock()) {
       log,
       selfTest: SELF_TEST,
     });
+    main.onTalkWindowClosed = () => app.quit();
     main.onSelfTestDone = (failures) => { void main?.shutdown().finally(() => app.exit(failures ? 1 : 0)); };
     main.start(talkFromArgs(process.argv, process.env));
   });

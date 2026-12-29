@@ -23,7 +23,9 @@ export interface EditingOptions {
   /** The overlay's source (canvas.js), read when it is injected. */
   script: () => string | undefined;
   /** Undo and redo in a web contents' own editing history (text fields, canvas text). */
-  nativeUndo: (target: 'window' | 'canvas', redo: boolean) => void;
+  nativeUndo: (target: 'window' | 'canvas', redo: boolean) => Promise<void> | void;
+  /** Whether a text field in the talk window has the focus right now (asked at undo time). */
+  textFieldFocused?: () => Promise<boolean>;
 }
 
 const COLOR_DEBOUNCE_MS = 250;
@@ -37,6 +39,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private textFieldFocused = false;
   private colorTimer: NodeJS.Timeout | undefined;
   private suspended = false;
+  private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
 
   constructor(private readonly opts: EditingOptions) {
@@ -256,8 +259,9 @@ export class EditingController implements CanvasListener, TalkHooks {
   async redo(): Promise<void> { await this.step(true); }
 
   private async step(redo: boolean): Promise<void> {
-    if (this.textFieldFocused) { this.opts.nativeUndo('window', redo); return; }
-    if (this.state.textEditing !== null) { this.opts.nativeUndo('canvas', redo); return; }
+    const field = this.opts.textFieldFocused ? await this.opts.textFieldFocused() : this.textFieldFocused;
+    if (field) { await this.opts.nativeUndo('window', redo); return; }
+    if (this.state.textEditing !== null) { await this.opts.nativeUndo('canvas', redo); return; }
     const r = redo ? await this.edits.redo() : await this.edits.undo();
     if (!r && this.edits.lastError) this.opts.store.set('error', this.edits.lastError);
   }
@@ -292,7 +296,10 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Presenting never shows the overlay: save text being edited, then take it away. */
   async suspend(): Promise<void> {
     this.suspended = true;
+    const generation = ++this.suspendGeneration;
     await this.saveCanvasText();
+    // Presenting may have ended while the text was being saved: then the overlay stays.
+    if (generation !== this.suspendGeneration || !this.suspended) return;
     this.bridge?.disable();
     this.patch({ selection: null, textEditing: null, textState: null });
   }
@@ -300,6 +307,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Presenting ended: the overlay comes back. */
   resume(): void {
     this.suspended = false;
+    this.suspendGeneration += 1;
     if (this.bridge) void this.restore(this.bridge);
   }
 }

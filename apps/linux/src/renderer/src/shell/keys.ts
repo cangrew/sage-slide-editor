@@ -9,6 +9,8 @@ const isText = (t: EventTarget | null) => t instanceof Element && !!t.closest(TE
 export function installWindowKeys(): () => void {
   const key = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isText(e.target)) return;
+    // A sheet or popover is open: its keys never drive the canvas behind it.
+    if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
     if (e.target instanceof Element && e.target.closest('webview')) return; // the film has its own keys
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Enter') {
       if (e.key === 'Enter' && e.target instanceof HTMLButtonElement) return;

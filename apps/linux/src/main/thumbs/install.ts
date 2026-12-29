@@ -33,10 +33,10 @@ export function installThumbs(app: App): void {
     renderer: () => {
       const r = new WindowRenderer({ paths: app.opts.paths, router: app.films, log: app.opts.log });
       // The hidden window must not keep the app alive once the talk window is gone.
-      app.window?.once('closed', () => r.dispose());
+      app.window?.once('closed', () => { r.dispose(); store.close(); });
       return r;
     },
-    server: rootServer(app.opts.roots),
+    server: rootServer(app.opts.appRoots),
     publish: (p) => app.store.patch('thumbs', p),
     log: app.opts.log,
     ...(app.opts.env['SAGE_THUMB_TRACE'] ? { trace: (t: string) => app.opts.log(`[thumbs] ${t}`) } : {}),

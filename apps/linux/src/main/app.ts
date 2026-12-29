@@ -2,7 +2,7 @@
 // editing (and, from later phases, Claude, themes, publish and presenting), the menu and the IPC.
 // Each feature registers its own command handlers.
 import { join } from 'node:path';
-import { webContents, type BrowserWindow, type WebContents } from 'electron';
+import { BrowserWindow, webContents, type WebContents } from 'electron';
 import type { KeyValueStore } from '@sage/app-core/platform';
 import type { LocatorInput } from '@sage/app-core/sidecar-locator';
 import type { Command } from '../shared/commands.ts';
@@ -32,7 +32,10 @@ import { installPresent } from './present/install.ts';
 import { runSelfTest } from './selftest/index.ts';
 
 export interface AppOptions {
+  /** Folders films may read: talk folders only (film partition). */
   roots: FilmRoots;
+  /** Folders the app's own windows may read: thumbnails, material previews, theme fonts. */
+  appRoots: FilmRoots;
   home: string;
   env: NodeJS.ProcessEnv;
   userData: string;
@@ -79,6 +82,7 @@ export class App {
       store: this.store, sidecar: this.sidecar, canvas: this.canvas,
       script: () => canvasScript(this.locator),
       nativeUndo: (target, redo) => this.nativeUndo(target, redo),
+      textFieldFocused: () => this.textFieldFocused(),
     });
     this.canvas.setListener(this.editing);
     // Order matters: editing learns of an open before the canvas loads the film.
@@ -113,14 +117,23 @@ export class App {
       .on('canvas.format', (m) => editing.format(m.format))
       .on('canvas.selectObject', (m) => editing.selectObject(m.id))
       .on('edit.apply', async (m) => { await editing.apply(m.op); })
-      .on('edit.undo', () => editing.undo())
-      .on('edit.redo', () => editing.redo())
+      // Ctrl+Z in another app window (Themes, Settings, the presenter) undoes typing there; only
+      // the talk window undoes the talk's edits.
+      .on('edit.undo', () => (this.undoElsewhere(false) ? undefined : editing.undo()))
+      .on('edit.redo', () => (this.undoElsewhere(true) ? undefined : editing.redo()))
       .on('ui.textFocus', (m) => editing.setTextFieldFocused(m.focused));
   }
 
   start(initialTalk: string | undefined): void {
     this.window = createTalkWindow(this.opts.paths, !this.opts.selfTest);
     this.track('talk', this.window);
+    // The talk window is the app (as on the Mac, where closing it quits): closing it closes the
+    // feature windows too, so nothing is left without a way back.
+    this.window.on('closed', () => {
+      this.window = undefined;
+      for (const w of this.views.values()) if (!w.isDestroyed()) w.close();
+      this.onTalkWindowClosed?.();
+    });
     this.disposers.push(
       registerIpc({ store: this.store, handle: (c) => this.dispatch(c), trusted: (wc) => this.trusted(wc), log: this.opts.log }),
       broadcastState(this.store, () => [...this.views.values()].filter((w) => !w.isDestroyed()).map((w) => w.webContents)),
@@ -141,6 +154,9 @@ export class App {
       void runSelfTest(this, out).then((failures) => this.onSelfTestDone?.(failures));
     }
   }
+
+  /** Set by index.ts: the talk window closed (the app quits). */
+  onTalkWindowClosed: (() => void) | undefined;
 
   /** Set by index.ts: quits with the self-test's outcome. */
   onSelfTestDone: ((failures: number) => void) | undefined;
@@ -181,9 +197,37 @@ export class App {
     this.canvas.attach(wc);
   }
 
-  private nativeUndo(target: 'window' | 'canvas', redo: boolean): void {
+  /**
+   * Asks the talk window whether one of its text fields has the focus. Asked at undo time rather
+   * than tracked from focus events: a field removed while focused (a closing sheet) sends none.
+   */
+  private async textFieldFocused(): Promise<boolean> {
+    const wc = this.window && !this.window.isDestroyed() ? this.window.webContents : undefined;
+    if (!wc) return false;
+    try {
+      return (await wc.executeJavaScript(`(() => { const a = document.activeElement;
+        return !!a && a.isConnected && a.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]'); })()`)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Runs native undo in the focused app window when it is not the talk window; true if it did. */
+  private undoElsewhere(redo: boolean): boolean {
+    const focused = BrowserWindow.getFocusedWindow();
+    if (!focused || focused === this.window || !focused.isVisible() || ![...this.views.values()].includes(focused)) return false;
+    if (redo) focused.webContents.redo(); else focused.webContents.undo();
+    return true;
+  }
+
+  private async nativeUndo(target: 'window' | 'canvas', redo: boolean): Promise<void> {
     const wc = target === 'window' ? this.window?.webContents : (this.canvas.filmHost?.contents as WebContents | undefined);
     if (!wc || wc.isDestroyed()) return;
+    // Editing commands act on the focused frame: the caret's text in the canvas needs its focus,
+    // which the <webview> element in the talk window gives it.
+    if (target === 'canvas' && !wc.isFocused()) {
+      await this.window?.webContents.executeJavaScript("document.querySelector('webview.canvas-film')?.focus(); true").catch(() => false);
+    }
     if (redo) wc.redo(); else wc.undo();
   }
 
@@ -199,7 +243,8 @@ export class App {
 
   private updateTitle(s: AppState): void {
     const t = s.document.talk;
-    this.window?.setTitle(t ? `${t.name} - SAGE Talk` : 'SAGE Talk');
+    if (!this.window || this.window.isDestroyed()) return;
+    this.window.setTitle(t ? `${t.name} - SAGE Talk` : 'SAGE Talk');
   }
 
   private logState(): void {

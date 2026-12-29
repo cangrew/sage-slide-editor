@@ -42,7 +42,11 @@ export class Store<S extends object> {
   /** Delivers pending changes now (tests, and before quitting). */
   flush(): void {
     this.scheduled = false;
-    for (const l of [...this.listeners]) l(this.current);
+    for (const l of [...this.listeners]) {
+      // One failing listener must not stop the others (the windows would miss the state);
+      // its error is rethrown on its own so it is still reported.
+      try { l(this.current); } catch (e) { queueMicrotask(() => { throw e; }); }
+    }
   }
 
   private schedule(): void {

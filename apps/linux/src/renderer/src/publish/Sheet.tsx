@@ -1,6 +1,6 @@
 // A modal sheet over the talk window (the Mac's .sheet): Escape cancels, and keys typed in it
 // never reach the canvas behind it.
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import './publish.css';
 
 export interface SheetProps {
@@ -17,9 +17,10 @@ export function Sheet({ label, width, height, onCancel, children, id }: SheetPro
     e.stopPropagation();
     if (e.key === 'Escape' && onCancel) { e.preventDefault(); onCancel(); }
   };
+  const ref = useModalFocus();
   return (
     <div className="sheet-backdrop">
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={label} data-id={id}
+      <div ref={ref} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-label={label} data-id={id}
         style={{ width, ...(height ? { height } : {}) }} onKeyDown={keys}>
         {children}
       </div>
@@ -37,4 +38,17 @@ export function Note({ tone, icon, children, id }: { tone: NoteTone; icon: strin
       <span className="note-text">{children}</span>
     </div>
   );
+}
+
+/** Takes the focus into a modal when it opens (its first field, else the dialog) and gives it back on close. */
+export function useModalFocus() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const el = ref.current;
+    const first = el?.querySelector<HTMLElement>('input, textarea, select, button:not([disabled])');
+    (first ?? el)?.focus();
+    return () => { before?.focus(); };
+  }, []);
+  return ref;
 }

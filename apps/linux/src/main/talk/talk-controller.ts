@@ -2,6 +2,7 @@
 // Beat-format talks open through the sidecar (talk.open builds them); legacy decks load
 // directly, read-only, without one. Every open bumps a generation so a slow open that finishes
 // after a newer one is dropped. Feature controllers hook in through `TalkHooks`.
+import { existsSync } from 'node:fs';
 import { holdFromWire, openTalkFolder, talkDisplayName, talkName, type TalkFolder } from '@sage/app-core/talk-folder';
 import { TalkPackage } from '@sage/app-core/talk-package';
 import { NewTalk } from '@sage/app-core/new-talk';
@@ -192,13 +193,21 @@ export class TalkController {
     const t = this.folder;
     if (!t || !TalkPackage.canConvert(t)) return;
     const target = TalkPackage.target(t.root);
+    if (existsSync(target)) { this.fail(`Cannot convert: ${target} already exists.`); return; }
     const git = TalkPackage.gitRepository(t.root);
     const detail = `The folder is renamed to ${target.split('/').pop()}. It stays a normal folder.`
       + (git ? ` It is inside the git repository ${git}, where the rename shows up as a move of every file.` : '');
     if (!(await this.opts.desktop.confirm('Convert this talk to a .talk package?', detail, 'Convert'))) return;
     await this.close();
     let moved: string;
-    try { moved = TalkPackage.convert(t.root); } catch (e) { this.fail(message(e)); await this.open(t.root); return; }
+    try {
+      moved = TalkPackage.convert(t.root);
+    } catch (e) {
+      // Reopen what was open, then show why (opening clears the banner).
+      await this.open(t.root);
+      this.fail(`Cannot convert: ${message(e)}`);
+      return;
+    }
     await this.open(moved);
   }
 

@@ -108,6 +108,8 @@ export class CanvasController implements TalkHooks {
     this.listener?.reset();
     if (this.film) this.opts.roots.remove(this.film.id);
     this.film = undefined;
+    // Nothing is editable until the next talk's film opens (themes, fonts and edits check this).
+    this.opts.store.patch('editing', { canEdit: false });
     this.bridge?.disable();
     if (this.host?.alive) void this.host.contents.loadURL('about:blank').catch(() => {});
     this.notifyFollowers();

@@ -59,12 +59,22 @@ export interface Fsx {
   exists(p: string): boolean;
   readText(p: string): string | null;
   realpath(p: string): string;
+  /** The first `n` bytes of a file as latin1 text (null if unreadable); optional for fakes. */
+  head?(p: string, n: number): string | null;
 }
 
 export const realFs: Fsx = {
   exists: (p) => fs.existsSync(p),
   readText: (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } },
   realpath: (p) => { try { return fs.realpathSync(p); } catch { return p; } },
+  head: (p, n) => {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(p, 'r');
+      const buf = Buffer.alloc(n);
+      return buf.subarray(0, fs.readSync(fd, buf, 0, n, 0)).toString('latin1');
+    } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
+  },
 };
 
 export interface ResolveInput {
@@ -191,6 +201,21 @@ export interface BrowserInput {
   platform?: NodeJS.Platform;
 }
 
+const SANDBOXED_PREFIXES = ['/snap/', '/var/lib/snapd/', '/var/lib/flatpak/'];
+const WRAPPER_HEAD_BYTES = 4096;
+
+/**
+ * True for a snap or flatpak browser: it resolves into their folders, or it is a launcher script
+ * that runs one (Ubuntu's /usr/bin/chromium-browser starts the snap). Their sandboxes cannot read
+ * the temp files the renderer writes.
+ */
+export function sandboxedBrowser(p: string, fsx: Fsx): boolean {
+  const real = fsx.realpath(p);
+  if (SANDBOXED_PREFIXES.some((s) => real.startsWith(s))) return true;
+  const head = fsx.head?.(real, WRAPPER_HEAD_BYTES) ?? null;
+  return head !== null && head.startsWith('#!') && /\/snap\/|\bsnap run\b|flatpak run/.test(head);
+}
+
 /** An installed Google Chrome (or system Chromium on Linux) to render with, when there is one. */
 function systemChrome(platform: NodeJS.Platform, home: string, fsx: Fsx): BrowserChoice | null {
   if (platform === 'darwin') {
@@ -202,7 +227,7 @@ function systemChrome(platform: NodeJS.Platform, home: string, fsx: Fsx): Browse
   }
   if (platform !== 'linux') return null;
   if (fsx.exists(LINUX_CHROME)) return { state: 'chrome', path: LINUX_CHROME, env: { SAGE_RENDER_CHANNEL: 'chrome' } };
-  const found = LINUX_CHROME_PATHS.find((p) => fsx.exists(p));
+  const found = LINUX_CHROME_PATHS.find((p) => fsx.exists(p) && !sandboxedBrowser(p, fsx));
   return found ? { state: 'chrome', path: found, env: { SAGE_RENDER_EXECUTABLE: found } } : null;
 }
 

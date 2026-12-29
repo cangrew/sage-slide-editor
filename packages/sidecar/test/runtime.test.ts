@@ -149,6 +149,11 @@ describe('chooseBrowser', () => {
     expect(linux({ [LINUX_CHROME]: '', '/usr/bin/chromium': '' })).toEqual({ state: 'chrome', path: LINUX_CHROME, env: { SAGE_RENDER_CHANNEL: 'chrome' } });
     expect(linux({ '/usr/bin/chromium': '', [done]: '' })).toEqual({ state: 'chrome', path: '/usr/bin/chromium', env: { SAGE_RENDER_EXECUTABLE: '/usr/bin/chromium' } });
     expect(linux({ '/snap/bin/chromium': '', [done]: '' }).state).toBe('installed');
+    // Ubuntu's chromium-browser is a script that starts the snap: skipped for the download.
+    const wrapper: Fsx = { ...fakeFs({ '/usr/bin/chromium-browser': '', [done]: '' }), head: () => '#!/bin/sh\nexec /snap/bin/chromium "$@"\n' };
+    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx: wrapper, platform: 'linux' }).state).toBe('installed');
+    const linked: Fsx = { ...fakeFs({ '/usr/bin/chromium': '' }), realpath: (p) => (p === '/usr/bin/chromium' ? '/snap/chromium/current/usr/lib/chromium-browser/chrome' : p) };
+    expect(chooseBrowser({ browsersPath: pw, revision: '1248', env: {}, home: '/h', fsx: linked, platform: 'linux' }).state).toBe('missing');
     // A macOS Chrome path means nothing on Linux.
     expect(linux({ [`/Applications/${CHROME_APP}`]: '' }).state).toBe('missing');
   });

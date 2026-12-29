@@ -84,7 +84,8 @@ function TextSection({ o }: { o: CanvasObject }) {
             </span>
           </Row>
           <Row label="Font">
-            <button type="button" className="insp-font" disabled title={`Font: ${family} (a font picker is coming)`}>{primaryFamily(family)}</button>
+            <button type="button" className="insp-font" title={`Font: ${family}. Choose a font`}
+              onClick={() => send({ type: 'fonts.picker.open', owner: 'element' })}>{primaryFamily(family)}</button>
           </Row>
         </>
       )}

@@ -4,9 +4,9 @@
 // and a request may only read files inside that talk's folder. Nothing is cached: a reload
 // after a rebuild always gets the new build.
 import { pathToFileURL } from 'node:url';
-import { net, protocol, type Session } from 'electron';
+import { net, protocol, webContents, type Session } from 'electron';
 import { FILM_SCHEME } from '../../shared/film.ts';
-import { resolveFilmFile, type FilmRoots } from './film-roots.ts';
+import { filmRequestAllowed, resolveFilmFile, type FilmRoots } from './film-roots.ts';
 
 export { FilmRoots } from './film-roots.ts';
 
@@ -27,4 +27,25 @@ export function serveFilms(session: Session, roots: FilmRoots): void {
     headers.set('Cache-Control', 'no-store');
     return new Response(res.body, { status: res.status, headers });
   });
+}
+
+/**
+ * The film partition's guards: inside a film, every sage-film:// request must stay in the folder
+ * its page came from (WKWebView's per-view allowingReadAccessTo), and films get no permissions at
+ * all (camera, microphone, location, notifications, devices: Electron grants them by default).
+ */
+export function guardFilmSession(session: Session, roots: FilmRoots): void {
+  session.webRequest.onBeforeRequest({ urls: [`${FILM_SCHEME}://*/*`] }, (details, callback) => {
+    const wc = details.webContentsId === undefined ? undefined : webContents.fromId(details.webContentsId);
+    const page = wc && !wc.isDestroyed() ? wc.getURL() : undefined;
+    callback({ cancel: !filmRequestAllowed(roots, details.url, details.resourceType === 'mainFrame', page) });
+  });
+  denyPermissions(session);
+}
+
+/** No permission requests or checks pass (the app's own windows need none either). */
+export function denyPermissions(session: Session): void {
+  session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.setPermissionCheckHandler(() => false);
+  session.setDevicePermissionHandler(() => false);
 }

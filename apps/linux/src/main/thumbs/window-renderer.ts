@@ -31,6 +31,8 @@ export class WindowRenderer implements ThumbRenderer {
   private win: BrowserWindow | undefined;
   private host: FilmHost | undefined;
   private hash: string | undefined;
+  /** Once disposed (the talk window closed), no new hidden window is ever made. */
+  private disposed = false;
 
   constructor(private readonly opts: WindowRendererOptions) {}
 
@@ -57,6 +59,7 @@ export class WindowRenderer implements ThumbRenderer {
   }
 
   async ensure(url: string, hash: string): Promise<boolean> {
+    if (this.disposed) return false;
     const host = this.host?.alive ? this.host : this.create();
     if (this.hash === hash) return true;
     host.load(url);
@@ -79,6 +82,7 @@ export class WindowRenderer implements ThumbRenderer {
   }
 
   dispose(): void {
+    this.disposed = true;
     const w = this.win;
     this.win = undefined;
     this.host = undefined;

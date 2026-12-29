@@ -43,7 +43,7 @@ export function ThemeCard({ card, selected = false, applied = false, onClick, on
   return (
     <div className={`theme-card${selected ? ' selected' : ''}`} data-id={card.id} role="button" tabIndex={0} aria-pressed={selected}
       onClick={onClick} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
-      onKeyDown={(e) => { if (e.key === 'Enter') onDoubleClick?.(); else if (e.key === ' ') { e.preventDefault(); onClick?.(); } }}>
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onDoubleClick?.(); } else if (e.key === ' ') { e.preventDefault(); onClick?.(); } }}>
       <ThemeSwatch swatch={card.swatch} />
       <div className="theme-card-title">
         <span className="theme-card-name">{card.name}</span>

@@ -42,7 +42,7 @@ export function installThemes(app: App): void {
   };
   const edits = app.editing.edits;
   const themes = new ThemesController({
-    store: app.store, service, edits, roots: app.opts.roots, manrope: engineManrope(app.locator),
+    store: app.store, service, edits, roots: app.opts.appRoots, manrope: engineManrope(app.locator),
     dialogs: electronThemeDialogs(() => app.views.get('themes') ?? app.window),
   }, standardLibrary(app.locator, app.dirs.themeLibrary, (p) => shell.trashItem(p)));
   const editor = new EditorController(themes);

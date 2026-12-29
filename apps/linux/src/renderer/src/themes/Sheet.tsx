@@ -1,5 +1,6 @@
 // A modal sheet over a window (SwiftUI's .sheet / .alert): a dimmed backdrop, Esc cancels.
 import { useEffect, type ReactNode } from 'react';
+import { useModalFocus } from '../publish/Sheet.tsx';
 import './themes.css';
 
 export function Sheet({ label, onCancel, children, className = '' }: { label: string; onCancel: () => void; children: ReactNode; className?: string }) {
@@ -8,9 +9,11 @@ export function Sheet({ label, onCancel, children, className = '' }: { label: st
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [onCancel]);
+  const ref = useModalFocus();
   return (
     <div className="theme-sheet-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
-      <div className={`theme-sheet ${className}`} role="dialog" aria-modal="true" aria-label={label}>{children}</div>
+      <div ref={ref} tabIndex={-1} className={`theme-sheet ${className}`} role="dialog" aria-modal="true" aria-label={label}
+        onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}>{children}</div>
     </div>
   );
 }

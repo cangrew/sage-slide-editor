@@ -61,6 +61,16 @@ describe('TalkWatcher', () => {
   }
   const settle = () => new Promise((r) => setTimeout(r, 300)); // let FSEvents deliver the copy's tail
 
+  it('after a watcher failure, reports the edits made while it was down', async () => {
+    const { root, w, batches } = start();
+    await settle();
+    batches.length = 0;
+    (w as unknown as { failed(e: Error): void }).failed(Object.assign(new Error('ENOSPC: limit'), { code: 'ENOSPC' }));
+    expect(w.running).toBe(false);
+    fs.appendFileSync(path.join(root, 'theme.css'), '\n/* while down */\n');
+    await eventually(() => w.running && batches.find((b) => b.external.includes('theme.css')), 8000, 'the edit made while down');
+  });
+
   it('reports a file written into a folder created after start', async () => {
     const { root, batches } = start();
     await settle();

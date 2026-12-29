@@ -69,6 +69,8 @@ export class TalkWatcher {
   private fsw: { close(): void } | null = null;
   private restartMs = RESTART_MS;
   private restartTimer: NodeJS.Timeout | null = null;
+  /** The next start() follows a failure (compare the folder with what was seen before it). */
+  private restarting = false;
   private dirty = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private expected = new Map<string, Expected>();
@@ -86,7 +88,16 @@ export class TalkWatcher {
 
   start() {
     if (this.fsw) return;
+    // After a failure, edits made while nothing watched are found by comparing with before.
+    const before = this.restarting ? this.seen : undefined;
+    this.restarting = false;
     this.seed();
+    if (before) {
+      for (const [rel, sig] of this.seen) if (before.get(rel) !== sig) this.dirty.add(rel);
+      for (const rel of before.keys()) if (!this.seen.has(rel)) this.dirty.add(rel);
+      this.seen = before; // flush() compares against what was last reported
+      if (this.dirty.size) this.schedule();
+    }
     try {
       this.fsw = this.open();
       this.restartMs = RESTART_MS;
@@ -118,7 +129,10 @@ export class TalkWatcher {
   /** Stops, then retries with a doubling delay, so a limit that stays exceeded does not spin. */
   private failed(e: NodeJS.ErrnoException) {
     this.opts.log?.('error', `${watchErrorMessage(e)}; retrying in ${this.restartMs / 1000} s`);
+    const pending = [...this.dirty];
     this.stop();
+    for (const rel of pending) this.dirty.add(rel); // reported once the watcher is back
+    this.restarting = true;
     const delay = this.restartMs;
     this.restartMs = Math.min(RESTART_MAX_MS, this.restartMs * 2);
     this.restartTimer = setTimeout(() => { this.restartTimer = null; this.start(); }, delay);
