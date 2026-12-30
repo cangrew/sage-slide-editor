@@ -236,7 +236,8 @@ interface EditResult {
 memory: nothing is written until every step succeeds), across scene files, `talk.json` and
 motion files. It returns one inverse over every touched file, so one undo takes the whole batch
 back; `title` is the undo menu's name for it and must not be empty or whitespace only
-(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too). The params checker reports a bad step at
+(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too, and
+all three count blank by JS `String.prototype.trim`). The params checker reports a bad step at
 `params.args.ops[i]`. A step that fails is EditFailed with its message prefixed `step i` (from
 1) and the step's own `data.code`; these are refused with codes:
 
@@ -244,7 +245,8 @@ back; `title` is the undo menu's name for it and must not be empty or whitespace
 - `batch-op`: a `stretchBeat` step
 - `batch-address`: a step whose element `id` is an element address (give it an id first);
   steps without an element id, or whose id is not an address, pass
-- `batch-size`: fewer than 1 or more than 200 steps
+- `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
+  schema and the Swift decoder refuse it too)
 
 The runtime-text guard records the talk once per batch, and again only after a step changed a
 motion file.

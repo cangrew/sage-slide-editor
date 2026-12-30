@@ -115,6 +115,19 @@ enum RPCFixtures {
         #expect(try JSONDecoder().decode(EditOp.self, from: batch("Group")) == .batch(title: "Group", ops: [.setHold(ref: "a.b", hold: 1)]))
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("")) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("  ")) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("\\uFEFF")) }
+        #expect(try JSONDecoder().decode(EditOp.self, from: batch("\\u0085")) == .batch(title: "\u{0085}", ops: [.setHold(ref: "a.b", hold: 1)]))
+    }
+
+    @Test func batchDecodeRefusesAnEmptyOrOversizedOpList() throws {
+        let hold = #"{"op":"setHold","args":{"ref":"a.b","hold":1}}"#
+        let batch = { (count: Int) in
+            Data(#"{"op":"batch","args":{"title":"G","ops":[\#(Array(repeating: hold, count: count).joined(separator: ","))]}}"#.utf8)
+        }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch(0)) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch(EditOp.maxBatchOps + 1)) }
+        let full = try JSONDecoder().decode(EditOp.self, from: batch(EditOp.maxBatchOps))
+        #expect(full == .batch(title: "G", ops: Array(repeating: .setHold(ref: "a.b", hold: 1), count: EditOp.maxBatchOps)))
     }
 
     @Test func editOpsKeepExplicitNulls() throws {

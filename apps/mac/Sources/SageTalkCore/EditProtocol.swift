@@ -275,6 +275,13 @@ public enum EditOp: Codable, Equatable, Sendable {
     public static let allNames = ["setText", "setStyle", "setAttr", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
                                   "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "batch"]
 
+    /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
+    public static let maxBatchOps = 200
+    /// The characters JS `String.prototype.trim` strips, so a blank title means the same on every side.
+    private static let jsTrimmed = CharacterSet.whitespacesAndNewlines
+        .subtracting(CharacterSet(charactersIn: "\u{0085}"))
+        .union(CharacterSet(charactersIn: "\u{FEFF}"))
+
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops
@@ -302,8 +309,11 @@ public enum EditOp: Codable, Equatable, Sendable {
             if ops.contains(where: { $0.name == "batch" }) {
                 throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch cannot contain a batch")
             }
+            if !(1...EditOp.maxBatchOps).contains(ops.count) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch holds 1 to \(EditOp.maxBatchOps) ops")
+            }
             let title = try a.decode(String.self, forKey: .title)
-            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if title.trimmingCharacters(in: EditOp.jsTrimmed).isEmpty {
                 throw DecodingError.dataCorruptedError(forKey: .title, in: a, debugDescription: "a batch needs a non-empty title")
             }
             self = .batch(title: title, ops: ops)
