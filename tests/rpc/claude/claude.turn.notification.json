@@ -1,0 +1,55 @@
+{
+  "jsonrpc": "2.0",
+  "method": "claude.turn",
+  "params": {
+    "turn": 3,
+    "files": [
+      "beats/line.js",
+      "scenes/line.html"
+    ],
+    "beats": [
+      "line.title"
+    ],
+    "elements": [
+      {
+        "id": "l-head",
+        "beat": "line.title"
+      },
+      {
+        "id": "l-note",
+        "beat": "line.title",
+        "made": "claude"
+      }
+    ],
+    "excluded": [
+      {
+        "file": "assets/plot.png",
+        "reason": "binary"
+      }
+    ],
+    "inverse": {
+      "patches": [
+        {
+          "file": "scenes/line.html",
+          "range": [
+            1873,
+            1912
+          ],
+          "newText": "120"
+        },
+        {
+          "file": "beats/line.js",
+          "range": [
+            210,
+            214
+          ],
+          "newText": "0.4"
+        }
+      ],
+      "digests": {
+        "beats/line.js": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0123456789abcdef0123456789abcdef",
+        "scenes/line.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0123456789abcdef0123456789abcdef"
+      }
+    }
+  }
+}
