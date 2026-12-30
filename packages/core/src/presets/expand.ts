@@ -2,15 +2,18 @@
 // into LoweredCall[], the shape the runtime, the preview and effect steps (A3.6) all play.
 // Param problems fall back to defaults; any evaluation or safe-CSS failure rejects the preset.
 import { evaluate, substitute, isCssColour, PresetError, type Scope, type ScopeValue } from './expr.ts';
-import { cssProblem, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
+import { cssProblem, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
 
 /** Keyframe properties applied relative to the element's static value (A3.8, A3.9, B7.1). */
 export const RELATIVE_PROPS = ['opacity', 'rotate', 'scale'] as const;
 export type RelativeProp = (typeof RELATIVE_PROPS)[number];
 export type LoweredKeyframe = Readonly<Record<string, number | string>>;
 
+/** Every fn the runtime dispatches. Presets lower to anim, draw and type; A3.6 effect steps add the rest. */
+export type LoweredFn = PresetCall['fn'] | 'in' | 'out' | 'show' | 'hide' | 'set';
+
 export interface LoweredCall {
-  fn: PresetCall['fn'];
+  fn: LoweredFn;
   sub?: string;
   at: number;
   dur: number;
@@ -40,7 +43,8 @@ function resolveNumber(p: Extract<PresetParam, { type: 'number' }>, v: unknown):
 function resolveParam(p: PresetParam, v: unknown): Resolved {
   if (p.type === 'number') return resolveNumber(p, v);
   if (p.type === 'color') {
-    return typeof v === 'string' && isCssColour(v) ? { value: v } : { value: p.default, problem: 'is not a CSS colour' };
+    const isColour = typeof v === 'string' && v.length <= MAX_EXPR && isCssColour(v);
+    return isColour ? { value: v } : { value: p.default, problem: `is not a CSS colour of at most ${MAX_EXPR} characters` };
   }
   const key = typeof v === 'string' && Object.hasOwn(p.values, v) ? v : null;
   const chosen = key ?? p.default;
@@ -84,10 +88,9 @@ function guard<T>(path: string, work: () => T): T {
   }
 }
 
-/** Evaluates a time field and holds the result to the literal bounds, 0..MAX_SECONDS (dur above 0). */
+/** Evaluates a time field and holds literal and evaluated values to 0..MAX_SECONDS (dur above 0). */
 function num(v: number | string, scope: Scope, path: string, isPositive = false): number {
-  if (typeof v === 'number') return v;
-  const out = guard(path, () => evaluate(v, scope));
+  const out = typeof v === 'number' ? v : guard(path, () => evaluate(v, scope));
   const isInRange = Number.isFinite(out) && (isPositive ? out > 0 : out >= 0) && out <= MAX_SECONDS;
   if (!isInRange) throw new PresetError(`${path}: ${out} is not between 0 and ${MAX_SECONDS} s`);
   return out;
@@ -108,12 +111,28 @@ function fillKeyframe(kf: Readonly<Record<string, number | string | undefined>>,
   return Object.fromEntries(entries);
 }
 
+/** WAAPI throws on an offset outside 0..1 or out of order, so report it here instead. */
+function checkOffsets(kf: readonly LoweredKeyframe[], path: string): void {
+  kf.reduce((prev, k, j) => {
+    const v = k.offset;
+    if (v === undefined) return prev;
+    if (typeof v !== 'number' || v < 0 || v > 1) throw new PresetError(`${path}.${j}.offset: ${v} is not between 0 and 1`);
+    if (v < prev) throw new PresetError(`${path}.${j}.offset: ${v} is below the previous offset ${prev}`);
+    return v;
+  }, 0);
+}
+
+/** An entrance that touches opacity must set it to 1 in its final keyframe; WAAPI fills a missing end from the hidden base. */
+function checkEntranceEnd(kf: readonly LoweredKeyframe[], path: string): void {
+  if (!kf.some(k => k.opacity !== undefined)) return;
+  if (kf[kf.length - 1]!.opacity !== 1) throw new PresetError(`${path}: an entrance ends at opacity 1`);
+}
+
 function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope: Scope): LoweredCall {
   const at = (field: string) => `calls.${i}.${field}`;
   const kf = call.kf.map((k, j) => fillKeyframe(k, scope, at(`kf.${j}`)));
-  const last = kf[kf.length - 1]!;
-  if (kind === 'entrance' && last.opacity !== undefined && last.opacity !== 1)
-    throw new PresetError(`${at('kf')}: an entrance ends at opacity 1`);
+  checkOffsets(kf, at('kf'));
+  if (kind === 'entrance') checkEntranceEnd(kf, at('kf'));
   const easeProblem = call.ease === undefined ? null : cssProblem(call.ease);
   if (easeProblem) throw new PresetError(`${at('ease')}: ${easeProblem}`);
   const rel = RELATIVE_PROPS.filter(p => kf.some(k => k[p] !== undefined));

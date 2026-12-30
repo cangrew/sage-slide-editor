@@ -10,7 +10,7 @@ export const MAX_SECONDS = 60;
 export const MAX_PARAMS = 16;
 export const MAX_ENUM_VALUES = 16;
 export const MAX_ENUM_FIELDS = 16;
-const MAX_EXPR = 256;
+export const MAX_EXPR = 256;
 const MAX_LABEL = 80;
 /** Keys that name prototype machinery; never valid as a param, value or field name. */
 const RESERVED_KEYS = ['__proto__', 'constructor', 'prototype'] as const;

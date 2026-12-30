@@ -72,6 +72,35 @@ describe('expandPreset', () => {
     expect(r.problems).toEqual(['calls.0.kf: an entrance ends at opacity 1']);
   });
 
+  it('rejects an entrance that fades in and leaves opacity out of its final keyframe', () => {
+    const r = expandPreset(load({ calls: [{ fn: 'anim', dur: 1, kf: [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { offset: 1 }] }] }));
+    expect(r.calls).toBeNull();
+    expect(r.problems).toEqual(['calls.0.kf: an entrance ends at opacity 1']);
+  });
+
+  it('falls back to the default for an overlong colour param', () => {
+    const r = expandPreset(load(), { params: { tint: `rgb(${' '.repeat(300)}1 2 3)` } });
+    expect(r.problems).toEqual(['params.tint: is not a CSS colour of at most 256 characters']);
+    expect(r.calls?.[1]?.kf[0]?.filter).toBe('drop-shadow(0 0 4px red)');
+  });
+
+  it('rejects offsets outside 0..1 or out of order in a preset parsePreset did not check', () => {
+    const base = load();
+    const withKf = (kf: readonly Record<string, number>[]): Preset =>
+      ({ ...base, calls: [{ ...base.calls[0]!, kf }] }) as Preset;
+    const big = expandPreset(withKf([{ offset: 5, opacity: 1 }]));
+    expect(big.calls).toBeNull();
+    expect(big.problems).toEqual(['calls.0.kf.0.offset: 5 is not between 0 and 1']);
+    const order = expandPreset(withKf([{ offset: 0.6, opacity: 0 }, { offset: 0.3, opacity: 1 }]));
+    expect(order.problems).toEqual(['calls.0.kf.1.offset: 0.3 is below the previous offset 0.6']);
+  });
+
+  it('holds a literal call dur of 0 to the same bound as an evaluated one', () => {
+    const r = expandPreset(load({ calls: [{ fn: 'anim', dur: 0, kf: [{ opacity: 1 }] }] }));
+    expect(r.calls).toBeNull();
+    expect(r.problems).toEqual(['calls.0.dur: 0 is not between 0 and 60 s']);
+  });
+
   it('rejects evaluated times outside the literal bounds', () => {
     const k = { k: { type: 'number', default: 1e6 } };
     const big = expandPreset(load({ params: k, calls: [{ fn: 'anim', dur: 'dur * k', kf: [{ opacity: 1 }] }] }));
