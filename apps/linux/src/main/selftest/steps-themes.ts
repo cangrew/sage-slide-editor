@@ -13,6 +13,7 @@ import type { App } from '../app.ts';
 import { themesOf, type ThemesFeature } from '../themes/install.ts';
 import { sleep, waitFor, type FeatureSteps, type SelfTestContext } from './runner.ts';
 import { booted, canvasCall, goToHold, shot, tempCopy } from './steps-canvas.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const DISPLAY_JS = "return getComputedStyle(document.documentElement).getPropertyValue('--display')";
 const FRAUNCES_JS = "await document.fonts.ready; return document.fonts.check('700 60px Fraunces')";
@@ -117,9 +118,9 @@ async function repaintedShot(app: App, ctx: SelfTestContext, name: string): Prom
 
 /** A hidden window hands back its last frame: the first capture asks for a new one, the second gets it. */
 async function freshCapture(wc: WebContents, ctx: SelfTestContext, name: string): Promise<void> {
-  await wc.capturePage();
+  await captureRetrying(async () => wc.capturePage());
   await sleep(SETTLE_MS);
-  const img = await wc.capturePage();
+  const img = await captureRetrying(async () => wc.capturePage());
   if (!img.isEmpty()) ctx.write(name, img.toPNG());
 }
 
