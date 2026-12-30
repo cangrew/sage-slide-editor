@@ -1,5 +1,5 @@
 // edit-spine.ts — beat edits on talk.json plus the chapter's motion file: insertBeat,
-// deleteBeat, duplicateBeat, moveBeat, setHold, setNotes. talk.json keeps its formatting
+// deleteBeat, duplicateBeat, moveBeat, setHold, setNotes, setBuilds. talk.json keeps its formatting
 // and key order; motion registrations move/copy/rename as whole line blocks.
 import { parseJsonAst, member, type JsonArray, type JsonNode, type JsonObject } from './jsonast.ts';
 import { emit, indentUnit, itemIndent, itemText, removeMemberPatch, rewriteArrayPatch, setMemberPatch } from './jsonedit.ts';
@@ -86,6 +86,20 @@ export function setNotes(src: SpineSources, ref: string, notes: string | null): 
   const { node } = locate(src, ref);
   const f = src.spine.path, t = src.spine.text;
   const p = notes === null ? removeMemberPatch(f, t, node, 'notes') : setMemberPatch(f, t, node, 'notes', notes);
+  return finish(src, p ? [p] : []);
+}
+
+/** One build step as written to talk.json (its shape is checked by the caller, not here). */
+export type BuildStepInput = Readonly<Record<string, unknown>>;
+
+const isStep = (s: unknown) => typeof s === 'object' && s !== null && !Array.isArray(s);
+
+/** Replace (or with null, remove) a beat's builds array. */
+export function setBuilds(src: SpineSources, ref: string, builds: readonly BuildStepInput[] | null): Edit {
+  if (builds !== null && !(Array.isArray(builds) && builds.every(isStep))) throw new EditError('bad-builds', 'builds must be an array of step objects or null');
+  const { node } = locate(src, ref);
+  const f = src.spine.path, t = src.spine.text;
+  const p = builds === null ? removeMemberPatch(f, t, node, 'builds') : setMemberPatch(f, t, node, 'builds', builds);
   return finish(src, p ? [p] : []);
 }
 

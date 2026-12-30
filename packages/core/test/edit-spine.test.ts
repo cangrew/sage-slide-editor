@@ -5,7 +5,7 @@ import fc from 'fast-check';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deleteBeat, duplicateBeat, insertBeat, moveBeat, setBeatProps, setChapterProps, setHold, setNotes, spineSources, type SpineSources } from '../src/edit-spine.ts';
+import { deleteBeat, duplicateBeat, insertBeat, moveBeat, setBeatProps, setBuilds, setChapterProps, setHold, setNotes, spineSources, type SpineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles } from '../src/load.ts';
 import { applyToTexts, type Edit } from '../src/patch.ts';
 import { recordTalk } from '../src/record.ts';
@@ -201,5 +201,60 @@ describe('setBeatProps and setChapterProps', () => {
     const s = spineSources(t);
     roundTrip(tx, setBeatProps(s, 'line.title', { label: 'Opening', dark: true }));
     roundTrip(tx, setChapterProps(s, 'line', { label: 'The line, renamed', private: true }));
+  });
+});
+
+describe('setBuilds', () => {
+  const steps = [{ sel: '#a', effect: 'in', t: 0.5, dur: 0.3 }, { sel: '#b', preset: 'rise', t: 1 }];
+  type Beat = Record<string, unknown>;
+  const d4c = (t: Record<string, string>) => (JSON.parse(t['talk.json']!) as Spine).chapters.find((c) => c.id === 'tools')!.beats.find((b) => b.id === 'd4c')!;
+
+  it('adds builds to tools.d4c as the last member, canonically indented, and reverts exactly', () => {
+    const { t, texts } = fixture();
+    const out = roundTrip(texts, setBuilds(spineSources(t), 'tools.d4c', steps));
+    expect(Object.keys(d4c(out))).toEqual(['id', 'label', 'notes', 'hold', 'builds']);
+    expect(d4c(out).builds).toEqual(steps);
+    expect(out['talk.json']).toBe(canonical(out['talk.json']!));
+  });
+
+  it('replaces builds in place (key order kept) and null removes the member', () => {
+    const { t, texts } = fixture();
+    const added = applyToTexts(texts, setBuilds(spineSources(t), 'tools.d4c', steps).patches);
+    const src2: SpineSources = { spine: { path: 'talk.json', text: added['talk.json']! } };
+    const moved = roundTrip(added, setNotes(src2, 'tools.d4c', null));
+    const src3: SpineSources = { spine: { path: 'talk.json', text: moved['talk.json']! } };
+    const withHold = roundTrip(moved, setHold(src3, 'tools.d4c', 7));
+    const src4: SpineSources = { spine: { path: 'talk.json', text: withHold['talk.json']! } };
+    const replaced = roundTrip(withHold, setBuilds(src4, 'tools.d4c', [{ sel: '#c', effect: 'show', t: 2 }]));
+    expect(Object.keys(d4c(replaced) as Beat)).toEqual(['id', 'label', 'hold', 'builds']);
+    expect(d4c(replaced).builds).toEqual([{ sel: '#c', effect: 'show', t: 2 }]);
+    expect(replaced['talk.json']).toBe(canonical(replaced['talk.json']!));
+    const removed = roundTrip(added, setBuilds(src2, 'tools.d4c', null));
+    expect(removed['talk.json']).toBe(texts['talk.json']);
+  });
+
+  it('null on a beat without builds is an empty edit', () => {
+    const { t } = fixture();
+    expect(setBuilds(spineSources(t), 'tools.d4c', null).patches).toEqual([]);
+  });
+
+  it('edits a public-block beat and keeps single-line formatting', () => {
+    const text = `{"format":"sage-talk/1","title":"T","chapters":[],
+  "public": {"label":"End","beats":[{"id":"end","label":"Paper"}]}}`;
+    const texts = { 'talk.json': text };
+    const src: SpineSources = { spine: { path: 'talk.json', text } };
+    const out = roundTrip(texts, setBuilds(src, 'public.end', [{ sel: '#q', effect: 'in', t: 0 }]));
+    expect(out['talk.json']).toContain('{"id":"end","label":"Paper", "builds":[');
+    expect(JSON.parse(out['talk.json']!).public.beats[0].builds).toEqual([{ sel: '#q', effect: 'in', t: 0 }]);
+    const back = roundTrip(out, setBuilds({ spine: { path: 'talk.json', text: out['talk.json']! } }, 'public.end', null));
+    expect(back['talk.json']).toBe(text);
+  });
+
+  it('refuses a builds value that is not an array of objects', () => {
+    const { t } = fixture();
+    const src = spineSources(t);
+    expect(() => setBuilds(src, 'tools.d4c', {} as never)).toThrow(expect.objectContaining({ code: 'bad-builds' }));
+    expect(() => setBuilds(src, 'tools.d4c', [1] as never)).toThrow(expect.objectContaining({ code: 'bad-builds' }));
+    expect(() => setBuilds(src, 'tools.nope', [])).toThrow(expect.objectContaining({ code: 'no-beat' }));
   });
 });
