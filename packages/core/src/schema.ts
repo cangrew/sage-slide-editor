@@ -12,12 +12,21 @@ export const FORMAT_VERSION = 'sage-talk/1' as const;
 const Id = z.string().regex(/^[A-Za-z0-9_-]+$/, 'ids use letters, digits, "-" and "_" only');
 const Time = z.number().finite().nonnegative();
 
-/** PLAN 3.4 declarative build step. Accepted by the schema; the runtime does not run them yet. */
+/**
+ * PLAN 3.4 declarative build step: an effect step or a preset step. Deliberately loose (no refine)
+ * so one bad step never nulls the spine; checkBuildStep (builds.ts) reports what is wrong.
+ */
 export const BuildStepSchema = z.object({
   sel: z.string(),
-  effect: z.enum(['in', 'out', 'show', 'hide', 'words', 'anim', 'set']),
   t: Time,
-  dur: Time.optional(),
+  effect: z.string().optional(),
+  preset: z.string().optional(),
+  params: z.unknown().optional(),
+  start: z.unknown().optional(),
+  dur: z.unknown().optional(),
+  ease: z.unknown().optional(),
+  repeat: z.unknown().optional(),
+  stagger: z.unknown().optional(),
 }).catchall(z.unknown());
 
 export const BeatSchema = z.object({
