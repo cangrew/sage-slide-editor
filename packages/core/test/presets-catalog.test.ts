@@ -42,6 +42,13 @@ describe('presetCatalog', () => {
     expect(r.problems).toEqual(['presets.fade.id: "other" does not match its key "fade"']);
   });
 
+  it('a raw "__proto__" key is reported, not dropped', () => {
+    const raw = JSON.parse(`{"__proto__": ${JSON.stringify(doc('x'))}, "ok": ${JSON.stringify(doc('ok'))}}`);
+    const r = presetCatalog(raw, []);
+    expect([...r.catalog.keys()]).toEqual(['ok']);
+    expect(r.problems).toEqual(['presets.__proto__.id: "x" does not match its key "__proto__"']);
+  });
+
   it('a missing or non-object presets member gives only the built-ins', () => {
     expect([...presetCatalog(undefined, [builtin('pop')]).catalog.keys()]).toEqual(['pop']);
     expect(presetCatalog([1], []).problems).toEqual(['presets: is not an object of presets by id']);
@@ -76,5 +83,12 @@ describe('lowerPresetStep', () => {
   it('params that are not an object give a problem', () => {
     const r = lowerPresetStep({ sel: '#x', preset: 'fade', params: [1] }, catalog);
     expect(r).toEqual({ calls: null, problems: ['params: is not an object'] });
+  });
+
+  it('a dur that is not a number gives its own problem', () => {
+    for (const dur of ['0.5', null, Number.NaN]) {
+      const r = lowerPresetStep({ sel: '#x', preset: 'fade', dur }, catalog);
+      expect(r).toEqual({ calls: null, problems: ['dur: is not a number'] });
+    }
   });
 });

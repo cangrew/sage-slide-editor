@@ -14,12 +14,15 @@ export interface PresetStep {
   sel: string;
   preset: string;
   params?: unknown;
-  dur?: number;
+  /** Checked by lowerPresetStep: build steps type dur as unknown, so a string can arrive here. */
+  dur?: unknown;
   [key: string]: unknown;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 export function isPresetStep(step: unknown): step is PresetStep {
   return isRecord(step) && typeof step.sel === 'string' && typeof step.preset === 'string';
@@ -35,7 +38,11 @@ function parseTalkPreset(id: string, raw: unknown): TalkEntry {
   return { id, doc: preset, problems: [] };
 }
 
-/** Builds the catalog from the spine's raw presets member and the built-in documents. */
+/**
+ * Builds the catalog from the talk's presets member and the built-in documents. Pass the raw
+ * talk.json value (from JSON.parse), not spine.presets after parseSpine: zod's record rebuild
+ * drops an own "__proto__" key silently, so that entry would never be reported.
+ */
 export function presetCatalog(raw: unknown, builtins: readonly Preset[]): CatalogResult {
   const base = builtins.map((doc): [string, CatalogEntry] => [doc.id, { doc, scope: 'builtin' }]);
   if (raw !== undefined && !isRecord(raw))
@@ -55,6 +62,7 @@ export function lowerPresetStep(step: PresetStep, catalog: PresetCatalog): Expan
   const entry = catalog.get(step.preset);
   if (!entry) return { calls: null, problems: [`preset: "${step.preset}" is not a known preset`] };
   if (step.params !== undefined && !isRecord(step.params)) return { calls: null, problems: ['params: is not an object'] };
+  if (step.dur !== undefined && !isFiniteNumber(step.dur)) return { calls: null, problems: ['dur: is not a number'] };
   return expandPreset(entry.doc, {
     ...(step.params !== undefined ? { params: step.params } : {}),
     ...(step.dur !== undefined ? { dur: step.dur } : {}),
