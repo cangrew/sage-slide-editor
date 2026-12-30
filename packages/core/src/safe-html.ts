@@ -14,7 +14,10 @@ const SVG_TAGS = [
   'svg', 'g', 'path', 'line', 'polyline', 'polygon', 'rect', 'circle', 'ellipse', 'text', 'tspan', 'defs',
   'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'use', 'title', 'desc',
 ];
-const SAFE_TAGS = new Set([...HTML_TAGS, ...SVG_TAGS]);
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+// A tag is safe only in its own namespace: an HTML <title> is RCDATA to parse5 but live markup elsewhere.
+const SAFE_TAGS = new Map([[HTML_NS, new Set(HTML_TAGS)], [SVG_NS, new Set(SVG_TAGS)]]);
 
 const COMMON_ATTRS = ['id', 'class', 'style', 'role', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan'];
 const SVG_ATTRS = [
@@ -63,7 +66,7 @@ function checkAttr(tag: string, name: string, value: string): SafeHtmlResult {
 }
 
 function checkElement(el: P5.Element): SafeHtmlResult {
-  if (!SAFE_TAGS.has(el.tagName)) return refuse(`<${el.tagName}>`);
+  if (!SAFE_TAGS.get(el.namespaceURI)?.has(el.tagName)) return refuse(`<${el.tagName}>`);
   for (const a of el.attrs) {
     const r = checkAttr(el.tagName, a.prefix ? `${a.prefix}:${a.name}` : a.name, a.value);
     if (!('ok' in r)) return r;
@@ -81,8 +84,11 @@ function checkChildren(node: P5.ParentNode): SafeHtmlResult {
 }
 
 /** Check that `html` holds only allowlisted tags, attributes, URLs and style values.
- * 'svg-file' mode also refuses DTD entity declarations (entity expansion attacks). */
+ * 'svg-file' mode also refuses any DOCTYPE: an XML parser would expand its entities and apply its
+ * ATTLIST defaults, which parse5 never sees. */
 export function checkFragment(html: string, mode: SafeHtmlMode): SafeHtmlResult {
-  if (mode === 'svg-file' && /<!ENTITY/i.test(html)) return refuse('DOCTYPE with ENTITY');
+  if (mode === 'svg-file' && /<!(DOCTYPE|ENTITY)/i.test(html)) {
+    return refuse(/<!ENTITY/i.test(html) ? 'DOCTYPE with ENTITY' : 'DOCTYPE');
+  }
   return checkChildren(parseFragment(html));
 }

@@ -74,4 +74,20 @@ describe('checkFragment refuses unsafe markup', () => {
     expect(r).toMatchObject({ code: 'unsafe-html' });
     expect('detail' in r && r.detail).toContain('ENTITY');
   });
+
+  it('svg-file mode refuses a DOCTYPE with an ATTLIST default', () => {
+    const svg = '<!DOCTYPE svg [<!ATTLIST svg onload CDATA "alert(1)">]><svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    expect(checkFragment(svg, 'svg-file')).toEqual({ code: 'unsafe-html', detail: 'DOCTYPE' });
+  });
+
+  it('refuses an HTML-namespace title, whose RCDATA hides markup from parse5', () => {
+    const nested = '<svg xmlns="http://www.w3.org/2000/svg"><title><title><script>alert(1)</script></title></title></svg>';
+    const top = '<?x ?><title xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></title>';
+    const img = '<title><img src=x onerror=alert(1)></title>';
+    for (const mode of ['element', 'svg-file'] as const) {
+      for (const html of [nested, top, img]) {
+        expect(checkFragment(html, mode)).toEqual({ code: 'unsafe-html', detail: '<title>' });
+      }
+    }
+  });
 });
