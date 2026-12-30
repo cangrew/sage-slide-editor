@@ -11,6 +11,7 @@ import { sleep, waitFor, type SelfTestContext } from '../selftest/runner.ts';
 import { claudeOf } from './install.ts';
 import type { ClaudeController } from './claude-controller.ts';
 import { capturePane, clickTab, pageEval } from './selftest-helpers.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const FILES: Record<string, string> = {
   'talk/talk.json': '{"format":"sage-talk/1","title":"T","materials":{"paper":"../paper","pdf":"../paper/main.pdf","package":"../UI-Program-Repair"},"chapters":[]}',
@@ -66,7 +67,7 @@ async function listed(app: App, ctx: SelfTestContext, claude: ClaudeController, 
   ctx.check(shows, 'materials: the tab shows the entries, an opened folder and a missing path');
   await sleep(400);
   await capturePane(app, ctx, '.navigator-pane', 'materials.png');
-  const win = await app.window?.webContents.capturePage();
+  const win = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (win && !win.isEmpty()) ctx.write('window-materials.png', win.toPNG());
 }
 
@@ -78,13 +79,13 @@ async function previews(app: App, ctx: SelfTestContext, claude: ClaudeController
   const image = await waitFor(5, () => pageEval(app, `(() => { const i = document.querySelector('.preview-image'); return !!i && i.complete && i.naturalWidth > 0; })()`));
   ctx.check(image, 'materials: an image previews through sage-film://');
   await sleep(200);
-  const img = await app.window?.webContents.capturePage();
+  const img = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (img && !img.isEmpty()) ctx.write('materials-image.png', img.toPNG());
   claude.showPreview(join(base, 'paper/main.pdf'));
   const pdf = await waitFor(5, () => pageEval(app, `!!document.querySelector('iframe.preview-pdf')?.src.startsWith('sage-film://')`));
   ctx.check(pdf && app.store.state.claude.preview?.kind === 'pdf', 'materials: a PDF previews in the PDF viewer');
   await sleep(1500);
-  const win = await app.window?.webContents.capturePage();
+  const win = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (win && !win.isEmpty()) ctx.write('materials-preview.png', win.toPNG());
   let refused = false;
   try { claude.showPreview('/etc/passwd'); } catch { refused = true; }
