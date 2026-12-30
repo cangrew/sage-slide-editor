@@ -196,4 +196,17 @@ describe('deleteElement', () => {
     expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p></div>'), 'b'))).toBe('no-element');
     expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p><p id="a">b</p></div>'), 'a'))).toBe('duplicate-element');
   });
+  it('refuses an element that contains a scene root', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const text = '<section id="w">\n  <div class="scene" id="s"><p id="a">a</p></div>\n</section>';
+    expect(code(() => deleteElement(file(text), 'w'))).toBe('scene-root');
+    expect(code(() => deleteElement(file('<div id="w"><div><div class="scene" id="s">in</div></div></div>'), 'w'))).toBe('scene-root');
+    expect(del(text, 'a')).toBe('<section id="w">\n  <div class="scene" id="s"></div>\n</section>');
+  });
+  it('refuses a misnested element whose source range does not match its subtree', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><b id="x"><i>q</b>z</i></div>'), 'x'))).toBe('misnested');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><i id="y">q<b>r</i>z</b></div>'), 'y'))).toBe('misnested');
+    expect(del('<div class="scene" id="s"><b id="x"><i>q</i></b>z</div>', 'x')).toBe('<div class="scene" id="s">z</div>');
+  });
 });
