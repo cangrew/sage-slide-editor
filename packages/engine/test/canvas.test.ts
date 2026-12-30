@@ -83,16 +83,16 @@ afterAll(async () => {
 });
 
 /** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-async function open(file: string, { width = 1920, height = 1080 } = {}): Promise<Page> {
+async function open(file: string, { width = 1920, height = 1080, build = false } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate(() => {
+  await page.evaluate((build) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50 });
-  });
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(build ? { build } : {}) });
+  }, build);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
@@ -809,6 +809,47 @@ describe('keyboard-only operation', () => {
     expect(await msgs(p)).toEqual([]);
     await p.evaluate(() => (window as any).SageCanvas.disable());
     expect(await p.evaluate(() => !!document.querySelector('.sage-canvas-overlay'))).toBe(false);
+    await p.close();
+  });
+});
+
+describe('building (opts.build)', () => {
+  const H = [1050, 730] as const; // a point on #h's "Hello"
+  it('posts delete for the selection on Delete and Backspace', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }]);
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }]);
+    await p.keyboard.press('Control+Backspace'); // Ctrl keys stay the app's
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select(null));
+    await msgs(p);
+    await p.keyboard.press('Delete'); // nothing selected
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('deletes a character while editing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.mouse.click(...Object.values(await at(p, ...H)) as [number, number]);
+    await p.keyboard.type('X');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'text', id: 'h', html: 'Hello <b>bold</b> worl' });
+    await p.close();
+  });
+
+  it('posts nothing without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([]);
     await p.close();
   });
 });
