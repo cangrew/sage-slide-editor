@@ -59,6 +59,15 @@ describe('ClaudeTurnRecorder', () => {
     expect(out.excluded).toEqual([{ rel: 'scenes/new.html', reason: 'created' }]);
   });
 
+  it('keeps a leading UTF-8 BOM so before round-trips to the original bytes', () => {
+    const original = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
+    put('talk.md', original);
+    rec.before('talk.md');
+    put('talk.md', 'b');
+    const [file] = rec.finish(read).files;
+    expect(Buffer.from(file?.before ?? '')).toEqual(original);
+  });
+
   it('excludes binary files and files over the per-file cap', () => {
     put('img.png', Buffer.from([0x89, 0x50, 0x00, 0x47]));
     put('big.txt', 'x'.repeat(FILE_CAP + 1));

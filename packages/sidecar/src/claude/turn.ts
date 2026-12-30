@@ -22,7 +22,8 @@ export interface TurnRecord { turn: string | null; files: TurnFile[]; excluded: 
 type Text = { ok: true; text: string | null; bytes: number } | { ok: false; reason: 'tooLarge' | 'binary' };
 interface Entry { before: Text; mixed: boolean }
 
-const utf8 = new TextDecoder('utf-8', { fatal: true });
+// ignoreBOM keeps a leading BOM in the text, so restoring `before` writes back the same bytes.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** Decodes a file as text within the per-file cap; NUL bytes or invalid UTF-8 count as binary. */
 function asText(buf: Buffer | null): Text {
