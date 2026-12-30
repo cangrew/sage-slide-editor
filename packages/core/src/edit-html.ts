@@ -1,8 +1,9 @@
-// edit-html.ts — scene edits on source text: setText, setStyle, setAttr. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, insertElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit } from './patch.ts';
+import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+import { template, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 
 function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
@@ -32,6 +33,76 @@ function hasDuplicateAttr(text: string, el: SceneElement, name: string): boolean
   const tag = text.slice(st.startOffset, st.endOffset).replace(/"[^"]*"|'[^']*'/g, (m) => " ".repeat(m.length));
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return (tag.match(new RegExp(`\\s${esc}(?=[\\s=/>])`, "gi"))?.length ?? 0) > 1;
+}
+
+/** The whitespace that starts the line before `offset`, or null when other text precedes it there. */
+function lineIndent(text: string, offset: number): string | null {
+  const lead = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset);
+  return /^[ \t]*$/.test(lead) ? lead : null;
+}
+
+/** One indentation unit, a tab when the parent is tab-indented, else two spaces. */
+const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
+
+/**
+ * A patch that inserts `html` as the index-th element child of `parent` (default: last). It
+ * goes on its own line at the previous sibling's indentation (the next sibling's when it is
+ * first), inline when that sibling shares its line, and an empty parent gets the parent's
+ * indentation plus one unit.
+ */
+export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: string, index?: number): Patch {
+  const text = scene.text, st = parent.loc.startTag, et = parent.loc.endTag;
+  if (!st || !et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset);
+  const kids = els.filter((e) => e.parent === me);
+  const at = index ?? kids.length;
+  if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const patch = (offset: number, newText: string): Patch => ({ file: scene.path, range: [offset, offset], newText });
+  const prev = kids[at - 1];
+  if (prev) {
+    const ind = lineIndent(text, prev.loc.startOffset);
+    return patch(prev.loc.endOffset, ind === null ? html : eol + ind + html);
+  }
+  const next = kids[0];
+  if (next) {
+    const ind = lineIndent(text, next.loc.startOffset);
+    return patch(next.loc.startOffset, ind === null ? html : html + eol + ind);
+  }
+  const own = lineIndent(text, st.startOffset) ?? '';
+  const closeOnOwnLine = text.slice(st.endOffset, et.startOffset).includes('\n');
+  return patch(st.endOffset, eol + own + indentUnit(own) + html + (closeOnOwnLine ? '' : eol + own));
+}
+
+export interface InsertElementArgs {
+  kind: PrimitiveKind;
+  /** The id of the .scene element the new element goes in. */
+  root: string;
+  id: string;
+  box: PrimitiveBox;
+  text?: string;
+  src?: string;
+  alt?: string;
+  made?: MadeBy;
+  /** Position among the root's element children (default: last). */
+  index?: number;
+}
+
+/** Insert a primitive (template()) into the .scene element #root of this file. */
+export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
+  const { kind, root, index, ...opts } = args;
+  const els = sceneElements(scene.text);
+  const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
+  if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
+  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-element', `#${args.id} already exists in ${scene.path}`);
+  let html: string;
+  try {
+    html = template(kind, opts);
+  } catch (e) {
+    throw new EditError('bad-element', (e as Error).message);
+  }
+  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, roots[0]!, html, index)]);
 }
 
 /** Where a new attribute goes: just before `>` or `/>` of the start tag. */
