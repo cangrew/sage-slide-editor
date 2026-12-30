@@ -2,7 +2,7 @@
 // deleteBeat, duplicateBeat, moveBeat, setHold, setNotes, setBuilds. talk.json keeps its formatting
 // and key order; motion registrations move/copy/rename as whole line blocks.
 import { parseJsonAst, member, type JsonArray, type JsonNode, type JsonObject } from './jsonast.ts';
-import { emit, indentUnit, itemIndent, itemText, removeMemberPatch, rewriteArrayPatch, setMemberPatch } from './jsonedit.ts';
+import { emit, indentUnit, isPlainJson, itemIndent, itemText, removeMemberPatch, rewriteArrayPatch, setMemberPatch } from './jsonedit.ts';
 import type { LoadedTalk, SourceFile } from './load.ts';
 import { deletionRange, insertionAfter, quoteId, registrations, renamedBlock } from './motionsrc.ts';
 import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
@@ -92,12 +92,24 @@ export function setNotes(src: SpineSources, ref: string, notes: string | null): 
 /** One build step as written to talk.json (its shape is checked by the caller, not here). */
 export type BuildStepInput = Readonly<Record<string, unknown>>;
 
-const isStep = (s: unknown) => typeof s === 'object' && s !== null && !Array.isArray(s);
+/** Most steps one beat's builds may hold. */
+export const MAX_BUILD_STEPS = 500;
+
+const isStep = (s: unknown) => typeof s === 'object' && s !== null && !Array.isArray(s) && isPlainJson(s);
+
+/** Refuse builds that talk.json cannot hold as written: only null or plain step objects pass. */
+function checkBuilds(builds: unknown): void {
+  if (builds === null) return;
+  if (!Array.isArray(builds)) throw new EditError('bad-builds', 'builds must be an array of step objects or null');
+  if (builds.length > MAX_BUILD_STEPS) throw new EditError('bad-builds', `a beat holds at most ${MAX_BUILD_STEPS} build steps`);
+  if (!isPlainJson(builds) || !builds.every(isStep)) throw new EditError('bad-builds', 'each build step must be a plain JSON object (finite numbers, no holes)');
+}
 
 /** Replace (or with null, remove) a beat's builds array. */
 export function setBuilds(src: SpineSources, ref: string, builds: readonly BuildStepInput[] | null): Edit {
-  if (builds !== null && !(Array.isArray(builds) && builds.every(isStep))) throw new EditError('bad-builds', 'builds must be an array of step objects or null');
+  checkBuilds(builds);
   const { node } = locate(src, ref);
+  if (node.members.filter((m) => m.key === 'builds').length > 1) throw new EditError('duplicate-key', `beat "${ref}" has more than one "builds" key`);
   const f = src.spine.path, t = src.spine.text;
   const p = builds === null ? removeMemberPatch(f, t, node, 'builds') : setMemberPatch(f, t, node, 'builds', builds);
   return finish(src, p ? [p] : []);
