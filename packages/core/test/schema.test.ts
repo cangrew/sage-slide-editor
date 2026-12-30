@@ -51,4 +51,28 @@ describe('schema', () => {
     expect(r.spine).not.toBeNull();
     expect(r.diagnostics).toMatchObject([{ code: 'schema-unknown-key', severity: 'warning' }]);
   });
+
+  describe('presets member', () => {
+    const base = spineOf([{ id: 'c', beats: [{ id: 'a' }] }]);
+
+    it('parses a spine with presets and keeps the member', () => {
+      const presets = { x: { format: 'sage-preset/1', name: 'x', steps: [{ opacity: [0, 1] }] } };
+      const r = parseSpine({ ...base, presets });
+      expect(r.spine).not.toBeNull();
+      expect(r.spine!.presets).toEqual(presets);
+    });
+
+    it('still parses when presets holds garbage', () => {
+      const presets = { bad: 42, worse: null, odd: ['not', 'a', 'preset'], fn: 'function(){}' };
+      const r = parseSpine({ ...base, presets });
+      expect(r.spine).not.toBeNull();
+      expect(r.spine!.presets).toEqual(presets);
+      expect(r.diagnostics.filter((d) => d.code === 'schema-invalid')).toEqual([]);
+    });
+
+    it('gives no schema-unknown-key warning for presets', () => {
+      const r = parseSpine({ ...base, presets: { x: {} } });
+      expect(r.diagnostics.filter((d) => d.code === 'schema-unknown-key')).toEqual([]);
+    });
+  });
 });

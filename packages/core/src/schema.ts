@@ -68,6 +68,11 @@ export const SpineSchema = z.object({
   defaults: z.object({ holdPad: Time.optional(), /** Seconds after the last hold; runtime default 1.0. */ tail: Time.optional() }).optional(),
   chapters: z.array(ChapterSchema),
   public: PublicSchema.optional(),
+  /**
+   * Talk presets (sage-preset/1) by name. Deliberately permissive so one bad preset never nulls
+   * the spine: each preset is checked on its own by parsePreset.
+   */
+  presets: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type TalkSpine = z.output<typeof SpineSchema>;
@@ -82,7 +87,7 @@ export const DEFAULT_HOLD_PAD = 1.0;
 export const DEFAULT_TAIL = 1.0;
 
 const KNOWN: Record<string, readonly string[]> = {
-  root: ['format', 'title', 'venue', 'stage', 'theme', 'layers', 'lib', 'materials', 'defaults', 'chapters', 'public'],
+  root: ['format', 'title', 'venue', 'stage', 'theme', 'layers', 'lib', 'materials', 'defaults', 'chapters', 'public', 'presets'],
   stage: ['width', 'height'],
   defaults: ['holdPad', 'tail'],
   chapter: ['id', 'label', 'scene', 'motion', 'dark', 'private', 'backup', 'beats'],
