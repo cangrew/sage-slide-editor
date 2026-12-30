@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUILD_EFFECTS, STEP_KEYS, checkBuildStep } from '../src/builds.ts';
+import { BUILD_EFFECTS, STEP_KEYS, checkBuildStep, lowerStep, resolveAnchors, type LoweredStep } from '../src/builds.ts';
+import { presetCatalog } from '../src/presets/catalog.ts';
 
 describe('checkBuildStep', () => {
   it('passes a plain effect step and a plain preset step', () => {
@@ -56,5 +57,57 @@ describe('checkBuildStep', () => {
     expect(Object.keys(BUILD_EFFECTS)).toEqual(['in', 'out', 'show', 'hide']);
     expect(BUILD_EFFECTS.in).toContain('blur');
     expect(STEP_KEYS).toContain('preset');
+  });
+});
+
+const fade = {
+  format: 'sage-preset/1', id: 'fade', name: 'Fade', category: 'entrance', dur: 0.5, params: {},
+  calls: [{ fn: 'anim', dur: 'dur', kf: [{ opacity: 0 }, { opacity: 1 }] }],
+};
+const { catalog } = presetCatalog({ fade }, []);
+
+describe('lowerStep', () => {
+  it('an effect step lowers to one in call with its options', () => {
+    expect(lowerStep({ sel: '#x', effect: 'in', t: 0.2, x: -20, ease: 'out', stagger: 0.1 }, catalog)).toEqual({
+      sel: '#x', start: 'beat', t: 0.2,
+      x: [{ fn: 'in', at: 0, dur: 1, kf: [{ opacity: 0 }, { opacity: 1 }], ease: 'out', stagger: 0.1, kind: 'entrance', rel: ['opacity'], opts: { x: -20 } }],
+    });
+    expect(lowerStep({ sel: '#x', effect: 'hide', t: 1 }, catalog)?.x).toMatchObject([{ fn: 'hide', dur: 0.01, kind: 'exit' }]);
+  });
+
+  it('a preset step lowers through the catalog', () => {
+    expect(lowerStep({ sel: '#x', preset: 'fade', start: 'after', dur: 2 }, catalog)).toEqual({
+      sel: '#x', start: 'after', t: 0,
+      x: [{ fn: 'anim', at: 0, dur: 2, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] }],
+    });
+  });
+
+  it('an invalid step or an unknown preset lowers to null', () => {
+    expect(lowerStep({ sel: '#x', t: 0, effect: 'in', preset: 'fade' }, catalog)).toBeNull();
+    expect(lowerStep({ sel: '#x', t: 0, effect: 'in', start: 'later' }, catalog)).toBeNull();
+    expect(lowerStep({ sel: '#x', t: 0, preset: 'nope' }, catalog)).toBeNull();
+    expect(lowerStep({ t: 0, effect: 'in' }, catalog)).toBeNull();
+  });
+});
+
+describe('resolveAnchors', () => {
+  const call = (dur: number, stagger?: number) => ({ fn: 'in' as const, at: 0, dur, kf: [], kind: 'entrance' as const, rel: [], ...(stagger !== undefined ? { stagger } : {}) });
+  const step = (start: LoweredStep['start'], t: number, dur: number, stagger?: number): LoweredStep => ({ sel: '#x', start, t, x: [call(dur, stagger)] });
+  const one = () => 1;
+
+  it('chains with and after steps', () => {
+    const steps = [step('beat', 1, 0.5), step('with', 0, 2), step('after', 0, 1), step('after', 0.25, 1), step('beat', 0.5, 1)];
+    expect(resolveAnchors(steps, 0, one)).toEqual([1, 1, 3, 4.25, 0.5]);
+  });
+
+  it('the first after waits for the JS end and a first with starts at the beat', () => {
+    expect(resolveAnchors([step('after', 0, 1), step('with', 0, 1)], 2.5, one)).toEqual([2.5, 2.5]);
+    expect(resolveAnchors([step('with', 0.5, 1)], 2.5, one)).toEqual([0.5]);
+  });
+
+  it('stagger extends the end by stagger x (n minus 1)', () => {
+    const steps = [step('beat', 0, 1, 0.2), step('after', 0, 1)];
+    expect(resolveAnchors(steps, 0, (sel) => (sel === '#x' ? 4 : 0))).toEqual([0, 1.6]);
+    expect(resolveAnchors(steps, 0, () => 0)).toEqual([0, 1]);
   });
 });

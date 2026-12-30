@@ -1,6 +1,9 @@
 // builds.ts: the rules for one declarative build step (PLAN 3.4). The schema accepts any step so a
 // typo never nulls the spine; checkBuildStep says what is wrong with it (A3.4 reports these as
-// build-step-invalid diagnostics).
+// build-step-invalid diagnostics). lowerStep turns a step into LoweredCall[] and resolveAnchors
+// places each step in its beat (A3.6).
+import { lowerPresetStep, type PresetCatalog } from './presets/catalog.ts';
+import { RELATIVE_PROPS, type LoweredCall, type LoweredKeyframe } from './presets/expand.ts';
 
 /** Each built-in effect and the effect-specific keys it reads. */
 export const BUILD_EFFECTS = {
@@ -78,4 +81,73 @@ export function checkBuildStep(step: Record<string, unknown>): BuildStepCheck {
     errors: [...sourceErrors(step), ...valueErrors(step)],
     warnings: unknownKeyWarnings(step),
   };
+}
+
+export type StepStart = (typeof STARTS)[number];
+
+/** A step lowered once in core: the film, the engine and the recorder all play x. */
+export interface LoweredStep { sel: string; start: StepStart; t: number; x: LoweredCall[] }
+
+interface EffectShape { dur: number; kf: LoweredKeyframe[]; kind: LoweredCall['kind'] }
+
+/** The default dur and recorded keyframes of each effect, matching talk.js and record.ts. */
+const EFFECT_SHAPES: Record<BuildEffect, EffectShape> = {
+  in: { dur: 1, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance' },
+  out: { dur: 0.6, kf: [{ opacity: 0 }], kind: 'exit' },
+  show: { dur: 0.01, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance' },
+  hide: { dur: 0.01, kf: [{ opacity: 0 }, { opacity: 0 }], kind: 'exit' },
+};
+
+/** Step keys the call carries itself, so they stay out of opts. */
+const CALL_KEYS: ReadonlySet<string> = new Set(['dur', 'ease', 'stagger']);
+
+function lowerEffect(effect: BuildEffect, step: Record<string, unknown>): LoweredCall {
+  const shape = EFFECT_SHAPES[effect];
+  const optKeys = BUILD_EFFECTS[effect].filter((k) => !CALL_KEYS.has(k) && step[k] !== undefined);
+  return {
+    fn: effect,
+    at: 0,
+    dur: typeof step.dur === 'number' ? step.dur : shape.dur,
+    kf: shape.kf,
+    ...(typeof step.ease === 'string' ? { ease: step.ease } : {}),
+    ...(typeof step.stagger === 'number' ? { stagger: step.stagger } : {}),
+    kind: shape.kind,
+    rel: RELATIVE_PROPS.filter((p) => shape.kf.some((k) => k[p] !== undefined)),
+    ...(optKeys.length ? { opts: Object.fromEntries(optKeys.map((k) => [k, step[k]])) } : {}),
+  };
+}
+
+function lowerCalls(step: Record<string, unknown>, sel: string, catalog: PresetCatalog): LoweredCall[] | null {
+  if (isEffect(step.effect)) return [lowerEffect(step.effect, step)];
+  if (typeof step.preset !== 'string') return null;
+  return lowerPresetStep({ ...step, sel, preset: step.preset }, catalog).calls;
+}
+
+/** Lowers one step, or null when checkBuildStep has errors, sel is missing or the preset fails. */
+export function lowerStep(step: Record<string, unknown>, catalog: PresetCatalog): LoweredStep | null {
+  if (typeof step.sel !== 'string' || checkBuildStep(step).errors.length) return null;
+  const x = lowerCalls(step, step.sel, catalog);
+  if (!x) return null;
+  const start = (step.start ?? 'beat') as StepStart;
+  return { sel: step.sel, start, t: typeof step.t === 'number' ? step.t : 0, x };
+}
+
+/** Where a call ends after its step starts: at + dur + stagger x (n minus 1) for n targets. */
+const callEnd = (c: LoweredCall, n: number): number => c.at + c.dur + (c.stagger ?? 0) * Math.max(n - 1, 0);
+
+/**
+ * Beat-relative starts, one per step. A beat step starts at t; with and after steps start t after
+ * the previous step's start or end. A first with anchors at the beat, a first after at jsEnd.
+ * countOf(sel) is how many elements sel matches, which sets how far stagger extends an end.
+ */
+export function resolveAnchors(steps: readonly LoweredStep[], jsEnd: number, countOf: (sel: string) => number): number[] {
+  type Prev = { start: number; end: number };
+  const first: Prev = { start: 0, end: jsEnd };
+  return steps.reduce<{ starts: number[]; prev: Prev }>(({ starts, prev }, step) => {
+    const anchor = step.start === 'beat' ? 0 : step.start === 'with' ? prev.start : prev.end;
+    const start = anchor + step.t;
+    const n = countOf(step.sel);
+    const end = start + Math.max(0, ...step.x.map((c) => callEnd(c, n)));
+    return { starts: [...starts, start], prev: { start, end } };
+  }, { starts: [], prev: first }).starts;
 }
