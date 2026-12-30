@@ -16,6 +16,10 @@ const flyIn = () => ({
 type Doc = ReturnType<typeof flyIn> & Record<string, unknown>;
 const withCall = (patch: Record<string, unknown>): Doc => ({ ...flyIn(), calls: [{ ...flyIn().calls[0]!, ...patch }] });
 const withKf = (kf: Record<string, unknown>): Doc => withCall({ kf: [kf] });
+const withEnum = (values: Record<string, unknown>): Record<string, unknown> =>
+  ({ ...flyIn(), params: { direction: { type: 'enum', default: 'left', values: { left: {}, ...values } } } });
+const manyColours = (n: number) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${i}`, { type: 'color', default: 'red' }]));
 
 describe('presets schema', () => {
   it('parses a valid fly-in', () => {
@@ -41,6 +45,22 @@ describe('presets schema', () => {
     ['a sub that escapes the target', withCall({ sub: ', body' }), 'calls.0.sub'],
     ['a sibling sub', withCall({ sub: ' ~ *' }), 'calls.0.sub'],
     ['a dur over 60 s', { ...flyIn(), dur: 61 }, 'dur'],
+    ['an attribute breakout', withKf({ filter: 'blur(1px)" onload="x' }), 'calls.0.kf.0.filter'],
+    ['a rule breakout', withKf({ filter: '0}body{display:none' }), 'calls.0.kf.0.filter'],
+    ['a line break', withKf({ filter: 'blur(1px)\nfoo' }), 'calls.0.kf.0.filter'],
+    ['image-set()', withKf({ filter: 'image-set(x 1x)' }), 'calls.0.kf.0.filter'],
+    ['an offset above 1', withCall({ kf: [{ offset: 2, opacity: 0 }] }), 'calls.0.kf.0.offset'],
+    ['a negative offset', withCall({ kf: [{ offset: -1e308, opacity: 0 }] }), 'calls.0.kf.0.offset'],
+    ['a string offset', withCall({ kf: [{ offset: 'abc', opacity: 0 }] }), 'calls.0.kf.0.offset'],
+    ['decreasing offsets', withCall({ kf: [{ offset: 0.6 }, { opacity: 1 }, { offset: 0.4 }] }), 'calls.0.kf.2.offset'],
+    ['more than 16 params', { ...flyIn(), params: manyColours(17) }, 'params'],
+    ['an over-long label', { ...flyIn(), params: { c: { type: 'color', default: 'red', label: 'x'.repeat(81) } } }, 'params.c.label'],
+    ['more than 16 enum values', withEnum(Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`v${i}`, {}]))), 'params.direction.values'],
+    ['more than 16 enum fields', withEnum({ left: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`f${i}`, 0])) }), 'params.direction.values.left'],
+    ['a non-identifier enum field', withEnum({ left: { 'a b;}': 4 } }), 'params.direction.values.left.a b;}'],
+    ['a constructor enum field', withEnum({ left: { constructor: 3 } }), 'params.direction.values.left.constructor'],
+    ['a __proto__ enum field', withEnum({ left: JSON.parse('{"__proto__": {"x": 1}}') }), 'params.direction.values.left.__proto__'],
+    ['a constructor param', { ...flyIn(), params: { constructor: { type: 'color', default: 'red' } } }, 'params.constructor'],
   ])('rejects %s', (_name, doc, path) => {
     const r = parsePreset(doc);
     expect(r.preset).toBeNull();
@@ -58,7 +78,14 @@ describe('presets schema', () => {
     expect(cssProblem('var(x)')).not.toBeNull();
   });
 
-  it.each(['expression(1)', 'javascript:x', '@import x', 'a<b', 'a;b'])('flags %s as unsafe CSS', s =>
+  it('accepts non-decreasing offsets in 0..1 and {expr} templates', () => {
+    expect(parsePreset(withCall({ kf: [{ offset: 0, opacity: 0 }, { offset: 0.5 }, { offset: 0.5 }, { offset: 1 }] })).problems).toEqual([]);
+    expect(cssProblem('{a * 2}px {b}px')).toBeNull();
+    expect(cssProblem('inset(0 {100 - p}% 0 0)')).toBeNull();
+    expect(parsePreset({ ...flyIn(), params: manyColours(16) }).problems).toEqual([]);
+  });
+
+  it.each(['expression(1)', 'image(x)', 'cross-fade(a, b)', "a'b", 'a>b', '}', '{a;b}', 'javascript:x', '@import x', 'a<b', 'a;b'])('flags %s as unsafe CSS', s =>
     expect(cssProblem(s)).not.toBeNull());
 
   it('made accepts app and claude only', () => {
