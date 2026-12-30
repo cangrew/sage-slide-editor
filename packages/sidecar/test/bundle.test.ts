@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import { BUILD_OPTIONS } from '../scripts/bundle.ts';
 import { MANIFEST_FORMAT } from '../src/runtime.ts';
 import { eventually, FIXTURE, REPO_ROOT } from './helpers.ts';
 
@@ -34,6 +36,15 @@ beforeAll(async () => {
 afterAll(() => { if (base) fs.rmSync(base, { recursive: true, force: true }); });
 
 describe('the bundle', () => {
+  it('bundles the built-in preset JSON modules with the sidecar build options', async () => {
+    const outfile = path.join(base, 'builtin.mjs');
+    const entry = path.join(REPO_ROOT, 'packages/core/src/presets/builtin/index.ts');
+    await build({ ...BUILD_OPTIONS, absWorkingDir: PKG, entryPoints: [entry], outfile });
+    const mod = (await import(outfile)) as { BUILTIN_PRESETS: { id: string; category: string }[] };
+    const entrances = mod.BUILTIN_PRESETS.filter((p) => p.category === 'entrance').map((p) => p.id);
+    expect(entrances).toEqual(['appear', 'fade', 'rise', 'fly-in', 'zoom-in', 'blur-in', 'wipe', 'pop', 'drop', 'words-rise', 'typewriter', 'draw-line']);
+  });
+
   it('has only the Agent SDK and playwright-core as external packages', () => {
     const main = fs.readFileSync(path.join(side, 'dist/main.mjs'), 'utf8');
     const pkgs = new Set([...main.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]!).filter((s) => !s.startsWith('node:') && !/^[a-z_]+$/.test(s)));
