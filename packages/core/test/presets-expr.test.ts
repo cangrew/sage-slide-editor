@@ -1,0 +1,89 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { evaluate, PresetError, type Scope } from '../src/presets/expr.ts';
+
+const scope: Scope = { distance: 200, dur: 0.5, dir: { x: -1, y: 0 }, tint: '#ff0000', bad: 'url(x)' };
+
+describe('evaluate', () => {
+  it('honours precedence, associativity, unary minus and parentheses', () => {
+    expect(evaluate('1 + 2 * 3', scope)).toBe(7);
+    expect(evaluate('(1 + 2) * 3', scope)).toBe(9);
+    expect(evaluate('10 - 4 - 3', scope)).toBe(3);
+    expect(evaluate('12 / 3 / 2', scope)).toBe(2);
+    expect(evaluate('-2 * -3 + 7 % 4', scope)).toBe(9);
+    expect(evaluate('.5 + 1.25', scope)).toBe(1.75);
+  });
+
+  it('reads params and enum fields', () => {
+    expect(evaluate('dir.x * distance', scope)).toBe(-200);
+    expect(evaluate('dur * 2 + dir.y', scope)).toBe(1);
+  });
+
+  it('rejects division by zero, NaN and overflow', () => {
+    for (const src of ['1 / 0', '1 % 0', '0 / 0', 'distance / (dur - 0.5)']) {
+      expect(() => evaluate(src, scope), src).toThrow(PresetError);
+    }
+    expect(() => evaluate('big * big', { big: 1e300 })).toThrow(/finite/);
+    expect(() => evaluate('n', { n: Number.NaN })).toThrow(PresetError);
+  });
+
+  it('rejects unknown identifiers, missing fields and non-numeric values', () => {
+    for (const src of ['nope', 'dir.z', 'dir', 'tint', 'distance.x', 'dir.x.y']) {
+      expect(() => evaluate(src, scope), src).toThrow(PresetError);
+    }
+  });
+
+  it('rejects injection strings', () => {
+    const attacks = ['__proto__', 'constructor', 'dir.constructor', 'dir.__proto__', 'prototype', 'alert(1)',
+      'distance; 1', '`x`', "'a'", '1e3', 'this', 'x => 1', 'distance[0]', 'a = 1', '1 +', '', '(1', '1)'];
+    for (const src of attacks) expect(() => evaluate(src, scope), src).toThrow(PresetError);
+    const evil: Scope = JSON.parse('{"__proto__": 1, "constructor": 2}');
+    expect(() => evaluate('__proto__ + constructor', evil)).toThrow(PresetError);
+    expect(() => evaluate('toString', {})).toThrow(PresetError);
+  });
+
+  it('rejects over-long and over-deep input', () => {
+    expect(evaluate('1+'.repeat(127) + '1', {})).toBe(128);
+    expect(() => evaluate('1+'.repeat(128) + '1', {})).toThrow(/256/);
+    expect(evaluate('('.repeat(31) + '1' + ')'.repeat(31), {})).toBe(1);
+    expect(() => evaluate('('.repeat(40) + '1' + ')'.repeat(40), {})).toThrow(/deep/);
+    expect(() => evaluate('-'.repeat(40) + '1', {})).toThrow(/deep/);
+  });
+
+  type Node = number | { op: '+' | '-' | '*' | '/' | '%'; l: Node; r: Node } | { neg: Node };
+  const PREC = { '+': 1, '-': 1, '*': 2, '/': 2, '%': 2 } as const;
+  const node: fc.Arbitrary<Node> = fc.letrec<{ n: Node }>((tie) => ({
+    n: fc.oneof({ depthSize: 'small', withCrossShrink: true },
+      fc.integer({ min: 0, max: 1000 }),
+      fc.record({ op: fc.constantFrom('+', '-', '*', '/', '%'), l: tie('n'), r: tie('n') }),
+      fc.record({ neg: tie('n') })),
+  })).n;
+  const prec = (n: Node): number => typeof n === 'number' ? 4 : 'neg' in n ? 3 : PREC[n.op];
+  const show = (n: Node): string => {
+    if (typeof n === 'number') return String(n);
+    if ('neg' in n) return '-' + (prec(n.neg) >= 3 ? show(n.neg) : `(${show(n.neg)})`);
+    const l = prec(n.l) >= PREC[n.op] ? show(n.l) : `(${show(n.l)})`;
+    const r = prec(n.r) > PREC[n.op] ? show(n.r) : `(${show(n.r)})`;
+    return `${l} ${n.op} ${r}`;
+  };
+  const ref = (n: Node): number => {
+    if (typeof n === 'number') return n;
+    if ('neg' in n) return -ref(n.neg);
+    const a = ref(n.l), b = ref(n.r);
+    if ((n.op === '/' || n.op === '%') && b === 0) throw new Error('zero');
+    const v = { '+': a + b, '-': a - b, '*': a * b, '/': a / b, '%': a % b }[n.op];
+    if (!Number.isFinite(v)) throw new Error('overflow');
+    return v;
+  };
+
+  it('matches a reference evaluator on random arithmetic', () => {
+    fc.assert(fc.property(node, (n) => {
+      const src = show(n);
+      fc.pre(src.length <= 256);
+      let want: number | undefined;
+      try { want = ref(n); } catch { want = undefined; }
+      if (want === undefined) expect(() => evaluate(src, {})).toThrow(PresetError);
+      else expect(evaluate(src, {})).toBe(want);
+    }), { numRuns: 500 });
+  });
+});
