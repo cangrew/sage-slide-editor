@@ -35,7 +35,7 @@ export const MAX_REPEAT = 10;
 
 /** The EASE names the runtime maps (packages/engine/src/talk.js), plus linear. */
 export const EASE_NAMES = ['out', 'inOut', 'in', 'spring', 'linear'] as const;
-const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+const NUM = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`;
 const BEZIER = new RegExp(String.raw`^cubic-bezier\(\s*(${NUM}(?:\s*,\s*${NUM}){3})\s*\)$`);
 const STEPS = /^steps\(\s*(\d+)\s*(?:,\s*(jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/;
 const LINEAR = /^linear\((.*)\)$/;
@@ -127,10 +127,22 @@ function offsetsOf(kf: readonly LoweredKeyframe[], path: string): number[] {
   });
 }
 
-/** A lone keyframe has no defined cycle start, so its call plays once with a problem. */
+/** Why a call cannot repeat, or null. WAAPI fills a missing 0 or 1 offset from the underlying
+ * value only at the ends of the whole animation, so the cycles in between would differ. */
+function repeatBlocker(kf: readonly LoweredKeyframe[]): string | null {
+  if (kf.length < 2) return 'a call needs at least 2 keyframes to repeat';
+  const first = kf[0]!.offset;
+  const last = kf[kf.length - 1]!.offset;
+  const isOpen = (typeof first === 'number' && first > 0) || (typeof last === 'number' && last < 1);
+  return isOpen ? 'a repeated call needs its first offset at 0 and its last at 1' : null;
+}
+
+/** A call that cannot repeat plays once with a problem. */
 function callRepeat(kf: readonly LoweredKeyframe[], repeat: number, path: string, notes: string[]): number {
-  if (repeat === 1 || kf.length >= 2) return repeat;
-  notes.push(`${path}: a call needs at least 2 keyframes to repeat, so it plays once`);
+  if (repeat === 1) return 1;
+  const blocker = repeatBlocker(kf);
+  if (blocker === null) return repeat;
+  notes.push(`${path}: ${blocker}, so it plays once`);
   return 1;
 }
 

@@ -162,6 +162,20 @@ describe('expandPreset', () => {
     expect(r.calls?.[1]?.kf).toHaveLength(6);
   });
 
+  it('repeat on a call with an open first or last offset gives a problem and plays it once', () => {
+    const doc = pulse({ calls: [
+      { fn: 'anim', dur: 1, kf: [{ offset: 0.2, scale: 1.2 }, { offset: 0.6, scale: 1 }] },
+      { fn: 'anim', dur: 1, kf: [{ scale: 1 }, { offset: 0.5, scale: 1.2 }] },
+      { fn: 'anim', dur: 1, kf: [{ offset: 0, scale: 1 }, { offset: 1, scale: 1.2 }] },
+    ] });
+    const r = expandPreset(doc, { repeat: 2 });
+    const note = (i: number) => `calls.${i}.kf: a repeated call needs its first offset at 0 and its last at 1, so it plays once`;
+    expect(r.problems).toEqual([note(0), note(1)]);
+    expect(r.calls?.[0]?.kf).toEqual([{ offset: 0.2, scale: 1.2 }, { offset: 0.6, scale: 1 }]);
+    expect(r.calls?.[1]?.kf).toHaveLength(2);
+    expect(r.calls?.[2]?.kf.map(k => k.offset)).toEqual([0, 0.5, 0.5, 1]);
+  });
+
   it('repeat outside 1 to 10 gives a problem', () => {
     const r = expandPreset(pulse(), { repeat: 11 });
     expect(r.problems).toEqual(['repeat: 11 is not a whole number from 1 to 10']);
@@ -183,7 +197,8 @@ describe('expandPreset', () => {
   });
 
   it('ease functions WAAPI would reject give a problem', () => {
-    for (const ease of ['cubic-bezier(2,0,3,1)', 'steps(0)', 'steps(1, jump-none)', 'linear(0%, 100%)', 'linear(1)']) {
+    for (const ease of ['cubic-bezier(2,0,3,1)', 'steps(0)', 'steps(1, jump-none)', 'linear(0%, 100%)', 'linear(1)',
+      'cubic-bezier(1., 0, 0, 1)', 'linear(0, 1.)']) {
       const r = expandPreset(pulse({ calls: [{ fn: 'anim', dur: 1, ease, kf: [{ scale: 1 }] }] }));
       expect(r.calls, ease).toBeNull();
       expect(r.problems).toHaveLength(1);
