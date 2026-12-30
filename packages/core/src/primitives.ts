@@ -1,6 +1,8 @@
-// primitives.ts: HTML templates for the elements Direct Building inserts (text, box, ellipse, image).
+// primitives.ts: HTML templates for the elements Direct Building inserts (text, box, ellipse, image, arrow).
 // Every template is one root with class x-<kind>, data-a, data-made and inline absolute geometry.
 // data-made records who made the element: 'app' (the GUI) or 'claude' (Claude's element tools).
+
+import { sceneElements } from './html.ts';
 
 export const PRIMITIVE_KINDS = ['text', 'box', 'ellipse', 'image'] as const;
 export type PrimitiveKind = (typeof PRIMITIVE_KINDS)[number];
@@ -23,6 +25,38 @@ export interface TemplateOptions {
   src?: string;
   alt?: string;
   made?: MadeBy;
+}
+
+export const ARROW_HEADS = ['end', 'both', 'none'] as const;
+export type ArrowHead = (typeof ARROW_HEADS)[number];
+
+/** A stage point in CSS px. */
+export interface ArrowPoint {
+  x: number;
+  y: number;
+}
+
+export interface ArrowSpec {
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head: ArrowHead;
+  width: number;
+}
+
+export interface ArrowTemplateOptions {
+  id: string;
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head?: ArrowHead;
+  width?: number;
+  made?: MadeBy;
+}
+
+/** The generated geometry of an arrow: its stage box, local viewBox and inner shaft and head markup. */
+export interface ArrowParts {
+  box: PrimitiveBox;
+  viewBox: string;
+  inner: string;
 }
 
 const SHAPE_STYLE = 'background:var(--panel);border:2px solid var(--line)';
@@ -72,14 +106,113 @@ function checkSrc(src: string | undefined): string {
   return src;
 }
 
-function opening(tag: string, kind: PrimitiveKind, opts: TemplateOptions, style: string, extra = ''): string {
+const MIN_ARROW_WIDTH = 1;
+const MAX_ARROW_WIDTH = 24;
+const DEFAULT_ARROW_WIDTH = 2;
+const MIN_ARROW_PAD = 12;
+const MIN_HEAD_LENGTH = 10;
+
+/** Rounds to hundredths so generated numbers are short and read back exactly. */
+const round = (v: number): number => Math.round(v * 100) / 100 || 0;
+
+function checkArrow(from: ArrowPoint, to: ArrowPoint, head: unknown, width: unknown): void {
+  if (![from?.x, from?.y, to?.x, to?.y].every((v) => typeof v === 'number' && inRange(v))) {
+    throw new Error(`arrow point must have finite x and y within ${MAX_COORD}: ${JSON.stringify({ from, to })}`);
+  }
+  if (!(ARROW_HEADS as readonly unknown[]).includes(head)) throw new Error(`unknown arrow head ${JSON.stringify(head)}: expected ${ARROW_HEADS.join(', ')}`);
+  if (typeof width !== 'number' || !(width >= MIN_ARROW_WIDTH && width <= MAX_ARROW_WIDTH)) {
+    throw new Error(`arrow width must be between ${MIN_ARROW_WIDTH} and ${MAX_ARROW_WIDTH}: ${JSON.stringify(width)}`);
+  }
+}
+
+/** A head triangle with its tip at `tip`, pointing along the unit vector (ux, uy). */
+function headPath(tip: ArrowPoint, ux: number, uy: number, len: number): string {
+  const bx = tip.x - ux * len;
+  const by = tip.y - uy * len;
+  const half = len / 2;
+  const pts = [[tip.x, tip.y], [bx - uy * half, by + ux * half], [bx + uy * half, by - ux * half]];
+  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${round(x!)} ${round(y!)}`).join(' ');
+  return `<path class="head" d="${d} Z" fill="currentColor"/>`;
+}
+
+/** The box, viewBox and inner markup of an arrow from `from` to `to`. Pure; throws on bad input. */
+export function arrowParts(from: ArrowPoint, to: ArrowPoint, { head, width }: { head: ArrowHead; width: number }): ArrowParts {
+  checkArrow(from, to, head, width);
+  const pad = Math.max(3 * width, MIN_ARROW_PAD);
+  const x = round(Math.min(from.x, to.x) - pad);
+  const y = round(Math.min(from.y, to.y) - pad);
+  const box = { x, y, w: round(Math.abs(to.x - from.x) + 2 * pad), h: round(Math.abs(to.y - from.y) + 2 * pad) };
+  const a = { x: round(from.x - x), y: round(from.y - y) };
+  const b = { x: round(to.x - x), y: round(to.y - y) };
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len === 0) throw new Error('an arrow of zero length is refused');
+  const ux = (b.x - a.x) / len;
+  const uy = (b.y - a.y) / len;
+  const headLen = Math.min(Math.max(4 * width, MIN_HEAD_LENGTH), len / 2);
+  const cutEnd = head === 'none' ? 0 : headLen;
+  const cutStart = head === 'both' ? headLen : 0;
+  const shaft = `<line class="shaft" x1="${round(a.x + ux * cutStart)}" y1="${round(a.y + uy * cutStart)}" x2="${round(b.x - ux * cutEnd)}" y2="${round(b.y - uy * cutEnd)}" stroke="currentColor" stroke-width="${width}" stroke-linecap="round"/>`;
+  const heads = [head !== 'none' ? headPath(b, ux, uy, headLen) : '', head === 'both' ? headPath(a, -ux, -uy, headLen) : ''];
+  return { box, viewBox: `0 0 ${box.w} ${box.h}`, inner: shaft + heads.join('') };
+}
+
+function arrowTemplate(opts: ArrowTemplateOptions): string {
+  const head = opts.head ?? 'end';
+  const parts = arrowParts(opts.from, opts.to, { head, width: opts.width ?? DEFAULT_ARROW_WIDTH });
+  const style = `${geometry(parts.box)};overflow:visible;color:var(--ink)`;
+  return `${opening('svg', 'arrow', opts, style, ` data-head="${head}" viewBox="${parts.viewBox}"`)}${parts.inner}</svg>`;
+}
+
+const styleNumber = (style: string, prop: string): number | null => {
+  const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*(-?[\\d.]+)px`).exec(style);
+  return m ? Number(m[1]) : null;
+};
+
+/** The local endpoints (head tips, or shaft ends where there is no head) and the shaft width. */
+function localPoints(inner: string, head: ArrowHead): { a: ArrowPoint; b: ArrowPoint; width: number } | null {
+  const line = sceneElements(inner).find((e) => e.attrs.get('class') === 'shaft');
+  const tips = [...inner.matchAll(/class="head" d="M(-?[\d.]+) (-?[\d.]+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+  if (!line) return null;
+  const n = (k: string): number => Number(line.attrs.get(k));
+  const a = head === 'both' ? tips[1] : { x: n('x1'), y: n('y1') };
+  const b = head === 'none' ? { x: n('x2'), y: n('y2') } : tips[0];
+  return a && b ? { a, b, width: n('stroke-width') } : null;
+}
+
+/** The arrow an x-arrow element's markup describes, or null when it is not an arrow or its inside
+ * no longer matches what arrowParts generates (it was hand edited). Left and top may have moved. */
+export function readArrow(html: string): ArrowSpec | null {
+  const root = sceneElements(html).find((e) => e.parent === -1);
+  if (!root || root.tag !== 'svg' || !root.attrs.get('class')?.split(/\s+/).includes('x-arrow')) return null;
+  const head = root.attrs.get('data-head') as ArrowHead;
+  const left = styleNumber(root.attrs.get('style') ?? '', 'left');
+  const top = styleNumber(root.attrs.get('style') ?? '', 'top');
+  const { startTag, endTag } = root.loc;
+  if (left === null || top === null || !endTag || !(ARROW_HEADS as readonly string[]).includes(head)) return null;
+  const inner = html.slice(startTag!.endOffset, endTag.startOffset);
+  const local = localPoints(inner, head);
+  if (!local) return null;
+  const spec = { from: { x: round(left + local.a.x), y: round(top + local.a.y) }, to: { x: round(left + local.b.x), y: round(top + local.b.y) }, head, width: local.width };
+  try {
+    const parts = arrowParts(spec.from, spec.to, spec);
+    return parts.inner === inner && parts.viewBox === root.attrs.get('viewBox') ? spec : null;
+  } catch {
+    return null;
+  }
+}
+
+function opening(tag: string, kind: PrimitiveKind | 'arrow', opts: TemplateOptions | ArrowTemplateOptions, style: string, extra = ''): string {
   const made = checkMade(opts.made ?? 'app');
   return `<${tag} class="x-${kind}" id="${escapeAttr(opts.id)}" data-a data-made="${made}"${extra} style="${escapeAttr(style)}">`;
 }
 
 /** The markup for a new element of `kind`, ready for insertElement. Throws on a bad kind, made, id, box or src. */
-export function template(kind: PrimitiveKind, opts: TemplateOptions): string {
-  checkStrings(opts);
+export function template(kind: 'arrow', opts: ArrowTemplateOptions): string;
+export function template(kind: PrimitiveKind, opts: TemplateOptions): string;
+export function template(kind: PrimitiveKind | 'arrow', opts: TemplateOptions | ArrowTemplateOptions): string {
+  checkStrings(opts as TemplateOptions);
+  if (kind === 'arrow') return arrowTemplate(opts as ArrowTemplateOptions);
+  if (!('box' in opts)) throw new Error(`a ${kind} primitive needs a box`);
   const geo = geometry(opts.box);
   switch (kind) {
     case 'text':
