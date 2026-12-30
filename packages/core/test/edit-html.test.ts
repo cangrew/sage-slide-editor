@@ -210,6 +210,41 @@ describe('insertElement', () => {
     const scene = tools();
     expect(code(() => insertElement(scene, { kind: 'box', root: 'tin', id: 'n', box }))).toBe('no-root');
     expect(code(() => insertElement(scene, { kind: 'box', root: 'nope', id: 'n', box }))).toBe('no-root');
-    expect(code(() => insertElement(scene, { kind: 'box', root: 'c5', id: 'tin', box }))).toBe('duplicate-element');
+    expect(code(() => insertElement(scene, { kind: 'box', root: 'c5', id: 'tin', box }))).toBe('duplicate-id');
+  });
+
+  it('refuses an empty id, an id with whitespace and an id that reads as an address', () => {
+    const scene = tools();
+    for (const id of ['', 'x y', 'x\ty', 'x>y']) {
+      expect(code(() => insertElement(scene, { kind: 'box', root: 'c5', id, box }))).toBe('bad-id');
+    }
+  });
+
+  it('refuses a script or remote image src and keeps a local one', () => {
+    const scene = tools();
+    const img = (src: string) => () => insertElement(scene, { kind: 'image', root: 'c5', id: 'ni', box, src });
+    for (const src of ['javascript:alert(1)', ' JaVaScript:alert(1)', 'java\tscript:alert(1)', 'vbscript:msgbox', 'data:text/html,<script>1</script>', 'https://x.test/a.png']) {
+      expect(code(img(src))).toBe('unsafe-attr');
+    }
+    const out = applyPatches(scene.text, img('assets/a.png')().patches);
+    expect(sceneElements(out).find((x) => x.id === 'ni')!.attrs.get('src')).toBe('assets/a.png');
+  });
+
+  it('refuses to insert after a sibling whose end tag is implied, but not after a void or self-closed one', () => {
+    const open = '<div class="scene" id="r">\n  <p id="a">a\n</div>';
+    expect(code(() => insertElement(file(open), { kind: 'box', root: 'r', id: 'n', box }))).toBe('no-end-tag');
+    for (const text of ['<div class="scene" id="r">\n  <img id="a" src="a.png">\n</div>', '<div class="scene" id="r">\n  <svg id="a"><rect/></svg>\n</div>']) {
+      const out = applyPatches(text, insertElement(file(text), { kind: 'box', root: 'r', id: 'n', box }).patches);
+      expect(sceneElements(out).filter((x) => x.parent === 0).map((x) => x.id)).toEqual(['a', 'n']);
+    }
+    const svg = '<svg id="s"><rect id="a"/></svg>';
+    const out = applyPatches(svg, [insertChildPatch(file(svg), sceneElements(svg)[0]!, '<rect id="b"/>')]);
+    expect(sceneElements(out).filter((x) => x.parent === 0).map((x) => x.id)).toEqual(['a', 'b']);
+  });
+
+  it('refuses a parent that is not an element of this file', () => {
+    const other = '<x>\n<div id="q"></div>\n</x>';
+    const scene = file('<div class="scene" id="r">\n  <p id="a">a</p>\n</div>');
+    expect(code(() => insertChildPatch(scene, sceneElements(other)[1]!, '<i></i>'))).toBe('stale-path');
   });
 });

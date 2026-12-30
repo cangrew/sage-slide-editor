@@ -1,6 +1,6 @@
 // edit-html.ts: scene edits on source text: setText, setStyle, setAttr, insertElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
-import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
+import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 import { template, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
@@ -44,6 +44,15 @@ function lineIndent(text: string, offset: number): string | null {
 /** One indentation unit, a tab when the parent is tab-indented, else two spaces. */
 const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
 
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+
+/** True when the element is still open where its source range ends (an implied end tag, as in `<p>a</div>`). */
+function isImplicitlyClosed(text: string, el: SceneElement): boolean {
+  if (el.loc.endTag || VOID_TAGS.has(el.tag)) return false;
+  const st = el.loc.startTag;
+  return !st || !text.slice(st.startOffset, st.endOffset).endsWith('/>');
+}
+
 /**
  * A patch that inserts `html` as the index-th element child of `parent` (default: last). It
  * goes on its own line at the previous sibling's indentation (the next sibling's when it is
@@ -54,7 +63,8 @@ export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: 
   const text = scene.text, st = parent.loc.startTag, et = parent.loc.endTag;
   if (!st || !et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
   const els = sceneElements(text);
-  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset && e.loc.endOffset === parent.loc.endOffset && e.tag === parent.tag);
+  if (me === -1) throw new EditError('stale-path', `the parent <${parent.tag}> is not in ${scene.path}`);
   const kids = els.filter((e) => e.parent === me);
   const at = index ?? kids.length;
   if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
@@ -62,6 +72,7 @@ export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: 
   const patch = (offset: number, newText: string): Patch => ({ file: scene.path, range: [offset, offset], newText });
   const prev = kids[at - 1];
   if (prev) {
+    if (isImplicitlyClosed(text, prev)) throw new EditError('no-end-tag', `the <${prev.tag}> before index ${at} has no explicit end tag`);
     const ind = lineIndent(text, prev.loc.startOffset);
     return patch(prev.loc.endOffset, ind === null ? html : eol + ind + html);
   }
@@ -95,7 +106,12 @@ export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit 
   const els = sceneElements(scene.text);
   const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
   if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
-  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-element', `#${args.id} already exists in ${scene.path}`);
+  if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
+  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
+  // URL parsing drops leading controls and spaces and any tab or newline, so ' java\tscript:' is still a script URL
+  if (kind === 'image' && opts.src && !isLocalRef(opts.src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, ''))) {
+    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
+  }
   let html: string;
   try {
     html = template(kind, opts);
