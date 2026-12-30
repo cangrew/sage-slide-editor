@@ -122,4 +122,58 @@ describe('expandPreset', () => {
     expect(expandPreset(load(), args)).toEqual(a);
     expect(a).toMatchSnapshot();
   });
+
+  const pulse = (patch: Record<string, unknown> = {}) => load({
+    id: 'pulse', category: 'emphasis', params: {},
+    calls: [{ fn: 'anim', dur: 1, kf: [{ scale: 1 }, { scale: 1.2 }, { scale: 1 }] }], ...patch,
+  });
+
+  it('repeat 3 gives evenly spaced offsets', () => {
+    const r = expandPreset(pulse(), { repeat: 3 });
+    expect(r.problems).toEqual([]);
+    const offsets = r.calls?.[0]?.kf.map(k => k.offset as number) ?? [];
+    const want = [0, 1, 2, 2, 3, 4, 4, 5, 6].map(n => n / 6);
+    expect(offsets).toHaveLength(want.length);
+    offsets.forEach((o, i) => expect(o).toBeCloseTo(want[i]!, 9));
+    expect(r.calls?.[0]?.kf.map(k => k.scale)).toEqual([1, 1.2, 1, 1, 1.2, 1, 1, 1.2, 1]);
+    expect(r.calls?.[0]?.dur).toBe(1);
+  });
+
+  it('repeat keeps explicit offsets and fills the missing ones between them', () => {
+    const doc = pulse({ calls: [{ fn: 'anim', dur: 1, kf: [{ scale: 1 }, { offset: 0.8, scale: 2 }, { scale: 1.5 }, { scale: 1 }] }] });
+    const offsets = expandPreset(doc, { repeat: 2 }).calls?.[0]?.kf.map(k => k.offset);
+    expect(offsets).toEqual([0, 0.4, 0.45, 0.5, 0.5, 0.9, 0.95, 1]);
+  });
+
+  it('repeat on an entrance gives a problem and plays once', () => {
+    const r = expandPreset(load(), { repeat: 2 });
+    expect(r.problems).toEqual(['repeat: only emphasis presets repeat']);
+    expect(r.calls?.[0]?.kf).toHaveLength(2);
+  });
+
+  it('repeat outside 1 to 10 gives a problem', () => {
+    const r = expandPreset(pulse(), { repeat: 11 });
+    expect(r.problems).toEqual(['repeat: 11 is not a whole number from 1 to 10']);
+    expect(r.calls?.[0]?.kf).toHaveLength(3);
+  });
+
+  it('a bad ease gives a problem', () => {
+    const r = expandPreset(pulse({ calls: [{ fn: 'anim', dur: 1, ease: 'bouncy', kf: [{ scale: 1 }] }] }));
+    expect(r.calls).toBeNull();
+    expect(r.problems).toEqual(['calls.0.ease: "bouncy" is not an ease name, cubic-bezier(), steps() or linear']);
+  });
+
+  it('cubic-bezier, steps() and linear pass through', () => {
+    for (const ease of ['cubic-bezier(.34, 1.56, .64, 1)', 'steps(4, jump-end)', 'linear', 'spring', 'inOut']) {
+      const r = expandPreset(pulse({ calls: [{ fn: 'anim', dur: 1, ease, kf: [{ scale: 1 }] }] }));
+      expect(r.problems).toEqual([]);
+      expect(r.calls?.[0]?.ease).toBe(ease);
+    }
+  });
+
+  it('type calls drop ease with a note', () => {
+    const r = expandPreset(pulse({ calls: [{ fn: 'type', dur: 1, ease: 'out', kf: [{ type: 1 }] }] }));
+    expect(r.problems).toEqual(['calls.0.ease: type calls ignore ease, so it is dropped']);
+    expect(r.calls?.[0]).not.toHaveProperty('ease');
+  });
 });
