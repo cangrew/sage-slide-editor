@@ -7,6 +7,7 @@ import path from 'node:path';
 import { insertChildPatch, insertElement, pasteElement, patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
+import { checkFragment } from '../src/safe-html.ts';
 import { applyPatches, makeEdit, type Edit } from '../src/patch.ts';
 import { ISSTA, REPO } from './helpers.ts';
 
@@ -315,12 +316,36 @@ describe('pasteElement', () => {
     expect(caught(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><div>x</div>', dx: 0, dy: 0 })).message).toContain('not closed');
     expect(caught(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<td>x</td>', dx: 0, dy: 0 })).message).toContain('in place');
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<img src="assets/a.png">', dx: 0, dy: 0 }))).toBe(undefined);
-    expect(code(() => pasteElement(flat(), { id: 'a', root: 'r', html: '<p>x</p>', dx: 0, dy: 0 }))).toBe('duplicate-element');
+    expect(code(() => pasteElement(flat(), { id: 'a', root: 'r', html: '<p>x</p>', dx: 0, dy: 0 }))).toBe('duplicate-id');
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><b id="a">x</b></div>', dx: 0, dy: 0 }))).toBe(undefined);
-    expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><b id="x"></b><i id="x"></i></div>', dx: 0, dy: 0 }))).toBe('duplicate-element');
+    expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><b id="x"></b><i id="x"></i></div>', dx: 0, dy: 0 }))).toBe('duplicate-id');
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'a', html: '<p>x</p>', dx: 0, dy: 0 }))).toBe('no-root');
     expect(code(() => pasteElement(flat(), { id: 'n"', root: 'r', html: '<p>x</p>', dx: 0, dy: 0 }))).toBe('bad-id');
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<p>x</p>', dx: NaN, dy: 0 }))).toBe('bad-style');
+  });
+
+  it('quotes a renamed unquoted id, so an encoded one cannot add attributes', () => {
+    const html = '<div><b id=a&#32;onclick&#61;alert(1)>x</b></div>';
+    const { out } = paste(flat(), { id: 'n', root: 'r', html, dx: 3, dy: 0 });
+    const b = sceneElements(out).find((x) => x.tag === 'b')!;
+    expect([...b.attrs.keys()]).toEqual(['id']);
+    expect(b.id).toBe('n-a onclick=alert(1)');
+    expect(checkFragment(out, 'element')).toEqual({ ok: true });
+  });
+
+  it('offsets left and top on the raw style text, so entities are not decoded twice', () => {
+    // the raw value holds the ';' of '&amp;', so it is no single CSS value and is refused
+    const amp = '<div style="left:calc(1px&amp;2px)">x</div>';
+    expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: amp, dx: 3, dy: 0 }))).toBe('bad-style');
+    // a javascript url( behind an entity is refused by the safe-html check before any offset
+    const js = '<div style="left:url(javascript&amp;#58alert(1))">x</div>';
+    expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: js, dx: 3, dy: 0 }))).toBe('unsafe-html');
+    // the raw text splits at that ';', and only the raw 'left' value is wrapped
+    const { out, el } = paste(flat(), { id: 'n', root: 'r', html: '<div style="left:expression&amp;#40alert(1))">x</div>', dx: 3, dy: 0 });
+    expect(el.attrs.get('style')).toBe('left:calc(expression& + 3px);#40alert(1))');
+    expect(checkFragment(out, 'element')).toEqual({ ok: true });
+    const quoted = paste(flat(), { id: 'n', root: 'r', html: '<div style="font-family:&quot;A;B&quot;;left:10px">x</div>', dx: 3, dy: 0 });
+    expect(quoted.el.attrs.get('style')).toBe('font-family:"A;B";left:13px');
   });
 
   it('matches the shared id-map fixture', () => {

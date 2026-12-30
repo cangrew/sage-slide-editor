@@ -126,7 +126,7 @@ function sceneRoot(scene: SourceFile, root: string, newIds: readonly string[]): 
   const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
   if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
   const taken = newIds.find((id) => els.some((e) => e.id === id));
-  if (taken !== undefined) throw new EditError('duplicate-element', `#${taken} already exists in ${scene.path}`);
+  if (taken !== undefined) throw new EditError('duplicate-id', `#${taken} already exists in ${scene.path}`);
   return roots[0]!;
 }
 
@@ -417,7 +417,8 @@ function renameIds(html: string, els: readonly SceneElement[], id: string): stri
     // an empty id="" names nothing, so it is left as it is (newIds skips it too)
     if (i > 0 && !e.id) return [];
     const next = i === 0 ? id : `${id}-${e.id}`;
-    if (vr) return [{ file: '', range: [vr.start, vr.end], newText: vr.quote ? escAttr(next, vr.quote) : next }];
+    // `next` holds the decoded id, so it is always written quoted and escaped, never raw
+    if (vr) return [{ file: '', range: [vr.start, vr.end], newText: vr.quote ? escAttr(next, vr.quote) : `"${escAttr(next, '"')}"` }];
     if (loc) return [{ file: '', range: [loc.startOffset, loc.endOffset], newText: `id="${escAttr(next, '"')}"` }];
     if (i > 0) return [];
     const at = e.loc.startTag!.startOffset + 1 + e.tag.length;
@@ -445,6 +446,20 @@ function offsetValue(v: string | undefined, d: number): number | string | undefi
   return `${typeof moved === 'number' ? `${moved}px` : moved} !important`;
 }
 
+/** Throws unsafe-html, naming the offender, unless `html` passes checkFragment(html, 'element'). */
+function assertSafe(html: string): void {
+  const r = checkFragment(html, 'element');
+  if (!('ok' in r)) throw new EditError('unsafe-html', r.detail);
+}
+
+/** The root's style declarations as raw source text, the same text patchStyle rewrites. */
+function rawDecls(html: string): Map<string, string> {
+  const loc = sceneElements(html)[0]!.loc.attrs?.style;
+  const vr = loc ? attrValueRange(html, loc) : null;
+  const css = vr ? html.slice(vr.start, vr.end) : '';
+  return new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
+}
+
 /**
  * Paste a copied element into the .scene element #root: ids renamed (see PasteElementArgs),
  * data-made on the root set to `made` (default 'app'), left and top offset by dx and dy.
@@ -453,19 +468,19 @@ export function pasteElement(scene: SourceFile, args: PasteElementArgs): Edit {
   const { id, root, dx, dy, made = 'app' } = args;
   if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new EditError('bad-style', 'dx and dy must be finite numbers');
-  const safe = checkFragment(args.html, 'element');
-  if (!('ok' in safe)) throw new EditError('unsafe-html', safe.detail);
+  assertSafe(args.html);
   const html = args.html.trim();
   const els = pasteRoot(html);
   const newIds = [id, ...els.slice(1).flatMap((e) => (e.id ? [`${id}-${e.id}`] : []))];
-  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-element', 'the pasted element repeats an id');
+  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
   const parent = sceneRoot(scene, root, newIds);
   const step = (f: SourceFile, e: Edit): SourceFile => ({ path: f.path, text: applyPatches(f.text, e.patches) });
   const renamed = { path: scene.path, text: renameIds(html, els, id) };
   const frag = step(renamed, setAttr(renamed, id, 'data-made', made));
-  const css = sceneElements(frag.text)[0]!.attrs.get('style') ?? '';
-  const decls = new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
+  const decls = rawDecls(frag.text);
   const moved = step(frag, setStyle(frag, id, { left: offsetValue(decls.get('left'), dx), top: offsetValue(decls.get('top'), dy) }));
+  // a final guard: no rewrite above may bring in what checkFragment refuses
+  assertSafe(moved.text);
   const patch = insertChildPatch(scene, parent, moved.text);
   checkPasted(scene, patch, moved.text, id, parent);
   return makeEdit({ [scene.path]: scene.text }, [patch]);
