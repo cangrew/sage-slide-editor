@@ -196,6 +196,22 @@ describe('EditSession', () => {
     expect(await s.undo()).toBeDefined();
   });
 
+  it('a conflict naming other files still drops the refused entry and its dependents', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    fake.conflictData = { files: ['other.css'] };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    await s.perform(setText('ear', 'z'));
+    fake.conflicting = new Set(['e3']);
+    expect(await s.undo()).toBeUndefined();
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
+    expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
+    expect(s.state.lastPruned).toBe(2);
+    expect(s.lastError).toContain('2 undo entries');
+  });
+
   it('a conflict without data clears history', async () => {
     const fake = new FakeEditService();
     fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };

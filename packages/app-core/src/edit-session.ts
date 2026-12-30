@@ -174,16 +174,14 @@ export class EditSession {
     });
   }
 
-  /** An EditConflict on `entry`: prunes its files (clears without them) and says how many went. */
+  /**
+   * An EditConflict on `entry`: prunes the named files plus the entry's own (so the refused
+   * entry and everything depending on it go, on both stacks), or clears without data.
+   */
   private conflicted(undo: boolean, entry: UndoEntry, files: readonly string[] | undefined): void {
-    const dropped = this.prune(files);
-    const s = this.snapshot;
-    // the refused entry must go even if the sidecar named none of its files
-    const stuck = (undo ? s.undoStack : s.redoStack).at(-1) === entry;
-    if (stuck) this.update(undo ? { undoStack: s.undoStack.slice(0, -1) } : { redoStack: s.redoStack.slice(0, -1) });
-    const total = dropped + (stuck ? 1 : 0);
+    const total = this.prune(files ? [...files, ...Object.keys(entry.inverse.digests)] : undefined);
     const what = files ? `Dropped ${total} undo ${total === 1 ? 'entry' : 'entries'}.` : 'Undo history cleared.';
-    this.update({ lastPruned: total, lastError: `The talk changed outside the app since that edit, so it cannot be ${undo ? 'undone' : 'redone'}. ${what}` });
+    this.update({ lastError: `The talk changed outside the app since that edit, so it cannot be ${undo ? 'undone' : 'redone'}. ${what}` });
   }
 
   private succeeded(r: EditResult, stacks: Stacks): void {
