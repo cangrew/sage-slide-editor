@@ -19,6 +19,7 @@ import { sleep, waitFor } from './runner.ts';
 import { goToHold } from './steps-canvas.ts';
 import { capturePane, clickTab, pageEval, transcriptText } from '../claude/selftest-helpers.ts';
 import { materialsStep } from '../claude/selftest-materials.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 const TRACE = 'tests/claude/caption-frame.ndjson';
@@ -134,7 +135,7 @@ async function requestsAndCard(app: App, ctx: SelfTestContext, claude: ClaudeCon
   ctx.check(shown, 'claude: the permission card shows in the Claude tab');
   await sleep(400);
   await capturePane(app, ctx, '.right-pane', 'claude-pane.png');
-  const win = await app.window?.webContents.capturePage();
+  const win = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (win && !win.isEmpty()) ctx.write('window-claude.png', win.toPNG());
   chat.answer(undefined, 'deny');
   const decided = await answer;
