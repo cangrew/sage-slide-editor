@@ -18,7 +18,8 @@ const Time = z.number().finite().nonnegative();
  */
 export const BuildStepSchema = z.object({
   sel: z.string(),
-  t: Time,
+  /** Loose like the rest: a with or after step may leave t out, and checkBuildStep checks its value. */
+  t: z.unknown().optional(),
   effect: z.string().optional(),
   preset: z.string().optional(),
   params: z.unknown().optional(),

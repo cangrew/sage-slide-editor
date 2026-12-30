@@ -138,5 +138,24 @@ describe('schema', () => {
       expect(parsed).toEqual(builds);
       for (const step of parsed) expect(checkBuildStep(step).errors).not.toEqual([]);
     });
+
+    it('parses a start-anchored step with no t, like the S2 demo step', () => {
+      const builds = [{ sel: '#demo-note', preset: 'fly-in', params: { direction: 'left' }, start: 'after' }];
+      const parsed = parses(builds);
+      expect(parsed).toEqual(builds);
+      expect(checkBuildStep(parsed[0]!)).toEqual({ errors: [], warnings: [] });
+    });
+
+    it('still parses negative numbers and reports them', () => {
+      const builds = [{ sel: '#x', t: -1, effect: 'in', dur: -3, repeat: -2.5, stagger: -1 }];
+      const parsed = parses(builds);
+      expect(parsed).toEqual(builds);
+      expect(checkBuildStep(parsed[0]!).errors).toEqual([
+        't must be a number of 0 or more',
+        'dur must be a number of 0 or more',
+        'stagger must be a number of 0 or more',
+        'repeat must be a whole number of 1 or more',
+      ]);
+    });
   });
 });

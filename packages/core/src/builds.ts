@@ -16,7 +16,7 @@ export type BuildEffect = keyof typeof BUILD_EFFECTS;
 export const STEP_KEYS = ['sel', 't', 'effect', 'preset', 'params', 'start', 'dur', 'ease', 'repeat', 'stagger'] as const;
 
 const STARTS = ['beat', 'with', 'after'] as const;
-const NUMERIC_KEYS = ['dur', 'repeat', 'stagger'] as const;
+const NONNEGATIVE_KEYS = ['t', 'dur', 'stagger'] as const;
 
 export interface BuildStepCheck { errors: string[]; warnings: string[] }
 
@@ -28,6 +28,7 @@ function sourceErrors(step: Record<string, unknown>): string[] {
   if (hasEffect && hasPreset) return ['a step has both effect and preset; use one'];
   if (!hasEffect && !hasPreset) return ['a step needs an effect or a preset'];
   if (hasEffect && !isEffect(step.effect)) return [`unknown effect "${String(step.effect)}" (use ${effectList()})`];
+  if (hasPreset && typeof step.preset !== 'string') return ['preset must be a string'];
   return [];
 }
 
@@ -36,14 +37,30 @@ function effectList(): string {
   return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 }
 
-function valueErrors(step: Record<string, unknown>): string[] {
+const isNonnegative = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isRepeatCount = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 1;
+
+function startErrors(step: Record<string, unknown>): string[] {
   const start = step.start;
-  const startErr = start !== undefined && !(STARTS as readonly unknown[]).includes(start)
-    ? [`start must be beat, with or after, not ${JSON.stringify(start)}`] : [];
-  const numErrs = NUMERIC_KEYS
-    .filter((k) => step[k] !== undefined && (typeof step[k] !== 'number' || !Number.isFinite(step[k])))
-    .map((k) => `${k} must be a number`);
-  return [...startErr, ...numErrs];
+  if (start !== undefined && !(STARTS as readonly unknown[]).includes(start)) {
+    return [`start must be beat, with or after, not ${JSON.stringify(start)}`];
+  }
+  // with and after steps anchor to the previous step, so only a beat start needs its own t.
+  const isBeatStart = start === undefined || start === 'beat';
+  return isBeatStart && step.t === undefined ? ['a step that starts at the beat needs t'] : [];
+}
+
+function numberErrors(step: Record<string, unknown>): string[] {
+  const rangeErrs = NONNEGATIVE_KEYS
+    .filter((k) => step[k] !== undefined && !isNonnegative(step[k]))
+    .map((k) => `${k} must be a number of 0 or more`);
+  const repeatErr = step.repeat !== undefined && !isRepeatCount(step.repeat)
+    ? ['repeat must be a whole number of 1 or more'] : [];
+  return [...rangeErrs, ...repeatErr];
+}
+
+function valueErrors(step: Record<string, unknown>): string[] {
+  return [...startErrors(step), ...numberErrors(step)];
 }
 
 function unknownKeyWarnings(step: Record<string, unknown>): string[] {
@@ -52,7 +69,10 @@ function unknownKeyWarnings(step: Record<string, unknown>): string[] {
   return Object.keys(step).filter((k) => !known.has(k)).map((k) => `unknown step key "${k}"`);
 }
 
-/** Check one build step: exactly one of effect or preset, a known effect, valid start and numbers. */
+/**
+ * Check one build step: exactly one of effect or preset, a known effect, a string preset, a valid
+ * start, t when the step starts at the beat, nonnegative t, dur and stagger, and a repeat of 1 or more.
+ */
 export function checkBuildStep(step: Record<string, unknown>): BuildStepCheck {
   return {
     errors: [...sourceErrors(step), ...valueErrors(step)],
