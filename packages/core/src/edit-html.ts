@@ -287,3 +287,59 @@ export function assignId(scene: SourceFile, address: string, taken: ReadonlySet<
   const text = scene.text.slice(0, at) + ` id="${id}"` + scene.text.slice(at);
   return { scene: { path: scene.path, text }, id, key };
 }
+
+// ---------------------------------------------------------------------------------------
+// Restacking: an element moves among its element siblings (later siblings paint on top).
+
+/** Where reorderElement moves an element: an end, one step, or a final sibling index. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+
+/** An element's block: from its line start when only indentation precedes it, to its end. */
+function block(text: string, el: SceneElement): [number, number] {
+  let s = el.loc.startOffset;
+  while (s > 0 && (text[s - 1] === ' ' || text[s - 1] === '\t')) s--;
+  return [s === 0 || text[s - 1] === '\n' ? s : el.loc.startOffset, el.loc.endOffset];
+}
+
+/** The sibling index `to` names for the element at `at` of `count` siblings. */
+function stackTarget(to: StackTo, at: number, count: number): number {
+  if (typeof to === 'object' && to !== null) {
+    if (!Number.isInteger(to.index) || to.index < 0 || to.index >= count) {
+      throw new EditError('bad-index', `index ${String(to.index)} is not a sibling index in 0..${count - 1}`);
+    }
+    return to.index;
+  }
+  const steps: Record<string, number> = { front: count - 1, back: 0, forward: Math.min(at + 1, count - 1), backward: Math.max(at - 1, 0) };
+  const t = steps[to as string];
+  if (t === undefined) throw new EditError('bad-order', `"${String(to)}" is not front, back, forward, backward or {index}`);
+  return t;
+}
+
+/**
+ * Move #id among its element siblings to `to`. The element's block (with its indentation)
+ * moves together with the gap that separated it from its neighbour, in two non-overlapping
+ * patches; an element already there gives an empty edit.
+ */
+export function reorderElement(scene: SourceFile, id: string, to: StackTo): Edit {
+  const el = byId(scene, id), text = scene.text;
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const sibs = els.filter((e) => e.parent === els[me]!.parent);
+  const at = sibs.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const t = stackTarget(to, at, sibs.length);
+  if (t === at) return makeEdit({ [scene.path]: text }, []);
+  const [s, e] = block(text, el), body = text.slice(s, e);
+  const [ys, ye] = block(text, sibs[t]!);
+  if (t > at) {
+    const next = block(text, sibs[at + 1]!)[0], gap = text.slice(e, next);
+    return makeEdit({ [scene.path]: text }, [
+      { file: scene.path, range: [s, next], newText: '' },
+      { file: scene.path, range: [ye, ye], newText: gap + body },
+    ]);
+  }
+  const prev = block(text, sibs[at - 1]!)[1], gap = text.slice(prev, s);
+  return makeEdit({ [scene.path]: text }, [
+    { file: scene.path, range: [prev, e], newText: '' },
+    { file: scene.path, range: [ys, ys], newText: body + gap },
+  ]);
+}
