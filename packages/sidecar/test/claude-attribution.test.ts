@@ -1,0 +1,67 @@
+// Scene attribution (F4.4): which id'd elements a Claude turn added, removed or changed, on
+// the issta26 tools scene.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { sceneChanges } from '../src/claude/attribution.ts';
+import { FIXTURE } from './helpers.ts';
+
+const TOOLS = fs.readFileSync(path.join(FIXTURE, 'scenes/tools.html'), 'utf8');
+const EYE = '<div class="eyebrow" id="c5-eye" data-a style="position:absolute;left:120px;top:60px">Five repair techniques</div>';
+
+/** TOOLS with `from` replaced once by `to` (fails loudly when `from` is not in the scene). */
+function edited(from: string, to: string): string {
+  expect(TOOLS).toContain(from);
+  return TOOLS.replace(from, to);
+}
+
+describe('sceneChanges', () => {
+  it('reports nothing for identical text', () => {
+    expect(sceneChanges(TOOLS, TOOLS)).toEqual([]);
+  });
+
+  it('reports an added div with an id, and not its parent', () => {
+    const after = edited(EYE, `${EYE}\n    <div id="demo-note">A note</div>`);
+    expect(sceneChanges(TOOLS, after)).toEqual([{ id: 'demo-note', change: 'added', made: null }]);
+  });
+
+  it('reports only the child when a child text changes', () => {
+    const after = edited('>Five repair techniques<', '>Five tools<');
+    expect(sceneChanges(TOOLS, after)).toEqual([{ id: 'c5-eye', change: 'changed', made: null }]);
+  });
+
+  it('rolls an element without an id up to its nearest id\'d ancestor', () => {
+    const after = edited('<h4>Each bug, five tools</h4>', '<h4>Each bug, six tools</h4>');
+    expect(sceneChanges(TOOLS, after)).toEqual([{ id: 'tin', change: 'changed', made: null }]);
+  });
+
+  it('reports a deleted element and its id\'d descendants', () => {
+    const start = TOOLS.indexOf('<div class="toolcard" id="tc-rr"');
+    const end = TOOLS.indexOf('<div class="toolcard"', start + 1);
+    const after = TOOLS.slice(0, start) + TOOLS.slice(end);
+    expect(sceneChanges(TOOLS, after)).toEqual([
+      { id: 'tc-rr', change: 'removed', made: null },
+      { id: 'm-rr', change: 'removed', made: null },
+    ]);
+  });
+
+  it('ignores whitespace outside elements', () => {
+    const after = `\n\n${TOOLS.replace(/\n {2}<div class="scene"/, '\n\n\n  <div class="scene"')}   \n`;
+    expect(sceneChanges(TOOLS, after)).toEqual([]);
+  });
+
+  it('reports a duplicated id once, and an unchanged duplicate not at all', () => {
+    const twice = edited(EYE, `${EYE}\n    ${EYE}`);
+    expect(sceneChanges(TOOLS, twice)).toEqual([{ id: 'c5-eye', change: 'changed', made: null }]);
+    expect(sceneChanges(twice, twice)).toEqual([]);
+    expect(sceneChanges(twice, TOOLS)).toEqual([{ id: 'c5-eye', change: 'changed', made: null }]);
+  });
+
+  it('reports the data-made value of added, changed and removed elements', () => {
+    const made = edited(EYE, `${EYE}\n    <div id="note" data-made="claude">Hi</div>`);
+    expect(sceneChanges(TOOLS, made)).toEqual([{ id: 'note', change: 'added', made: 'claude' }]);
+    expect(sceneChanges(made, TOOLS)).toEqual([{ id: 'note', change: 'removed', made: 'claude' }]);
+    const retext = made.replace('>Hi</div>', '>Hello</div>');
+    expect(sceneChanges(made, retext)).toEqual([{ id: 'note', change: 'changed', made: 'claude' }]);
+  });
+});
