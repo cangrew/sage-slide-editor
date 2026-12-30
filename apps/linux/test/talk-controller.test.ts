@@ -33,6 +33,7 @@ function setup(desktop: Partial<Desktop> = {}) {
     opened: (_t, f) => { events.push('opened'); films.push(f); },
     closed: () => events.push('closed'),
     rebuilt: (b) => events.push(`rebuilt:${b.trigger}`),
+    buildFailed: (b) => events.push(`failed:${b.trigger}`),
     changedExternally: (c) => events.push(`changed:${c.source}:${c.paths.join(',')}`),
   };
   const confirms: string[] = [];
@@ -89,6 +90,7 @@ describe('TalkController', () => {
     await until(() => t.store.state.status === 'Build failed');
     expect(t.store.state.error).toMatch(/^Build failed: /);
     expect(t.store.state.document.holds.length).toBe(holds);
+    expect(t.events).toContain('failed:change');
   });
 
   it('opens a legacy deck read-only without a sidecar', async () => {

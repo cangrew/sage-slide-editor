@@ -4,7 +4,8 @@
 // is the text's own; bold a range from the format bar; drill into #c1-bench and retype its
 // second line (which gives it an id); set a hold from the inspector's code path; check that
 // playing hides the overlay; then undo all five edits and check every source file is
-// byte-identical to the start. The canvas's own edits must not reload the canvas.
+// byte-identical to the start. The canvas's own edits must not reload the canvas. Last, edit
+// one scene, let Claude write another, and undo: only the person's edit is undone.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InspectorFormat } from '@sage/app-core/inspector';
@@ -13,6 +14,7 @@ import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
 import { KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
+import { claudeWrite } from '../claude/selftest-helpers.ts';
 import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
@@ -236,4 +238,26 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   ctx.check(title === 'How Far are We?' && eyeLeft === `${num(left0)}px` && authors === true && near(e.s.document.holds[0]?.at ?? 0, h1.at),
     `edit: the canvas shows the original (headline '${String(title)}', #c1-eye left ${String(eyeLeft)}, authors unbolded ${String(authors)}, hold 1 at ${e.s.document.holds[0]?.at ?? 0})`);
   await shot(app, ctx, 'edit-undone.png');
+  await claudeKeepsUndo(e, ctx, copy, log);
+}
+
+/** 8. Edit scene A, Claude writes scene B: the undo still restores A byte for byte and leaves B as Claude wrote it. */
+async function claudeKeepsUndo(e: Editing, ctx: SelfTestContext, copy: string, log: string[]): Promise<void> {
+  const a = join(copy, 'scenes/line.html'), b = 'scenes/end.html';
+  const before = readFileSync(a);
+  const applied = e.edits.state.applied, ready = e.film.readyCount;
+  void e.app.editing.apply({ op: 'setText', args: { id: 't-g', html: 'Claude Leaves This Alone' } });
+  const edited = await e.waitForEdit(applied + 1, ready);
+  if (!ctx.check(edited && !readFileSync(a).equals(before), 'edit: setText on #t-g wrote scenes/line.html before Claude\'s write')) return;
+  const claudes = Buffer.concat([readFileSync(join(copy, b)), Buffer.from('<!-- written by Claude -->\n')]);
+  await claudeWrite(e.app, copy, b, claudes);
+  const kept = e.edits.undoStack.length === 1 && e.edits.undoTitle === 'Undo Edit Text';
+  ctx.check(kept && (e.s.status ?? '').startsWith(`Claude changed: ${b}. Undo history kept.`),
+    `edit: Claude's write to ${b} kept the edit to scenes/line.html on the undo stack (${e.edits.undoStack.length} entries, status '${e.s.status ?? ''}')`);
+  const r = await e.edits.undo();
+  await waitFor(30, () => !e.edits.state.busy);
+  const restored = readFileSync(a).equals(before), claudeKept = readFileSync(join(copy, b)).equals(claudes);
+  ctx.check(!!r && restored && claudeKept,
+    `edit: undo after Claude's write restored scenes/line.html byte for byte (${restored}) and left ${b} as Claude wrote it (${claudeKept}${r ? '' : `, ${e.edits.lastError ?? 'undo failed'}`})`);
+  log.push(`claude: kept ${kept}, restored ${restored}, claude's bytes ${claudeKept}`);
 }

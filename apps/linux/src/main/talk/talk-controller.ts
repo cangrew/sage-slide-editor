@@ -31,6 +31,8 @@ export interface TalkHooks {
   closed?(): void;
   /** A successful rebuild (not the open's own build). */
   rebuilt?(built: BuiltParams): void;
+  /** A rebuild that failed (not the open's own build). */
+  buildFailed?(built: BuiltParams): void;
   /** Files changed by Claude or outside the app. */
   changedExternally?(change: ChangedParams): void;
   /** The sidecar restarted: reload what was showing. */
@@ -242,6 +244,7 @@ export class TalkController {
     const { store } = this.opts;
     if (!b.ok) {
       store.update((s) => ({ ...s, document: { ...s.document, diagnostics: b.diagnostics }, status: 'Build failed', error: describeDiagnostics(b.diagnostics) }));
+      this.emit((h) => h.buildFailed?.(b));
       return;
     }
     store.update((s) => ({

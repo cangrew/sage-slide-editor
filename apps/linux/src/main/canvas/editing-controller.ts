@@ -16,6 +16,7 @@ import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
 import type { CanvasBridge } from './canvas-bridge.ts';
 import type { CanvasController, CanvasListener } from './canvas-controller.ts';
+import { undoStatusAfterChange, withRebuildStatus } from './undo-status.ts';
 
 export interface EditingOptions {
   store: Store<AppState>;
@@ -42,6 +43,10 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  /** An outside change's rebuild has not arrived yet (its 'Rebuilt' status would hide the undo count). */
+  private awaitingChangeRebuild = false;
+  /** The undo status of a prune that resolved before its rebuild: the rebuild's status keeps it. */
+  private undoStatusForRebuild: string | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -81,25 +86,58 @@ export class EditingController implements CanvasListener, TalkHooks {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
+    this.forgetUndoStatus();
     this.setSpine(this.root ? loadSpine(this.root) : undefined);
   }
 
   closed(): void {
     this.edits.service = undefined;
     this.root = undefined;
+    this.forgetUndoStatus();
     this.setSpine(undefined);
   }
 
-  rebuilt(_b: BuiltParams): void {
+  /** A failed change build ends the wait too: its undo status must not reach a later rebuild. */
+  buildFailed(b: BuiltParams): void {
+    if (b.trigger === 'change') this.forgetUndoStatus();
+  }
+
+  rebuilt(b: BuiltParams): void {
+    if (b.trigger === 'change') this.keepUndoStatus();
     this.reloadSpine();
   }
 
-  /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge. */
-  changedExternally(c: ChangedParams): void {
-    this.edits.externalChange();
-    if (!this.spine) return;
-    this.addChanged(this.spine.beatsTouching(c.paths));
-    if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
+  /** built() just set 'Rebuilt in N ms': put the change's undo count back in front of it. */
+  private keepUndoStatus(): void {
+    const undo = this.undoStatusForRebuild;
+    this.forgetUndoStatus();
+    const store = this.opts.store;
+    if (undo) store.set('status', withRebuildStatus(undo, store.state.status));
+  }
+
+  private forgetUndoStatus(): void {
+    this.awaitingChangeRebuild = false;
+    this.undoStatusForRebuild = undefined;
+  }
+
+  /**
+   * Someone else changed `c.paths`: only the undo and redo entries that change invalidates are
+   * dropped (the status says how many), and touched beats get a badge. Resolves after the prune;
+   * a failed prune shows its error instead of rejecting (the talk hook drops the promise).
+   */
+  changedExternally(c: ChangedParams): Promise<void> {
+    this.awaitingChangeRebuild = true;
+    this.undoStatusForRebuild = undefined;
+    const pruned = this.edits.externalChange(c.paths).then((dropped) => {
+      const status = undoStatusAfterChange(c.source, c.paths, dropped);
+      if (this.awaitingChangeRebuild) this.undoStatusForRebuild = status;
+      if (status) this.opts.store.set('status', status);
+    }).catch((e: unknown) => this.opts.store.set('error', e instanceof Error ? e.message : String(e)));
+    if (this.spine) {
+      this.addChanged(this.spine.beatsTouching(c.paths));
+      if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
+    }
+    return pruned;
   }
 
   // --- canvas listener ---------------------------------------------------------------
