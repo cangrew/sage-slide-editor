@@ -50,6 +50,25 @@ describe('evaluate', () => {
     expect(() => evaluate('-'.repeat(40) + '1', {})).toThrow(/deep/);
   });
 
+  it('counts only parentheses and unary minus towards the depth cap', () => {
+    const nested = (n: number) => '1 - ('.repeat(n) + '1' + ')'.repeat(n);
+    expect(evaluate(nested(31), {})).toBe(0);
+    expect(() => evaluate(nested(32), {})).toThrow(/deep/);
+    expect(evaluate('1 + 2 * 3 - 4 / 2 + 5 % 3 * 2', {})).toBe(9);
+  });
+
+  it('rejects malformed inputs and array values with a PresetError', () => {
+    const bad: [unknown, unknown][] = [[null, {}], [5, {}], [undefined, {}], ['1', null], ['1', []], ['1', 'x']];
+    for (const [src, sc] of bad) {
+      expect(() => evaluate(src as string, sc as Scope), String(src)).toThrow(PresetError);
+    }
+    const arrays = { a: [1, 2] } as unknown as Scope;
+    expect(() => evaluate('a.length', arrays)).toThrow(PresetError);
+    expect(() => evaluate('a', arrays)).toThrow(PresetError);
+    const nestedObject = { o: { f: { g: 1 } } } as unknown as Scope;
+    expect(() => evaluate('o.f', nestedObject)).toThrow(PresetError);
+  });
+
   type Node = number | { op: '+' | '-' | '*' | '/' | '%'; l: Node; r: Node } | { neg: Node };
   const PREC = { '+': 1, '-': 1, '*': 2, '/': 2, '%': 2 } as const;
   const node: fc.Arbitrary<Node> = fc.letrec<{ n: Node }>((tie) => ({

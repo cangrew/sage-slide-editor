@@ -48,13 +48,17 @@ function safeName(name: string): string {
   return name;
 }
 
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function lookup(scope: Scope, name: string, field: string | undefined): number {
   if (!Object.hasOwn(scope, safeName(name))) throw new PresetError(`unknown identifier "${name}"`);
   const value = scope[name];
-  if (typeof value === 'object' && value !== null) {
+  if (isRecord(value)) {
     if (field === undefined) throw new PresetError(`"${name}" needs a field, as in ${name}.x`);
     if (!Object.hasOwn(value, safeName(field))) throw new PresetError(`unknown field "${name}.${field}"`);
-    return finite(value[field]!, `${name}.${field}`);
+    return finite(value[field] as number, `${name}.${field}`);
   }
   if (field !== undefined) throw new PresetError(`"${name}" has no fields`);
   if (typeof value !== 'number') throw new PresetError(`"${name}" is not a number`);
@@ -102,7 +106,9 @@ class Parser {
       const binding = t?.kind === 'op' ? BINDING[t.text] : undefined;
       if (t?.kind !== 'op' || binding === undefined || binding <= minBinding) return left;
       this.pos++;
-      left = apply(t.text, left, this.expr(binding, depth + 1));
+      // Only parentheses and unary minus deepen the nesting; a right operand
+      // recurses at most once per precedence level, so it keeps the depth.
+      left = apply(t.text, left, this.expr(binding, depth));
     }
   }
 
@@ -129,5 +135,7 @@ class Parser {
 
 /** Evaluates a preset expression to a finite number or throws PresetError. */
 export function evaluate(src: string, scope: Scope): number {
+  if (typeof src !== 'string') throw new PresetError('expression must be a string');
+  if (!isRecord(scope)) throw new PresetError('scope must be an object');
   return new Parser(tokenize(src), scope).run();
 }
