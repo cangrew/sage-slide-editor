@@ -6,7 +6,7 @@ import path from 'node:path';
 import { applyPatches, applyToTexts, loadTalk, recordTalk, sceneElements, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
-import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
+import { ErrorCode, RpcError, editParamCheckers, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
 import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
@@ -53,6 +53,8 @@ describe('talk.edit on a temp copy', () => {
       check: (_r, root) => { expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('<p id="c1-bench-sub" class="sub" style="margin-top:10px;font-size:34px">Unit tests set the bar.</p>'); } },
     { name: 'setAttr', p: { op: 'setAttr', args: { id: 'c1-eye', name: 'title', value: 'APR' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('id="c1-eye" data-a style="position:absolute;left:120px;top:110px" title="APR"') },
+    { name: 'insertElement', p: { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-note', box: { x: 100, y: 200, w: 300, h: 80 }, made: 'claude' } },
+      check: (r, root) => { expect(r.changed).toEqual(['scenes/tools.html']); expect(fs.readFileSync(path.join(root, 'scenes/tools.html'), 'utf8')).toContain('<div class="x-box" id="c5-note" data-a data-made="claude" style="position:absolute;left:100px;top:200px;width:300px;height:80px;'); } },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },
@@ -279,5 +281,40 @@ describe('takenIds', () => {
       expect(ids.length, f.path).toBeGreaterThan(0);
       for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
     }
+  });
+});
+
+describe('insertElement', () => {
+  const talk = loadTalk(FIXTURE);
+  const box = { x: 10, y: 20, w: 30, h: 40 };
+  const fail = (p: EditParams) => {
+    try { computeEdit(talk, p); } catch (e) { return (e as RpcError).data; }
+    return undefined;
+  };
+
+  it('refuses an id another scene already has, and a root in the layers file', () => {
+    expect(fail({ op: 'insertElement', args: { kind: 'text', root: 'c5', id: 'bugchip', box, text: 'x' } })).toEqual({ code: 'duplicate-id' });
+    expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'whtml', id: 'w-new', box } })).toEqual({ code: 'layers-root' });
+    expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'nope', id: 'w-new', box } })).toEqual({ code: 'no-element' });
+  });
+
+  it('checks kind, made and box at the params checker', () => {
+    const check = (args: Record<string, unknown>) => editParamCheckers['talk.edit']({ op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'n1', box, ...args } });
+    expect(check({ alt: 'A box', made: 'app' })).toEqual([]);
+    expect(check({ made: 'robot' })).toEqual(['params.args.made: expected app or claude']);
+    expect(check({ kind: 'arrow' })).toHaveLength(1);
+    expect(check({ box: { x: 1, y: 2, w: 3 } })).toHaveLength(1);
+    expect(check({ id: 'c5>div' })).toHaveLength(1);
+  });
+
+  it('a batch inserts then styles the new id, and reverts byte for byte', () => {
+    const e = foldEdits(talk, [
+      { op: 'insertElement', args: { kind: 'text', root: 'c5', id: 'c5-new', box, text: 'Hi' } },
+      { op: 'setStyle', args: { id: 'c5-new', style: { left: 500 } } },
+    ]);
+    const before = { 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
+    const after = applyToTexts(before, e.patches);
+    expect(after['scenes/tools.html']).toContain('id="c5-new" data-a data-made="app" style="position:absolute;left:500px;top:20px');
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
   });
 });
