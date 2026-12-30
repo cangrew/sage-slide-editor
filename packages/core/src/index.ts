@@ -19,3 +19,4 @@ export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
 export * from './theme.ts';
 export { evaluate, substitute, isCssColour, PresetError, type Scope, type ScopeValue } from './presets/expr.ts';
+export * from './presets/index.ts';
