@@ -103,13 +103,41 @@ export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color'
 const POSITIONS = new Set(['relative', 'absolute', 'static']);
 /** Properties whose numbers are written without a unit. */
 const UNITLESS = new Set(['fontWeight', 'opacity', 'zIndex']);
+/** Properties that take strings only (the text keys, fills and the enumerated keys). */
+const STRING_KEYS = new Set(['color', 'textAlign', 'fontStyle', 'fontFamily', 'textDecoration', 'position', 'background', 'borderColor', 'borderStyle']);
 /** The border styles setStyle writes. */
 const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'none']);
-/** Range checks for the unitless numeric keys (a string is checked when it is a number). */
-const NUMBER_RANGES: Record<string, [ok: (n: number) => boolean, what: string]> = {
-  opacity: [(n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
-  zIndex: [(n) => Number.isInteger(n) && n >= 0, 'an integer of 0 or more'],
+/** The largest z-index setStyle writes (a CSS integer that never prints in exponent form). */
+const Z_INDEX_MAX = 2147483647;
+/** A var(--token) reference, the only non-numeric string opacity and zIndex take. */
+const VAR_TOKEN = /^var\(--[\w-]+\)$/;
+/** Range checks for the unitless numeric keys: the string form, then the value. */
+const NUMBER_RANGES: Record<string, [text: RegExp, ok: (n: number) => boolean, what: string]> = {
+  opacity: [/^(?:\d+(?:\.\d+)?|\.\d+)$/, (n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
+  zIndex: [/^\d+$/, (n) => Number.isInteger(n) && n >= 0 && n <= Z_INDEX_MAX, `an integer from 0 to ${Z_INDEX_MAX}`],
 };
+/**
+ * A character reference: setStyle writes an existing style attribute's text raw, so the HTML
+ * parser would decode `&#59` into a `;` that ends the declaration.
+ */
+const CHAR_REF = /&[#A-Za-z]/;
+/** Values that load a resource or run script (url( and its kin, expression(, javascript:, @import). */
+const UNSAFE_CSS = /(?:url|src|image|image-set|image-rect|cross-fade|element|expression)\s*\(|javascript:|@import/i;
+
+/** True when a style string would load a resource or run script. Shared with the sidecar's wire check. */
+export const isUnsafeStyle = (v: string) => UNSAFE_CSS.test(v);
+
+/**
+ * opacity and zIndex: true when `v` is in range, as a number or a plain decimal string, or is a
+ * var(--token). Other keys are always in range. Shared with the sidecar's wire check.
+ */
+export function styleInRange(key: string, v: number | string): boolean {
+  const range = NUMBER_RANGES[key];
+  if (!range) return true;
+  if (typeof v === 'number') return range[1](v);
+  const t = v.trim();
+  return VAR_TOKEN.test(t) || (range[0].test(t) && range[1](Number(t)));
+}
 
 const kebab = (p: string) => p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const cssValue = (v: number | string, key = '') =>
@@ -118,26 +146,26 @@ const cssValue = (v: number | string, key = '') =>
 /**
  * A string must be a single declaration's value: outside quoted strings no `;`, braces, angle
  * brackets, line breaks or stray quotes, which would end the declaration (or the attribute)
- * and smuggle in others.
+ * and smuggle in others; anywhere, no character reference and nothing that loads a resource.
  */
 function checkStyleValue(key: string, v: unknown) {
   if (v === null || v === undefined) return;
   if (typeof v === 'number') {
+    if (STRING_KEYS.has(key)) throw new EditError('bad-style', `${key}: expected a string or null`);
     if (!Number.isFinite(v)) throw new EditError('bad-style', `${key}: not a finite number`);
     return;
   }
   if (typeof v !== 'string') throw new EditError('bad-style', `${key}: expected a number, a string or null`);
   const bare = v.replace(/"[^"\n\r]*"|'[^'\n\r]*'/g, '');
-  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare) || CHAR_REF.test(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (isUnsafeStyle(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} may not load a resource or run script`);
 }
 
-/** opacity and zIndex: a number (or numeric string) must be in range; var(...) passes. */
+/** opacity and zIndex: a number or decimal string must be in range; var(--token) passes. */
 function checkStyleRange(key: string, v: unknown) {
   const range = NUMBER_RANGES[key];
   if (!range || v === null || v === undefined) return;
-  if (typeof v === 'string' && v.trim().startsWith('var(')) return;
-  // checkStyleValue has already refused empty strings, so Number('') never reaches here.
-  if (!range[0](Number(v))) throw new EditError('bad-style', `${key}: expected ${range[1]}`);
+  if (!styleInRange(key, v as number | string)) throw new EditError('bad-style', `${key}: expected ${range[2]} or var(--token)`);
 }
 
 interface Decl { name: string; start: number; end: number; valueStart: number; valueEnd: number }

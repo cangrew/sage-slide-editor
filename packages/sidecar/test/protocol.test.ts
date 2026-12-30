@@ -79,6 +79,10 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: 2 } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { borderStyle: 'groove' } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { zIndex: -1 } } })).toHaveLength(1);
+    for (const style of [{ opacity: '2' }, { opacity: 'auto' }, { zIndex: '-5' }, { zIndex: 'auto' }, { zIndex: '0x10' }, { zIndex: 1e21 }, { background: 'url(javascript:alert(1))' }, { background: 'expression(alert(1))' }, { left: 'url(x)' }]) {
+      expect(check({ op: 'setStyle', args: { id: 'x', style } })).toHaveLength(1);
+    }
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: '0.25', zIndex: 'var(--z)' } } })).toEqual([]);
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);

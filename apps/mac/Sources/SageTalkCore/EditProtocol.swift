@@ -133,7 +133,8 @@ public struct StyleArgs: Codable, Equatable, Sendable {
     public var textDecoration: Settable<StyleValue>?
     /// "relative" when the canvas moves an object that sat in the page flow.
     public var position: Settable<StyleValue>?
-    // Fill and border (inspector). borderStyle: solid, dashed, dotted or none.
+    // Fill and border (inspector). borderStyle: solid, dashed, dotted or none. Like color, background and
+    // borderColor decode loosely (a number becomes .px); the sidecar and core refuse anything but a string.
     public var background: Settable<StyleValue>?
     public var borderColor: Settable<StyleValue>?
     public var borderWidth: Settable<StyleValue>?
