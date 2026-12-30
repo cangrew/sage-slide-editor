@@ -69,10 +69,11 @@ export const SpineSchema = z.object({
   chapters: z.array(ChapterSchema),
   public: PublicSchema.optional(),
   /**
-   * Talk presets (sage-preset/1) by name. Deliberately permissive so one bad preset never nulls
-   * the spine: each preset is checked on its own by parsePreset.
+   * Talk presets (sage-preset/1) by name. Deliberately permissive so a bad presets member never
+   * nulls the spine: each preset is checked on its own by parsePreset, and a member that is not
+   * an object is dropped (parseSpine reports it as `schema-ignored`).
    */
-  presets: z.record(z.string(), z.unknown()).optional(),
+  presets: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 
 export type TalkSpine = z.output<typeof SpineSchema>;
@@ -118,14 +119,31 @@ function unknownKeys(raw: unknown): { path: (string | number)[]; key: string }[]
   return out;
 }
 
+/** Preset names a plain record cannot hold: zod skips `__proto__`, so the preset would vanish. */
+const RESERVED_PRESET_NAMES: readonly string[] = ['__proto__'];
+
+/** What the schema silently drops from the presets member, so parseSpine can say so. */
+function ignoredPresets(raw: unknown): { path: string[]; message: string }[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Object.hasOwn(raw, 'presets')) return [];
+  const presets = (raw as { presets: unknown }).presets;
+  if (presets === undefined) return [];
+  if (!presets || typeof presets !== 'object' || Array.isArray(presets)) {
+    const got = presets === null ? 'null' : Array.isArray(presets) ? 'an array' : typeof presets;
+    return [{ path: ['presets'], message: `presets: expected an object of presets by name, got ${got}; the member is ignored` }];
+  }
+  return RESERVED_PRESET_NAMES.filter((name) => Object.hasOwn(presets, name))
+    .map((name) => ({ path: ['presets', name], message: `presets.${name}: reserved preset name; the preset is ignored` }));
+}
+
 /**
  * Validate a parsed talk.json value. `ast`/`text` (from jsonast) give diagnostics a location.
- * Codes: `schema-invalid` (error), `schema-unknown-key` (warning).
+ * Codes: `schema-invalid` (error), `schema-unknown-key` (warning), `schema-ignored` (warning).
  */
 export function parseSpine(raw: unknown, loc?: { file: string; text: string; ast: JsonNode }): { spine: TalkSpine | null; diagnostics: Diagnostic[] } {
   const diagnostics: Diagnostic[] = [];
   const where = (path: readonly PropertyKey[]) => (loc ? { file: loc.file, text: loc.text, offset: offsetOf(loc.ast, path) } : {});
   for (const u of unknownKeys(raw)) diagnostics.push(diag('schema-unknown-key', 'warning', `unknown key "${u.key}" at ${u.path.join('.')}`, where(u.path)));
+  for (const g of ignoredPresets(raw)) diagnostics.push(diag('schema-ignored', 'warning', g.message, where(g.path)));
   const r = SpineSchema.safeParse(raw);
   if (!r.success) {
     for (const issue of r.error.issues) {

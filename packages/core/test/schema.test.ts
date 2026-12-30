@@ -74,5 +74,39 @@ describe('schema', () => {
       const r = parseSpine({ ...base, presets: { x: {} } });
       expect(r.diagnostics.filter((d) => d.code === 'schema-unknown-key')).toEqual([]);
     });
+
+    it.each([
+      ['an array', []],
+      ['null', null],
+      ['a string', 'x'],
+      ['a number', 7],
+    ])('drops a presets member that is %s with a warning, keeping the spine', (_name, presets) => {
+      const r = parseSpine({ ...base, presets });
+      expect(r.spine).not.toBeNull();
+      expect(r.spine!.presets).toBeUndefined();
+      expect(r.diagnostics).toMatchObject([{ code: 'schema-ignored', severity: 'warning' }]);
+      expect(r.diagnostics[0]!.message).toMatch(/^presets: expected an object/);
+    });
+
+    it('locates the ignored presets member in talk.json', () => {
+      const text = JSON.stringify({ ...base, presets: [] }, null, 2);
+      const r = parseSpine(JSON.parse(text), { file: 'talk.json', text, ast: parseJsonAst(text) });
+      const line = text.split('\n').findIndex((l) => l.includes('"presets"')) + 1;
+      expect(r.diagnostics).toMatchObject([{ code: 'schema-ignored', file: 'talk.json', line }]);
+    });
+
+    it('warns about a __proto__ preset the schema drops, without polluting prototypes', () => {
+      const raw = JSON.parse(JSON.stringify(base).replace(/}$/, ',"presets":{"__proto__":{"polluted":1},"x":{"y":1}}}'));
+      const r = parseSpine(raw);
+      expect(r.spine).not.toBeNull();
+      expect(Object.keys(r.spine!.presets!)).toEqual(['x']);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(r.diagnostics).toMatchObject([{ code: 'schema-ignored', severity: 'warning', message: expect.stringContaining('presets.__proto__') }]);
+    });
+
+    it('gives no schema-ignored warning for an object presets member or an absent one', () => {
+      expect(parseSpine({ ...base, presets: { x: {}, constructor: {} } }).diagnostics).toEqual([]);
+      expect(parseSpine(base).diagnostics).toEqual([]);
+    });
   });
 });
