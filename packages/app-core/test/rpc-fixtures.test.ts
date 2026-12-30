@@ -124,6 +124,14 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
   });
 
+  it('batch ops carry their title and refuse nesting', () => {
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } } as const;
+    const batch = editOpSchema.parse({ op: 'batch', args: { title: 'Group', ops: [hold] } });
+    expect(editOpTitle(batch)).toBe('Group');
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Outer', ops: [batch] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Empty', ops: [] } })).toThrow();
+  });
+
   it('parse error keeps a null id', () => {
     const message = decodeMessage(fixtureText('error.parse-error.json'));
     expect(message.id).toBeUndefined();

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { applyPatches, applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
-import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
+import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
 import { eventually, quiet, tempTalk } from './helpers.ts';
@@ -239,6 +239,12 @@ describe('foldEdits (batch over an overlay host)', () => {
       { op: 'setText', args: { id: 'zi', html: 'typed by hand' } },
     ]));
     expect(r).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 3') });
+  });
+
+  it('computeEdit runs a batch op as one fold', () => {
+    const ops: EditParams[] = [{ op: 'setStyle', args: { id: 'tin', style: { top: 40 } } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }];
+    const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Group', ops: ops as LeafEditParams[] } });
+    expect(e).toEqual(fold(ops));
   });
 });
 

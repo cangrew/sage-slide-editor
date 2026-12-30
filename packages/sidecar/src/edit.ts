@@ -14,7 +14,7 @@ import {
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -124,6 +124,7 @@ export function computeEdit(
     const spine = () => spineSources(talk);
     if ((p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr') && isAddress(p.args.id)) return addressedEdit(talk, p, guard);
     switch (p.op) {
+      case 'batch': return foldEdits(talk, p.args.ops);
       case 'setText': {
         const scene = sceneFor(talk, p.args.id, p.args.scene);
         guard(p.args.id, p.args.html);
@@ -155,7 +156,7 @@ export function overlayHost(base: FileHost, overlay: ReadonlyMap<string, string>
   };
 }
 
-export const MAX_BATCH = 200;
+export const MAX_BATCH = MAX_BATCH_OPS;
 export type ComputeStep = (talk: LoadedTalk, p: EditParams, guard: RuntimeGuard) => Edit;
 
 /** Refuses a step a batch cannot hold: a nested batch, stretchBeat, or an element op on an address. */
