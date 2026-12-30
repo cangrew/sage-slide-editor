@@ -309,6 +309,9 @@ export interface StyleArgs {
   position?: string | null;
 }
 
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+
 /**
  * talk.edit ops and their args. Element ops find the scene holding #id unless `scene` names it.
  * `id` may be an element address (`g1>div.t`: an element without an id under #g1; see core
@@ -318,6 +321,9 @@ export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  deleteElement: { id: string; scene?: string };
+  /** Restack #id among its element siblings: a direction, or the sibling index to take. */
+  reorderElement: { id: string; to: StackTo; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -330,7 +336,7 @@ export interface LeafEditOps {
 }
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -357,7 +363,7 @@ export interface EditResult {
   /** stretchBeat only: calls rewritten, and those left alone. */
   stretch?: { stretched: number; skipped: StretchSkip[] };
   /**
-   * setText/setStyle/setAttr on an element address (`g1>div.t`, an element without an id):
+   * setText/setStyle/setAttr/reorderElement on an element address (`g1>div.t`, an element without an id):
    * the id the edit gave the element, which the host selects from now on.
    */
   assigned?: string;
@@ -393,10 +399,15 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
+const STACK_DIRECTIONS: readonly unknown[] = ['front', 'back', 'forward', 'backward'];
+const isStackTo = (v: unknown) => STACK_DIRECTIONS.includes(v) || (isObj(v) && keys(v, 'to', ['index']).length === 0 && isInt(v.index) && v.index >= 0);
+
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  deleteElement: { id: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
+  reorderElement: { id: [true, isStr, 'a string'], to: [true, isStackTo, 'front, back, forward, backward or {index}'], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],

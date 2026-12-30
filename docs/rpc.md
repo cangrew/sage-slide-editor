@@ -188,6 +188,8 @@ interface EditResult {
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
+| `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |
@@ -208,7 +210,7 @@ interface EditResult {
   (0-based) sibling with that tag and class: `g1>div.t`, `c4>p.sub:1`, `g1>div.mini>div.ico`.
   The edit gives the element a readable id unique across the talk's scenes (`g1-t`, then
   `g1-t-2`, ...) inserted right after its tag name, applies the op to it, and returns the id
-  as `assigned`; one patch, so one undo removes both. An address the source does not have
+  as `assigned` (`deleteElement` returns none: the element is gone); one patch, so one undo removes both. An address the source does not have
   (the film generated the element, or the source changed) is EditFailed `stale-path`; one
   whose element has an id is `stale-path` too (use the id). The runtime-text guard applies.
 - The edit is computed against the files as they are on disk. Every touched file is announced
