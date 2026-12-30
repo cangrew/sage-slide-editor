@@ -64,7 +64,7 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setHold', z.object({ ref: str, hold: z.number().nullable() })),
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
   // Steps keep every key; the sidecar checks their shape (checkBuildStep).
-  op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: z.number() })).nullable() })),
+  op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({

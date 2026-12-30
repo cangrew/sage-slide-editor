@@ -115,6 +115,9 @@ describe('RPC fixtures', () => {
     expect(editOpTitle(builds)).toBe('Timing');
     const step = { sel: '#a', preset: 'rise', t: 1, params: { dy: 40 } };
     expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } });
+    const after = { sel: '#b', preset: 'fly-in', start: 'after' };
+    expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } });
+    expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
   });
 
   it('text style keys round-trip the fixture', () => {

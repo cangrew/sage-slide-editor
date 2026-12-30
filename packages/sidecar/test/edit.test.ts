@@ -343,6 +343,20 @@ describe('setBuilds', () => {
     expect(check({ sel: '#a', effect: 'in', t: 0 })).toHaveLength(1);
   });
 
+  it('accepts a with or after step without t, but a beat step still needs it', () => {
+    expect(check([{ sel: '#a', effect: 'in', t: 0 }, { sel: '#b', effect: 'in', start: 'with' }, { sel: '#c', preset: 'fly-in', start: 'after' }])).toEqual([]);
+    expect(check([{ sel: '#a', effect: 'in' }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', start: 'beat' }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', start: 'with', t: '1' }])).toHaveLength(1);
+  });
+
+  it('refuses a non-finite number anywhere in a step, which emit would write as null', () => {
+    const parsed = (json: string) => check(JSON.parse(json));
+    expect(parsed('[{"sel":"#a","effect":"in","t":0,"x":1e999}]')).toHaveLength(1);
+    expect(parsed('[{"sel":"#a","preset":"rise","t":0,"params":{"d":[1,-1e999]}}]')).toHaveLength(1);
+    expect(parsed('[{"sel":"#a","preset":"rise","t":0,"params":{"d":[1,2]}}]')).toEqual([]);
+  });
+
   it('a batch inserts an element and builds it with a preset step; the talk reloads and one revert restores it', () => {
     const before = { 'talk.json': talk.spineFile!.text, 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
     const e = foldEdits(talk, [
