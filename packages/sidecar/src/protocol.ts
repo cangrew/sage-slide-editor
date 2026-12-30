@@ -309,13 +309,14 @@ export interface StyleArgs {
   position?: string | null;
 }
 
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+
 /**
  * talk.edit ops and their args. Element ops find the scene holding #id unless `scene` names it.
  * `id` may be an element address (`g1>div.t`: an element without an id under #g1; see core
  * edit-html.ts): the edit gives it an id first, returned as `assigned`.
  */
-export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
-
 export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
