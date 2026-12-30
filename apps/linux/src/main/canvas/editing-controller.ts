@@ -86,13 +86,20 @@ export class EditingController implements CanvasListener, TalkHooks {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
+    this.forgetUndoStatus();
     this.setSpine(this.root ? loadSpine(this.root) : undefined);
   }
 
   closed(): void {
     this.edits.service = undefined;
     this.root = undefined;
+    this.forgetUndoStatus();
     this.setSpine(undefined);
+  }
+
+  /** A failed change build ends the wait too: its undo status must not reach a later rebuild. */
+  buildFailed(b: BuiltParams): void {
+    if (b.trigger === 'change') this.forgetUndoStatus();
   }
 
   rebuilt(b: BuiltParams): void {
@@ -103,10 +110,14 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** built() just set 'Rebuilt in N ms': put the change's undo count back in front of it. */
   private keepUndoStatus(): void {
     const undo = this.undoStatusForRebuild;
-    this.awaitingChangeRebuild = false;
-    this.undoStatusForRebuild = undefined;
+    this.forgetUndoStatus();
     const store = this.opts.store;
     if (undo) store.set('status', withRebuildStatus(undo, store.state.status));
+  }
+
+  private forgetUndoStatus(): void {
+    this.awaitingChangeRebuild = false;
+    this.undoStatusForRebuild = undefined;
   }
 
   /**

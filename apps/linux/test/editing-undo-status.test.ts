@@ -5,7 +5,7 @@ import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 
-const built = (trigger: BuiltParams['trigger']): BuiltParams => ({ ok: true, diagnostics: [], ms: 12, trigger });
+const built = (trigger: BuiltParams['trigger'], ok = true): BuiltParams => ({ ok, diagnostics: [], ms: 12, trigger });
 
 function setup() {
   const store = new Store<AppState>(initialState);
@@ -30,6 +30,24 @@ describe('EditingController undo status', () => {
     ctl.rebuilt(built('edit'));
     ctl.rebuilt(built('change'));
     expect(store.state.status).toBe('Rebuilt in 9 ms');
+  });
+
+  it('drops the undo status when the change build fails', async () => {
+    const { store, ctl } = setup();
+    await ctl.changedExternally({ paths: ['talk.json'], source: 'claude' });
+    ctl.buildFailed(built('change', false));
+    store.set('status', 'Rebuilt in 30 ms'); // a later app-only change build, with no changedExternally
+    ctl.rebuilt(built('change'));
+    expect(store.state.status).toBe('Rebuilt in 30 ms');
+  });
+
+  it('drops the undo status when the talk closes', async () => {
+    const { store, ctl } = setup();
+    await ctl.changedExternally({ paths: ['talk.json'], source: 'claude' });
+    ctl.closed();
+    store.set('status', 'Rebuilt in 30 ms');
+    ctl.rebuilt(built('change'));
+    expect(store.state.status).toBe('Rebuilt in 30 ms');
   });
 
   it('shows a failed prune as the error instead of rejecting', async () => {
