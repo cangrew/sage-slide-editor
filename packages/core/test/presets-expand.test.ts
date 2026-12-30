@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { expandPreset, parsePreset, type Preset } from '../src/index.ts';
+
+const raw = (patch: Record<string, unknown> = {}) => ({
+  format: 'sage-preset/1', id: 'fly-in', name: 'Fly In', category: 'entrance', dur: 0.6,
+  params: {
+    distance: { type: 'number', default: 200, min: 0, max: 2000 },
+    direction: { type: 'enum', default: 'left', values: { left: { x: -1, y: 0 }, right: { x: 1, y: 0 } } },
+    tint: { type: 'color', default: 'red' },
+  },
+  calls: [{
+    fn: 'anim', at: 0, dur: 'dur', ease: 'out', stagger: 0.05,
+    kf: [
+      { opacity: 0, rotate: '-10deg', scale: 0.5, translate: '{direction.x * distance}px {direction.y * distance}px' },
+      { opacity: 1, rotate: '0deg', scale: 1, translate: '0px 0px' },
+    ],
+  }, {
+    fn: 'anim', sub: ' .w', at: 'dur / 2', dur: 'dur / 4', kf: [{ filter: 'drop-shadow(0 0 4px {tint})' }, { filter: 'none' }],
+  }],
+  ...patch,
+});
+
+const load = (patch: Record<string, unknown> = {}): Preset => {
+  const { preset, problems } = parsePreset(raw(patch));
+  if (!preset) throw new Error(problems.join('\n'));
+  return preset;
+};
+
+describe('expandPreset', () => {
+  it('fly-in left at distance 200 gives translate -200px 0px', () => {
+    const r = expandPreset(load(), { params: { direction: 'left', distance: 200 } });
+    expect(r.problems).toEqual([]);
+    expect(r.calls?.[0]?.kf[0]?.translate).toBe('-200px 0px');
+    expect(r.calls?.[0]).toMatchObject({ fn: 'anim', at: 0, dur: 0.6, ease: 'out', stagger: 0.05, kind: 'entrance' });
+  });
+
+  it('a dur override feeds every call expression', () => {
+    const r = expandPreset(load(), { dur: 2 });
+    expect(r.calls?.map(c => [c.at, c.dur])).toEqual([[0, 2], [1, 0.5]]);
+  });
+
+  it('clamps a number param and reports it', () => {
+    const r = expandPreset(load(), { params: { distance: 5000 } });
+    expect(r.calls?.[0]?.kf[0]?.translate).toBe('-2000px 0px');
+    expect(r.problems).toEqual(['params.distance: 5000 is clamped to 2000']);
+  });
+
+  it('reports unknown params and bad enum values, falling back to defaults', () => {
+    const r = expandPreset(load(), { params: { speed: 2, direction: 'up' } });
+    expect(r.calls?.[0]?.kf[0]?.translate).toBe('-200px 0px');
+    expect(r.problems).toEqual(['params.speed: unknown param', 'params.direction: "up" is not among left, right']);
+  });
+
+  it('rejects an unsafe substituted value', () => {
+    const doc = load({ params: { c: { type: 'color', default: 'url' } }, calls: [{ fn: 'anim', dur: 1, kf: [{ filter: '{c}(#x)' }] }] });
+    const r = expandPreset(doc);
+    expect(r.calls).toBeNull();
+    expect(r.problems).toEqual(['calls.0.kf.0.filter: url() is not allowed']);
+  });
+
+  it('rejects an entrance whose keyframes do not end at opacity 1', () => {
+    const r = expandPreset(load({ calls: [{ fn: 'anim', dur: 1, kf: [{ opacity: 0 }, { opacity: 0.5 }] }] }));
+    expect(r.calls).toBeNull();
+    expect(r.problems).toEqual(['calls.0.kf: an entrance ends at opacity 1']);
+  });
+
+  it('rel marks opacity, rotate and scale, and never translate', () => {
+    const r = expandPreset(load());
+    expect(r.calls?.[0]?.rel).toEqual(['opacity', 'rotate', 'scale']);
+    expect(r.calls?.[1]?.rel).toEqual([]);
+  });
+
+  it('is deterministic', () => {
+    const args = { params: { direction: 'right', distance: 120, tint: 'var(--a1)' }, dur: 1.2 };
+    const a = expandPreset(load(), args);
+    expect(expandPreset(load(), args)).toEqual(a);
+    expect(a).toMatchSnapshot();
+  });
+});
