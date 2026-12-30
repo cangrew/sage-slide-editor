@@ -302,7 +302,11 @@ public enum EditOp: Codable, Equatable, Sendable {
             if ops.contains(where: { $0.name == "batch" }) {
                 throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch cannot contain a batch")
             }
-            self = .batch(title: try a.decode(String.self, forKey: .title), ops: ops)
+            let title = try a.decode(String.self, forKey: .title)
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw DecodingError.dataCorruptedError(forKey: .title, in: a, debugDescription: "a batch needs a non-empty title")
+            }
+            self = .batch(title: title, ops: ops)
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }
     }

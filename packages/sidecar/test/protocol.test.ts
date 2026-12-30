@@ -90,6 +90,7 @@ describe('editing fixtures', () => {
     expect(check(batch([]))).toEqual(['params.args.ops: expected 1 to 200 ops']);
     expect(check(batch(Array.from({ length: 201 }, () => hold)))).toEqual(['params.args.ops: expected 1 to 200 ops']);
     expect(check(batch([hold], ''))).toEqual(['params.args.title: expected a non-empty string']);
+    expect(check(batch([hold], ' \t '))).toEqual(['params.args.title: expected a non-empty string']);
     expect(check({ op: 'batch', args: { ops: [hold] } })).toEqual(["params.args: missing 'title'"]);
   });
 });

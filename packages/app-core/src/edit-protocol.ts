@@ -71,9 +71,12 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
+/** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
+const nonBlank = str.refine((s) => s.trim().length > 0, 'expected a non-empty string');
+
 export const editOpSchema = z.discriminatedUnion('op', [
   ...leafEditOpSchema.options,
-  op('batch', z.object({ title: str.min(1), ops: z.array(leafEditOpSchema).min(1).max(MAX_BATCH_OPS) })),
+  op('batch', z.object({ title: nonBlank, ops: z.array(leafEditOpSchema).min(1).max(MAX_BATCH_OPS) })),
 ]) satisfies z.ZodType<EditOp>;
 
 export const wirePatchSchema = z.object({

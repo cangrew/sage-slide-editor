@@ -235,7 +235,8 @@ interface EditResult {
 `batch` applies its `ops` in order, each against the talk as the earlier steps left it (in
 memory: nothing is written until every step succeeds), across scene files, `talk.json` and
 motion files. It returns one inverse over every touched file, so one undo takes the whole batch
-back; `title` is the undo menu's name for it. The params checker reports a bad step at
+back; `title` is the undo menu's name for it and must not be empty or whitespace only
+(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too). The params checker reports a bad step at
 `params.args.ops[i]`. A step that fails is EditFailed with its message prefixed `step i` (from
 1) and the step's own `data.code`; these are refused with codes:
 

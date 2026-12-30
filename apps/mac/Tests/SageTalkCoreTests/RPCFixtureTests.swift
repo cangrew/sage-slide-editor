@@ -109,6 +109,14 @@ enum RPCFixtures {
         #expect(seen == Set(EditOp.allNames))
     }
 
+    @Test func batchDecodeRefusesABlankTitle() throws {
+        let hold = #"{"op":"setHold","args":{"ref":"a.b","hold":1}}"#
+        let batch = { (title: String) in Data(#"{"op":"batch","args":{"title":"\#(title)","ops":[\#(hold)]}}"#.utf8) }
+        #expect(try JSONDecoder().decode(EditOp.self, from: batch("Group")) == .batch(title: "Group", ops: [.setHold(ref: "a.b", hold: 1)]))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("")) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("  ")) }
+    }
+
     @Test func editOpsKeepExplicitNulls() throws {
         let op = EditOp.setStyle(id: "a", style: StyleArgs(left: .set(.px(10)), fontSize: .remove))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
