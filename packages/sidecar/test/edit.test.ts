@@ -3,13 +3,13 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyPatches, applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, recordTalk, sceneElements, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
+import { applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
-import { eventually, quiet, tempTalk } from './helpers.ts';
+import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
 
 vi.mock('@sage/core', async (orig) => {
   const m = await orig<typeof import('@sage/core')>();
@@ -265,5 +265,19 @@ describe('foldEdits on a scene named __proto__', () => {
     ]);
     expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['__proto__', 'talk.json']);
     expect(applyPatches(fs.readFileSync(path.join(t.root, '__proto__'), 'utf8'), e.patches, '__proto__')).toContain('>One</h1>');
+  });
+});
+
+describe('takenIds', () => {
+  it('collects the ids of every scene file of issta26', () => {
+    const talk = loadTalk(FIXTURE);
+    const taken = takenIds(talk);
+    const scenes = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene].filter((f) => f !== undefined && f !== null);
+    expect(scenes.length).toBeGreaterThan(1);
+    for (const f of scenes) {
+      const ids = sceneElements(f.text).flatMap((e) => (e.id ? [e.id] : []));
+      expect(ids.length, f.path).toBeGreaterThan(0);
+      for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
+    }
   });
 });
