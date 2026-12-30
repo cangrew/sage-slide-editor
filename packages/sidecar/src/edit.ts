@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, sceneElements, setAttr,
+  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
@@ -123,13 +123,14 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
 
 /**
  * pasteElement: in the scene holding #root, refusing a new id (the root's or a remapped
- * descendant's) that any scene of the talk already has. The core checks the html.
+ * descendant's) that any scene of the talk already has. The core checks the html first.
  */
 function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
   const scene = sceneFor(talk, a.root);
-  const descendants = sceneElements(a.html).slice(1).flatMap((e) => (e.id ? [`${a.id}-${e.id}`] : []));
+  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
+  const ids = pasteIds(a.html, a.id);
   const taken = takenIds(talk);
-  const hit = [a.id, ...descendants].find((id) => taken.has(id));
+  const hit = ids.find((id) => taken.has(id));
   if (hit !== undefined) throw new RpcError(ErrorCode.EditFailed, `#${hit} already exists in a scene of this talk`, { code: 'duplicate-element' });
   return pasteElement(scene, a);
 }

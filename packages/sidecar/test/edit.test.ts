@@ -305,6 +305,13 @@ describe('pasteElement', () => {
     );
   });
 
+  it('reports unsafe-html, not duplicate-element, for a fragment that is unsafe or many-rooted and also collides', () => {
+    const fails = (html: string) => () => computeEdit(loadTalk(t.root), paste('c1', html));
+    const unsafe = expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } });
+    expect(fails('<div><iframe id="eye" srcdoc="x"></iframe></div>')).toThrow(unsafe);
+    expect(fails('<div></div><span id="eye">x</span>')).toThrow(unsafe);
+  });
+
   it('reports unsafe html as EditFailed with data.code unsafe-html', () => {
     expect(() => applyEdit(t.root, null, paste('pz', '<iframe srcdoc="x"></iframe>'))).toThrow(
       expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } }),

@@ -462,6 +462,24 @@ function rawDecls(html: string): Map<string, string> {
   return new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
 }
 
+/** The fragment's elements and the ids a paste as `id` gives them, once it passes the safe-html and one-element checks. */
+function parsePaste(html: string, id: string): { els: SceneElement[]; newIds: string[] } {
+  assertSafe(html);
+  const els = pasteRoot(html);
+  const newIds = [id, ...els.slice(1).flatMap((e) => (e.id ? [`${id}-${e.id}`] : []))];
+  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
+  return { els, newIds };
+}
+
+/**
+ * The ids a paste of `html` as `id` would give: the root's, then each descendant's `${id}-${d}`.
+ * Throws unsafe-html (or duplicate-id) exactly as pasteElement does, so a caller checking these ids
+ * against other scenes sees the same refusal first and reads the same parse.
+ */
+export function pasteIds(html: string, id: string): string[] {
+  return parsePaste(html.trim(), id).newIds;
+}
+
 /**
  * Paste a copied element into the .scene element #root: ids renamed (see PasteElementArgs),
  * data-made on the root set to `made` (default 'app'), left and top offset by dx and dy.
@@ -470,11 +488,8 @@ export function pasteElement(scene: SourceFile, args: PasteElementArgs): Edit {
   const { id, root, dx, dy, made = 'app' } = args;
   if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new EditError('bad-style', 'dx and dy must be finite numbers');
-  assertSafe(args.html);
   const html = args.html.trim();
-  const els = pasteRoot(html);
-  const newIds = [id, ...els.slice(1).flatMap((e) => (e.id ? [`${id}-${e.id}`] : []))];
-  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
+  const { els, newIds } = parsePaste(html, id);
   const parent = sceneRoot(scene, root, newIds);
   const step = (f: SourceFile, e: Edit): SourceFile => ({ path: f.path, text: applyPatches(f.text, e.patches) });
   const renamed = { path: scene.path, text: renameIds(html, els, id) };
