@@ -119,6 +119,8 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'onclick', value: 'x()' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'href', value: ' JaVaScript:alert(1)' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {
