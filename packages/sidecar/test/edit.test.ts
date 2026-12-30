@@ -299,13 +299,20 @@ describe('pasteElement', () => {
     expect(SOURCES(t.root)).toEqual(before);
   });
 
-  it('refuses a remapped descendant id taken in another scene', () => {
-    expect(() => computeEdit(loadTalk(t.root), paste('c1', '<div><span id="eye">x</span></div>'))).toThrow(
-      expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'duplicate-element' } }),
-    );
+  const fails = (p: EditParams, code: string) => expect(() => computeEdit(loadTalk(t.root), p)).toThrow(
+    expect.objectContaining({ code: ErrorCode.EditFailed, data: { code } }),
+  );
+
+  it('refuses a new or remapped descendant id taken in another scene as duplicate-id, as insertElement does', () => {
+    fails(paste('c1', '<div><span id="eye">x</span></div>'), 'duplicate-id');
+    fails(paste('c5-eye', '<div></div>'), 'duplicate-id');
   });
 
-  it('reports unsafe-html, not duplicate-element, for a fragment that is unsafe or many-rooted and also collides', () => {
+  it('refuses a root in the layers file as layers-root, as insertElement does', () => {
+    fails({ op: 'pasteElement', args: { id: 'w-new', root: 'whtml', html: '<div></div>', dx: 0, dy: 0 } }, 'layers-root');
+  });
+
+  it('reports unsafe-html, not duplicate-id, for a fragment that is unsafe or many-rooted and also collides', () => {
     const fails = (html: string) => () => computeEdit(loadTalk(t.root), paste('c1', html));
     const unsafe = expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } });
     expect(fails('<div><iframe id="eye" srcdoc="x"></iframe></div>')).toThrow(unsafe);

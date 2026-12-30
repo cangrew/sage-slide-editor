@@ -122,16 +122,17 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
 }
 
 /**
- * pasteElement: in the scene holding #root, refusing a new id (the root's or a remapped
- * descendant's) that any scene of the talk already has. The core checks the html first.
+ * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
+ * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
  */
 function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
   const scene = sceneFor(talk, a.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
   // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
   const ids = pasteIds(a.html, a.id);
   const taken = takenIds(talk);
   const hit = ids.find((id) => taken.has(id));
-  if (hit !== undefined) throw new RpcError(ErrorCode.EditFailed, `#${hit} already exists in a scene of this talk`, { code: 'duplicate-element' });
+  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
   return pasteElement(scene, a);
 }
 
