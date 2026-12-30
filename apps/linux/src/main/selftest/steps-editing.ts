@@ -15,6 +15,7 @@ import { sleep, waitFor, type SelfTestContext } from './runner.ts';
 import { KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
 import { claudeWrite } from '../claude/selftest-helpers.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 const num = InspectorFormat.number;
@@ -146,7 +147,7 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   ctx.check(await waitFor(5, () => e.s.editing.textState?.bold === true),
     `edit: the format bar's B bolded the selected range in place (state ${JSON.stringify(e.s.editing.textState)})`);
   await shot(app, ctx, 'edit-bold.png');
-  const win = await app.window?.webContents.capturePage();
+  const win = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (win && !win.isEmpty()) ctx.write('edit-window.png', win.toPNG());
   await e.key('Escape');
   const bolded = await e.waitForEdit(3, ready2, false);

@@ -16,6 +16,7 @@ import type { PublishController } from '../publish/publish-controller.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
 import { booted, tempCopy } from './steps-canvas.ts';
 import { captureSheet, commits, pdfPages, pngSize, siteRepo, status } from './steps-publish-support.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const names = (files: readonly string[]) => files.map((f) => basename(f));
 
@@ -96,7 +97,7 @@ async function settingsWindowCheck(app: App, ctx: SelfTestContext, personal: str
   if (wc) {
     wc.setBackgroundThrottling(false);
     await sleep(300);
-    const img = await wc.capturePage();
+    const img = await captureRetrying(async () => wc.capturePage());
     if (!img.isEmpty()) ctx.write('settings.png', img.toPNG());
   }
   app.views.get('settings')?.close();
