@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { evaluate, PresetError, type Scope } from '../src/presets/expr.ts';
+import { evaluate, isCssColour, PresetError, substitute, type Scope } from '../src/presets/expr.ts';
 
 const scope: Scope = { distance: 200, dur: 0.5, dir: { x: -1, y: 0 }, tint: '#ff0000', bad: 'url(x)' };
 
@@ -104,5 +104,41 @@ describe('evaluate', () => {
       if (want === undefined) expect(() => evaluate(src, {})).toThrow(PresetError);
       else expect(evaluate(src, {})).toBe(want);
     }), { numRuns: 500 });
+  });
+});
+
+describe('substitute', () => {
+  it('fills placeholders and formats numbers to at most 4 decimals', () => {
+    expect(substitute('translate({dir.x * distance}px, {dir.y}px)', scope)).toBe('translate(-200px, 0px)');
+    expect(substitute('{1 / 3}', scope)).toBe('0.3333');
+    expect(substitute('{2 / 3}s {0 - 0}', scope)).toBe('0.6667s 0');
+    expect(substitute('{0.00001}', scope)).toBe('0');
+    expect(substitute('plain', scope)).toBe('plain');
+  });
+
+  it('inserts colour params only when they pass the colour check', () => {
+    expect(substitute('drop-shadow(0 0 4px {tint})', scope)).toBe('drop-shadow(0 0 4px #ff0000)');
+    expect(() => substitute('{bad}', scope)).toThrow(PresetError);
+    expect(() => substitute('{tint + 1}', scope)).toThrow(PresetError);
+  });
+
+  it('rejects unbalanced braces', () => {
+    for (const t of ['{1', '1}', '{{1}}', '{}']) expect(() => substitute(t, scope), t).toThrow(PresetError);
+  });
+});
+
+describe('isCssColour', () => {
+  it('accepts hex, rgb(), hsl(), named and var(--slug)', () => {
+    for (const c of ['#fff', '#ffff', '#a1b2c3', '#a1b2c3d4', 'rgb(1, 2, 3)', 'rgba(1 2 3 / 50%)',
+      'hsl(120deg 50% 50%)', 'hsla(120, 50%, 50%, .5)', 'rebeccapurple', 'var(--accent-2)']) {
+      expect(isCssColour(c), c).toBe(true);
+    }
+  });
+
+  it('rejects anything else', () => {
+    for (const c of ['#ffff1', 'url(x)', 'rgb(1,2,3);x', 'var(--a) x', 'var(--A)', 'expression(1)', 'red;',
+      'rgb(calc(1))', '', 'red\\', 'hsl(1 2 3) url(x)']) {
+      expect(isCssColour(c), c).toBe(false);
+    }
   });
 });
