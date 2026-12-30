@@ -133,6 +133,24 @@ describe('TalkWatcher', () => {
     await eventually(() => batches.find((b) => b.external.includes('theme.css')), 4_000, 'the real edit');
   });
 
+  it('calls onExpect with the pre phase before atomicAppWrite writes', () => {
+    const t = tempTalk();
+    stop = t.cleanup;
+    const file = path.join(t.root, 'beats/line.js');
+    const before = fs.readFileSync(file, 'utf8');
+    const calls: { rel: string; author: string; phase: string; onDisk: string }[] = [];
+    const w = new TalkWatcher(t.root, {
+      onBatch: () => {},
+      onExpect: (rel, author, phase) => calls.push({ rel, author, phase, onDisk: fs.readFileSync(file, 'utf8') }),
+    });
+    atomicAppWrite(w, t.root, 'beats/line.js', '// app edit\n');
+    w.expectWrite('theme.css', 'after the fact', 'claude', 'post');
+    expect(calls).toEqual([
+      { rel: 'beats/line.js', author: 'app', phase: 'pre', onDisk: before },
+      { rel: 'theme.css', author: 'claude', phase: 'post', onDisk: '// app edit\n' },
+    ]);
+  });
+
   it('labels writes announced by Claude separately from the app\'s', () => {
     const t = tempTalk();
     stop = t.cleanup;

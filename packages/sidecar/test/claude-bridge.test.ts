@@ -55,13 +55,13 @@ function setup(turns: Parameters<typeof scripted>[0], o: { throwAfter?: string; 
   cleanup = t.cleanup;
   const notes: { method: string; params: Record<string, unknown> }[] = [];
   const requests: { method: string; params: unknown }[] = [];
-  const writes: { rel: string; content: string | null }[] = [];
+  const writes: { rel: string; content: string | null; phase?: string }[] = [];
   const host: BridgeHost = {
     root: t.root,
     spine: async () => JSON.parse(fs.readFileSync(path.join(t.root, 'talk.json'), 'utf8')),
     layout: async () => ({ holds: [{ index: 1, at: 5, label: 'Title', backup: false, beat: 'line.title', chapter: 'line', auto: false }], duration: 6, diagnostics: [] }),
     build: async () => ({ ok: true, diagnostics: [], ms: 1 }),
-    expectWrite: (rel, content) => writes.push({ rel, content }),
+    expectWrite: (rel, content, _author, phase) => writes.push({ rel, content, ...(phase ? { phase } : {}) }),
     notify: (method, params) => notes.push({ method, params: params as unknown as Record<string, unknown> }),
     request: async (method, params) => {
       requests.push({ method, params });
@@ -103,6 +103,13 @@ describe('ClaudeBridge', () => {
     for (const t of Object.values(reg ?? {})) expect(t._meta?.['anthropic/alwaysLoad']).toBe(true);
     // The session id from init is stored for the next open.
     expect(JSON.parse(fs.readFileSync(path.join(s.t.root, '.sage/session.json'), 'utf8')).sessionId).toBe(SID);
+  });
+
+  it('PostToolUse re-announces the written file with the post phase', async () => {
+    const s = setup([]);
+    const abs = path.join(s.t.root, 'scenes/line.html');
+    await s.bridge.postToolUse({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: abs } } as never, 'tu1', { signal: new AbortController().signal });
+    expect(s.writes).toEqual([{ rel: 'scenes/line.html', content: fs.readFileSync(abs, 'utf8'), phase: 'post' }]);
   });
 
   it('streams text, pairs tool rows, and reports the result', async () => {

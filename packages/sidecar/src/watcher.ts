@@ -35,6 +35,9 @@ const hash = (data: Buffer | string) => createHash('sha256').update(data).digest
 /** Who announced an expected write. Claude's edits are announced by the bridge (canUseTool, PostToolUse). */
 export type WriteAuthor = 'app' | 'claude';
 
+/** 'pre': announced before the write lands; 'post': re-announced after it (the bridge's PostToolUse). */
+export type ExpectPhase = 'pre' | 'post';
+
 /** `claude` is present only when non-empty. */
 export interface WatchBatch { app: string[]; external: string[]; claude?: string[] }
 
@@ -45,6 +48,8 @@ export interface WatcherOptions {
   /** How long an announced write stays claimable (ms). */
   expectTtlMs?: number;
   onBatch: (batch: WatchBatch) => void;
+  /** Called first thing in expectWrite, while a 'pre' write has not yet touched the disk. */
+  onExpect?: (rel: string, author: WriteAuthor, phase: ExpectPhase) => void;
   log?: Log;
 }
 
@@ -157,8 +162,9 @@ export class TalkWatcher {
     this.dirty.clear();
   }
 
-  /** Announces that `author` is about to write `content` to `rel` (null: delete it). */
-  expectWrite(rel: string, content: Buffer | string | null, author: WriteAuthor = 'app') {
+  /** Announces that `author` is about to write (or, with phase 'post', has written) `content` to `rel` (null: delete it). */
+  expectWrite(rel: string, content: Buffer | string | null, author: WriteAuthor = 'app', phase: ExpectPhase = 'pre') {
+    this.opts.onExpect?.(rel, author, phase);
     this.expected.set(rel, { digest: content === null ? null : hash(content), until: Date.now() + this.expectTtlMs, author });
   }
 
