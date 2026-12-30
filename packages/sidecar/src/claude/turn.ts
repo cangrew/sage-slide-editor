@@ -8,8 +8,11 @@ export const TURN_CAP = 16 * 1024 * 1024;
 
 export type OtherWriter = 'app' | 'external';
 export type ExcludeReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external';
-/** Reads a talk-relative file, or null when it is missing. */
-export type ReadFile = (rel: string) => Buffer | null;
+/**
+ * Reads a talk-relative file, or null when it is missing. Return 'tooLarge' for a file over
+ * FILE_CAP (found with a stat) so it is never read whole. A throw is recorded, not rethrown.
+ */
+export type ReadFile = (rel: string) => Buffer | null | 'tooLarge';
 
 export interface TurnFile { rel: string; before: string | null; after: string | null }
 export interface Excluded { rel: string; reason: ExcludeReason }
@@ -25,10 +28,19 @@ interface Entry { before: Text; mixed: boolean }
 // ignoreBOM keeps a leading BOM in the text, so restoring `before` writes back the same bytes.
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+/** Reads a file without throwing; an unreadable file counts as binary (not readable as text). */
+function readText(read: ReadFile, rel: string): Text {
+  try {
+    return asText(read(rel));
+  } catch {
+    return { ok: false, reason: 'binary' };
+  }
+}
+
 /** Decodes a file as text within the per-file cap; NUL bytes or invalid UTF-8 count as binary. */
-function asText(buf: Buffer | null): Text {
+function asText(buf: Buffer | null | 'tooLarge'): Text {
   if (buf === null) return { ok: true, text: null, bytes: 0 };
-  if (buf.length > FILE_CAP) return { ok: false, reason: 'tooLarge' };
+  if (buf === 'tooLarge' || buf.length > FILE_CAP) return { ok: false, reason: 'tooLarge' };
   if (buf.includes(0)) return { ok: false, reason: 'binary' };
   try {
     return { ok: true, text: utf8.decode(buf), bytes: buf.length };
@@ -66,7 +78,7 @@ export class ClaudeTurnRecorder {
   /** Captures the before-text on the first 'pre' for `rel` in this turn; later calls are no-ops. */
   before(rel: string): void {
     if (this.turn === null || this.entries.has(rel)) return;
-    const text = asText(this.read(rel));
+    const text = readText(this.read, rel);
     const fits = !text.ok || this.captured + text.bytes <= TURN_CAP;
     const before: Text = fits ? text : { ok: false, reason: 'tooLarge' };
     if (before.ok) this.captured += before.bytes;
@@ -87,11 +99,12 @@ export class ClaudeTurnRecorder {
     const record: TurnRecord = { turn: this.turn, files: [], excluded: [] };
     let total = 0;
     for (const [rel, entry] of this.entries) {
-      const kept = keep(entry, () => asText(readAfter(rel)), TURN_CAP - total);
+      const kept = keep(entry, () => readText(readAfter, rel), TURN_CAP - total);
       if ('reason' in kept) {
         record.excluded.push({ rel, reason: kept.reason });
         continue;
       }
+      if (kept.before === null && kept.after === null) continue; // announced but never written
       total += kept.bytes;
       record.files.push({ rel, before: kept.before, after: kept.after });
       if (kept.before === null) record.excluded.push({ rel, reason: 'created' });

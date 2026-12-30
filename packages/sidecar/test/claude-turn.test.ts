@@ -59,6 +59,36 @@ describe('ClaudeTurnRecorder', () => {
     expect(out.excluded).toEqual([{ rel: 'scenes/new.html', reason: 'created' }]);
   });
 
+  it('drops a file announced but never written, since nothing changed', () => {
+    rec.before('ghost.html');
+    expect(rec.finish(read)).toEqual({ turn: 't1', files: [], excluded: [] });
+  });
+
+  it('excludes a file the reader reports as over the cap without reading it', () => {
+    const sized = (rel: string): Buffer | null | 'tooLarge' => (rel === 'huge.bin' ? 'tooLarge' : read(rel));
+    const r = new ClaudeTurnRecorder(sized);
+    r.begin('t1');
+    put('grow.txt', 'small');
+    r.before('huge.bin'); r.before('grow.txt');
+    const after = (rel: string): Buffer | null | 'tooLarge' => (rel === 'grow.txt' ? 'tooLarge' : read(rel));
+    expect(r.finish(after).excluded).toEqual([
+      { rel: 'huge.bin', reason: 'tooLarge' },
+      { rel: 'grow.txt', reason: 'tooLarge' },
+    ]);
+  });
+
+  it('records a read that throws as binary instead of throwing, and still resets', () => {
+    const boom = (): Buffer => { throw new Error('EISDIR'); };
+    const r = new ClaudeTurnRecorder(boom);
+    r.begin('t1');
+    r.before('dir');
+    expect(r.finish(boom)).toEqual({ turn: 't1', files: [], excluded: [{ rel: 'dir', reason: 'binary' }] });
+    put('late.txt', 'x');
+    rec.before('late.txt');
+    expect(rec.finish(boom).excluded).toEqual([{ rel: 'late.txt', reason: 'binary' }]);
+    expect(rec.finish(read)).toEqual({ turn: null, files: [], excluded: [] });
+  });
+
   it('keeps a leading UTF-8 BOM so before round-trips to the original bytes', () => {
     const original = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
     put('talk.md', original);
