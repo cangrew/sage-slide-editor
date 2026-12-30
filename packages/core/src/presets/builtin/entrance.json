@@ -111,10 +111,13 @@
       "distance": { "type": "number", "label": "Distance (px)", "default": 20, "min": 0, "max": 200, "step": 1 },
       "gap": { "type": "number", "label": "Stagger (s)", "default": 0.06, "min": 0, "max": 1, "step": 0.01 }
     },
-    "calls": [{
-      "fn": "anim", "sub": " .w", "dur": "dur", "ease": "out", "stagger": "gap",
-      "kf": [{ "opacity": 0, "translate": "0px {distance}px" }, { "opacity": 1, "translate": "0px 0px" }]
-    }]
+    "calls": [
+      { "fn": "anim", "dur": 0.01, "ease": "linear", "kf": [{ "opacity": 0 }, { "opacity": 1 }] },
+      {
+        "fn": "anim", "sub": " .w", "dur": "dur", "ease": "out", "stagger": "gap",
+        "kf": [{ "opacity": 0, "translate": "0px {distance}px" }, { "opacity": 1, "translate": "0px 0px" }]
+      }
+    ]
   },
   {
     "format": "sage-preset/1", "id": "typewriter", "name": "Typewriter", "category": "entrance",

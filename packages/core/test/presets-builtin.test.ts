@@ -23,11 +23,20 @@ function variants(p: Preset): Record<string, unknown>[] {
 const opacities = (calls: readonly LoweredCall[]) =>
   calls.flatMap(c => c.kf.flatMap(k => (k.opacity === undefined ? [] : [k.opacity])));
 
+/** The calls that animate the target itself (no sub), which talk.css hides until an entrance runs. */
+const targetCalls = (calls: readonly LoweredCall[]) => calls.filter(c => c.sub === undefined);
+
 describe('built-in presets', () => {
   it('ships the 12 entrances in order', () => {
     expect(BUILTIN_PRESETS.map(p => p.id)).toEqual(ENTRANCE_IDS);
     expect(BUILTIN_PRESETS.every(p => p.category === 'entrance')).toBe(true);
     expect(Object.isFrozen(BUILTIN_PRESETS)).toBe(true);
+  });
+
+  it('freezes each preset deeply, so no expansion can change the shared catalog', () => {
+    const kf = BUILTIN_PRESETS[0]!.calls[0]!.kf[0] as Record<string, unknown>;
+    expect(() => { kf.opacity = 0.5; }).toThrow(TypeError);
+    expect(BUILTIN_PRESETS.every(p => Object.isFrozen(p.params) && Object.isFrozen(p.calls))).toBe(true);
   });
 
   it.each(entrance.map(raw => [raw.id, raw] as const))('%s parses cleanly', (_id, raw) => {
@@ -43,7 +52,7 @@ describe('built-in presets', () => {
   });
 
   it.each(BUILTIN_PRESETS.map(p => [p.id, p] as const))('%s starts at opacity 0 and ends at 1', (_id, p) => {
-    const ops = opacities(expandPreset(p).calls ?? []);
+    const ops = opacities(targetCalls(expandPreset(p).calls ?? []));
     expect(ops[0]).toBe(0);
     expect(ops.at(-1)).toBe(1);
   });
