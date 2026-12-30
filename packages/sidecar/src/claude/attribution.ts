@@ -3,8 +3,8 @@
 // Each id'd element owns its source slice with its id'd descendants masked out, so elements
 // without an id roll up to their nearest id'd ancestor and a change inside #child never
 // reports #parent. Content outside every id'd element is owned by the scene itself (id null).
-// Whitespace runs compare as one space, so reindenting or blank lines between elements are
-// not changes. An id'd descendant present on both sides leaves a marker in its owner's slice
+// Whitespace touching a masked id'd element, or at either end of the scene, sits between
+// elements and is ignored; all other whitespace is content (code blocks indent with it). An id'd descendant present on both sides leaves a marker in its owner's slice
 // (reordering it changes the owner); one added or removed leaves nothing, as it is reported
 // on its own. A duplicated id compares all its occurrences together, and only its first
 // occurrence leaves a marker, so adding or removing a copy reports the id alone.
@@ -50,14 +50,15 @@ function firstOfKept(els: readonly SceneElement[], keep: ReadonlySet<string>): S
 function maskedSlice(text: string, els: readonly SceneElement[], owners: readonly number[], owner: number, marked: ReadonlySet<number>): string {
   const start = owner === ROOT ? 0 : els[owner]!.loc.startOffset;
   const end = owner === ROOT ? text.length : els[owner]!.loc.endOffset;
-  let out = '';
-  let at = start;
-  els.forEach((e, i) => {
-    if (owners[i] !== owner || !e.id) return;
-    out += text.slice(at, e.loc.startOffset) + (marked.has(i) ? `<#${e.id}>` : '');
-    at = e.loc.endOffset;
+  const owned = els.flatMap((e, i) => (owners[i] === owner && e.id ? [i] : []));
+  const gaps = [start, ...owned.map((i) => els[i]!.loc.endOffset)].map((from, k) => {
+    const gap = text.slice(from, k < owned.length ? els[owned[k]!]!.loc.startOffset : end);
+    const head = k > 0 ? gap.trimStart() : gap;
+    return k < owned.length ? head.trimEnd() : head;
   });
-  return (out + text.slice(at, end)).replace(/\s+/g, ' ').trim();
+  const masks = owned.map((i) => (marked.has(i) ? `<#${els[i]!.id}>` : ''));
+  const out = gaps.map((gap, k) => gap + (masks[k] ?? '')).join('');
+  return owner === ROOT ? out.trim() : out;
 }
 
 /** Owned slices keyed by id (null for the scene itself), in document order. */

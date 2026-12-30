@@ -50,6 +50,11 @@ describe('sceneChanges', () => {
     expect(sceneChanges(TOOLS, after)).toEqual([]);
   });
 
+  it('reports whitespace inside an element, such as code indentation', () => {
+    const after = edited('<span class="loc">  <span class="k">if', '<span class="loc"><span class="k">if');
+    expect(sceneChanges(TOOLS, after)).toEqual([{ id: 'tin', change: 'changed', made: null }]);
+  });
+
   it('reports a duplicated id once, and an unchanged duplicate not at all', () => {
     const twice = edited(EYE, `${EYE}\n    ${EYE}`);
     expect(sceneChanges(TOOLS, twice)).toEqual([{ id: 'c5-eye', change: 'changed', made: null }]);
