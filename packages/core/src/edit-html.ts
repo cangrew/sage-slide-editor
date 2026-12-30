@@ -414,6 +414,8 @@ function renameIds(html: string, els: readonly SceneElement[], id: string): stri
   const patches = els.flatMap((e, i): Patch[] => {
     const loc = e.loc.attrs?.id;
     const vr = loc ? attrValueRange(html, loc) : null;
+    // an empty id="" names nothing, so it is left as it is (newIds skips it too)
+    if (i > 0 && !e.id) return [];
     const next = i === 0 ? id : `${id}-${e.id}`;
     if (vr) return [{ file: '', range: [vr.start, vr.end], newText: vr.quote ? escAttr(next, vr.quote) : next }];
     if (loc) return [{ file: '', range: [loc.startOffset, loc.endOffset], newText: `id="${escAttr(next, '"')}"` }];
@@ -424,14 +426,23 @@ function renameIds(html: string, els: readonly SceneElement[], id: string): stri
   return applyPatches(html, patches);
 }
 
-const PX = /^(-?(?:\d+\.?\d*|\.\d+))px$|^0$/;
+const PX = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)px$|^[+-]?0$/;
+const IMPORTANT = /\s*!\s*important\s*$/i;
 
 /** A left or top value moved by `d` px: px (or 0) adds, anything else goes through calc(). */
+function movedValue(v: string, d: number): number | string {
+  const m = PX.exec(v);
+  return m ? Number(m[1] ?? 0) + d : `calc(${v} + ${d}px)`;
+}
+
+/** movedValue, with a trailing !important kept outside the new value. */
 function offsetValue(v: string | undefined, d: number): number | string | undefined {
   if (!d) return undefined;
   if (v === undefined) return d;
-  const m = PX.exec(v);
-  return m ? Number(m[1] ?? 0) + d : `calc(${v} + ${d}px)`;
+  const imp = IMPORTANT.exec(v);
+  if (!imp) return movedValue(v, d);
+  const moved = movedValue(v.slice(0, imp.index), d);
+  return `${typeof moved === 'number' ? `${moved}px` : moved} !important`;
 }
 
 /**

@@ -279,6 +279,16 @@ describe('pasteElement', () => {
     expect(paste(flat(), { id: 'n', root: 'r', html: '<div>x</div>', dx: 24, dy: 24 }).el.attrs.get('style')).toBe('left:24px;top:24px');
     expect(paste(flat(), { id: 'n', root: 'r', html: '<div style="left:0">x</div>', dx: 0, dy: 5 }).el.attrs.get('style')).toBe('left:0;top:5px');
     expect(paste(flat(), { id: 'n', root: 'r', html: '<div style="left:10%; top:-2.5px">x</div>', dx: 24, dy: 2 }).el.attrs.get('style')).toBe('left:calc(10% + 24px); top:-0.5px');
+    expect(paste(flat(), { id: 'n', root: 'r', html: '<div style="left:5px !important;top:1em!important">x</div>', dx: 3, dy: 2 }).el.attrs.get('style')).toBe('left:8px !important;top:calc(1em + 2px) !important');
+    expect(paste(flat(), { id: 'n', root: 'r', html: '<div style="left:+5px;top:1e2px">x</div>', dx: 3, dy: 1 }).el.attrs.get('style')).toBe('left:8px;top:101px');
+  });
+
+  it('leaves an empty descendant id as it is', () => {
+    const { out } = paste(flat(), { id: 'n', root: 'r', html: '<div><b id="">x</b><i id="">y</i></div>', dx: 0, dy: 0 });
+    expect(out).toContain('<b id="">x</b><i id="">y</i>');
+    expect(sceneElements(out).some((x) => x.id === 'n-')).toBe(false);
+    const taken = file(`<div class="scene" id="r">\n  <p id="n-">a</p>\n</div>`);
+    expect(code(() => pasteElement(taken, { id: 'n', root: 'r', html: '<div><b id="">x</b></div>', dx: 0, dy: 0 }))).toBe(undefined);
   });
 
   it('adds data-made, replaces it, and sets it to claude', () => {
