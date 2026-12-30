@@ -3,7 +3,7 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
 import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
@@ -221,12 +221,43 @@ describe('foldEdits (batch over an overlay host)', () => {
     expect(code(() => fold([steps[0]!, { op: 'setText', args: { id: 'n50', html: '12' } }]))).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 2') });
   });
 
-  it('records again after a step patched a motion file', () => {
-    fold([
+  it('records once even when steps patch motion files between text edits', () => {
+    const steps = Array.from({ length: 5 }, (_, i): EditParams[] => [
+      { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: `beat-${i}`, label: 'New beat' } } },
+      { op: 'setText', args: { id: 't-g', html: `Take ${i}` } },
+    ]).flat();
+    roundTrip(fold(steps));
+    expect(vi.mocked(recordTalk)).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks text against the talk the batch leaves, so a later scene step cannot slip it past', () => {
+    const r = code(() => fold([
       { op: 'setText', args: { id: 't-g', html: 'A' } },
-      { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat' } } },
-      { op: 'setText', args: { id: 't-g', html: 'B' } },
+      { op: 'setAttr', args: { id: 'verd', name: 'id', value: 'verd0' } },
+      { op: 'setText', args: { id: 'c3-none', html: '<span class="verdict"><i id="zi">·</i>X</span>' } },
+      { op: 'setAttr', args: { id: 'c3-none', name: 'id', value: 'verd' } },
+      { op: 'setText', args: { id: 'zi', html: 'typed by hand' } },
+    ]));
+    expect(r).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 3') });
+  });
+});
+
+describe('foldEdits on a scene named __proto__', () => {
+  let t: ReturnType<typeof tempTalk>;
+  beforeAll(() => {
+    t = tempTalk();
+    fs.renameSync(path.join(t.root, 'scenes/line.html'), path.join(t.root, '__proto__'));
+    const talk = path.join(t.root, 'talk.json');
+    fs.writeFileSync(talk, fs.readFileSync(talk, 'utf8').replace('"scene": "scenes/line.html"', '"scene": "__proto__"'));
+  });
+  afterAll(() => t.cleanup());
+
+  it('keeps the change to that file', () => {
+    const e = foldEdits(loadTalk(t.root), [
+      { op: 'setText', args: { id: 't-g', html: 'One' } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 4 } },
     ]);
-    expect(vi.mocked(recordTalk)).toHaveBeenCalledTimes(2);
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['__proto__', 'talk.json']);
+    expect(applyPatches(fs.readFileSync(path.join(t.root, '__proto__'), 'utf8'), e.patches, '__proto__')).toContain('>One</h1>');
   });
 });
