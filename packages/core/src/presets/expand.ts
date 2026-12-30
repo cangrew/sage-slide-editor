@@ -35,16 +35,40 @@ export const MAX_REPEAT = 10;
 
 /** The EASE names the runtime maps (packages/engine/src/talk.js), plus linear. */
 export const EASE_NAMES = ['out', 'inOut', 'in', 'spring', 'linear'] as const;
-const N = String.raw`\s*-?(?:\d+\.?\d*|\.\d+)\s*`;
-const EASE_FUNCTIONS: readonly RegExp[] = [
-  new RegExp(String.raw`^cubic-bezier\(${N},${N},${N},${N}\)$`),
-  /^steps\(\s*\d+\s*(?:,\s*(?:jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/,
-  new RegExp(String.raw`^linear\(${N}%?(?:,${N}%?)*\)$`),
-];
+const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+const BEZIER = new RegExp(String.raw`^cubic-bezier\(\s*(${NUM}(?:\s*,\s*${NUM}){3})\s*\)$`);
+const STEPS = /^steps\(\s*(\d+)\s*(?:,\s*(jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/;
+const LINEAR = /^linear\((.*)\)$/;
+/** One linear() entry: an output value, then up to two percentage stops. */
+const LINEAR_ENTRY = new RegExp(String.raw`^${NUM}(?:\s+${NUM}%){0,2}$`);
 
-/** True for an EASE name, cubic-bezier(), steps() or linear / linear(). */
+/** cubic-bezier x1 and x2 must lie in [0, 1], or Element.animate throws. */
+function isBezier(ease: string): boolean {
+  const m = BEZIER.exec(ease);
+  if (!m) return false;
+  const [x1, , x2] = m[1]!.split(',').map(Number);
+  return [x1!, x2!].every(x => x >= 0 && x <= 1);
+}
+
+/** steps() needs at least one step, or two when the position is jump-none. */
+function isSteps(ease: string): boolean {
+  const m = STEPS.exec(ease);
+  return m !== null && Number(m[1]) >= (m[2] === 'jump-none' ? 2 : 1);
+}
+
+/** linear() needs at least two entries, each a value optionally followed by stops. */
+function isLinearFunction(ease: string): boolean {
+  const m = LINEAR.exec(ease);
+  if (!m) return false;
+  const entries = m[1]!.split(',').map(e => e.trim());
+  return entries.length >= 2 && entries.every(e => LINEAR_ENTRY.test(e));
+}
+
+/** True for an EASE name, or a cubic-bezier(), steps() or linear() that WAAPI accepts. */
 export function isEase(ease: string): boolean {
-  return (EASE_NAMES as readonly string[]).includes(ease) || EASE_FUNCTIONS.some(re => re.test(ease.trim()));
+  if ((EASE_NAMES as readonly string[]).includes(ease)) return true;
+  const e = ease.trim();
+  return isBezier(e) || isSteps(e) || isLinearFunction(e);
 }
 
 type Resolved = { value: ScopeValue; problem?: string };

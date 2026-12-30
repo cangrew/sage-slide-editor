@@ -171,6 +171,21 @@ describe('expandPreset', () => {
     }
   });
 
+  it('ease functions WAAPI would reject give a problem', () => {
+    for (const ease of ['cubic-bezier(2,0,3,1)', 'steps(0)', 'steps(1, jump-none)', 'linear(0%, 100%)', 'linear(1)']) {
+      const r = expandPreset(pulse({ calls: [{ fn: 'anim', dur: 1, ease, kf: [{ scale: 1 }] }] }));
+      expect(r.calls, ease).toBeNull();
+      expect(r.problems).toHaveLength(1);
+    }
+  });
+
+  it('linear() with stops and padded cubic-bezier pass through', () => {
+    for (const ease of ['linear(0, 0.25 50%, 1)', 'linear(0 0% 10%, 1)', 'cubic-bezier( 0, 0, 1, 1 )', 'steps(2, jump-none)']) {
+      const r = expandPreset(pulse({ calls: [{ fn: 'anim', dur: 1, ease, kf: [{ scale: 1 }] }] }));
+      expect(r.problems, ease).toEqual([]);
+    }
+  });
+
   it('type calls drop ease with a note', () => {
     const r = expandPreset(pulse({ calls: [{ fn: 'type', dur: 1, ease: 'out', kf: [{ type: 1 }] }] }));
     expect(r.problems).toEqual(['calls.0.ease: type calls ignore ease, so it is dropped']);
