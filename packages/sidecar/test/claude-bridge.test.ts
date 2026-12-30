@@ -81,7 +81,7 @@ function setup(turns: Parameters<typeof scripted>[0], o: { throwAfter?: string; 
   const waitResult = async (n = 1) => {
     for (let i = 0; i < 200 && notes.filter((x) => x.method === 'claude.result').length < n; i++) await new Promise((r) => setTimeout(r, 5));
   };
-    const waitEnd = async (n = 1) => {
+  const waitEnd = async (n = 1) => {
     for (let i = 0; i < 200 && life.filter((x) => x === 'end').length < n; i++) await new Promise((r) => setTimeout(r, 5));
   };
   return { t, bridge, notes, requests, writes, life, q, waitResult, waitEnd };
@@ -326,6 +326,27 @@ describe('ClaudeBridge', () => {
     await s.bridge.send({ text: 'edit' });
     await s.waitEnd();
     expect(s.life).toEqual(['begin 1', 'willWrite scenes/line.html', 'willWrite beats/line.js', 'expect beats/line.js', 'end']);
+  });
+
+  it('turn lifecycle: a message sent mid-turn joins the open turn (one begin, one end)', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const s = setup([
+      async () => { await gate; return [result(0)]; },
+      async (o) => {
+        const write = { file_path: path.join(o.cwd!, 'beats/line.js'), content: 'new' };
+        await o.canUseTool!('Write', write, { signal: new AbortController().signal, toolUseID: 'tw', requestId: 'r' } as never);
+        return [result(0)];
+      },
+    ]);
+    await s.bridge.send({ text: 'first' });
+    await s.bridge.send({ text: 'second' });
+    release();
+    await s.waitResult(2);
+    await s.waitEnd();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.life).toEqual(['begin 1', 'willWrite beats/line.js', 'expect beats/line.js', 'end']);
+    expect(s.bridge.isRunning).toBe(false);
   });
 
   it('turn lifecycle: a process that ends without a result still ends the turn, once', async () => {
