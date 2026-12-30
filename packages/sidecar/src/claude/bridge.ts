@@ -34,6 +34,7 @@ import { PermissionStore, WRITE_TOOLS, decide, type Decision } from './policy.ts
 import { clearSession, loadSession, planResume, saveSession, type ResumePlan } from './session-store.ts';
 import { talkTools, type TalkTool, type ToolResult } from './tools.ts';
 import type { Themer } from '../themes/index.ts';
+import type { ExpectPhase } from '../watcher.ts';
 import { Translator, summarize, type InitInfo } from './translate.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -63,7 +64,8 @@ export interface BridgeHost {
   edit?(p: EditParams): Promise<EditResult>;
   /** Themes and fonts (talk_theme_*, talk_fonts_*). */
   themer?: Themer;
-  expectWrite(rel: string, content: string | null, author: 'claude'): void;
+  /** phase defaults to 'pre' (canUseTool); PostToolUse passes 'post'. */
+  expectWrite(rel: string, content: string | null, author: 'claude', phase?: ExpectPhase): void;
   notify<N extends ClaudeNotificationName>(method: N, params: ClaudeNotifications[N]): void;
   /** sidecar -> app request (app.ask, app.state, app.goto). */
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
@@ -307,7 +309,7 @@ export class ClaudeBridge {
       const abs = fp ? absFrom(this.host.root, fp) : null;
       const rel = abs ? relInside(this.host.root, abs) : null;
       if (abs && rel !== null) {
-        try { this.host.expectWrite(rel, fs.readFileSync(abs, 'utf8'), 'claude'); } catch { /* deleted or unreadable */ }
+        try { this.host.expectWrite(rel, fs.readFileSync(abs, 'utf8'), 'claude', 'post'); } catch { /* deleted or unreadable */ }
       }
     }
     return { continue: true };

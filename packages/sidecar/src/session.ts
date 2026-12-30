@@ -12,7 +12,7 @@ import {
 import { applyComputed, applyEdit, applyInverse, type Applied } from './edit.ts';
 import type { Patch } from '@sage/core';
 import type { Log } from './rpc.ts';
-import { TalkWatcher, atomicAppWrite, type WatchBatch, type WriteAuthor } from './watcher.ts';
+import { TalkWatcher, atomicAppWrite, type ExpectPhase, type WatchBatch, type WriteAuthor } from './watcher.ts';
 
 export interface SessionEvents {
   changed: (p: ChangedParams) => void;
@@ -145,8 +145,8 @@ export class Session {
   }
 
   /** Announces a write another author (the Claude bridge) is about to make, so the watcher labels it. */
-  expectWrite(rel: string, content: string | Buffer | null, author: WriteAuthor) {
-    this.talk?.watcher?.expectWrite(rel, content, author);
+  expectWrite(rel: string, content: string | Buffer | null, author: WriteAuthor, phase?: ExpectPhase) {
+    this.talk?.watcher?.expectWrite(rel, content, author, phase);
   }
 
   get kind(): TalkKind | null { return this.talk?.kind ?? null; }
