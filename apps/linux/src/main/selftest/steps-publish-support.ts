@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const TALKS_YAML = `# Talks, newest first (self-test copy)
 
@@ -94,11 +95,11 @@ export async function captureSheet(app: App, ctx: SelfTestContext, id: string, n
   wc.setBackgroundThrottling(false);
   wc.invalidate();
   await sleep(400);
-  await wc.capturePage();
+  await captureRetrying(async () => wc.capturePage());
   await sleep(300);
   const rect = await wc.executeJavaScript(`(() => { const r = document.querySelector(${sel}).getBoundingClientRect();
     return { x: Math.floor(r.left), y: Math.floor(r.top), width: Math.ceil(r.width), height: Math.ceil(r.height) }; })()`, true) as Electron.Rectangle;
-  const img = await wc.capturePage(rect);
+  const img = await captureRetrying(async () => wc.capturePage(rect));
   if (img.isEmpty()) return false;
   ctx.write(name, img.toPNG());
   return true;
