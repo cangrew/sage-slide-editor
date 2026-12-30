@@ -7,6 +7,7 @@ import { navigatorSections } from '@sage/app-core/navigator';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
 import { thumbnailsSettled } from './steps-thumbs.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
@@ -82,7 +83,7 @@ export async function bootStep(app: App, ctx: SelfTestContext): Promise<void> {
   }
   await goToHold(app, Math.min(5, holds.length));
   await sleep(500);
-  const win = await app.window?.webContents.capturePage();
+  const win = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (win && !win.isEmpty()) ctx.write('window.png', win.toPNG());
 }
 
