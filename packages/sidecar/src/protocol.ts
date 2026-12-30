@@ -1400,7 +1400,12 @@ export type BuildMethodName = keyof BuildMethods;
 export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add'];
 
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** The 20 MB decoded cap of an added asset, as base64 characters. */
+export const ASSET_MAX_BASE64 = Math.ceil((20 * 1024 * 1024) / 3) * 4;
+const base64 = (v: unknown) =>
+  typeof v === 'string' && v.length > 0 && v.length <= ASSET_MAX_BASE64 && v.length % 4 === 0 && BASE64.test(v);
 const elementId = (v: unknown) => typeof v === 'string' && ELEMENT_ID.test(v);
 const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
 const posNum = (v: unknown) => isNum(v) && v > 0;
@@ -1414,7 +1419,7 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
-    ...want(typeof v.data === 'string' && v.data.length > 0 && BASE64.test(v.data), 'params.data: expected base64'),
+    ...want(base64(v.data), 'params.data: expected base64 of at most 20 MB'),
   ]),
 };
 

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BUILD_METHOD_NAMES, METHOD_NAMES, buildParamCheckers, buildResultCheckers, classify, type BuildMethodName,
+  ASSET_MAX_BASE64, BUILD_METHOD_NAMES, METHOD_NAMES, buildParamCheckers, buildResultCheckers, classify, type BuildMethodName,
 } from '../src/protocol.ts';
 import { RPC_FIXTURES } from './helpers.ts';
 
@@ -48,7 +48,14 @@ describe('build validators reject drift', () => {
     expect(buildParamCheckers['assets.add']({ name: 'img/sage.png', data: 'iVBORw0K' })).toEqual(["params.name: expected a file name without '/'"]);
     expect(buildParamCheckers['assets.add']({ name: '../sage.png', data: 'iVBORw0K' })).toEqual(["params.name: expected a file name without '/'"]);
     expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'iVBORw0K', path: '/etc/passwd' })).toEqual(["params: unexpected 'path'"]);
-    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'not base64!' })).toEqual(['params.data: expected base64']);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'not base64!' })).toEqual(['params.data: expected base64 of at most 20 MB']);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'iVBORw0' })).toEqual(['params.data: expected base64 of at most 20 MB']);
+  });
+  it('large base64 is checked without overflowing, up to the 20 MB cap', () => {
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(6_000_000) })).toEqual([]);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(ASSET_MAX_BASE64) })).toEqual([]);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(ASSET_MAX_BASE64 + 4) }))
+      .toEqual(['params.data: expected base64 of at most 20 MB']);
   });
   it('bad results', () => {
     const el = (load('talk.element.response.json') as { result: Record<string, unknown> }).result;
