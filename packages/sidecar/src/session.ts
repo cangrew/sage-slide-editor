@@ -13,13 +13,29 @@ import { applyComputed, applyEdit, applyInverse, type Applied } from './edit.ts'
 import type { Patch } from '@sage/core';
 import type { Log } from './rpc.ts';
 import { TalkWatcher, atomicAppWrite, type ExpectPhase, type WatchBatch, type WriteAuthor } from './watcher.ts';
+import { ClaudeTurnRecorder, FILE_CAP, type ReadFile, type TurnRecord } from './claude/turn.ts';
 
 export interface SessionEvents {
   changed: (p: ChangedParams) => void;
   built: (p: BuiltParams) => void;
 }
 
-interface OpenTalk { root: string; kind: TalkKind; watcher: TalkWatcher | null }
+interface OpenTalk { root: string; kind: TalkKind; watcher: TalkWatcher | null; recorder: ClaudeTurnRecorder }
+
+/** Reads a talk file for the turn recorder: null when missing, 'tooLarge' (from a stat) over FILE_CAP. */
+function talkReader(root: string): ReadFile {
+  return (rel) => {
+    const abs = path.join(root, rel);
+    let size: number;
+    try {
+      size = fs.statSync(abs).size;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+    return size > FILE_CAP ? 'tooLarge' : fs.readFileSync(abs);
+  };
+}
 
 export class Session {
   private talk: OpenTalk | null = null;
@@ -48,7 +64,7 @@ export class Session {
     else if (has('index.html') && has('talk.js')) kind = 'legacy';
     else throw new RpcError(ErrorCode.NotATalk, `${root} is not a talk folder (expected talk.json, or index.html with talk.js)`);
 
-    this.talk = { root, kind, watcher: null };
+    this.talk = { root, kind, watcher: null, recorder: new ClaudeTurnRecorder(talkReader(root)) };
     const result: OpenResult = { kind, root, filmURL: pathToFileURL(path.join(root, kind === 'legacy' ? 'index.html' : 'build/index.html')).href };
     if (kind === 'beatFormat') {
       const loaded = await this.load(); // NotATalk if talk.json is unusable
@@ -84,7 +100,9 @@ export class Session {
   setWatching(enabled: boolean): boolean {
     const t = this.requireTalk();
     if (enabled && !t.watcher) {
-      t.watcher = new TalkWatcher(t.root, { debounceMs: this.debounceMs, onBatch: (b) => this.onBatch(t, b), log: this.log });
+      t.watcher = new TalkWatcher(t.root, {
+        debounceMs: this.debounceMs, onBatch: (b) => this.onBatch(t, b), onExpect: (rel, author, phase) => this.onExpect(t, rel, author, phase), log: this.log,
+      });
       t.watcher.start();
     } else if (!enabled && t.watcher) {
       t.watcher.stop();
@@ -149,6 +167,26 @@ export class Session {
     this.talk?.watcher?.expectWrite(rel, content, author, phase);
   }
 
+  /** A Claude turn starts: the recorder forgets any earlier turn. */
+  turnBegin(turn: number) {
+    this.talk?.recorder.begin(String(turn));
+  }
+
+  /** Claude is about to write `rel` (canUseTool allowed it): capture its before-text. */
+  claudeWillWrite(rel: string) {
+    this.talk?.recorder.before(rel);
+  }
+
+  /** Ends the turn: waits one debounce, flushes the watcher so external writes are seen, then finishes. */
+  async turnEnd(): Promise<TurnRecord | null> {
+    const t = this.talk;
+    if (!t) return null;
+    await new Promise((r) => setTimeout(r, this.debounceMs));
+    if (this.talk !== t) return null;
+    t.watcher?.flush();
+    return t.recorder.finish(talkReader(t.root));
+  }
+
   get kind(): TalkKind | null { return this.talk?.kind ?? null; }
 
   /** The open talk's talk.json (for the Claude bridge: materials, chapters). */
@@ -177,8 +215,16 @@ export class Session {
     }
   }
 
+  /** A 'pre' write by Claude is captured before it lands; an app write makes the file mixed. */
+  private onExpect(t: OpenTalk, rel: string, author: WriteAuthor, phase: ExpectPhase) {
+    if (this.talk !== t) return;
+    if (author === 'app') t.recorder.noteOther(rel, 'app');
+    else if (phase === 'pre') t.recorder.before(rel);
+  }
+
   private onBatch(t: OpenTalk, b: WatchBatch) {
     if (this.talk !== t) return; // stale watcher of a closed talk
+    for (const f of b.external) t.recorder.noteOther(f, 'external');
     if (b.external.length) this.events.changed({ paths: b.external, source: 'external' });
     if (b.app.length) this.events.changed({ paths: b.app, source: 'app' });
     if (b.claude?.length) this.events.changed({ paths: b.claude, source: 'claude' });

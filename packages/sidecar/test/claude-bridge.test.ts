@@ -6,6 +6,7 @@ import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-a
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeBridge, type BridgeHost, type QueryFn, type QueryLike } from '../src/claude/bridge.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
+import { Session } from '../src/session.ts';
 import { tempTalk } from './helpers.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
@@ -56,12 +57,16 @@ function setup(turns: Parameters<typeof scripted>[0], o: { throwAfter?: string; 
   const notes: { method: string; params: Record<string, unknown> }[] = [];
   const requests: { method: string; params: unknown }[] = [];
   const writes: { rel: string; content: string | null; phase?: string }[] = [];
+  const life: string[] = [];
   const host: BridgeHost = {
     root: t.root,
     spine: async () => JSON.parse(fs.readFileSync(path.join(t.root, 'talk.json'), 'utf8')),
     layout: async () => ({ holds: [{ index: 1, at: 5, label: 'Title', backup: false, beat: 'line.title', chapter: 'line', auto: false }], duration: 6, diagnostics: [] }),
     build: async () => ({ ok: true, diagnostics: [], ms: 1 }),
-    expectWrite: (rel, content, _author, phase) => writes.push({ rel, content, ...(phase ? { phase } : {}) }),
+    expectWrite: (rel, content, _author, phase) => { life.push(`expect ${rel}`); writes.push({ rel, content, ...(phase ? { phase } : {}) }); },
+    turnBegin: (turn) => { life.push(`begin ${turn}`); },
+    claudeWillWrite: (rel) => { life.push(`willWrite ${rel}`); },
+    turnEnd: async () => { life.push('end'); },
     notify: (method, params) => notes.push({ method, params: params as unknown as Record<string, unknown> }),
     request: async (method, params) => {
       requests.push({ method, params });
@@ -76,7 +81,10 @@ function setup(turns: Parameters<typeof scripted>[0], o: { throwAfter?: string; 
   const waitResult = async (n = 1) => {
     for (let i = 0; i < 200 && notes.filter((x) => x.method === 'claude.result').length < n; i++) await new Promise((r) => setTimeout(r, 5));
   };
-  return { t, bridge, notes, requests, writes, q, waitResult };
+    const waitEnd = async (n = 1) => {
+    for (let i = 0; i < 200 && life.filter((x) => x === 'end').length < n; i++) await new Promise((r) => setTimeout(r, 5));
+  };
+  return { t, bridge, notes, requests, writes, life, q, waitResult, waitEnd };
 }
 
 describe('ClaudeBridge', () => {
@@ -295,5 +303,77 @@ describe('ClaudeBridge', () => {
     expect((await tools.get('talk_goto')!({ beat: 'nope' })).isError).toBe(true);
     expect((await tools.get('talk_materials')!({})).content[0]!.text).toContain('declares no materials');
   });
+
+  it('options() routes every Write and Edit through canUseTool: no allowedTools, permissionMode default', async () => {
+    const s = setup([]);
+    const o = await s.bridge.options({ mode: 'new' });
+    expect(o.permissionMode).toBe('default');
+    expect(o.canUseTool).toBe(s.bridge.canUseTool);
+    expect(o.allowedTools).toBeUndefined();
+  });
+
+  it('turn lifecycle: begin on send, willWrite in canUseTool before allow, end on the result', async () => {
+    const s = setup([async (o) => {
+      const signal = new AbortController().signal;
+      const scene = path.join(o.cwd!, 'scenes/line.html');
+      // An Edit whose old_string does not match: no predicted content, so nothing is announced.
+      const edit = { file_path: scene, old_string: 'no such text', new_string: 'x' };
+      expect(await o.canUseTool!('Edit', edit, { signal, toolUseID: 'te', requestId: 'r1' } as never)).toMatchObject({ behavior: 'allow' });
+      const write = { file_path: path.join(o.cwd!, 'beats/line.js'), content: 'new' };
+      expect(await o.canUseTool!('Write', write, { signal, toolUseID: 'tw', requestId: 'r2' } as never)).toMatchObject({ behavior: 'allow' });
+      return [result(0)];
+    }]);
+    await s.bridge.send({ text: 'edit' });
+    await s.waitEnd();
+    expect(s.life).toEqual(['begin 1', 'willWrite scenes/line.html', 'willWrite beats/line.js', 'expect beats/line.js', 'end']);
+  });
+
+  it('turn lifecycle: a process that ends without a result still ends the turn, once', async () => {
+    const s = setup([() => []], { throwAfter: 'spawn failed' });
+    await s.bridge.send({ text: 'x' });
+    await s.waitResult();
+    await s.waitEnd();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.life).toEqual(['begin 1', 'end']);
+  });
+
+  it('turn lifecycle: a result followed by the process ending ends the turn once', async () => {
+    const s = setup([() => [result(0.61, { subtype: 'error_max_budget_usd', is_error: true, errors: ['budget'] })]], { throwAfter: 'budget' });
+    await s.bridge.send({ text: 'x' });
+    await s.waitEnd();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.life).toEqual(['begin 1', 'end']);
+  });
 });
 
+describe('Session turn recording', () => {
+  it('captures the before-text of Claude writes; app writes are mixed, unannounced writes external', async () => {
+    const t = tempTalk();
+    cleanup = t.cleanup;
+    const session = new Session({ changed: () => {}, built: () => {} }, undefined, () => {}, 30);
+    try {
+      await session.open({ path: t.root, watch: true });
+      const read = (rel: string) => fs.readFileSync(path.join(t.root, rel), 'utf8');
+      const scene = read('scenes/line.html'), motion = read('beats/line.js'), theme = read('theme.css');
+      session.turnBegin(1);
+      // An unannounced Edit (captured by claudeWillWrite, labelled by PostToolUse) and an announced one (the 'pre' hook).
+      session.claudeWillWrite('scenes/line.html');
+      fs.writeFileSync(path.join(t.root, 'scenes/line.html'), `${scene}<!-- c -->`);
+      session.expectWrite('scenes/line.html', `${scene}<!-- c -->`, 'claude', 'post'); // PostToolUse
+      session.expectWrite('beats/line.js', `${motion}// c`, 'claude');
+      fs.writeFileSync(path.join(t.root, 'beats/line.js'), `${motion}// c`);
+      session.claudeWillWrite('theme.css');
+      session.writeFile('theme.css', `${theme}/* app */`);
+      fs.writeFileSync(path.join(t.root, 'lib/bash.js'), '// a Bash write, never announced\n');
+      const rec = await session.turnEnd();
+      expect(rec?.turn).toBe('1');
+      expect(rec?.files).toEqual([
+        { rel: 'scenes/line.html', before: scene, after: `${scene}<!-- c -->` },
+        { rel: 'beats/line.js', before: motion, after: `${motion}// c` },
+      ]);
+      expect(rec?.excluded).toEqual([{ rel: 'theme.css', reason: 'mixed' }, { rel: 'lib/bash.js', reason: 'external' }]);
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+});
