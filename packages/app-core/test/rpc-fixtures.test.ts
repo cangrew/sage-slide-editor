@@ -110,6 +110,11 @@ describe('RPC fixtures', () => {
     expect(json).not.toContain('width');
     expect(JSON.stringify(editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b', hold: null } }))).toContain('"hold":null');
     expect(() => editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b' } })).toThrow();
+    const builds = editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: null } });
+    expect(JSON.stringify(builds)).toContain('"builds":null');
+    expect(editOpTitle(builds)).toBe('Timing');
+    const step = { sel: '#a', preset: 'rise', t: 1, params: { dy: 40 } };
+    expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } });
   });
 
   it('text style keys round-trip the fixture', () => {
