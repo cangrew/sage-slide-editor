@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { samplePath } from '../src/index.ts';
+import { expandPreset, parsePreset, samplePath, type Preset } from '../src/index.ts';
 
 /** Reference arc length by dense uniform sampling of a cubic Bezier. */
 function cubicReference(p: number[][], steps = 20000): number {
@@ -95,5 +95,64 @@ describe('samplePath', () => {
     expect(samplePath(d(64)).kf).not.toBeNull();
     expect(samplePath(d(65)).problem).toBe('more than 64 segments');
     expect(samplePath(Array.from({ length: 66 }, (_, i) => [i, 0])).problem).toBe('more than 64 segments');
+  });
+});
+
+describe('expandPreset with path:true', () => {
+  const preset = (): Preset => {
+    const { preset: p, problems } = parsePreset({
+      format: 'sage-preset/1', id: 'path-line', name: 'Line', category: 'path', dur: 1,
+      calls: [{ fn: 'anim', dur: 'dur', path: true, kf: [{ translate: '0px 0px' }, { translate: '100px 0px' }] }],
+    });
+    if (!p) throw new Error(problems.join('\n'));
+    return p;
+  };
+
+  it('replaces the authored keyframes with sampled translate keyframes', () => {
+    const r = expandPreset(preset(), { params: { d: 'M0 0 L0 300', return: true } });
+    expect(r.problems).toEqual([]);
+    expect(r.calls?.[0]?.kf).toHaveLength(32);
+    expect(r.calls?.[0]?.kf.at(-2)).toEqual({ offset: 0.5, translate: '0px 300px' });
+    expect(r.calls?.[0]?.rel).toEqual([]);
+  });
+
+  it('a bad path is a problem and keeps the authored keyframes', () => {
+    const r = expandPreset(preset(), { params: { points: [[0, 0]] } });
+    expect(r.problems).toEqual(['params.points: a path needs at least 2 points']);
+    expect(r.calls?.[0]?.kf).toEqual([{ translate: '0px 0px' }, { translate: '100px 0px' }]);
+  });
+
+  it('a return that is not a boolean is a problem and samples without a return', () => {
+    const r = expandPreset(preset(), { params: { d: 'M0 0 L0 300', return: 'yes' } });
+    expect(r.problems).toEqual(['params.return: is not a boolean']);
+    expect(r.calls?.[0]?.kf.at(-1)).toEqual({ offset: 1, translate: '0px 300px' });
+  });
+
+  it('a preset with a path call may not declare a path param', () => {
+    const r = parsePreset({
+      format: 'sage-preset/1', id: 'path-d', name: 'D', category: 'path', dur: 1,
+      params: { d: { type: 'number', default: 1 } },
+      calls: [{ fn: 'anim', dur: 1, path: true, kf: [{ translate: '0px 0px' }] }],
+    });
+    expect(r.problems).toEqual(['params.d: d is read by the motion path']);
+  });
+});
+
+describe('path params on a preset without path:true', () => {
+  const { preset } = parsePreset({
+    format: 'sage-preset/1', id: 'fade', name: 'Fade', category: 'entrance', dur: 1,
+    params: { d: { type: 'number', default: 0.5 } },
+    calls: [{ fn: 'anim', dur: 'd', kf: [{ opacity: 0 }, { opacity: 1 }] }],
+  });
+
+  it('reports them as unknown params', () => {
+    const r = expandPreset(preset!, { params: { points: [[0, 0], [1, 1]], return: true } });
+    expect(r.problems).toEqual(['params.points: unknown param', 'params.return: unknown param']);
+  });
+
+  it('lets the preset declare its own param named d', () => {
+    const r = expandPreset(preset!, { params: { d: 0.25 } });
+    expect(r.problems).toEqual([]);
+    expect(r.calls?.[0]?.dur).toBe(0.25);
   });
 });
