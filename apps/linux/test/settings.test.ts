@@ -31,8 +31,12 @@ describe('JsonFileStore', () => {
   });
 
   it('reports a failed write instead of throwing', () => {
+    // The parent is a regular file, so the write fails at once (ENOTDIR) on every system.
+    // A path under /proc made Node's recursive mkdir loop forever on some runners.
+    const blocker = join(temp(), 'not-a-folder');
+    writeFileSync(blocker, '');
     const errors: string[] = [];
-    const store = new JsonFileStore('/proc/no-such/settings.json', (e) => errors.push(e.message));
+    const store = new JsonFileStore(join(blocker, 'settings.json'), (e) => errors.push(e.message));
     store.set('a', 1);
     expect(store.get('a')).toBe(1);
     expect(errors.length).toBe(1);
