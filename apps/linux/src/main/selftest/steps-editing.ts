@@ -251,7 +251,7 @@ async function claudeKeepsUndo(e: Editing, ctx: SelfTestContext, copy: string, l
   const claudes = Buffer.concat([readFileSync(join(copy, b)), Buffer.from('<!-- written by Claude -->\n')]);
   await claudeWrite(e.app, copy, b, claudes);
   const kept = e.edits.undoStack.length === 1 && e.edits.undoTitle === 'Undo Edit Text';
-  ctx.check(kept && e.s.status === `Claude changed: ${b}. Undo history kept.`,
+  ctx.check(kept && (e.s.status ?? '').startsWith(`Claude changed: ${b}. Undo history kept.`),
     `edit: Claude's write to ${b} kept the edit to scenes/line.html on the undo stack (${e.edits.undoStack.length} entries, status '${e.s.status ?? ''}')`);
   const r = await e.edits.undo();
   await waitFor(30, () => !e.edits.state.busy);

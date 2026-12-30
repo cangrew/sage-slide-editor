@@ -16,7 +16,7 @@ import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
 import type { CanvasBridge } from './canvas-bridge.ts';
 import type { CanvasController, CanvasListener } from './canvas-controller.ts';
-import { undoStatusAfterChange } from './undo-status.ts';
+import { undoStatusAfterChange, withRebuildStatus } from './undo-status.ts';
 
 export interface EditingOptions {
   store: Store<AppState>;
@@ -43,6 +43,10 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  /** An outside change's rebuild has not arrived yet (its 'Rebuilt' status would hide the undo count). */
+  private awaitingChangeRebuild = false;
+  /** The undo status of a prune that resolved before its rebuild: the rebuild's status keeps it. */
+  private undoStatusForRebuild: string | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -91,8 +95,18 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.setSpine(undefined);
   }
 
-  rebuilt(_b: BuiltParams): void {
+  rebuilt(b: BuiltParams): void {
+    if (b.trigger === 'change') this.keepUndoStatus();
     this.reloadSpine();
+  }
+
+  /** built() just set 'Rebuilt in N ms': put the change's undo count back in front of it. */
+  private keepUndoStatus(): void {
+    const undo = this.undoStatusForRebuild;
+    this.awaitingChangeRebuild = false;
+    this.undoStatusForRebuild = undefined;
+    const store = this.opts.store;
+    if (undo) store.set('status', withRebuildStatus(undo, store.state.status));
   }
 
   /**
@@ -100,8 +114,11 @@ export class EditingController implements CanvasListener, TalkHooks {
    * dropped (the status says how many), and touched beats get a badge. Resolves after the prune.
    */
   changedExternally(c: ChangedParams): Promise<void> {
+    this.awaitingChangeRebuild = true;
+    this.undoStatusForRebuild = undefined;
     const pruned = this.edits.externalChange(c.paths).then((dropped) => {
       const status = undoStatusAfterChange(c.source, c.paths, dropped);
+      if (this.awaitingChangeRebuild) this.undoStatusForRebuild = status;
       if (status) this.opts.store.set('status', status);
     });
     if (this.spine) {

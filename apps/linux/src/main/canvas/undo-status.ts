@@ -15,3 +15,8 @@ export function undoStatusAfterChange(source: ChangeSource, paths: readonly stri
     : `Dropped ${dropped} undo ${dropped === 1 ? 'entry' : 'entries'} that depended on it.`;
   return `${head}: ${shown}${rest}. ${undo}`;
 }
+
+/** The rebuild's status after a change keeps that change's undo status in front of it. */
+export function withRebuildStatus(undoStatus: string, rebuilt: string | null | undefined): string {
+  return rebuilt ? `${undoStatus} ${rebuilt}` : undoStatus;
+}
