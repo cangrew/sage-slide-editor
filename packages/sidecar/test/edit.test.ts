@@ -298,9 +298,9 @@ describe('insertElement', () => {
     expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'nope', id: 'w-new', box } })).toEqual({ code: 'no-element' });
   });
 
-  it('refuses a script or data URL as an image src, and an image without src', () => {
+  it('refuses a script, data, network, absolute or parent path as an image src, and an image without src', () => {
     const image = (src?: string) => fail({ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-img', box, ...(src === undefined ? {} : { src }), made: 'claude' } });
-    for (const src of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'vbscript:msgbox(1)', 'data:text/html,<script>1</script>']) {
+    for (const src of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'vbscript:msgbox(1)', 'data:text/html,<script>1</script>', '\\\\evil.test/x.png', '/\\evil.test/x.png', '/etc/passwd', '../x.png']) {
       expect(image(src), src).toEqual({ code: 'unsafe-attr' });
     }
     expect(image()).toEqual({ code: 'bad-element' });
