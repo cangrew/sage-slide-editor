@@ -8,6 +8,7 @@ import { presentationOf } from '../present/install.ts';
 import type { PresentationController } from '../present/presentation.ts';
 import { goToHold } from './steps-canvas.ts';
 import { sleep, waitFor, type FeatureSteps, type SelfTestContext } from './runner.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 const SNAPSHOT_WIDTH = 960;
@@ -36,9 +37,9 @@ async function presenterImage(p: PresentationController): Promise<Buffer | undef
   if (!pw || pw.isDestroyed()) return undefined;
   // A hidden window paints only while it is being captured: the first capture wakes it, the
   // second gets the current frame.
-  await pw.webContents.capturePage();
+  await captureRetrying(async () => pw.webContents.capturePage());
   await sleep(CAPTURE_SETTLE_MS);
-  const img = await pw.webContents.capturePage();
+  const img = await captureRetrying(async () => pw.webContents.capturePage());
   if (img.isEmpty()) return undefined;
   const r = await pw.webContents.executeJavaScript(
     "(() => { const r = document.querySelector('.pv-mirror')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height, innerWidth] : null; })()",
