@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import { MADE_BY, PRIMITIVE_KINDS, parseTheme, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -327,10 +327,12 @@ export interface LeafEditOps {
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /** A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made. */
+  insertElement: { kind: PrimitiveKind; root: string; id: string; box: PrimitiveBox; text?: string; src?: string; alt?: string; made?: MadeBy };
 }
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -375,6 +377,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const optStr = (v: unknown) => v === undefined || isStr(v);
 const nullable = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
 const isBool = (v: unknown) => typeof v === 'boolean';
+const isId = (v: unknown) => isStr(v) && /^[^\s>]+$/.test(v);
+const isOneOf = (values: readonly string[]) => (v: unknown) => isStr(v) && values.includes(v);
 
 function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: boolean, ok: (v: unknown) => boolean, what: string]>): Problems {
   if (!isObj(a)) return [`${at}: expected an object`];
@@ -409,6 +413,11 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  insertElement: {
+    kind: [true, isOneOf(PRIMITIVE_KINDS), PRIMITIVE_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
+    box: [true, (v) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum), '{x, y, w, h} as finite numbers'],
+    text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {

@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setAttr,
+  EditError, applyPatches, assignId, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
@@ -39,6 +39,13 @@ function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   if (talk.layers) files.set(talk.layers.path, talk.layers);
   for (const c of [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])]) if (c.scene) files.set(c.scene.path, c.scene);
   return files;
+}
+
+/** Every element id across the talk's scene files, so a new id never collides with one in another scene. */
+export function takenIds(talk: LoadedTalk): Set<string> {
+  const taken = new Set<string>();
+  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
+  return taken;
 }
 
 /** The scene file that holds #id. */
@@ -100,9 +107,7 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
-  const taken = new Set<string>();
-  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
-  const r = assignId(scene, p.args.id, taken);
+  const r = assignId(scene, p.args.id, takenIds(talk));
   let op: Edit;
   switch (p.op) {
     case 'setText':
@@ -114,6 +119,14 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   }
   const next = applyPatches(r.scene.text, op.patches, scene.path);
   return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
+}
+
+/** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
+function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertElement' }>['args']): Edit {
+  const scene = sceneFor(talk, args.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${args.root} is in the layers file; insert into a chapter's .scene root`);
+  if (takenIds(talk).has(args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in a scene of this talk`);
+  return insertElement(scene, args);
 }
 
 /** Computes the core Edit for an op against the talk as loaded from disk. */
@@ -144,6 +157,7 @@ export function computeEdit(
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'insertElement': return insertEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }
 }
