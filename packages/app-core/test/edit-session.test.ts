@@ -192,7 +192,7 @@ describe('EditSession', () => {
     expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
     expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
     expect(s.state.lastPruned).toBe(1);
-    expect(s.lastError).toContain('1 undo entry');
+    expect(s.lastError).toContain('1 history entry');
     expect(await s.undo()).toBeDefined();
   });
 
@@ -209,7 +209,23 @@ describe('EditSession', () => {
     expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
     expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
     expect(s.state.lastPruned).toBe(2);
-    expect(s.lastError).toContain('2 undo entries');
+    expect(s.lastError).toContain('2 history entries');
+  });
+
+  it('a refused redo drops only the redo entry and names no undo entry', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    await s.undo();
+    fake.conflicting = new Set(['r3']);
+    expect(await s.redo()).toBeUndefined();
+    expect(s.undoStack).toHaveLength(1);
+    expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
+    expect(s.canRedo).toBe(false);
+    expect(s.state.lastPruned).toBe(1);
+    expect(s.lastError).toBe('The talk changed outside the app since that edit, so it cannot be redone. Dropped 1 history entry.');
   });
 
   it('a conflict publishes the pruned stacks and its message in one snapshot', async () => {
@@ -227,7 +243,7 @@ describe('EditSession', () => {
     for (const v of changed) {
       expect(v.pruned).toBe(1);
       expect(v.undo).toBe(1);
-      expect(v.error).toContain('1 undo entry');
+      expect(v.error).toContain('1 history entry');
     }
   });
 

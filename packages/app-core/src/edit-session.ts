@@ -224,9 +224,12 @@ export class EditSession {
   }
 }
 
-/** The status line for a conflict; `dropped` is undefined when the history was cleared. */
+/**
+ * The status line for a conflict; `dropped` counts entries from both stacks, and is undefined
+ * when the history was cleared.
+ */
 function conflictMessage(undo: boolean, dropped: number | undefined): string {
-  const what = dropped === undefined ? 'Undo history cleared.' : `Dropped ${dropped} undo ${dropped === 1 ? 'entry' : 'entries'}.`;
+  const what = dropped === undefined ? 'Undo history cleared.' : `Dropped ${dropped} history ${dropped === 1 ? 'entry' : 'entries'}.`;
   return `The talk changed outside the app since that edit, so it cannot be ${undo ? 'undone' : 'redone'}. ${what}`;
 }
 
