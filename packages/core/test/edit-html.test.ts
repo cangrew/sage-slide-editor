@@ -170,4 +170,28 @@ describe('setAttr', () => {
     expect(setAttr(file('<img id="a">'), 'a', 'src', 'data:image/png;base64,AA').patches).toHaveLength(1);
     expect(setAttr(file('<p id="a">x</p>'), 'a', 'title', 'javascript:is fine as text').patches).toHaveLength(1);
   });
+  it('quotes an unquoted value that holds a character reference', () => {
+    const scene = file('<a id="a" href=x>x</a>');
+    const out = applyPatches(scene.text, setAttr(scene, 'a', 'href', '&#106;avascript:x').patches);
+    expect(out).toBe('<a id="a" href="&amp;#106;avascript:x">x</a>');
+    expect(sceneElements(out)[0]!.attrs.get('href')).toBe('&#106;avascript:x');
+    expect(applyPatches(scene.text, setAttr(scene, 'a', 'href', 'b.html').patches)).toBe('<a id="a" href=b.html>x</a>');
+  });
+  it('refuses data: URLs whose MIME type renders script, with whitespace around it', () => {
+    for (const u of ['data: text/html,<script>x</script>', 'data:\ttext/html ,x', 'data:image/svg+xml,<svg onload=x>', 'DATA:Application/XHTML+XML;base64,x', 'data:text/xml,x', 'data:application/xml,x']) {
+      expect(() => setAttr(file('<iframe id="a"></iframe>'), 'a', 'src', u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data: image/jpeg;base64,AA').patches).toHaveLength(1);
+  });
+  it('refuses script URLs in SVG animation values', () => {
+    for (const [n, v] of [['to', 'javascript:x'], ['from', ' JavaScript:x'], ['values', 'a.html; javascript:x'], ['VALUES', 'javascript:x']] as const) {
+      expect(() => setAttr(file('<set id="a"/>'), 'a', n, v)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<animate id="a"/>'), 'a', 'values', '0;1;0').patches).toHaveLength(1);
+    expect(setAttr(file('<set id="a"/>'), 'a', 'to', '#b').patches).toHaveLength(1);
+  });
+  it('removes an existing event handler or srcdoc', () => {
+    expect(setAttr(file('<p id="a" onclick="x">x</p>'), 'a', 'onclick', null).patches).toHaveLength(1);
+    expect(setAttr(file('<iframe id="a" srcdoc="x"></iframe>'), 'a', 'srcdoc', null).patches).toHaveLength(1);
+  });
 });
