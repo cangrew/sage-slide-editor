@@ -346,3 +346,100 @@ export function assignId(scene: SourceFile, address: string, taken: ReadonlySet<
   const text = scene.text.slice(0, at) + ` id="${id}"` + scene.text.slice(at);
   return { scene: { path: scene.path, text }, id, key };
 }
+
+// ---------------------------------------------------------------------------------------
+// Restacking: an element moves among its element siblings (later siblings paint on top).
+
+/** Where reorderElement moves an element: an end, one step, or a final sibling index. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+
+/** An element's block: from its line start when only indentation precedes it, to its end. */
+function block(text: string, el: SceneElement): [number, number] {
+  let s = el.loc.startOffset;
+  while (s > 0 && (text[s - 1] === ' ' || text[s - 1] === '\t')) s--;
+  return [s === 0 || text[s - 1] === '\n' ? s : el.loc.startOffset, el.loc.endOffset];
+}
+
+const STEPS = ['front', 'back', 'forward', 'backward'] as const;
+
+/** The sibling index `to` names for the element at `at` of `count` siblings. */
+function stackTarget(to: StackTo, at: number, count: number): number {
+  if (typeof to === 'object' && to !== null) {
+    if (!Number.isInteger(to.index) || to.index < 0 || to.index >= count) {
+      throw new EditError('bad-index', `index ${String(to.index)} is not a sibling index in 0..${count - 1}`);
+    }
+    return to.index;
+  }
+  if (typeof to !== 'string' || !(STEPS as readonly string[]).includes(to)) {
+    throw new EditError('bad-order', `"${String(to)}" is not front, back, forward, backward or {index}`);
+  }
+  switch (to as (typeof STEPS)[number]) {
+    case 'front': return count - 1;
+    case 'back': return 0;
+    case 'forward': return Math.min(at + 1, count - 1);
+    case 'backward': return Math.max(at - 1, 0);
+  }
+}
+
+/**
+ * Siblings can be moved by source ranges only when their source order is their DOM order and
+ * their ranges are disjoint. Foster-parented content (a <p> written inside <table>) breaks both.
+ */
+function checkReorderable(sibs: readonly SceneElement[], id: string): void {
+  for (let i = 1; i < sibs.length; i++) {
+    if (sibs[i - 1]!.loc.endOffset > sibs[i]!.loc.startOffset) {
+      throw new EditError('not-reorderable', `the siblings of #${id} do not appear in source order (malformed markup such as content inside <table>); fix the source first`);
+    }
+  }
+}
+
+/** Whitespace from `at` onward, up to and including its first newline. */
+function wsAfter(text: string, at: number, limit: number): number {
+  let i = at;
+  while (i < limit && /\s/.test(text[i]!)) {
+    i++;
+    if (text[i - 1] === '\n') break;
+  }
+  return i;
+}
+
+/** Whitespace before `at`, back to and including its last newline. */
+function wsBefore(text: string, at: number, limit: number): number {
+  let i = at;
+  while (i > limit && /\s/.test(text[i - 1]!)) {
+    i--;
+    if (text[i] === '\n') break;
+  }
+  return i;
+}
+
+/**
+ * Move #id among its element siblings to `to`. The element's block (with its indentation)
+ * moves together with the whitespace that separated it from its neighbour, in two
+ * non-overlapping patches. Text, comments and stray tags between siblings stay in place, so
+ * only the element order changes. An element already there gives an empty edit.
+ */
+export function reorderElement(scene: SourceFile, id: string, to: StackTo): Edit {
+  const el = byId(scene, id), text = scene.text;
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const sibs = els.filter((e) => e.parent === els[me]!.parent);
+  const at = sibs.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const t = stackTarget(to, at, sibs.length);
+  if (t === at) return makeEdit({ [scene.path]: text }, []);
+  checkReorderable(sibs, id);
+  const [s, e] = block(text, el), body = text.slice(s, e);
+  const [ys, ye] = block(text, sibs[t]!);
+  if (t > at) {
+    const cut = wsAfter(text, e, block(text, sibs[at + 1]!)[0]), sep = text.slice(e, cut);
+    return makeEdit({ [scene.path]: text }, [
+      { file: scene.path, range: [s, cut], newText: '' },
+      { file: scene.path, range: [ye, ye], newText: sep + body },
+    ]);
+  }
+  const cut = wsBefore(text, s, block(text, sibs[at - 1]!)[1]), sep = text.slice(cut, s);
+  return makeEdit({ [scene.path]: text }, [
+    { file: scene.path, range: [cut, e], newText: '' },
+    { file: scene.path, range: [ys, ys], newText: body + sep },
+  ]);
+}
