@@ -151,6 +151,24 @@ describe('TalkWatcher', () => {
     ]);
   });
 
+  it('logs a throwing onExpect and still writes and labels the file as the app\'s', () => {
+    const t = tempTalk();
+    stop = t.cleanup;
+    const batches: WatchBatch[] = [];
+    const logs: { level: string; msg: string }[] = [];
+    const w = new TalkWatcher(t.root, {
+      onBatch: (b) => batches.push(b),
+      onExpect: () => { throw new Error('recorder broke'); },
+      log: (level, msg) => logs.push({ level, msg }),
+    });
+    expect(() => atomicAppWrite(w, t.root, 'beats/line.js', '// app edit\n')).not.toThrow();
+    expect(fs.readFileSync(path.join(t.root, 'beats/line.js'), 'utf8')).toBe('// app edit\n');
+    expect(logs).toEqual([{ level: 'warn', msg: 'onExpect failed for beats/line.js: recorder broke' }]);
+    (w as unknown as { dirty: Set<string> }).dirty = new Set(['beats/line.js']);
+    w.flush();
+    expect(batches).toEqual([{ app: ['beats/line.js'], external: [] }]);
+  });
+
   it('labels writes announced by Claude separately from the app\'s', () => {
     const t = tempTalk();
     stop = t.cleanup;
