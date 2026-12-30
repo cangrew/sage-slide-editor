@@ -1,9 +1,10 @@
-// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, insertElement. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, insertElement, pasteElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 import { template, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
+import { checkFragment } from './safe-html.ts';
 
 function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
@@ -103,11 +104,9 @@ export interface InsertElementArgs {
 /** Insert a primitive (template()) into the .scene element #root of this file. */
 export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
   const { kind, root, index, ...opts } = args;
-  const els = sceneElements(scene.text);
-  const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
-  if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
+  const parent = sceneRoot(scene, root, []);
   if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
-  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
+  if (sceneElements(scene.text).some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
   // URL parsing drops leading controls and spaces and any tab or newline, so ' java\tscript:' is still a script URL
   if (kind === 'image' && opts.src && !isLocalRef(opts.src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, ''))) {
     throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
@@ -118,7 +117,17 @@ export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit 
   } catch (e) {
     throw new EditError('bad-element', (e as Error).message);
   }
-  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, roots[0]!, html, index)]);
+  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, parent, html, index)]);
+}
+
+/** The single .scene element #root of this file; throws when any of `newIds` is already taken. */
+function sceneRoot(scene: SourceFile, root: string, newIds: readonly string[]): SceneElement {
+  const els = sceneElements(scene.text);
+  const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
+  if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
+  const taken = newIds.find((id) => els.some((e) => e.id === id));
+  if (taken !== undefined) throw new EditError('duplicate-id', `#${taken} already exists in ${scene.path}`);
+  return roots[0]!;
 }
 
 /** Where a new attribute goes: just before `>` or `/>` of the start tag. */
@@ -373,4 +382,121 @@ export function assignId(scene: SourceFile, address: string, taken: ReadonlySet<
   const at = st.startOffset + 1 + el.tag.length;
   const text = scene.text.slice(0, at) + ` id="${id}"` + scene.text.slice(at);
   return { scene: { path: scene.path, text }, id, key };
+}
+
+export interface PasteElementArgs {
+  /** The new id of the pasted root; each descendant id d becomes `${id}-${d}`. */
+  id: string;
+  /** The id of the .scene element the copy goes in (as its last child). */
+  root: string;
+  /** Exactly one element, which must pass checkFragment(html, 'element'). */
+  html: string;
+  dx: number;
+  dy: number;
+  made?: MadeBy;
+}
+
+const PASTE_ID = /^[A-Za-z_][\w-]*$/;
+
+/** The fragment's single top-level element; anything else around it is refused. */
+function pasteRoot(html: string): SceneElement[] {
+  const els = sceneElements(html);
+  const tops = els.filter((e) => e.parent === -1);
+  if (tops.length !== 1) throw new EditError('unsafe-html', `a paste needs exactly one top-level element, not ${tops.length}`);
+  const { startOffset, endOffset, endTag } = tops[0]!.loc;
+  if (html.slice(0, startOffset).trim() || html.slice(endOffset).trim()) throw new EditError('unsafe-html', 'a paste allows nothing outside its element');
+  if (!endTag && !VOID_TAGS.has(tops[0]!.tag)) throw new EditError('unsafe-html', 'the pasted element is not closed');
+  return els;
+}
+
+/** The fragment with the root's id set to `id` and each descendant id d renamed `${id}-${d}`. */
+function renameIds(html: string, els: readonly SceneElement[], id: string): string {
+  const patches = els.flatMap((e, i): Patch[] => {
+    const loc = e.loc.attrs?.id;
+    const vr = loc ? attrValueRange(html, loc) : null;
+    // an empty id="" names nothing, so it is left as it is (newIds skips it too)
+    if (i > 0 && !e.id) return [];
+    const next = i === 0 ? id : `${id}-${e.id}`;
+    // `next` holds the decoded id, so it is always written quoted and escaped, never raw
+    if (vr) return [{ file: '', range: [vr.start, vr.end], newText: vr.quote ? escAttr(next, vr.quote) : `"${escAttr(next, '"')}"` }];
+    if (loc) return [{ file: '', range: [loc.startOffset, loc.endOffset], newText: `id="${escAttr(next, '"')}"` }];
+    if (i > 0) return [];
+    const at = e.loc.startTag!.startOffset + 1 + e.tag.length;
+    return [{ file: '', range: [at, at], newText: ` id="${id}"` }];
+  });
+  return applyPatches(html, patches);
+}
+
+const PX = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)px$|^[+-]?0$/;
+const IMPORTANT = /\s*!\s*important\s*$/i;
+
+/** A left or top value moved by `d` px: px (or 0) adds, anything else goes through calc(). */
+function movedValue(v: string, d: number): number | string {
+  const m = PX.exec(v);
+  return m ? Number(m[1] ?? 0) + d : `calc(${v} + ${d}px)`;
+}
+
+/** movedValue, with a trailing !important kept outside the new value. */
+function offsetValue(v: string | undefined, d: number): number | string | undefined {
+  if (!d) return undefined;
+  if (v === undefined) return d;
+  // raw entity text would be decoded once more by the browser, so it is never moved
+  if (/&[#A-Za-z]/.test(v)) throw new EditError('bad-style', `${JSON.stringify(v)} holds a character reference`);
+  const imp = IMPORTANT.exec(v);
+  if (!imp) return movedValue(v, d);
+  const moved = movedValue(v.slice(0, imp.index), d);
+  return `${typeof moved === 'number' ? `${moved}px` : moved} !important`;
+}
+
+/** Throws unsafe-html, naming the offender, unless `html` passes checkFragment(html, 'element'). */
+function assertSafe(html: string): void {
+  const r = checkFragment(html, 'element');
+  if (!('ok' in r)) throw new EditError('unsafe-html', r.detail);
+}
+
+/** The root's style declarations as raw source text, the same text patchStyle rewrites. */
+function rawDecls(html: string): Map<string, string> {
+  const loc = sceneElements(html)[0]!.loc.attrs?.style;
+  const vr = loc ? attrValueRange(html, loc) : null;
+  const css = vr ? html.slice(vr.start, vr.end) : '';
+  return new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
+}
+
+/**
+ * Paste a copied element into the .scene element #root: ids renamed (see PasteElementArgs),
+ * data-made on the root set to `made` (default 'app'), left and top offset by dx and dy.
+ */
+export function pasteElement(scene: SourceFile, args: PasteElementArgs): Edit {
+  const { id, root, dx, dy, made = 'app' } = args;
+  if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new EditError('bad-style', 'dx and dy must be finite numbers');
+  assertSafe(args.html);
+  const html = args.html.trim();
+  const els = pasteRoot(html);
+  const newIds = [id, ...els.slice(1).flatMap((e) => (e.id ? [`${id}-${e.id}`] : []))];
+  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
+  const parent = sceneRoot(scene, root, newIds);
+  const step = (f: SourceFile, e: Edit): SourceFile => ({ path: f.path, text: applyPatches(f.text, e.patches) });
+  const renamed = { path: scene.path, text: renameIds(html, els, id) };
+  const frag = step(renamed, setAttr(renamed, id, 'data-made', made));
+  const decls = rawDecls(frag.text);
+  const moved = step(frag, setStyle(frag, id, { left: offsetValue(decls.get('left'), dx), top: offsetValue(decls.get('top'), dy) }));
+  // a final guard: no rewrite above may bring in what checkFragment refuses
+  assertSafe(moved.text);
+  const patch = insertChildPatch(scene, parent, moved.text);
+  checkPasted(scene, patch, moved.text, id, parent);
+  return makeEdit({ [scene.path]: scene.text }, [patch]);
+}
+
+/** Re-parses the pasted scene: #id must be one child of the root spanning exactly the inserted text. */
+function checkPasted(scene: SourceFile, patch: Patch, frag: string, id: string, parent: SceneElement): void {
+  const els = sceneElements(applyPatches(scene.text, [patch]));
+  const start = patch.range[0] + patch.newText.indexOf(frag);
+  const mine = els.filter((e) => e.id === id);
+  const el = mine[0];
+  const isExact = mine.length === 1 && el!.loc.startOffset === start && el!.loc.endOffset === start + frag.length;
+  const up = el && el.parent >= 0 ? els[el.parent] : undefined;
+  if (!isExact || up?.loc.startOffset !== parent.loc.startOffset) {
+    throw new EditError('unsafe-html', `the pasted element does not parse as one child of #${parent.id} in place`);
+  }
 }
