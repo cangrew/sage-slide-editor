@@ -69,4 +69,43 @@ describe('sceneChanges', () => {
     const retext = made.replace('>Hi</div>', '>Hello</div>');
     expect(sceneChanges(made, retext)).toEqual([{ id: 'note', change: 'changed', made: 'claude' }]);
   });
+
+  it('reports a change of inline spacing beside an id\'d child, but not reindenting', () => {
+    const before = '<div id="p">a <b id="x">1</b> c</div>';
+    expect(sceneChanges(before, '<div id="p">a<b id="x">1</b>c</div>')).toEqual([{ id: 'p', change: 'changed', made: null }]);
+    expect(sceneChanges(before, '<div id="p">a   <b id="x">1</b>  c</div>')).toEqual([]);
+    const block = '<div id="p">\n  <b id="x">1</b>\n</div>';
+    expect(sceneChanges(block, '<div id="p">\n      <b id="x">1</b>\n    </div>')).toEqual([]);
+    expect(sceneChanges(block, '<div id="p"><b id="x">1</b></div>')).toEqual([]);
+  });
+
+  it('does not let source text forge the marker of a masked child', () => {
+    const before = '<div id="p"><i id="a">1</i></div><div id="q"></div>';
+    const after = '<div id="p"><#a></div><div id="q"><i id="a">1</i></div>';
+    expect(sceneChanges(before, after)).toEqual([
+      { id: 'p', change: 'changed', made: null },
+      { id: 'q', change: 'changed', made: null },
+    ]);
+  });
+
+  it('reports the data-made value of any occurrence of a duplicated id', () => {
+    const before = '<div id="a">1</div><div id="a" data-made="claude">2</div>';
+    const after = '<div id="a">1</div><div id="a" data-made="claude">3</div>';
+    expect(sceneChanges(before, after)).toEqual([{ id: 'a', change: 'changed', made: 'claude' }]);
+  });
+
+  it('keeps a change to a foster parented element off its owner', () => {
+    const table = (x: string, y: string) => `<table><tr><td id="c">${x}</td></tr><span id="b">${y}</span></table>`;
+    expect(sceneChanges(table('x', 'y'), table('X', 'y'))).toEqual([{ id: 'c', change: 'changed', made: null }]);
+    expect(sceneChanges(table('x', 'y'), table('x', 'Y'))).toEqual([{ id: 'b', change: 'changed', made: null }]);
+  });
+
+  it('diffs a large flat scene without rescanning it per element', () => {
+    // A rescan per id'd element took over a second here; one pass takes about a tenth of that.
+    const count = 10000;
+    const scene = (last: string) => Array.from({ length: count }, (_, i) => `<div id="e${i}">${i === count - 1 ? last : `t${i}`}</div>`).join('');
+    const started = performance.now();
+    expect(sceneChanges(scene('a'), scene('b'))).toEqual([{ id: `e${count - 1}`, change: 'changed', made: null }]);
+    expect(performance.now() - started).toBeLessThan(600);
+  });
 });
