@@ -40,6 +40,8 @@ describe('callSites', () => {
   if (x) B.show('#d', 1); else B.hide('#d', 1);
   x ? B.set('#e', 1, {}) : B.words('#e', 2);
   while (y) { B.draw('#f', 0, 1); }
+  switch (k) { case 1: B.in('#g', 1); }
+  try { B.in('#h', 0); } catch (e) { B.in('#i', 0); }
 }`);
     expect(rows.map(flags)).toEqual([
       ['direct', 'in', false, false, false],
@@ -50,6 +52,9 @@ describe('callSites', () => {
       ['direct', 'set', false, true, false],
       ['direct', 'words', false, true, false],
       ['direct', 'draw', true, false, false],
+      ['direct', 'in', false, true, false],
+      ['direct', 'in', false, false, false],
+      ['direct', 'in', false, true, false],
     ]);
     expect(rows.every((r) => r.stmt?.type === 'ExpressionStatement')).toBe(true);
   });

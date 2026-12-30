@@ -59,6 +59,7 @@ const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'Whil
 const LOOP_METHODS = new Set(['forEach', 'map', 'flatMap', 'filter', 'reduce', 'some', 'every']);
 const BRANCH_KEYS: Record<string, string[]> = {
   IfStatement: ['consequent', 'alternate'], ConditionalExpression: ['consequent', 'alternate'], LogicalExpression: ['right'],
+  SwitchCase: ['consequent'], TryStatement: ['handler'],
 };
 const isFn = (n: N) => n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression';
 const isStmt = (n: N) => n.type !== 'BlockStatement' && /(Statement|Declaration)$/.test(n.type);
