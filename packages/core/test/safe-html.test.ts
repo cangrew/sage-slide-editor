@@ -86,8 +86,57 @@ describe('checkFragment refuses unsafe markup', () => {
     const img = '<title><img src=x onerror=alert(1)></title>';
     for (const mode of ['element', 'svg-file'] as const) {
       for (const html of [nested, top, img]) {
-        expect(checkFragment(html, mode)).toEqual({ code: 'unsafe-html', detail: '<title>' });
+        // svg-file mode refuses the <?x ?> processing instruction before it reaches the tree.
+        const detail = mode === 'svg-file' && html === top ? 'processing instruction' : '<title>';
+        expect(checkFragment(html, mode)).toEqual({ code: 'unsafe-html', detail });
       }
     }
+  });
+
+  it('refuses <body>, <html>, <head> and <frameset> start tags that parse5 drops from a fragment', () => {
+    const stray: [string, string][] = [
+      ['<div class="x-box" id="b1"><body onload="alert(1)"></div>', '<body>'],
+      ['<div><html onmouseover="alert(2)"></div>', '<html>'],
+      ['<head onload=x>', '<head>'],
+      ['<frameset onload=x>', '<frameset>'],
+      ['<BODY onload=x>', '<body>'],
+    ];
+    for (const mode of ['element', 'svg-file'] as const) {
+      for (const [html, detail] of stray) expect(checkFragment(html, mode)).toEqual({ code: 'unsafe-html', detail });
+    }
+    const xhtmlBody = '<svg xmlns="http://www.w3.org/2000/svg"><body xmlns="http://www.w3.org/1999/xhtml" onload="alert(1)"/></svg>';
+    expect(checkFragment(xhtmlBody, 'svg-file')).toEqual({ code: 'unsafe-html', detail: '<body>' });
+  });
+
+  it('checks the attributes of table parts that parse5 drops outside a table', () => {
+    expect(checkFragment('<td onclick="alert(1)">x</td>', 'element')).toEqual({
+      code: 'unsafe-html', detail: 'attribute onclick on <td>',
+    });
+  });
+
+  it('refuses deep nesting instead of throwing', () => {
+    expect(checkFragment('<div>'.repeat(10000), 'element')).toEqual({ code: 'unsafe-html', detail: 'nesting too deep' });
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg">${'<g>'.repeat(10000)}</svg>`;
+    expect(checkFragment(svg, 'svg-file')).toEqual({ code: 'unsafe-html', detail: 'nesting too deep' });
+  });
+
+  it('svg-file mode refuses an xml-stylesheet processing instruction', () => {
+    const svg = '<?xml version="1.0"?>\n<?xml-stylesheet type="text/xsl" href="data:text/xml,x"?><svg xmlns="http://www.w3.org/2000/svg"/>';
+    expect(checkFragment(svg, 'svg-file')).toEqual({ code: 'unsafe-html', detail: 'processing instruction' });
+  });
+
+  it('refuses off-talk url() targets in paint attributes and styles', () => {
+    const r1 = checkFragment('<svg><rect fill="url(https://evil.example/x.svg#a)"></rect></svg>', 'element');
+    expect(r1).toEqual({ code: 'unsafe-html', detail: 'fill with url(https://evil.example/x.svg#a) on <rect>' });
+    expect(checkFragment('<svg><rect mask="url(https://e/x)"></rect></svg>', 'element')).toMatchObject({ code: 'unsafe-html' });
+    const r2 = checkFragment('<div style="background:url(\'https://evil.example/t.png\')"></div>', 'element');
+    expect(r2).toEqual({ code: 'unsafe-html', detail: 'style with url(https://evil.example/t.png) on <div>' });
+    expect(checkFragment('<div style="background:URL(https://e/t.png"></div>', 'element')).toMatchObject({ code: 'unsafe-html' });
+    expect(checkFragment('<div style="background:image-set(\'https://e/t.png\' 1x)"></div>', 'element')).toMatchObject({ code: 'unsafe-html' });
+  });
+
+  it('accepts url() targets that are fragments or assets', () => {
+    const ok = '<svg><rect fill="url(#g1)" clip-path="url( \'#c\' )"></rect></svg><div style="background:url(assets/bg.png)"></div>';
+    expect(checkFragment(ok, 'element')).toEqual({ ok: true });
   });
 });
