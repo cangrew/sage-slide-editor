@@ -194,6 +194,7 @@ interface EditResult {
 | `moveBeat` | `{ref, chapter, index}` (index after removal); across chapters the registration moves and is renamed |
 | `setHold` | `{ref, hold: number \| null}` (`null`: auto hold) |
 | `setNotes` | `{ref, notes: string \| null}` |
+| `setBuilds` | `{ref, builds: step[] \| null}`: replaces the beat's `builds` array in talk.json (formatting kept); `null` removes the member. Each step is an object with a string `sel`, a number `t` (0 or more; may be left out when `start` is `with` or `after`) and exactly one of `effect` or `preset`, passing core `checkBuildStep` with no errors; every number in the step must be finite; other keys are kept. A bad step refuses the edit (InvalidParams), never the file. Undo title `Timing` |
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
