@@ -4,8 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { filmSpine, talkCatalog } from '../src/builds.ts';
 import { compileTalk, ENGINE_FILES, renderIndex } from '../src/compile.ts';
-import { ISSTA, oneChapter, REPO } from './helpers.ts';
+import { loadTalk } from '../src/load.ts';
+import { ISSTA, mini, oneChapter, REPO, spineOf } from './helpers.ts';
+
+const fade = {
+  format: 'sage-preset/1', id: 'fade', name: 'Fade', category: 'entrance', dur: 0.5, params: {},
+  calls: [{ fn: 'anim', dur: 'dur', kf: [{ opacity: 0 }, { opacity: 1 }] }],
+};
+const spineIn = (html: string) => JSON.parse(html.match(/id="talk-spine">\n(.*)\n<\/script>/)![1]!);
 
 describe('compile', () => {
   it('matches spikes/format/build.mjs byte-for-byte except the generator comment', async () => {
@@ -39,6 +47,26 @@ describe('compile', () => {
     const r = renderIndex(t);
     expect(r.html).toBeNull();
     expect(r.diagnostics).toMatchObject([{ code: 'script-syntax', file: 'beats/c.js', line: 2 }]);
+  });
+
+  it('filmSpine leaves a talk without builds or presets alone, by reference', () => {
+    const t = loadTalk(ISSTA);
+    expect(filmSpine(t.raw, talkCatalog(t.raw))).toBe(t.raw);
+    expect(spineIn(renderIndex(t).html!)).toEqual(t.raw);
+  });
+
+  it('inlines lowered builds and drops the presets member', () => {
+    const builds = [{ sel: '#h', preset: 'fade', start: 'after' }, { sel: '#h', effect: 'in', t: 0.2 }, { sel: '#h', preset: 'nope', t: 0 }];
+    const spine = spineOf([{ id: 'c', scene: 'scenes/c.html', motion: 'beats/c.js', beats: [{ id: 'a', hold: 5, builds } as never] }], { presets: { fade } });
+    const t = mini(spine, { 'scenes/c.html': '<div class="scene"><h1 id="h">x</h1></div>', 'beats/c.js': "Talk.beat('c.a', (B) => {});\n" });
+    const out = spineIn(renderIndex(t).html!);
+    expect('presets' in out).toBe(false);
+    expect(out.chapters[0].beats[0].builds).toMatchObject([
+      { sel: '#h', start: 'after', t: 0, x: [{ fn: 'anim', dur: 0.5 }] },
+      { sel: '#h', start: 'beat', t: 0.2, x: [{ fn: 'in', dur: 1 }] },
+    ]);
+    expect(Object.keys(out.chapters[0].beats[0].builds[0]).sort()).toEqual(['sel', 'start', 't', 'x']);
+    expect((t.raw as { presets?: unknown }).presets).toBeDefined(); // input untouched
   });
 
   it('fails when the talk has load errors', () => {

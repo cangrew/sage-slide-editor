@@ -1,8 +1,10 @@
 // builds.ts: the rules for one declarative build step (PLAN 3.4). The schema accepts any step so a
 // typo never nulls the spine; checkBuildStep says what is wrong with it (A3.4 reports these as
 // build-step-invalid diagnostics). lowerStep turns a step into LoweredCall[] and resolveAnchors
-// places each step in its beat (A3.6).
-import { lowerPresetStep, type PresetCatalog } from './presets/catalog.ts';
+// places each step in its beat (A3.6). filmSpine inlines the lowered steps into the spine that
+// compile and publish embed (A3.7).
+import { BUILTIN_PRESETS } from './presets/builtin/index.ts';
+import { lowerPresetStep, presetCatalog, type PresetCatalog } from './presets/catalog.ts';
 import { RELATIVE_PROPS, type LoweredCall, type LoweredKeyframe } from './presets/expand.ts';
 import { MAX_SECONDS } from './presets/schema.ts';
 
@@ -177,4 +179,45 @@ export function resolveAnchors(steps: readonly LoweredStep[], jsEnd: number, cou
     const end = start + Math.max(0, ...step.x.map((c) => callEnd(c, n)));
     return { starts: [...starts, start], prev: { start, end } };
   }, { starts: [], prev: first }).starts;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+type Beats = Record<string, unknown>[];
+
+/** Every beat list in a raw spine: each chapter's, then the public block's. */
+function beatLists(raw: Record<string, unknown>): Beats[] {
+  const chapters = Array.isArray(raw.chapters) ? raw.chapters.filter(isRecord) : [];
+  const owners = isRecord(raw.public) ? [...chapters, raw.public] : chapters;
+  return owners.flatMap((o) => (Array.isArray(o.beats) ? [o.beats.filter(isRecord)] : []));
+}
+
+/** The catalog a talk's steps resolve through: the built-ins plus the raw presets member. */
+export function talkCatalog(raw: unknown): PresetCatalog {
+  return presetCatalog(isRecord(raw) ? raw.presets : undefined, BUILTIN_PRESETS).catalog;
+}
+
+const lowerBeat = (beat: Record<string, unknown>, catalog: PresetCatalog): Record<string, unknown> =>
+  Array.isArray(beat.builds)
+    ? { ...beat, builds: beat.builds.filter(isRecord).map((s) => lowerStep(s, catalog)).filter((s) => s !== null) }
+    : beat;
+
+const lowerBeats = (owner: Record<string, unknown>, catalog: PresetCatalog): Record<string, unknown> =>
+  Array.isArray(owner.beats) ? { ...owner, beats: owner.beats.map((b) => (isRecord(b) ? lowerBeat(b, catalog) : b)) } : owner;
+
+/**
+ * The spine the film plays: raw itself when no beat has builds and there is no presets member,
+ * else a copy with every step lowered to {sel, start, t, x}, unresolvable steps dropped and
+ * presets removed, so the engine never needs the catalog.
+ */
+export function filmSpine(raw: unknown, catalog: PresetCatalog): unknown {
+  if (!isRecord(raw)) return raw;
+  const hasBuilds = beatLists(raw).some((beats) => beats.some((b) => Object.hasOwn(b, 'builds')));
+  if (!hasBuilds && !Object.hasOwn(raw, 'presets')) return raw;
+  const { presets: _p, ...rest } = structuredClone(raw);
+  const chapters = Array.isArray(rest.chapters) ? rest.chapters.map((c) => (isRecord(c) ? lowerBeats(c, catalog) : c)) : rest.chapters;
+  return {
+    ...rest,
+    ...(Object.hasOwn(rest, 'chapters') ? { chapters } : {}),
+    ...(isRecord(rest.public) ? { public: lowerBeats(rest.public, catalog) } : {}),
+  };
 }
