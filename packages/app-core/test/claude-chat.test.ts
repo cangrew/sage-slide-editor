@@ -78,6 +78,13 @@ describe('ClaudeChat', () => {
     expect(new Set(s.entries.map(entryId)).size).toBe(s.entries.length);
   });
 
+  it('ignores claude.turn until the review card lands', () => {
+    const chat = new ClaudeChat();
+    const before = chat.state;
+    chat.apply(ClaudeNotification.turn, decodeMessage(fixtureText('claude.turn.notification.json', join(rpcDir, 'claude'))).params);
+    expect(chat.state).toBe(before);
+  });
+
   it('does not follow edits while the canvas is pinned', () => {
     const chat = new ClaudeChat();
     const followed: string[] = [];

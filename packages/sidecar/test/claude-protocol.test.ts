@@ -67,4 +67,26 @@ describe('Claude validators reject drift', () => {
     expect(claudeNotificationCheckers['claude.result']({ ...r, usage: { ...(r.usage as object), contextTokens: -1 } })).toEqual(['params.usage.contextTokens: expected a non-negative integer']);
     expect(claudeNotificationCheckers['claude.result']({ ...r, error: { kind: 'oops', message: 'x' } })).toEqual(['params.error.kind: bad value']);
   });
+
+  it('claude.turn', () => {
+    const t = (load('claude.turn.notification.json') as { params: Record<string, unknown> }).params;
+    const check = claudeNotificationCheckers['claude.turn'];
+    const { excluded: _, ...noExcluded } = t;
+    expect(check(noExcluded)).toEqual([]);
+    expect(check({ ...t, turn: 0 })).toEqual(['params.turn: expected a positive integer']);
+    expect(check({ ...t, files: ['/abs/x.html'] })).toEqual(['params.files[0]: expected a relative path']);
+    expect(check({ ...t, files: ['../x'] })).toEqual(['params.files[0]: expected a relative path']);
+    expect(check({ ...t, files: ['a/../../etc/passwd'] })).toEqual(['params.files[0]: expected a relative path']);
+    expect(check({ ...t, files: ['C:\\x', '\\\\srv\\share\\x', 'c:x'] })).toEqual([
+      'params.files[0]: expected a relative path', 'params.files[1]: expected a relative path', 'params.files[2]: expected a relative path',
+    ]);
+    expect(check({ ...t, files: ['slides/a..b.html'] })).toEqual([]);
+    expect(check({ ...t, excluded: [{ file: '../x', reason: 'external' }] })).toEqual(['params.excluded[0].file: expected a relative path']);
+    expect(check({ ...t, beats: [3] })).toEqual(['params.beats[0]: expected a string']);
+    expect(check({ ...t, elements: [{ id: '' }] })).toEqual(['params.elements[0].id: expected a non-empty string']);
+    expect(check({ ...t, elements: [{ id: 'x', scene: 'line' }] })).toEqual(["params.elements[0]: unexpected 'scene'"]);
+    expect(check({ ...t, excluded: [{ file: 'a.png', reason: 'huge' }] })).toEqual(['params.excluded[0].reason: bad value']);
+    expect(check({ ...t, inverse: { patches: [], digests: { a: 'x' } } })).toEqual(['params.inverse.digests: expected {file: sha256 hex}']);
+    expect(check({ ...t, cost: 1 })).toEqual(["params: unexpected 'cost'"]);
+  });
 });
