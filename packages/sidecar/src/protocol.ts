@@ -781,7 +781,9 @@ export const claudeResultCheckers: { [M in ClaudeMethodName]: (r: unknown) => Pr
   'claude.reset': (r) => checkEmpty(r ?? null, 'result'),
 };
 
-const relPathAt = (x: unknown, at: string) => want(typeof x === 'string' && x.length > 0 && !x.startsWith('/'), `${at}: expected a relative path`);
+/** A talk-relative path: relPath (no leading '/', no '..' segment) and no backslash or drive prefix, so it cannot leave the talk. */
+const isTalkRelPath = (x: unknown) => relPath(x) && !(x as string).includes('\\') && !/^[A-Za-z]:/.test(x as string);
+const relPathAt = (x: unknown, at: string) => want(isTalkRelPath(x), `${at}: expected a relative path`);
 const checkTurnElement = (x: unknown, at: string) => shape(x, at, ['id'], ['beat', 'made'], (e) => [
   ...want(typeof e.id === 'string' && e.id.length > 0, `${at}.id: expected a non-empty string`),
   ...optStrAt(e, 'beat', at), ...optStrAt(e, 'made', at),
