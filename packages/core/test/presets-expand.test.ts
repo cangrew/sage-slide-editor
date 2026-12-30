@@ -51,6 +51,14 @@ describe('expandPreset', () => {
     expect(r.problems).toEqual(['params.speed: unknown param', 'params.direction: "up" is not among left, right']);
   });
 
+  it('reports dur as reserved, as a declared param or a given one, and keeps the preset dur', () => {
+    const doc = load({ params: { ...raw().params, dur: { type: 'number', default: 9 } } });
+    const r = expandPreset(doc, { params: { dur: 5 } });
+    expect(r.problems).toEqual(['params.dur: dur is reserved']);
+    expect(r.calls?.[0]?.dur).toBe(0.6);
+    expect(expandPreset(load(), { params: { dur: 9 } }).problems).toEqual(['params.dur: dur is reserved']);
+  });
+
   it('rejects an unsafe substituted value', () => {
     const doc = load({ params: { c: { type: 'color', default: 'url' } }, calls: [{ fn: 'anim', dur: 1, kf: [{ filter: '{c}(#x)' }] }] });
     const r = expandPreset(doc);

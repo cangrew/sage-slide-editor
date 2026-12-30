@@ -55,12 +55,18 @@ function resolveDur(preset: Preset, dur: number | undefined, problems: string[])
   return preset.dur;
 }
 
+/** Scope names the expander sets itself; a param of that name is reported and skipped. */
+const RESERVED_NAMES: ReadonlySet<string> = new Set(['dur']);
+
 /** The expression scope: every param by name (defaults, clamped, enum records) plus dur. */
 function buildScope(preset: Preset, opts: ExpandOptions, problems: string[]): Scope {
   const given = opts.params ?? {};
-  Object.keys(given).filter(k => !Object.hasOwn(preset.params, k))
+  const named = new Set([...Object.keys(preset.params), ...Object.keys(given)]);
+  [...named].filter(k => RESERVED_NAMES.has(k)).forEach(k => problems.push(`params.${k}: ${k} is reserved`));
+  Object.keys(given).filter(k => !RESERVED_NAMES.has(k) && !Object.hasOwn(preset.params, k))
     .forEach(k => problems.push(`params.${k}: unknown param`));
-  const entries = Object.entries(preset.params).map(([name, def]): [string, ScopeValue] => {
+  const declared = Object.entries(preset.params).filter(([name]) => !RESERVED_NAMES.has(name));
+  const entries = declared.map(([name, def]): [string, ScopeValue] => {
     if (!Object.hasOwn(given, name)) return [name, resolveParam(def, def.default).value];
     const r = resolveParam(def, given[name]);
     if (r.problem) problems.push(`params.${name}: ${r.problem}`);
