@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -122,6 +122,25 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+  });
+
+  it('batch ops carry their title and refuse nesting', () => {
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } } as const;
+    const batch = editOpSchema.parse({ op: 'batch', args: { title: 'Group', ops: [hold] } });
+    expect(editOpTitle(batch)).toBe('Group');
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Outer', ops: [batch] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Empty', ops: [] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
+    expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
+  });
+
+  it('pasteElement is titled Paste, names its new id, and caps its html', () => {
+    const paste = { op: 'pasteElement', args: { id: 'pz', root: 'c5', html: '<div></div>', dx: 20, dy: 20, made: 'claude' } } as const;
+    expect(editOpTitle(editOpSchema.parse(paste))).toBe('Paste');
+    expect(editOpElementId(paste)).toBe('pz');
+    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, html: 'x'.repeat(256 * 1024 + 1) } })).toThrow();
+    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, made: 'robot' } })).toThrow();
   });
 
   it('parse error keeps a null id', () => {

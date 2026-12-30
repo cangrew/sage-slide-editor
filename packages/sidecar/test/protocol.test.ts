@@ -80,6 +80,26 @@ describe('editing fixtures', () => {
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });
+  it('cap pasteElement html at 256 KB', () => {
+    const check = paramCheckers['talk.edit'];
+    const paste = (html: string) => ({ op: 'pasteElement', args: { id: 'p', root: 'c5', html, dx: 0, dy: 0 } });
+    expect(check(paste('<div></div>'))).toEqual([]);
+    expect(check(paste('x'.repeat(256 * 1024 + 1)))).toEqual(['params.args.html: expected a string of at most 256 KB']);
+    expect(check({ ...paste('<b></b>'), args: { ...paste('<b></b>').args, made: 'robot' } })).toEqual(["params.args.made: expected 'app' or 'claude'"]);
+  });
+  it('check each batch step and refuse nesting and empty ops', () => {
+    const check = paramCheckers['talk.edit'];
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } };
+    const batch = (ops: unknown[], title: unknown = 'Group') => ({ op: 'batch', args: { title, ops } });
+    expect(check(batch([hold, hold]))).toEqual([]);
+    expect(check(batch([hold, { op: 'setHold', args: { ref: 'a.b', hold: -1 } }]))).toEqual(['params.args.ops[1].args.hold: expected a non-negative number or null']);
+    expect(check(batch([hold, batch([hold])]))).toEqual(['params.args.ops[1].op: a batch cannot contain a batch']);
+    expect(check(batch([]))).toEqual(['params.args.ops: expected 1 to 200 ops']);
+    expect(check(batch(Array.from({ length: 201 }, () => hold)))).toEqual(['params.args.ops: expected 1 to 200 ops']);
+    expect(check(batch([hold], ''))).toEqual(['params.args.title: expected a non-empty string']);
+    expect(check(batch([hold], ' \t '))).toEqual(['params.args.title: expected a non-empty string']);
+    expect(check({ op: 'batch', args: { ops: [hold] } })).toEqual(["params.args: missing 'title'"]);
+  });
 });
 
 describe('validators reject drift', () => {

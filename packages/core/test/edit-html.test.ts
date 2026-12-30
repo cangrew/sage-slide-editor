@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { insertChildPatch, insertElement, pasteElement, patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
+import { insertChildPatch, insertElement, pasteElement, pasteIds, patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
 import { checkFragment } from '../src/safe-html.ts';
@@ -358,5 +358,19 @@ describe('pasteElement', () => {
       const before = sceneElements(c.html).map((x) => x.id).filter((x, i) => i === 0 || x);
       expect(before).toEqual(c.map.map(([o]) => o));
     }
+  });
+});
+
+describe('pasteIds', () => {
+  const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+
+  it('lists the root id, then each remapped descendant id', () => {
+    expect(pasteIds('  <div id="card"><p id="t">x</p><b id="">y</b><i>z</i></div>\n', 'pz')).toEqual(['pz', 'pz-t']);
+  });
+
+  it('refuses an unsafe or many-rooted fragment as unsafe-html before naming any id', () => {
+    expect(code(() => pasteIds('<div><iframe id="eye" srcdoc="x"></iframe></div>', 'c1'))).toBe('unsafe-html');
+    expect(code(() => pasteIds('<div></div><span id="eye">x</span>', 'c1'))).toBe('unsafe-html');
+    expect(code(() => pasteIds('<div><b id="x"></b><i id="x"></i></div>', 'n'))).toBe('duplicate-id');
   });
 });
