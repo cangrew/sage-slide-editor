@@ -140,6 +140,12 @@ describe('talk.edit on a temp copy', () => {
     expect(addressed.at('class="issue"')).toBeLessThan(addressed.at('<h4>'));
   });
 
+  it('a reorder by address that moves nothing writes no id and no patch', () => {
+    const e = computeEdit(loadTalk(t.root), { op: 'reorderElement', args: { id: 'fg>svg', to: 'back' } });
+    expect(e.patches).toEqual([]);
+    expect(e.assigned).toBeUndefined();
+  });
+
   it('refuses a reorder to an unknown direction', async () => {
     await expect(s.edit({ op: 'reorderElement', args: { id: 'c5-eye', to: 'top' as never } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-order' } });
   });

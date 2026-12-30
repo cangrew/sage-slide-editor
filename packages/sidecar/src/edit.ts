@@ -125,6 +125,7 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
     case 'deleteElement': op = deleteElement(r.scene, r.id); break;
     case 'reorderElement': op = reorderElement(r.scene, r.id, p.args.to); break;
   }
+  if (p.op === 'reorderElement' && !op.patches.length) return makeEdit({ [scene.path]: scene.text }, []); // already there: no id written
   const next = applyPatches(r.scene.text, op.patches, scene.path);
   const e = makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]);
   return p.op === 'deleteElement' ? e : { ...e, assigned: r.id };
