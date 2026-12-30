@@ -14,6 +14,7 @@ export { compileTalk, renderIndex, checkScript, ENGINE_FILES, DEFAULT_ENGINE_DIR
 export { publishTalk, renderPublic, publicSpine, publicCut, privateNeedles, PUBLIC_CSS, type PublishOptions, type PublishResult, type PublishCut } from './publish.ts';
 export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FrameProbe, type VisibleElement, type RenderValidateOptions } from './talk-render.ts';
 export * from './edit.ts';
+export { walk, numLit, fmtNum, beatParam, callSites, TIME_ARGS, type MotionSite, type SiteKind } from './motionast.ts';
 export { sceneElements, type SceneElement } from './html.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
