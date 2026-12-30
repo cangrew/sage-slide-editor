@@ -75,6 +75,11 @@ describe('lowerStep', () => {
     expect(lowerStep({ sel: '#x', effect: 'hide', t: 1 }, catalog)?.x).toMatchObject([{ fn: 'hide', dur: 0.01, kind: 'exit' }]);
   });
 
+  it('show and hide ignore dur, ease and stagger, as the engine and recorder do', () => {
+    const [call] = lowerStep({ sel: '#x', effect: 'show', t: 0, dur: 2, ease: 'out', stagger: 0.5 }, catalog)?.x ?? [];
+    expect(call).toEqual({ fn: 'show', at: 0, dur: 0.01, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] });
+  });
+
   it('a preset step lowers through the catalog', () => {
     expect(lowerStep({ sel: '#x', preset: 'fade', start: 'after', dur: 2 }, catalog)).toEqual({
       sel: '#x', start: 'after', t: 0,

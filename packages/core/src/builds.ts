@@ -103,14 +103,18 @@ const CALL_KEYS: ReadonlySet<string> = new Set(['dur', 'ease', 'stagger']);
 
 function lowerEffect(effect: BuildEffect, step: Record<string, unknown>): LoweredCall {
   const shape = EFFECT_SHAPES[effect];
-  const optKeys = BUILD_EFFECTS[effect].filter((k) => !CALL_KEYS.has(k) && step[k] !== undefined);
+  const keys: readonly string[] = BUILD_EFFECTS[effect];
+  // show and hide read no keys: talk.js and record.ts always run them for 0.01 s with no stagger.
+  const read = (k: string): unknown => (keys.includes(k) ? step[k] : undefined);
+  const dur = read('dur'), ease = read('ease'), stagger = read('stagger');
+  const optKeys = keys.filter((k) => !CALL_KEYS.has(k) && step[k] !== undefined);
   return {
     fn: effect,
     at: 0,
-    dur: typeof step.dur === 'number' ? step.dur : shape.dur,
+    dur: typeof dur === 'number' ? dur : shape.dur,
     kf: shape.kf,
-    ...(typeof step.ease === 'string' ? { ease: step.ease } : {}),
-    ...(typeof step.stagger === 'number' ? { stagger: step.stagger } : {}),
+    ...(typeof ease === 'string' ? { ease } : {}),
+    ...(typeof stagger === 'number' ? { stagger } : {}),
     kind: shape.kind,
     rel: RELATIVE_PROPS.filter((p) => shape.kf.some((k) => k[p] !== undefined)),
     ...(optKeys.length ? { opts: Object.fromEntries(optKeys.map((k) => [k, step[k]])) } : {}),
