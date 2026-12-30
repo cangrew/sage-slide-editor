@@ -16,7 +16,8 @@ describe('isIgnored', () => {
 
 const hasSetfattr = (() => { try { execFileSync('which', ['setfattr'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
-describe('TreeWatch (the per-folder watcher used on Linux)', () => {
+// TreeWatch is only used on Linux; macOS fs.watch reports the folders that existed before start.
+describe.skipIf(process.platform !== 'linux')('TreeWatch (the per-folder watcher used on Linux)', () => {
   it('skips ignored folders, and reports files in folders created after start', async () => {
     const t = tempTalk();
     const seen: (string | null)[] = [];
