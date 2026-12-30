@@ -298,6 +298,15 @@ describe('insertElement', () => {
     expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'nope', id: 'w-new', box } })).toEqual({ code: 'no-element' });
   });
 
+  it('refuses a script or data URL as an image src, and an image without src', () => {
+    const image = (src?: string) => fail({ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-img', box, ...(src === undefined ? {} : { src }), made: 'claude' } });
+    for (const src of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'vbscript:msgbox(1)', 'data:text/html,<script>1</script>']) {
+      expect(image(src), src).toEqual({ code: 'unsafe-attr' });
+    }
+    expect(image()).toEqual({ code: 'bad-element' });
+    expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'c5-eye', id: 'c5-new', box } })).toEqual({ code: 'no-root' });
+  });
+
   it('checks kind, made and box at the params checker', () => {
     const check = (args: Record<string, unknown>) => editParamCheckers['talk.edit']({ op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'n1', box, ...args } });
     expect(check({ alt: 'A box', made: 'app' })).toEqual([]);
