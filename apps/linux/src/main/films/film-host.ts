@@ -3,6 +3,7 @@
 // render(t); this class loads, seeks, plays, snapshots and reads state back. It depends only on
 // the few WebContents calls it makes, so tests drive it with a fake.
 import type { FilmMessage } from '../../shared/film.ts';
+import { captureRetrying } from '../platform/capture.ts';
 import { asyncCallSource, classifyLoadFailure, jsNumber, LOAD_RETRY_STEP_MS, MAX_LOAD_RETRIES, parseFilmInfo, type FilmInfo } from './film-info.ts';
 
 /** The WebContents surface a film needs. */
@@ -167,7 +168,7 @@ export class FilmHost {
   /** The current frame as PNG bytes, `width` px wide. */
   async snapshot(width: number): Promise<Buffer | undefined> {
     if (!this.alive) return undefined;
-    const img = await this.contents.capturePage();
+    const img = await captureRetrying(() => this.contents.capturePage());
     if (img.isEmpty()) return undefined;
     return img.resize({ width: Math.round(width) }).toPNG();
   }
