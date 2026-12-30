@@ -78,8 +78,14 @@ function guard<T>(path: string, work: () => T): T {
   }
 }
 
-const num = (v: number | string, scope: Scope, path: string): number =>
-  typeof v === 'number' ? v : guard(path, () => evaluate(v, scope));
+/** Evaluates a time field and holds the result to the literal bounds, 0..MAX_SECONDS (dur above 0). */
+function num(v: number | string, scope: Scope, path: string, isPositive = false): number {
+  if (typeof v === 'number') return v;
+  const out = guard(path, () => evaluate(v, scope));
+  const isInRange = Number.isFinite(out) && (isPositive ? out > 0 : out >= 0) && out <= MAX_SECONDS;
+  if (!isInRange) throw new PresetError(`${path}: ${out} is not between 0 and ${MAX_SECONDS} s`);
+  return out;
+}
 
 function fillKeyframe(kf: Readonly<Record<string, number | string | undefined>>, scope: Scope, path: string): LoweredKeyframe {
   const entries = Object.entries(kf).flatMap(([prop, v]): [string, number | string][] => {
@@ -109,7 +115,7 @@ function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope:
     fn: call.fn,
     ...(call.sub !== undefined ? { sub: call.sub } : {}),
     at: num(call.at, scope, at('at')),
-    dur: num(call.dur, scope, at('dur')),
+    dur: num(call.dur, scope, at('dur'), true),
     kf,
     ...(call.ease !== undefined ? { ease: call.ease } : {}),
     ...(call.stagger !== undefined ? { stagger: num(call.stagger, scope, at('stagger')) } : {}),

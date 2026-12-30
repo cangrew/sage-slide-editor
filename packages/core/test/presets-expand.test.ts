@@ -64,6 +64,15 @@ describe('expandPreset', () => {
     expect(r.problems).toEqual(['calls.0.kf: an entrance ends at opacity 1']);
   });
 
+  it('rejects evaluated times outside the literal bounds', () => {
+    const k = { k: { type: 'number', default: 1e6 } };
+    const big = expandPreset(load({ params: k, calls: [{ fn: 'anim', dur: 'dur * k', kf: [{ opacity: 1 }] }] }));
+    expect(big.calls).toBeNull();
+    expect(big.problems).toEqual(['calls.0.dur: 600000 is not between 0 and 60 s']);
+    const neg = expandPreset(load({ calls: [{ fn: 'anim', at: '0 - dur', dur: 1, kf: [{ opacity: 1 }] }] }));
+    expect(neg.problems).toEqual(['calls.0.at: -0.6 is not between 0 and 60 s']);
+  });
+
   it('rel marks opacity, rotate and scale, and never translate', () => {
     const r = expandPreset(load());
     expect(r.calls?.[0]?.rel).toEqual(['opacity', 'rotate', 'scale']);
