@@ -177,6 +177,12 @@ describe('spineChanges', () => {
   it('throws on a spine that is not JSON', () => {
     expect(() => spineChanges(SPINE, '{')).toThrow(/talk\.json/);
   });
+
+  it('throws on a spine that is not an object, and skips a half-edited shape', () => {
+    expect(() => spineChanges(SPINE, 'null')).toThrow(/talk\.json after the turn is not a JSON object/);
+    expect(spineChanges('{}', '{"chapters":{}}')).toEqual([]);
+    expect(spineChanges('{}', '{"chapters":[null,{"id":"c","beats":{}},{"id":"d","beats":[null,{"id":"b"}]}]}')).toEqual([{ beat: 'd.b', change: 'added' }]);
+  });
 });
 
 describe('attribute', () => {

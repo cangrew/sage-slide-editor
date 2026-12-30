@@ -211,18 +211,25 @@ interface SpineJson {
 }
 
 function parseSpineJson(text: string, side: string): SpineJson {
+  let spine: unknown;
   try {
-    return JSON.parse(text) as SpineJson;
+    spine = JSON.parse(text);
   } catch (e) {
     throw new Error(`talk.json ${side} the turn is not valid JSON: ${(e as Error).message}`);
   }
+  if (typeof spine !== 'object' || spine === null || Array.isArray(spine)) throw new Error(`talk.json ${side} the turn is not a JSON object`);
+  return spine as SpineJson;
 }
+
+/** The entries of `v` that are objects with a string id; anything else (a half-edited spine) is skipped. */
+const withIds = <T extends { id: string }>(v: unknown): T[] =>
+  (Array.isArray(v) ? v : []).filter((e): e is T => typeof e === 'object' && e !== null && typeof (e as { id?: unknown }).id === 'string');
 
 /** Every beat's JSON keyed by `chapter.beat` (a repeat keeps the first), the public cut included when it has an id. */
 function spineBeats(spine: SpineJson): Map<string, string> {
-  const pub = spine.public?.id ? [{ id: spine.public.id, beats: spine.public.beats }] : [];
-  const chapters = [...(spine.chapters ?? []), ...pub];
-  const entries = chapters.flatMap((c) => (c.beats ?? []).map((b): [string, string] => [`${c.id}.${b.id}`, JSON.stringify(b)]));
+  const pub = withIds<ChapterLike>([spine.public]);
+  const chapters = [...withIds<ChapterLike>(spine.chapters), ...pub];
+  const entries = chapters.flatMap((c) => withIds<BeatLike>(c.beats).map((b): [string, string] => [`${c.id}.${b.id}`, JSON.stringify(b)]));
   return entries.reduce((out, [beat, json]) => (out.has(beat) ? out : out.set(beat, json)), new Map<string, string>());
 }
 
