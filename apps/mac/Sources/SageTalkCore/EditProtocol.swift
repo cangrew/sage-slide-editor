@@ -133,24 +133,42 @@ public struct StyleArgs: Codable, Equatable, Sendable {
     public var textDecoration: Settable<StyleValue>?
     /// "relative" when the canvas moves an object that sat in the page flow.
     public var position: Settable<StyleValue>?
+    // Fill and border (inspector). borderStyle: solid, dashed, dotted or none.
+    public var background: Settable<StyleValue>?
+    public var borderColor: Settable<StyleValue>?
+    public var borderWidth: Settable<StyleValue>?
+    public var borderStyle: Settable<StyleValue>?
+    public var borderRadius: Settable<StyleValue>?
+    // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+    public var opacity: Settable<StyleValue>?
+    public var zIndex: Settable<StyleValue>?
     public init(left: Settable<StyleValue>? = nil, top: Settable<StyleValue>? = nil, width: Settable<StyleValue>? = nil,
                 height: Settable<StyleValue>? = nil, fontSize: Settable<StyleValue>? = nil,
                 color: Settable<StyleValue>? = nil, textAlign: Settable<StyleValue>? = nil, fontWeight: Settable<StyleValue>? = nil,
                 fontStyle: Settable<StyleValue>? = nil, fontFamily: Settable<StyleValue>? = nil, textDecoration: Settable<StyleValue>? = nil,
-                position: Settable<StyleValue>? = nil) {
+                position: Settable<StyleValue>? = nil,
+                background: Settable<StyleValue>? = nil, borderColor: Settable<StyleValue>? = nil, borderWidth: Settable<StyleValue>? = nil,
+                borderStyle: Settable<StyleValue>? = nil, borderRadius: Settable<StyleValue>? = nil,
+                opacity: Settable<StyleValue>? = nil, zIndex: Settable<StyleValue>? = nil) {
         self.left = left; self.top = top; self.width = width; self.height = height; self.fontSize = fontSize
         self.color = color; self.textAlign = textAlign; self.fontWeight = fontWeight
         self.fontStyle = fontStyle; self.fontFamily = fontFamily; self.textDecoration = textDecoration
         self.position = position
+        self.background = background; self.borderColor = borderColor; self.borderWidth = borderWidth
+        self.borderStyle = borderStyle; self.borderRadius = borderRadius; self.opacity = opacity; self.zIndex = zIndex
     }
-    private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position }
+    private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position,
+                                             background, borderColor, borderWidth, borderStyle, borderRadius, opacity, zIndex }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func v(_ k: CodingKeys) throws -> Settable<StyleValue>? { try c.decodeSettable(StyleValue.self, forKey: k) }
         self.init(left: try v(.left), top: try v(.top), width: try v(.width), height: try v(.height), fontSize: try v(.fontSize),
                   color: try v(.color), textAlign: try v(.textAlign), fontWeight: try v(.fontWeight),
                   fontStyle: try v(.fontStyle), fontFamily: try v(.fontFamily), textDecoration: try v(.textDecoration),
-                  position: try v(.position))
+                  position: try v(.position),
+                  background: try v(.background), borderColor: try v(.borderColor), borderWidth: try v(.borderWidth),
+                  borderStyle: try v(.borderStyle), borderRadius: try v(.borderRadius),
+                  opacity: try v(.opacity), zIndex: try v(.zIndex))
     }
     /// True when only text-formatting keys are set.
     public var isTextFormat: Bool {
@@ -168,6 +186,11 @@ public struct StyleArgs: Codable, Equatable, Sendable {
         if fontWeight != nil { return "Bold" }
         if fontStyle != nil { return "Italic" }
         if textDecoration != nil { return "Underline" }
+        if background != nil { return "Fill" }
+        if borderColor != nil || borderWidth != nil || borderStyle != nil { return "Border" }
+        if borderRadius != nil { return "Corner Radius" }
+        if opacity != nil { return "Opacity" }
+        if zIndex != nil { return "Arrange" }
         return "Style"
     }
     /// Pixel values; nil leaves a property alone.

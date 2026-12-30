@@ -85,14 +85,31 @@ export interface StyleProps {
   textDecoration?: string | null | undefined;
   // 'relative' when the canvas moves an object that sat in the page flow.
   position?: string | null | undefined;
+  // Fill and border (the inspector). borderStyle: solid, dashed, dotted or none.
+  background?: string | null | undefined;
+  borderColor?: string | null | undefined;
+  borderWidth?: number | string | null | undefined;
+  borderStyle?: string | null | undefined;
+  borderRadius?: number | string | null | undefined;
+  // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+  opacity?: number | string | null | undefined;
+  zIndex?: number | string | null | undefined;
 }
 
 /** The properties setStyle writes. */
-export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position'] as const;
+export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position',
+  'background', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'zIndex'] as const;
 /** The positions setStyle writes (the canvas makes an object in the page flow relative). */
 const POSITIONS = new Set(['relative', 'absolute', 'static']);
 /** Properties whose numbers are written without a unit. */
-const UNITLESS = new Set(['fontWeight']);
+const UNITLESS = new Set(['fontWeight', 'opacity', 'zIndex']);
+/** The border styles setStyle writes. */
+const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'none']);
+/** Range checks for the unitless numeric keys (a string is checked when it is a number). */
+const NUMBER_RANGES: Record<string, [ok: (n: number) => boolean, what: string]> = {
+  opacity: [(n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
+  zIndex: [(n) => Number.isInteger(n) && n >= 0, 'an integer of 0 or more'],
+};
 
 const kebab = (p: string) => p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const cssValue = (v: number | string, key = '') =>
@@ -112,6 +129,15 @@ function checkStyleValue(key: string, v: unknown) {
   if (typeof v !== 'string') throw new EditError('bad-style', `${key}: expected a number, a string or null`);
   const bare = v.replace(/"[^"\n\r]*"|'[^'\n\r]*'/g, '');
   if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+}
+
+/** opacity and zIndex: a number (or numeric string) must be in range; var(...) passes. */
+function checkStyleRange(key: string, v: unknown) {
+  const range = NUMBER_RANGES[key];
+  if (!range || v === null || v === undefined) return;
+  if (typeof v === 'string' && v.trim().startsWith('var(')) return;
+  // checkStyleValue has already refused empty strings, so Number('') never reaches here.
+  if (!range[0](Number(v))) throw new EditError('bad-style', `${key}: expected ${range[1]}`);
 }
 
 interface Decl { name: string; start: number; end: number; valueStart: number; valueEnd: number }
@@ -176,7 +202,7 @@ export function patchStyle(css: string, props: Readonly<Record<string, number | 
 }
 
 /**
- * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight: unitless),
+ * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight, opacity, zIndex: unitless),
  * strings CSS values; null removes (every occurrence).
  */
 export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit {
@@ -184,6 +210,8 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     if (!(STYLE_KEYS as readonly string[]).includes(k)) throw new EditError('bad-style', `setStyle cannot set ${k}`);
     checkStyleValue(k, v);
     if (k === 'position' && v != null && !POSITIONS.has(v as string)) throw new EditError('bad-style', `position: ${JSON.stringify(v)} is not relative, absolute or static`);
+    if (k === 'borderStyle' && v != null && !BORDER_STYLES.has(v as string)) throw new EditError('bad-style', `borderStyle: ${JSON.stringify(v)} is not solid, dashed, dotted or none`);
+    checkStyleRange(k, v);
   }
   const el = byId(scene, id), text = scene.text;
   const loc = el.loc.attrs?.style;
