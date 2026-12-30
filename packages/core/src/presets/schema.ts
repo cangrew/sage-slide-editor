@@ -41,6 +41,9 @@ const SafeCss = z.string().max(MAX_EXPR).superRefine((s, ctx) => {
 const Seconds = z.number().finite().min(0).max(MAX_SECONDS);
 /** A number, or an expression string evaluated by the expander (B1.2). */
 const NumOrExpr = z.union([Seconds, SafeCss]);
+/** Descendant or child class steps only, so a call can never escape its target. */
+const SubSelector = z.string().max(64)
+  .regex(/^(?:\s*>?\s*\.[a-z0-9-]+)+$/, 'sub is a descendant class suffix like " .w"');
 const Slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'ids are lowercase slugs like "fly-in"');
 
 const Keyframe = z.strictObject(
@@ -68,7 +71,7 @@ export const ParamSchema = z.discriminatedUnion('type', [NumberParam, EnumParam,
 export const CallSchema = z.strictObject({
   fn: z.enum(CALL_FNS),
   /** Selector suffix appended to the target, e.g. " .w" for per-word calls. */
-  sub: SafeCss.optional(),
+  sub: SubSelector.optional(),
   at: NumOrExpr.default(0),
   dur: NumOrExpr,
   ease: SafeCss.optional(),

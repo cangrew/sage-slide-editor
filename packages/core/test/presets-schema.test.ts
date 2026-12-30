@@ -38,11 +38,18 @@ describe('presets schema', () => {
     ['a non-slug id', { ...flyIn(), id: 'Fly In' }, 'id'],
     ['stagger on a draw call', withCall({ fn: 'draw', kf: [{ draw: 0 }, { draw: 1 }] }), 'calls.0.stagger'],
     ['more than 32 keyframes', withCall({ kf: Array.from({ length: 33 }, () => ({ opacity: 1 })) }), 'calls.0.kf'],
+    ['a sub that escapes the target', withCall({ sub: ', body' }), 'calls.0.sub'],
+    ['a sibling sub', withCall({ sub: ' ~ *' }), 'calls.0.sub'],
     ['a dur over 60 s', { ...flyIn(), dur: 61 }, 'dur'],
   ])('rejects %s', (_name, doc, path) => {
     const r = parsePreset(doc);
     expect(r.preset).toBeNull();
     expect(r.problems.some(p => p.startsWith(`${path}: `))).toBe(true);
+  });
+
+  it('accepts descendant and child class subs', () => {
+    expect(parsePreset(withCall({ sub: ' .w' })).problems).toEqual([]);
+    expect(parsePreset(withCall({ sub: ' > .line .w' })).problems).toEqual([]);
   });
 
   it('accepts var(--a1) and rejects other var() uses', () => {
