@@ -4,6 +4,7 @@
 // places each step in its beat (A3.6).
 import { lowerPresetStep, type PresetCatalog } from './presets/catalog.ts';
 import { RELATIVE_PROPS, type LoweredCall, type LoweredKeyframe } from './presets/expand.ts';
+import { MAX_SECONDS } from './presets/schema.ts';
 
 /** Each built-in effect and the effect-specific keys it reads. */
 export const BUILD_EFFECTS = {
@@ -19,7 +20,16 @@ export type BuildEffect = keyof typeof BUILD_EFFECTS;
 export const STEP_KEYS = ['sel', 't', 'effect', 'preset', 'params', 'start', 'dur', 'ease', 'repeat', 'stagger'] as const;
 
 const STARTS = ['beat', 'with', 'after'] as const;
-const NONNEGATIVE_KEYS = ['t', 'dur', 'stagger'] as const;
+const TIME_KEYS = ['t', 'dur', 'stagger'] as const;
+/** Effect options talk.js writes into CSS transform and filter, so each must be a plain number. */
+const OPTION_KEYS = ['x', 'y', 'scale', 'blur'] as const;
+/** The engine's named eases (talk.js EASE) and the CSS easings WAAPI accepts as they are. */
+const EASE_NAMES: readonly string[] = ['out', 'inOut', 'in', 'spring', 'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end'];
+const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+const EASE_FUNCTIONS = [
+  new RegExp(`^cubic-bezier\\(\\s*${NUM}(?:\\s*,\\s*${NUM}){3}\\s*\\)$`),
+  /^steps\(\s*\d+\s*(?:,\s*(?:jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/,
+];
 
 export interface BuildStepCheck { errors: string[]; warnings: string[] }
 
@@ -40,7 +50,10 @@ function effectList(): string {
   return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 }
 
-const isNonnegative = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isSeconds = (v: unknown): boolean => isFiniteNumber(v) && v >= 0 && v <= MAX_SECONDS;
+const isEase = (v: unknown): boolean =>
+  typeof v === 'string' && (EASE_NAMES.includes(v) || EASE_FUNCTIONS.some((re) => re.test(v)));
 const isRepeatCount = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 1;
 
 function startErrors(step: Record<string, unknown>): string[] {
@@ -54,16 +67,25 @@ function startErrors(step: Record<string, unknown>): string[] {
 }
 
 function numberErrors(step: Record<string, unknown>): string[] {
-  const rangeErrs = NONNEGATIVE_KEYS
-    .filter((k) => step[k] !== undefined && !isNonnegative(step[k]))
-    .map((k) => `${k} must be a number of 0 or more`);
+  const rangeErrs = TIME_KEYS
+    .filter((k) => step[k] !== undefined && !isSeconds(step[k]))
+    .map((k) => `${k} must be a number from 0 to ${MAX_SECONDS}`);
+  // x, y, scale and blur are effect options; on a preset step they are unknown keys and only warn.
+  const optionErrs = isEffect(step.effect)
+    ? OPTION_KEYS.filter((k) => step[k] !== undefined && !isFiniteNumber(step[k])).map((k) => `${k} must be a number`)
+    : [];
   const repeatErr = step.repeat !== undefined && !isRepeatCount(step.repeat)
     ? ['repeat must be a whole number of 1 or more'] : [];
-  return [...rangeErrs, ...repeatErr];
+  return [...rangeErrs, ...optionErrs, ...repeatErr];
+}
+
+function easeErrors(step: Record<string, unknown>): string[] {
+  if (step.ease === undefined || isEase(step.ease)) return [];
+  return [`ease must be out, inOut, in, spring, linear, a CSS easing keyword, cubic-bezier() or steps(), not ${JSON.stringify(step.ease)}`];
 }
 
 function valueErrors(step: Record<string, unknown>): string[] {
-  return [...startErrors(step), ...numberErrors(step)];
+  return [...startErrors(step), ...numberErrors(step), ...easeErrors(step)];
 }
 
 function unknownKeyWarnings(step: Record<string, unknown>): string[] {
@@ -74,7 +96,8 @@ function unknownKeyWarnings(step: Record<string, unknown>): string[] {
 
 /**
  * Check one build step: exactly one of effect or preset, a known effect, a string preset, a valid
- * start, t when the step starts at the beat, nonnegative t, dur and stagger, and a repeat of 1 or more.
+ * start, t when the step starts at the beat, t, dur and stagger from 0 to MAX_SECONDS, numeric x, y,
+ * scale and blur, a known ease, and a repeat of 1 or more.
  */
 export function checkBuildStep(step: Record<string, unknown>): BuildStepCheck {
   return {

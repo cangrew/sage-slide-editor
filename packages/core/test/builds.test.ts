@@ -4,7 +4,7 @@ import { presetCatalog } from '../src/presets/catalog.ts';
 
 describe('checkBuildStep', () => {
   it('passes a plain effect step and a plain preset step', () => {
-    expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', dur: 0.4, x: -20, ease: 'power2.out' })).toEqual({ errors: [], warnings: [] });
+    expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', dur: 0.4, x: -20, ease: 'inOut' })).toEqual({ errors: [], warnings: [] });
     expect(checkBuildStep({ sel: '#a', t: 1, preset: 'pop', params: { k: 1 }, start: 'after' })).toEqual({ errors: [], warnings: [] });
   });
 
@@ -21,11 +21,28 @@ describe('checkBuildStep', () => {
     expect(checkBuildStep({ sel: '#a', t: 0, effect: 'show', start: 'later' }).errors).toEqual(['start must be beat, with or after, not "later"']);
   });
 
-  it.each(['t', 'dur', 'stagger'])('rejects a non-numeric or negative %s', (key) => {
-    for (const bad of ['1s', -3, Number.NaN]) {
-      expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', [key]: bad }).errors).toEqual([`${key} must be a number of 0 or more`]);
+  it.each(['t', 'dur', 'stagger'])('rejects a non-numeric, negative or oversized %s', (key) => {
+    for (const bad of ['1s', -3, Number.NaN, 60.5, 1e308]) {
+      expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', [key]: bad }).errors).toEqual([`${key} must be a number from 0 to 60`]);
     }
-    expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', [key]: 0 }).errors).toEqual([]);
+    for (const ok of [0, 60]) expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', [key]: ok }).errors).toEqual([]);
+  });
+
+  it.each(['x', 'y', 'scale', 'blur'])('rejects a non-numeric effect option %s', (key) => {
+    for (const bad of ['0px) url(https://evil.example/f.svg#a) blur(0', Number.POSITIVE_INFINITY]) {
+      expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', [key]: bad }).errors).toEqual([`${key} must be a number`]);
+    }
+    expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', [key]: -2.5 }).errors).toEqual([]);
+  });
+
+  it.each(['constructor', '__proto__', 'bouncy', 'power2.out', 'cubic-bezier(url(x),0,0,1)', 'steps(x)'])('rejects the ease %s', (ease) => {
+    expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', ease }).errors).toEqual([
+      `ease must be out, inOut, in, spring, linear, a CSS easing keyword, cubic-bezier() or steps(), not "${ease}"`,
+    ]);
+  });
+
+  it.each(['out', 'spring', 'linear', 'ease-in-out', 'cubic-bezier(.16, 1, .3, 1)', 'cubic-bezier(0,-0.5,1,1.5)', 'steps(4, jump-end)'])('accepts the ease %s', (ease) => {
+    expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', ease }).errors).toEqual([]);
   });
 
   it.each(['3', -2, 0, 2.5])('rejects the repeat %s', (repeat) => {
@@ -92,6 +109,14 @@ describe('lowerStep', () => {
     expect(lowerStep({ sel: '#x', t: 0, effect: 'in', start: 'later' }, catalog)).toBeNull();
     expect(lowerStep({ sel: '#x', t: 0, preset: 'nope' }, catalog)).toBeNull();
     expect(lowerStep({ t: 0, effect: 'in' }, catalog)).toBeNull();
+  });
+
+  it('a string option, an unknown ease or an oversized time lowers to null', () => {
+    expect(lowerStep({ sel: '#x', effect: 'in', t: 0, blur: '0px) url(https://evil.example/f.svg#a) blur(0' }, catalog)).toBeNull();
+    expect(lowerStep({ sel: '#x', effect: 'in', t: 0, ease: 'constructor' }, catalog)).toBeNull();
+    expect(lowerStep({ sel: '#x', effect: 'in', t: 0, stagger: 1e300 }, catalog)).toBeNull();
+    expect(lowerStep({ sel: '#x', effect: 'in', t: 1e308, dur: 1e308 }, catalog)).toBeNull();
+    expect(lowerStep({ sel: '#x', preset: 'fade', t: 0, dur: 61 }, catalog)).toBeNull();
   });
 });
 
