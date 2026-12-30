@@ -1342,3 +1342,93 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
     ...fontFiles(f.files, `${at}.files`, 'assets/fonts/'),
   ]))),
 };
+
+// =======================================================================================
+// Build (docs/rpc.md "Build"): reading one element of the open talk, and adding image bytes
+// to its assets/. talk.compose joins this section later. Fixtures: tests/rpc/build/, checked
+// by build-protocol.test.ts. These are not in METHOD_NAMES; their failures are EditFailed
+// with a data.code (no-element, unsupported-image, unsafe-svg, unsafe-asset-dir).
+// =======================================================================================
+
+export interface ElementParams {
+  /** An element id in some scene file, without '#'. */
+  id: string;
+}
+/** A talk.json build step whose sel names the element or one of its descendants. */
+export interface ElementBuild {
+  /** `chapter.beat`. */
+  beat: string;
+  /** Index of the step in that beat's builds. */
+  index: number;
+  step: { sel: string; [key: string]: unknown };
+}
+export interface ElementResult {
+  /** Talk-relative scene file holding the element. */
+  scene: string;
+  /** Id of that scene's root element. */
+  root: string;
+  /** The element's outerHTML as written in the scene file. */
+  html: string;
+  /** The element's id and its descendants' ids, in document order. */
+  ids: string[];
+  /** Its data-made value: made in the app, by Claude, or by hand (null). */
+  made: 'app' | 'claude' | null;
+  builds: ElementBuild[];
+}
+
+export interface AssetsAddParams {
+  /** The original file name, used for the slug only; never read as a path. */
+  name: string;
+  /** The file's bytes, base64. The app reads the file the person chose. */
+  data: string;
+}
+export interface AssetsAddResult {
+  /** Talk-relative: assets/<slug>-<sha8>.<ext>. */
+  path: string;
+  /** Natural size in CSS pixels (an SVG may give fractions). */
+  width: number;
+  height: number;
+  /** The same bytes were already there; nothing was written. */
+  existed: boolean;
+}
+
+export interface BuildMethods {
+  'talk.element': { params: ElementParams; result: ElementResult };
+  'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
+}
+export type BuildMethodName = keyof BuildMethods;
+export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add'];
+
+const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const elementId = (v: unknown) => typeof v === 'string' && ELEMENT_ID.test(v);
+const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
+const posNum = (v: unknown) => isNum(v) && v > 0;
+const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
+  ...strs(b, ['beat'], at),
+  ...want(isInt(b.index) && b.index >= 0, `${at}.index: expected an index`),
+  ...(isObj(b.step) ? want(typeof b.step.sel === 'string', `${at}.step.sel: expected a string`) : [`${at}.step: expected an object`]),
+]);
+
+export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
+  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
+  'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
+    ...want(fileName(v.name), "params.name: expected a file name without '/'"),
+    ...want(typeof v.data === 'string' && v.data.length > 0 && BASE64.test(v.data), 'params.data: expected base64'),
+  ]),
+};
+
+export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
+  'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
+    ...strs(v, ['scene', 'root', 'html'], 'result'),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
+    ...checkList(v.builds, 'result.builds', checkElementBuild),
+  ]),
+  'assets.add': (r) => shape(r, 'result', ['path', 'width', 'height', 'existed'], [], (v) => [
+    ...want(typeof v.path === 'string' && /^assets\/[^/]+$/.test(v.path) && !v.path.includes('..'), 'result.path: expected assets/<file>'),
+    ...want(posNum(v.width), 'result.width: expected a positive number'),
+    ...want(posNum(v.height), 'result.height: expected a positive number'),
+    ...want(typeof v.existed === 'boolean', 'result.existed: expected a boolean'),
+  ]),
+};

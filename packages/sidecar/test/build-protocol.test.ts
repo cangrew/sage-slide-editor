@@ -1,0 +1,63 @@
+// Contract tests for the build section of the protocol: every fixture in tests/rpc/build is a
+// valid message of the kind and method its name says. app-core's build-protocol test parses the same files.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  BUILD_METHOD_NAMES, METHOD_NAMES, buildParamCheckers, buildResultCheckers, classify, type BuildMethodName,
+} from '../src/protocol.ts';
+import { RPC_FIXTURES } from './helpers.ts';
+
+function parseFixtureName(file: string) {
+  const tokens = path.basename(file, '.json').split('.');
+  const k = tokens.findIndex((t) => ['request', 'response', 'notification', 'error'].includes(t));
+  return { method: tokens.slice(0, k).join('.'), kind: tokens[k] };
+}
+
+const DIR = path.join(RPC_FIXTURES, 'build');
+const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).sort();
+const load = (f: string): unknown => JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
+
+describe('tests/rpc/build fixtures', () => {
+  it.each(files)('%s', (f) => {
+    const { method, kind } = parseFixtureName(f);
+    const c = classify(load(f));
+    expect(c.type, `${f} envelope`).toBe(kind);
+    if (c.type === 'request') {
+      expect(c.msg.method).toBe(method);
+      expect(buildParamCheckers[method as BuildMethodName](c.msg.params)).toEqual([]);
+    } else if (c.type === 'response') {
+      expect(buildResultCheckers[method as BuildMethodName](c.msg.result)).toEqual([]);
+    } else throw new Error(`${f}: ${c.type}`);
+  });
+
+  it('cover every build method, none of them in METHOD_NAMES', () => {
+    const seen = files.map(parseFixtureName);
+    for (const m of BUILD_METHOD_NAMES) {
+      expect(seen, `${m} request`).toContainEqual({ method: m, kind: 'request' });
+      expect(seen, `${m} response`).toContainEqual({ method: m, kind: 'response' });
+      expect(METHOD_NAMES as readonly string[]).not.toContain(m);
+    }
+  });
+});
+
+describe('build validators reject drift', () => {
+  it('bad params', () => {
+    expect(buildParamCheckers['talk.element']({})).toEqual(["params: missing 'id'", 'params.id: expected an element id']);
+    expect(buildParamCheckers['talk.element']({ id: '#c5-eye' })).toEqual(['params.id: expected an element id']);
+    expect(buildParamCheckers['assets.add']({ name: 'img/sage.png', data: 'iVBORw0K' })).toEqual(["params.name: expected a file name without '/'"]);
+    expect(buildParamCheckers['assets.add']({ name: '../sage.png', data: 'iVBORw0K' })).toEqual(["params.name: expected a file name without '/'"]);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'iVBORw0K', path: '/etc/passwd' })).toEqual(["params: unexpected 'path'"]);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'not base64!' })).toEqual(['params.data: expected base64']);
+  });
+  it('bad results', () => {
+    const el = (load('talk.element.response.json') as { result: Record<string, unknown> }).result;
+    expect(buildResultCheckers['talk.element']({ ...el, made: 'human' })).toEqual(["result.made: expected 'app', 'claude' or null"]);
+    expect(buildResultCheckers['talk.element']({ ...el, builds: [{ beat: 'tools.rr', index: -1, step: {} }] }))
+      .toEqual(['result.builds[0].index: expected an index', 'result.builds[0].step.sel: expected a string']);
+    const add = (load('assets.add.response.json') as { result: Record<string, unknown> }).result;
+    const { width: _w, ...noWidth } = add;
+    expect(buildResultCheckers['assets.add'](noWidth)).toEqual(["result: missing 'width'", 'result.width: expected a positive number']);
+    expect(buildResultCheckers['assets.add']({ ...add, path: 'assets/../x.png' })).toEqual(['result.path: expected assets/<file>']);
+  });
+});
