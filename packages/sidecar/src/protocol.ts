@@ -1402,10 +1402,11 @@ export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', '
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 // Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-/** The 20 MB decoded cap of an added asset, as base64 characters. */
-export const ASSET_MAX_BASE64 = Math.ceil((20 * 1024 * 1024) / 3) * 4;
+/** The 20 MB decoded cap of an added asset. */
+export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
+const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
 const base64 = (v: unknown) =>
-  typeof v === 'string' && v.length > 0 && v.length <= ASSET_MAX_BASE64 && v.length % 4 === 0 && BASE64.test(v);
+  typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
 const elementId = (v: unknown) => typeof v === 'string' && ELEMENT_ID.test(v);
 const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
 const posNum = (v: unknown) => isNum(v) && v > 0;

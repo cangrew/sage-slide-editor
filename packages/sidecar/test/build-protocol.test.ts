@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  ASSET_MAX_BASE64, BUILD_METHOD_NAMES, METHOD_NAMES, buildParamCheckers, buildResultCheckers, classify, type BuildMethodName,
+  ASSET_MAX_BYTES, BUILD_METHOD_NAMES, METHOD_NAMES, buildParamCheckers, buildResultCheckers, classify, type BuildMethodName,
 } from '../src/protocol.ts';
 import { RPC_FIXTURES } from './helpers.ts';
 
@@ -53,8 +53,12 @@ describe('build validators reject drift', () => {
   });
   it('large base64 is checked without overflowing, up to the 20 MB cap', () => {
     expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(6_000_000) })).toEqual([]);
-    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(ASSET_MAX_BASE64) })).toEqual([]);
-    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(ASSET_MAX_BASE64 + 4) }))
+    // 20971520 bytes is 6990506 full groups plus 2 bytes, so it ends in one '='.
+    const chars = Math.ceil(ASSET_MAX_BYTES / 3) * 4;
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: `${'A'.repeat(chars - 1)}=` })).toEqual([]);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(chars) }))
+      .toEqual(['params.data: expected base64 of at most 20 MB']);
+    expect(buildParamCheckers['assets.add']({ name: 'sage.png', data: 'A'.repeat(chars + 4) }))
       .toEqual(['params.data: expected base64 of at most 20 MB']);
   });
   it('bad results', () => {
