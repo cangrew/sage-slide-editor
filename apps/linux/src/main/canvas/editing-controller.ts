@@ -111,7 +111,8 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   /**
    * Someone else changed `c.paths`: only the undo and redo entries that change invalidates are
-   * dropped (the status says how many), and touched beats get a badge. Resolves after the prune.
+   * dropped (the status says how many), and touched beats get a badge. Resolves after the prune;
+   * a failed prune shows its error instead of rejecting (the talk hook drops the promise).
    */
   changedExternally(c: ChangedParams): Promise<void> {
     this.awaitingChangeRebuild = true;
@@ -120,7 +121,7 @@ export class EditingController implements CanvasListener, TalkHooks {
       const status = undoStatusAfterChange(c.source, c.paths, dropped);
       if (this.awaitingChangeRebuild) this.undoStatusForRebuild = status;
       if (status) this.opts.store.set('status', status);
-    });
+    }).catch((e: unknown) => this.opts.store.set('error', e instanceof Error ? e.message : String(e)));
     if (this.spine) {
       this.addChanged(this.spine.beatsTouching(c.paths));
       if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;

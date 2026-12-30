@@ -31,4 +31,11 @@ describe('EditingController undo status', () => {
     ctl.rebuilt(built('change'));
     expect(store.state.status).toBe('Rebuilt in 9 ms');
   });
+
+  it('shows a failed prune as the error instead of rejecting', async () => {
+    const { store, ctl } = setup();
+    ctl.edits.externalChange = () => Promise.reject(new Error('prune failed'));
+    await expect(ctl.changedExternally({ paths: ['scenes/b.html'], source: 'external' })).resolves.toBeUndefined();
+    expect(store.state.error).toBe('prune failed');
+  });
 });
