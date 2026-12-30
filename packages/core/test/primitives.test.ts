@@ -171,6 +171,12 @@ describe('arrow', () => {
     expect(readArrow(html)).toEqual(spec);
   });
 
+  it('readArrow recovers the rounded spec from points finer than hundredths', () => {
+    const html = template('arrow', { id: 'a', from: { x: 0.123, y: 0 }, to: { x: 100.456, y: 7.891 } });
+    ok(html);
+    expect(readArrow(html)).toEqual({ from: { x: 0.12, y: 0 }, to: { x: 100.46, y: 7.89 }, head: 'end', width: 2 });
+  });
+
   it('readArrow follows a moved left and top', () => {
     const html = template('arrow', { id: 'a', from: { x: 200, y: 300 }, to: { x: 600, y: 300 } });
     const moved = html.replace('left:188px;top:288px', 'left:288px;top:188px');

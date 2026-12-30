@@ -138,12 +138,15 @@ function headPath(tip: ArrowPoint, ux: number, uy: number, len: number): string 
 /** The box, viewBox and inner markup of an arrow from `from` to `to`. Pure; throws on bad input. */
 export function arrowParts(from: ArrowPoint, to: ArrowPoint, { head, width }: { head: ArrowHead; width: number }): ArrowParts {
   checkArrow(from, to, head, width);
+  // Round the inputs first so every derived number comes from points readArrow can recover exactly.
+  const f = { x: round(from.x), y: round(from.y) };
+  const t = { x: round(to.x), y: round(to.y) };
   const pad = Math.max(3 * width, MIN_ARROW_PAD);
-  const x = round(Math.min(from.x, to.x) - pad);
-  const y = round(Math.min(from.y, to.y) - pad);
-  const box = { x, y, w: round(Math.abs(to.x - from.x) + 2 * pad), h: round(Math.abs(to.y - from.y) + 2 * pad) };
-  const a = { x: round(from.x - x), y: round(from.y - y) };
-  const b = { x: round(to.x - x), y: round(to.y - y) };
+  const x = round(Math.min(f.x, t.x) - pad);
+  const y = round(Math.min(f.y, t.y) - pad);
+  const box = { x, y, w: round(Math.abs(t.x - f.x) + 2 * pad), h: round(Math.abs(t.y - f.y) + 2 * pad) };
+  const a = { x: round(f.x - x), y: round(f.y - y) };
+  const b = { x: round(t.x - x), y: round(t.y - y) };
   const len = Math.hypot(b.x - a.x, b.y - a.y);
   if (len === 0) throw new Error('an arrow of zero length is refused');
   const ux = (b.x - a.x) / len;
