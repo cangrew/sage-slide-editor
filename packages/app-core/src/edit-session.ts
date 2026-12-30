@@ -130,11 +130,14 @@ export class EditSession {
     return this.serially(async () => this.prune(paths));
   }
 
-  /** Prunes both stacks by `paths` (clears them when undefined) and records the dropped count. */
-  private prune(paths: readonly string[] | undefined, extra?: Partial<EditSessionState>): number {
+  /**
+   * Prunes both stacks by `paths` (clears them when undefined) and records the dropped count,
+   * merging `also(dropped)` into the same update so subscribers never see a half-done prune.
+   */
+  private prune(paths: readonly string[] | undefined, also: (dropped: number) => Partial<EditSessionState> = () => ({})): number {
     const { undoStack, redoStack } = this.snapshot;
     const p = paths ? pruneStacks(undoStack, redoStack, paths) : { undo: [], redo: [], dropped: undoStack.length + redoStack.length };
-    this.update({ undoStack: p.undo, redoStack: p.redo, lastPruned: p.dropped, ...extra });
+    this.update({ undoStack: p.undo, redoStack: p.redo, lastPruned: p.dropped, ...also(p.dropped) });
     return p.dropped;
   }
 
@@ -179,9 +182,8 @@ export class EditSession {
    * entry and everything depending on it go, on both stacks), or clears without data.
    */
   private conflicted(undo: boolean, entry: UndoEntry, files: readonly string[] | undefined): void {
-    const total = this.prune(files ? [...files, ...Object.keys(entry.inverse.digests)] : undefined);
-    const what = files ? `Dropped ${total} undo ${total === 1 ? 'entry' : 'entries'}.` : 'Undo history cleared.';
-    this.update({ lastError: `The talk changed outside the app since that edit, so it cannot be ${undo ? 'undone' : 'redone'}. ${what}` });
+    const seed = files ? [...files, ...Object.keys(entry.inverse.digests)] : undefined;
+    this.prune(seed, (total) => ({ lastError: conflictMessage(undo, files ? total : undefined) }));
   }
 
   private succeeded(r: EditResult, stacks: Stacks): void {
@@ -220,6 +222,12 @@ export class EditSession {
     }
     return error instanceof Error ? error.message : String(error);
   }
+}
+
+/** The status line for a conflict; `dropped` is undefined when the history was cleared. */
+function conflictMessage(undo: boolean, dropped: number | undefined): string {
+  const what = dropped === undefined ? 'Undo history cleared.' : `Dropped ${dropped} undo ${dropped === 1 ? 'entry' : 'entries'}.`;
+  return `The talk changed outside the app since that edit, so it cannot be ${undo ? 'undone' : 'redone'}. ${what}`;
 }
 
 function titled(verb: string, entry: UndoEntry | undefined): string {

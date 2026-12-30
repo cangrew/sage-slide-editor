@@ -212,6 +212,25 @@ describe('EditSession', () => {
     expect(s.lastError).toContain('2 undo entries');
   });
 
+  it('a conflict publishes the pruned stacks and its message in one snapshot', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    fake.conflicting = new Set(['e2']);
+    const seen: { pruned: number; undo: number; error: string | undefined }[] = [];
+    s.subscribe((st) => seen.push({ pruned: st.lastPruned, undo: st.undoStack.length, error: st.lastError }));
+    await s.undo();
+    const changed = seen.filter((v) => v.pruned === 1 || v.undo === 1 || v.error !== undefined);
+    expect(changed.length).toBeGreaterThan(0);
+    for (const v of changed) {
+      expect(v.pruned).toBe(1);
+      expect(v.undo).toBe(1);
+      expect(v.error).toContain('1 undo entry');
+    }
+  });
+
   it('a conflict without data clears history', async () => {
     const fake = new FakeEditService();
     fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
