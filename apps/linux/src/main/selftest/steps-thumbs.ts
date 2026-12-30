@@ -5,6 +5,7 @@ import { thumbKey } from '../../shared/state/thumbs.ts';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type FeatureSteps, type SelfTestContext } from './runner.ts';
 import { goToHold } from './steps-canvas.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 const THUMBS_TIMEOUT_S = 120;
 
@@ -45,7 +46,7 @@ async function thumbnails(app: App, ctx: SelfTestContext): Promise<void> {
 const page = async (app: App, js: string): Promise<unknown> => app.window?.webContents.executeJavaScript(js, true);
 
 async function windowShot(app: App, ctx: SelfTestContext, name: string): Promise<void> {
-  const win = await app.window?.webContents.capturePage();
+  const win = await captureRetrying(async () => app.window?.webContents.capturePage());
   if (win && !win.isEmpty()) ctx.write(name, win.toPNG());
 }
 
