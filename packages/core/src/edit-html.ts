@@ -403,8 +403,9 @@ function pasteRoot(html: string): SceneElement[] {
   const els = sceneElements(html);
   const tops = els.filter((e) => e.parent === -1);
   if (tops.length !== 1) throw new EditError('unsafe-html', `a paste needs exactly one top-level element, not ${tops.length}`);
-  const { startOffset, endOffset } = tops[0]!.loc;
+  const { startOffset, endOffset, endTag } = tops[0]!.loc;
   if (html.slice(0, startOffset).trim() || html.slice(endOffset).trim()) throw new EditError('unsafe-html', 'a paste allows nothing outside its element');
+  if (!endTag && !VOID_TAGS.has(tops[0]!.tag)) throw new EditError('unsafe-html', 'the pasted element is not closed');
   return els;
 }
 
@@ -454,5 +455,20 @@ export function pasteElement(scene: SourceFile, args: PasteElementArgs): Edit {
   const css = sceneElements(frag.text)[0]!.attrs.get('style') ?? '';
   const decls = new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
   const moved = step(frag, setStyle(frag, id, { left: offsetValue(decls.get('left'), dx), top: offsetValue(decls.get('top'), dy) }));
-  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, parent, moved.text)]);
+  const patch = insertChildPatch(scene, parent, moved.text);
+  checkPasted(scene, patch, moved.text, id, parent);
+  return makeEdit({ [scene.path]: scene.text }, [patch]);
+}
+
+/** Re-parses the pasted scene: #id must be one child of the root spanning exactly the inserted text. */
+function checkPasted(scene: SourceFile, patch: Patch, frag: string, id: string, parent: SceneElement): void {
+  const els = sceneElements(applyPatches(scene.text, [patch]));
+  const start = patch.range[0] + patch.newText.indexOf(frag);
+  const mine = els.filter((e) => e.id === id);
+  const el = mine[0];
+  const isExact = mine.length === 1 && el!.loc.startOffset === start && el!.loc.endOffset === start + frag.length;
+  const up = el && el.parent >= 0 ? els[el.parent] : undefined;
+  if (!isExact || up?.loc.startOffset !== parent.loc.startOffset) {
+    throw new EditError('unsafe-html', `the pasted element does not parse as one child of #${parent.id} in place`);
+  }
 }

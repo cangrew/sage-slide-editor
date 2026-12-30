@@ -299,9 +299,12 @@ describe('pasteElement', () => {
   });
 
   it('refuses more than one root, no root, loose text, a taken id and a bad root', () => {
-    for (const html of ['<p>a</p><p>b</p>', '', 'text', '<p>a</p> tail', '<!-- c --><p>a</p>']) {
+    for (const html of ['<p>a</p><p>b</p>', '', 'text', '<p>a</p> tail', '<!-- c --><p>a</p>', '<div><span>x</span>', '<div>x', '<td>x</td>']) {
       expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html, dx: 0, dy: 0 }))).toBe('unsafe-html');
     }
+    expect(caught(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><div>x</div>', dx: 0, dy: 0 })).message).toContain('not closed');
+    expect(caught(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<td>x</td>', dx: 0, dy: 0 })).message).toContain('in place');
+    expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<img src="assets/a.png">', dx: 0, dy: 0 }))).toBe(undefined);
     expect(code(() => pasteElement(flat(), { id: 'a', root: 'r', html: '<p>x</p>', dx: 0, dy: 0 }))).toBe('duplicate-element');
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><b id="a">x</b></div>', dx: 0, dy: 0 }))).toBe(undefined);
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: '<div><b id="x"></b><i id="x"></i></div>', dx: 0, dy: 0 }))).toBe('duplicate-element');
