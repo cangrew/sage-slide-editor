@@ -1,4 +1,4 @@
-// edit-html.ts — scene edits on source text: setText, setStyle, setAttr. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, deleteElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
@@ -20,6 +20,32 @@ export function setText(scene: SourceFile, id: string, html: string): Edit {
   const st = el.loc.startTag, et = el.loc.endTag;
   if (!st || !et) throw new EditError('no-end-tag', `#${id} has no explicit end tag`);
   return edit(scene, [st.endOffset, et.startOffset], html);
+}
+
+/** True for a chapter's scene root (`<div class="scene" ...>`), which deleteElement refuses. */
+export const isSceneRoot = (el: SceneElement) => (el.attrs.get('class') ?? '').split(/\s+/).includes('scene');
+
+/**
+ * The source range that removes `el` (void and self-closing tags included): its own range,
+ * widened to its whole line (and that line's break) when nothing else is on the line.
+ */
+export function elementRemovalRange(text: string, el: SceneElement): [number, number] {
+  const start = el.loc.startOffset, end = el.loc.endOffset;
+  let ls = start, le = end;
+  while (ls > 0 && (text[ls - 1] === ' ' || text[ls - 1] === '\t')) ls--;
+  while (le < text.length && (text[le] === ' ' || text[le] === '\t')) le++;
+  const ownLine = (ls === 0 || text[ls - 1] === '\n') && (le === text.length || text[le] === '\n' || text[le] === '\r');
+  if (!ownLine) return [start, end];
+  if (text.startsWith('\r\n', le)) return [ls, le + 2];
+  if (text[le] === '\n' || text[le] === '\r') return [ls, le + 1];
+  return [ls, le];
+}
+
+/** Remove #id and everything inside it. Refuses a scene root. */
+export function deleteElement(scene: SourceFile, id: string): Edit {
+  const el = byId(scene, id);
+  if (isSceneRoot(el)) throw new EditError('scene-root', `#${id} is the scene root of ${scene.path}; it cannot be deleted`);
+  return edit(scene, elementRemovalRange(scene.text, el), '');
 }
 
 const escAttr = (v: string, quote: string) =>
