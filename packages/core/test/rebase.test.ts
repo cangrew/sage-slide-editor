@@ -1,7 +1,7 @@
 // rebasePatches: carry undo patches across later disjoint edits (Claude's writes), and
 // refuse when a later edit touches the same bytes or inserts at the same point.
 import { describe, expect, it } from 'vitest';
-import { applyPatches, type Patch } from '../src/patch.ts';
+import { applyPatches, EditError, type Patch } from '../src/patch.ts';
 import { rebasePatches } from '../src/rebase.ts';
 
 const p = (start: number, end: number, newText: string, file = 'a.html'): Patch => ({ file, range: [start, end], newText });
@@ -38,6 +38,42 @@ describe('rebasePatches table', () => {
     rebasePatches(inverse, steps);
     expect(inverse).toEqual([p(10, 12, 'x')]);
     expect(steps).toEqual([[p(2, 4, 'abcd')]]);
+  });
+});
+
+describe('rebasePatches input validation', () => {
+  const code = (fn: () => unknown): string | undefined => {
+    try { fn(); } catch (e) { return e instanceof EditError ? e.code : 'other'; }
+    return undefined;
+  };
+  const badRanges: Array<[string, [number, number]]> = [
+    ['NaN', [NaN, NaN]],
+    ['reversed', [5, 2]],
+    ['negative', [-1, 2]],
+    ['non-integer', [1.5, 3]],
+    ['infinite', [0, Infinity]],
+  ];
+  for (const [name, range] of badRanges) {
+    it(`refuses a ${name} range in the inverse`, () => {
+      expect(code(() => rebasePatches([{ file: 'a.html', range, newText: '' }], [[p(0, 0, 'abc')]]))).toBe('bad-range');
+    });
+    it(`refuses a ${name} range in a step`, () => {
+      expect(code(() => rebasePatches([p(10, 12, 'x')], [[{ file: 'a.html', range, newText: 'abc' }]]))).toBe('bad-range');
+    });
+  }
+  it('refuses a malformed later step even after an earlier conflict-free step', () => {
+    expect(code(() => rebasePatches([p(10, 12, 'x')], [[p(0, 0, 'a')], [p(4, 1, '')]]))).toBe('bad-range');
+  });
+  it('refuses a step whose patches overlap each other', () => {
+    expect(code(() => rebasePatches([p(2, 4, 'x')], [[p(0, 1, 'abc'), p(0, 1, 'abc')]]))).toBe('overlap');
+    expect(code(() => rebasePatches([p(20, 24, 'x')], [[p(0, 5, ''), p(3, 8, 'y')]]))).toBe('overlap');
+  });
+  it('refuses an inverse whose patches overlap each other', () => {
+    expect(code(() => rebasePatches([p(2, 6, 'x'), p(4, 8, 'y')], []))).toBe('overlap');
+  });
+  it('accepts touching patches, same-point inserts within a set, and overlaps across files', () => {
+    expect(rebasePatches([p(2, 4, 'x'), p(4, 6, 'y')], [[p(0, 0, 'a'), p(0, 0, 'b')]])).toEqual([p(4, 6, 'x'), p(6, 8, 'y')]);
+    expect(rebasePatches([p(2, 6, 'x'), p(3, 5, 'y', 'b.html')], [])).toEqual([p(2, 6, 'x'), p(3, 5, 'y', 'b.html')]);
   });
 });
 
