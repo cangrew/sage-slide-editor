@@ -340,10 +340,11 @@ describe('pasteElement', () => {
     // a javascript url( behind an entity is refused by the safe-html check before any offset
     const js = '<div style="left:url(javascript&amp;#58alert(1))">x</div>';
     expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: js, dx: 3, dy: 0 }))).toBe('unsafe-html');
-    // the raw text splits at that ';', and only the raw 'left' value is wrapped
-    const { out, el } = paste(flat(), { id: 'n', root: 'r', html: '<div style="left:expression&amp;#40alert(1))">x</div>', dx: 3, dy: 0 });
-    expect(el.attrs.get('style')).toBe('left:calc(expression& + 3px);#40alert(1))');
-    expect(checkFragment(out, 'element')).toEqual({ ok: true });
+    // a raw value holding entity text is never moved, so the browser cannot decode it into new CSS
+    const ent = '<div style="left:expression&amp;#40alert(1))">x</div>';
+    expect(code(() => pasteElement(flat(), { id: 'n', root: 'r', html: ent, dx: 3, dy: 0 }))).toBe('bad-style');
+    // with no offset the value is left as written
+    expect(checkFragment(paste(flat(), { id: 'n', root: 'r', html: ent, dx: 0, dy: 0 }).out, 'element')).toEqual({ ok: true });
     const quoted = paste(flat(), { id: 'n', root: 'r', html: '<div style="font-family:&quot;A;B&quot;;left:10px">x</div>', dx: 3, dy: 0 });
     expect(quoted.el.attrs.get('style')).toBe('font-family:"A;B";left:13px');
   });

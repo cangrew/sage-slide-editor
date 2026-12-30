@@ -440,6 +440,8 @@ function movedValue(v: string, d: number): number | string {
 function offsetValue(v: string | undefined, d: number): number | string | undefined {
   if (!d) return undefined;
   if (v === undefined) return d;
+  // raw entity text would be decoded once more by the browser, so it is never moved
+  if (/&[#A-Za-z]/.test(v)) throw new EditError('bad-style', `${JSON.stringify(v)} holds a character reference`);
   const imp = IMPORTANT.exec(v);
   if (!imp) return movedValue(v, d);
   const moved = movedValue(v.slice(0, imp.index), d);
