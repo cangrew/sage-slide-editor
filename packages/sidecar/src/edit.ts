@@ -10,9 +10,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
+  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
-  type Edit, type LoadedTalk, type Patch, type SourceFile,
+  type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
@@ -60,6 +60,9 @@ function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
  * `B.set` that steps `text`. Editing such an element in place would capture whatever the
  * runtime happened to show and write it into the source.
  */
+/** The runtime-text keys of the talk being edited, computed on demand (a batch caches them). */
+export type RuntimeKeys = () => readonly string[];
+
 export function runtimeTextKeys(talk: LoadedTalk): string[] {
   const rec = recordTalk(talk);
   const keys = new Set<string>();
@@ -76,8 +79,8 @@ export function runtimeTextKeys(talk: LoadedTalk): string[] {
  * Refuses a text edit that would contain runtime-rewritten text (PLAN 13, risk 4). `key` is
  * the element's recording key when it differs from `#id` (an addressed element, `#g1/1`).
  */
-function guardRuntimeText(talk: LoadedTalk, id: string, html: string, key = '#' + id) {
-  const hits = runtimeTextKeys(talk).filter((k) => {
+function guardRuntimeText(keys: RuntimeKeys, id: string, html: string, key = '#' + id) {
+  const hits = keys().filter((k) => {
     if (k === key || k.startsWith(key + '/')) return true; // the element or an unnamed descendant
     const own = /^#([^/]+)/.exec(k)?.[1];
     return !!own && new RegExp(`\\bid\\s*=\\s*["']${own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`).test(html); // a named descendant
@@ -92,7 +95,7 @@ function guardRuntimeText(talk: LoadedTalk, id: string, html: string, key = '#' 
  * element gets a readable unique id and the op runs on it. The edit is a single patch from the
  * new id to the op's change, so one undo takes both back.
  */
-function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' }>): Edit & { assigned: string } {
+function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' }>, keys: RuntimeKeys): Edit & { assigned: string } {
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
@@ -102,7 +105,7 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   let op: Edit;
   switch (p.op) {
     case 'setText':
-      guardRuntimeText(talk, r.id, p.args.html, r.key);
+      guardRuntimeText(keys, r.id, p.args.html, r.key);
       op = setText(r.scene, r.id, p.args.html);
       break;
     case 'setStyle': op = setStyle(r.scene, r.id, p.args.style); break;
@@ -113,14 +116,16 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
 }
 
 /** Computes the core Edit for an op against the talk as loaded from disk. */
-export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?: Applied['stretch']; assigned?: string } {
+export function computeEdit(
+  talk: LoadedTalk, p: EditParams, keys: RuntimeKeys = () => runtimeTextKeys(talk),
+): Edit & { stretch?: Applied['stretch']; assigned?: string } {
   try {
     const spine = () => spineSources(talk);
-    if ((p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr') && isAddress(p.args.id)) return addressedEdit(talk, p);
+    if ((p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr') && isAddress(p.args.id)) return addressedEdit(talk, p, keys);
     switch (p.op) {
       case 'setText': {
         const scene = sceneFor(talk, p.args.id, p.args.scene);
-        guardRuntimeText(talk, p.args.id, p.args.html);
+        guardRuntimeText(keys, p.args.id, p.args.html);
         return setText(scene, p.args.id, p.args.html);
       }
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
@@ -138,6 +143,74 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
     }
+  } catch (e) { return failed(e); }
+}
+
+/** A host that reads `overlay` (file -> text) first and falls back to `base`. */
+export function overlayHost(base: FileHost, overlay: Readonly<Record<string, string>>): FileHost {
+  return {
+    read: (rel) => (Object.hasOwn(overlay, rel) ? overlay[rel]! : base.read(rel)),
+    exists: (rel) => Object.hasOwn(overlay, rel) || base.exists(rel),
+  };
+}
+
+export const MAX_BATCH = 200;
+export type ComputeStep = (talk: LoadedTalk, p: EditParams, keys: RuntimeKeys) => Edit;
+
+/** Refuses a step a batch cannot hold: a nested batch, stretchBeat, or an element op on an address. */
+function refuseStep(p: EditParams) {
+  const op = (p as { op: string }).op;
+  if (op === 'batch') throw new EditError('batch-nested', 'a batch cannot contain a batch');
+  if (op === 'stretchBeat') throw new EditError('batch-op', 'stretchBeat cannot run inside a batch');
+  const id = p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr' ? p.args.id : undefined;
+  if (id !== undefined && isAddress(id)) throw new EditError('batch-address', `"${id}" is an element address; give the element an id first`);
+}
+
+/** Runs step `i`, naming it in any RpcError or EditError (data.code kept). */
+function atStep<T>(i: number, fn: () => T): T {
+  try { return fn(); } catch (e) {
+    const where = `step ${i + 1}`;
+    if (e instanceof RpcError) throw new RpcError(e.code, `${where}: ${e.message}`, e.data);
+    if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, `${where}: ${e.message}`, { code: e.code });
+    throw e;
+  }
+}
+
+/** The motion files of a loaded talk (each chapter's and the public block's). */
+const motionFiles = (t: LoadedTalk) => new Set([...t.chapters, ...(t.publicChapter ? [t.publicChapter] : [])].flatMap((c) => (c.motion ? [c.motion.path] : [])));
+
+/**
+ * A batch: each op is computed against the talk as the earlier ops left it (held in an
+ * in-memory overlay, nothing is written), and the result is one Edit over every touched file,
+ * so one undo takes the whole batch back. The runtime-text keys (a recording of the talk) are
+ * computed once and again only after a step patched a motion file.
+ */
+export function foldEdits(talk: LoadedTalk, ops: readonly EditParams[], compute: ComputeStep = computeEdit): Edit {
+  if (ops.length < 1 || ops.length > MAX_BATCH) {
+    throw new RpcError(ErrorCode.EditFailed, `a batch holds 1 to ${MAX_BATCH} ops, not ${ops.length}`, { code: 'batch-size' });
+  }
+  const originals: Record<string, string> = {};
+  let overlay: Record<string, string> = {};
+  let cur = talk;
+  let keys: readonly string[] | null = null;
+  const cached: RuntimeKeys = () => (keys ??= runtimeTextKeys(cur));
+  ops.forEach((p, i) => atStep(i, () => {
+    refuseStep(p);
+    const e = compute(cur, p, cached);
+    const host = overlayHost(talk.host, overlay);
+    const next: Record<string, string> = {};
+    for (const f of new Set(e.patches.map((x) => x.file))) {
+      if (!Object.hasOwn(originals, f)) originals[f] = talk.host.read(f) ?? '';
+      next[f] = applyPatches(host.read(f) ?? '', e.patches, f);
+    }
+    const motion = motionFiles(cur);
+    overlay = { ...overlay, ...next };
+    cur = loadTalkFrom(overlayHost(talk.host, overlay), talk.dir);
+    for (const m of motionFiles(cur)) motion.add(m);
+    if (Object.keys(next).some((f) => motion.has(f))) keys = null;
+  }));
+  try {
+    return makeEdit(originals, Object.keys(originals).map((f) => ({ file: f, range: [0, originals[f]!.length], newText: overlay[f]! })));
   } catch (e) { return failed(e); }
 }
 
