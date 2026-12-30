@@ -200,18 +200,49 @@ describe('reorderElement', () => {
     expect(code(() => reorderElement(file(three), 'a', { index: 0.5 }))).toBe('bad-index');
     expect(code(() => reorderElement(file(three), 'a', 'up' as never))).toBe('bad-order');
     expect(code(() => reorderElement(file(three), 'z', 'front'))).toBe('no-element');
+    for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(code(() => reorderElement(file(three), 'a', key as never))).toBe('bad-order');
+    }
+    expect(code(() => reorderElement(file(three), 'a', null as never))).toBe('bad-order');
+    expect(code(() => reorderElement(file(three), 'a', 3 as never))).toBe('bad-order');
+  });
+  it('refuses siblings whose source order is not their DOM order (foster parenting)', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const text = '<div id="s"><table id="t"><p id="a">A</p><tr><td>x</td></tr></table></div>';
+    expect(code(() => reorderElement(file(text), 't', 'back'))).toBe('not-reorderable');
+    expect(code(() => reorderElement(file(text), 'a', 'forward'))).toBe('not-reorderable');
+  });
+  it('keeps text, comments and stray end tags between siblings in place', () => {
+    const text = '<div><i id="a"></i>one<i id="b"></i>two<i id="c"></i></div>';
+    expect(move(text, 'a', 'front')).toBe('<div>one<i id="b"></i>two<i id="c"></i><i id="a"></i></div>');
+    expect(move(text, 'c', 'back')).toBe('<div><i id="c"></i><i id="a"></i>one<i id="b"></i>two</div>');
+    const own = '<div id="s">\n  <p id="a">A</p>\n  <!-- one -->\n  <p id="b">B</p>\n  <p id="c">C</p>\n</div>';
+    expect(move(own, 'a', 'front')).toBe('<div id="s">\n  <!-- one -->\n  <p id="b">B</p>\n  <p id="c">C</p>\n  <p id="a">A</p>\n</div>');
+    expect(move(own, 'b', 'back')).toBe('<div id="s">\n  <p id="b">B</p>\n  <p id="a">A</p>\n  <!-- one -->\n  <p id="c">C</p>\n</div>');
+    const stray = '<div id="s"><p id="a">A<div id="b">B</div></p><i id="c"></i></div>';
+    const out = move(stray, 'c', 'back');
+    expect(out).toBe('<div id="s"><i id="c"></i><p id="a">A<div id="b">B</div></p></div>');
+    expect(sceneElements(out).length).toBe(sceneElements(stray).length);
   });
   it('round trips every move exactly (property)', () => {
-    const sep = fc.constantFrom('\n  ', ' ', '', '\n\t', '\n  <!-- c -->\n  ');
+    const sep = fc.constantFrom('\n  ', ' ', '', '\n\t', '\n  <!-- c# -->\n  ', 't#', ' t# ', '\n  t#\n  ');
+    // the non-element content in order, whitespace aside: a move must not change it
+    const between = (text: string) => {
+      const kids = sceneElements(text).filter((e) => e.parent === 0);
+      const s = sceneElements(text)[0]!.loc.startTag!.endOffset;
+      const cuts = [s, ...kids.flatMap((k) => [k.loc.startOffset, k.loc.endOffset]), text.lastIndexOf('</div>')];
+      return cuts.flatMap((c, i) => (i % 2 ? [] : [text.slice(c, cuts[i + 1]).replace(/\s+/g, '')])).join('');
+    };
     const kid = fc.constantFrom('<p>x</p>', '<img>', '<svg><rect/></svg>', '<div\n  class="k">y\n</div>');
     const to = fc.oneof(fc.constantFrom<StackTo>('front', 'back', 'forward', 'backward'), fc.nat(3).map((index) => ({ index })));
     fc.assert(fc.property(fc.array(fc.tuple(sep, kid), { minLength: 1, maxLength: 4 }), sep, fc.nat(3), to, (kids, tail, pick, t) => {
-      const text = `<div id="s">${kids.map(([w, k], i) => w + k.replace(/^<(\w+)/, `<$1 id="k${i}"`)).join('')}${tail}</div>\n`;
+      const text = `<div id="s">${kids.map(([w, k], i) => w.replace('#', String(i)) + k.replace(/^<(\w+)/, `<$1 id="k${i}"`)).join('')}${tail.replace('#', 'z')}</div>\n`;
       const id = `k${pick % kids.length}`;
       if (typeof t === 'object' && t.index >= kids.length) return;
       const out = move(text, id, t);
       const ids = sceneElements(out).filter((e) => e.parent === 0).map((e) => e.id);
       expect([...ids].sort()).toEqual(kids.map((_, i) => `k${i}`).sort());
+      expect(between(out)).toBe(between(text));
     }), { numRuns: 300 });
   });
 });
