@@ -1,5 +1,7 @@
 // Self-test helpers for the Claude pane and the Materials tab: reading and clicking the talk
 // window's own page, capturing one pane of it, and the transcript as claude.txt holds it.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ChatState } from '@sage/app-core/claude-chat';
 import type { App } from '../app.ts';
 import type { SelfTestContext } from '../selftest/runner.ts';
@@ -42,4 +44,14 @@ export function transcriptText(c: ChatState): string {
     }
   });
   return `${lines.join('\n')}\nfooter: last ${c.lastCost ?? 0} session ${c.sessionCost} context ${c.contextTokens ?? 0}\n`;
+}
+
+/**
+ * A write by Claude to `rel` in the open talk `root`: the bytes go to disk, and the editing
+ * hooks hear it as Claude's change (the sidecar labels the bridge's writes so). Resolves
+ * once the undo history has been pruned for it.
+ */
+export async function claudeWrite(app: App, root: string, rel: string, content: Buffer): Promise<void> {
+  writeFileSync(join(root, rel), content);
+  await app.editing.changedExternally({ paths: [rel], source: 'claude' });
 }

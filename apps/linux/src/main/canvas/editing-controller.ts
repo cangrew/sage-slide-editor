@@ -16,6 +16,7 @@ import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
 import type { CanvasBridge } from './canvas-bridge.ts';
 import type { CanvasController, CanvasListener } from './canvas-controller.ts';
+import { undoStatusAfterChange } from './undo-status.ts';
 
 export interface EditingOptions {
   store: Store<AppState>;
@@ -94,12 +95,20 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.reloadSpine();
   }
 
-  /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge. */
-  changedExternally(c: ChangedParams): void {
-    this.edits.externalChange();
-    if (!this.spine) return;
-    this.addChanged(this.spine.beatsTouching(c.paths));
-    if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
+  /**
+   * Someone else changed `c.paths`: only the undo and redo entries that change invalidates are
+   * dropped (the status says how many), and touched beats get a badge. Resolves after the prune.
+   */
+  changedExternally(c: ChangedParams): Promise<void> {
+    const pruned = this.edits.externalChange(c.paths).then((dropped) => {
+      const status = undoStatusAfterChange(c.source, c.paths, dropped);
+      if (status) this.opts.store.set('status', status);
+    });
+    if (this.spine) {
+      this.addChanged(this.spine.beatsTouching(c.paths));
+      if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
+    }
+    return pruned;
   }
 
   // --- canvas listener ---------------------------------------------------------------
