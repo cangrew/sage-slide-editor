@@ -327,11 +327,18 @@ export interface LeafEditOps {
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /**
+   * A copy of one element (`html`, at most MAX_PASTE_HTML bytes) as the last child of the
+   * .scene element #root, moved by dx, dy px: its id becomes `id`, each descendant id d becomes
+   * `${id}-${d}`, and data-made records `made` (default 'app').
+   */
+  pasteElement: { id: string; root: string; html: string; dx: number; dy: number; made?: 'app' | 'claude' };
 }
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'pasteElement'];
 export const MAX_BATCH_OPS = 200;
+export const MAX_PASTE_HTML = 256 * 1024;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
 export interface EditOps extends LeafEditOps {
@@ -409,6 +416,11 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  pasteElement: {
+    id: [true, isStr, 'a string'], root: [true, isStr, 'a string'],
+    html: [true, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+    dx: [true, isNum, 'a finite number'], dy: [true, isNum, 'a finite number'], made: [false, (v) => v === 'app' || v === 'claude', "'app' or 'claude'"],
+  },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {

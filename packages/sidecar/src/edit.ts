@@ -10,11 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setAttr,
+  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -121,6 +121,19 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
 }
 
+/**
+ * pasteElement: in the scene holding #root, refusing a new id (the root's or a remapped
+ * descendant's) that any scene of the talk already has. The core checks the html.
+ */
+function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
+  const scene = sceneFor(talk, a.root);
+  const descendants = sceneElements(a.html).slice(1).flatMap((e) => (e.id ? [`${a.id}-${e.id}`] : []));
+  const taken = takenIds(talk);
+  const hit = [a.id, ...descendants].find((id) => taken.has(id));
+  if (hit !== undefined) throw new RpcError(ErrorCode.EditFailed, `#${hit} already exists in a scene of this talk`, { code: 'duplicate-element' });
+  return pasteElement(scene, a);
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -149,6 +162,7 @@ export function computeEdit(
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'pasteElement': return pasteEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }
 }
