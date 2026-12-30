@@ -52,12 +52,55 @@ describe('template', () => {
     expect(t).not.toContain('<script>');
     expect(t).toContain('&lt;script&gt;a &amp; "b"&lt;/script&gt;');
     expect(roots(t)[0]!.id).toBe('t"x');
-    const img = template('image', { id: 'i', box, src: 'a.png" onerror="x', alt: '"><b>' });
+    const img = template('image', { id: 'i', box, src: 'assets/a.png" onerror="x', alt: '"><b>' });
     const el = roots(img)[0]!;
     expect(el.attrs.has('onerror')).toBe(false);
-    expect(el.attrs.get('src')).toBe('a.png" onerror="x');
+    expect(el.attrs.get('src')).toBe('assets/a.png" onerror="x');
     expect(el.attrs.get('alt')).toBe('"><b>');
     expect(sceneElements(img)).toHaveLength(1);
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    ' JaVaScRiPt:alert(1)',
+    'vbscript:x',
+    'data:text/html,<script>alert(1)</script>',
+    'data:image/svg+xml,<svg onload=x>',
+    'https://evil.example/track.png',
+    '//evil.example/a.png',
+    '/etc/passwd',
+    '\\\\evil\\share\\a.png',
+    'assets\\a.png',
+    'assets/../../../../etc/passwd',
+    'assets/%2e%2E/x.png',
+    'assets/a\tb.png',
+    '\u0001assets/a.png',
+    'a.png',
+  ])('an image src of %j is refused', (src) => {
+    expect(() => template('image', { id: 'i', box, src })).toThrow(/src/);
+  });
+
+  it.each(['assets/fig.png', 'assets/sub/a b.png?v=1', 'data:image/png;base64,AAAA', 'DATA:image/webp,x'])(
+    'an image src of %j is accepted',
+    (src) => {
+      expect(roots(template('image', { id: 'i', box, src }))[0]!.attrs.get('src')).toBe(src);
+    },
+  );
+
+  it('a negative or out of range box throws, and a zero size is allowed', () => {
+    for (const bad of [{ w: -5 }, { h: -1 }, { y: 1e21 }, { x: -1e7 }, { w: Infinity }]) {
+      expect(() => template('text', { id: 't', box: { ...box, ...bad } })).toThrow(/box/);
+    }
+    expect(template('box', { id: 'b', box: { x: 0, y: 0, w: 0, h: 0 } })).toContain('width:0px;height:0px');
+  });
+
+  it('an empty, whitespace or non-string id, or a non-string text, src or alt throws', () => {
+    for (const id of ['', 'a b', ' a', 'a\n', 5]) {
+      expect(() => template('text', { id: id as never, box })).toThrow(/primitive id/);
+    }
+    expect(() => template('text', { id: 't', box, text: 42 as never })).toThrow(/primitive text/);
+    expect(() => template('image', { id: 'i', box, src: 7 as never })).toThrow(/primitive src/);
+    expect(() => template('image', { id: 'i', box, src: 'assets/a.png', alt: 42 as never })).toThrow(/primitive alt/);
   });
 
   it('matches the snapshots', () => {
