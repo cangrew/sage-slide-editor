@@ -3,6 +3,7 @@
 import type { ChatState } from '@sage/app-core/claude-chat';
 import type { App } from '../app.ts';
 import type { SelfTestContext } from '../selftest/runner.ts';
+import { captureRetrying } from '../platform/capture.ts';
 
 /** Evaluates an expression in the talk window's page. */
 export async function pageEval<T = unknown>(app: App, expression: string): Promise<T> {
@@ -23,9 +24,9 @@ export async function capturePane(app: App, ctx: SelfTestContext, selector: stri
   const r = await pageEval<{ x: number; y: number; width: number; height: number } | null>(app,
     `(() => { const e = document.querySelector(${sel}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
   if (!r || r.width < 1 || r.height < 1) return false;
-  const img = await app.window!.webContents.capturePage({
+  const img = await captureRetrying(() => app.window!.webContents.capturePage({
     x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height),
-  });
+  }));
   if (img.isEmpty()) return false;
   ctx.write(name, img.toPNG());
   return true;
