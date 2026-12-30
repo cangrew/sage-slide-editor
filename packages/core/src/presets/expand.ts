@@ -127,6 +127,13 @@ function offsetsOf(kf: readonly LoweredKeyframe[], path: string): number[] {
   });
 }
 
+/** A lone keyframe has no defined cycle start, so its call plays once with a problem. */
+function callRepeat(kf: readonly LoweredKeyframe[], repeat: number, path: string, notes: string[]): number {
+  if (repeat === 1 || kf.length >= 2) return repeat;
+  notes.push(`${path}: a call needs at least 2 keyframes to repeat, so it plays once`);
+  return 1;
+}
+
 /** Plays the keyframes n times inside the same dur by rescaling every offset into its cycle. */
 function unroll(kf: LoweredKeyframe[], n: number, path: string): LoweredKeyframe[] {
   if (n === 1) return kf;
@@ -219,7 +226,7 @@ function lowerCall(call: PresetCall, i: number, { kind, scope, repeat, notes }: 
   const filled = call.kf.map((k, j) => fillKeyframe(k, scope, at(`kf.${j}`)));
   checkOffsets(filled, at('kf'));
   if (kind === 'entrance') checkEntranceEnd(filled, at('kf'));
-  const kf = unroll(filled, repeat, at('kf'));
+  const kf = unroll(filled, callRepeat(filled, repeat, at('kf'), notes), at('kf'));
   const ease = lowerEase(call, at('ease'), notes);
   const rel = RELATIVE_PROPS.filter(p => kf.some(k => k[p] !== undefined));
   return {

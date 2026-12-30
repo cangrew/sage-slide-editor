@@ -151,6 +151,17 @@ describe('expandPreset', () => {
     expect(r.calls?.[0]?.kf).toHaveLength(2);
   });
 
+  it('repeat on a single-keyframe call gives a problem and plays that call once', () => {
+    const doc = pulse({ calls: [
+      { fn: 'anim', dur: 1, kf: [{ scale: 1.2 }] },
+      { fn: 'anim', dur: 1, kf: [{ scale: 1 }, { scale: 1.2 }] },
+    ] });
+    const r = expandPreset(doc, { repeat: 3 });
+    expect(r.problems).toEqual(['calls.0.kf: a call needs at least 2 keyframes to repeat, so it plays once']);
+    expect(r.calls?.[0]?.kf).toEqual([{ scale: 1.2 }]);
+    expect(r.calls?.[1]?.kf).toHaveLength(6);
+  });
+
   it('repeat outside 1 to 10 gives a problem', () => {
     const r = expandPreset(pulse(), { repeat: 11 });
     expect(r.problems).toEqual(['repeat: 11 is not a whole number from 1 to 10']);
