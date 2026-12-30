@@ -153,4 +153,21 @@ describe('setAttr', () => {
     expect(() => setAttr(file('<p id="a" hidden title="hidden" hidden>x</p>'), 'a', 'hidden', null)).toThrow(/repeats the hidden/);
     expect(setAttr(file('<p id="a" hidden title="hidden">x</p>'), 'a', 'hidden', null).patches).toHaveLength(1);
   });
+  it('refuses event handlers and srcdoc in any case', () => {
+    for (const n of ['onclick', 'ONLOAD', 'onMouseOver', 'srcdoc', 'SrcDoc']) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, 'v')).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('refuses script URLs in URL attributes', () => {
+    const urls = [' JaVaScript:alert(1)', '\x01\tjavascript:x', 'java\tscript:x', 'VBScript:x', 'data:text/html,<b>', ' DATA:TEXT/HTML;base64,x'];
+    for (const n of ['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'HREF']) {
+      for (const u of urls) expect(() => setAttr(file('<a id="a">x</a>'), 'a', n, u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('still accepts asset URLs, data-name and harmless values', () => {
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'assets/a.png').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'data-name', 'Title card').patches).toHaveLength(1);
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data:image/png;base64,AA').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'title', 'javascript:is fine as text').patches).toHaveLength(1);
+  });
 });

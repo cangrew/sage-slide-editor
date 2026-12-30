@@ -43,12 +43,33 @@ function insertPoint(text: string, el: SceneElement): number {
   return i;
 }
 
+/** Attributes whose value is a URL a browser may load or navigate to. */
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction']);
+/** URL schemes that run script. */
+const SCRIPT_URL = /^(?:javascript:|vbscript:|data:text\/html)/i;
+
+/**
+ * Refuse attributes that run script: event handlers (on*), srcdoc, and script URLs in URL
+ * attributes. URLs are checked as a browser reads them: leading whitespace and control
+ * characters dropped, tabs and line breaks removed anywhere, any case.
+ */
+function checkSafeAttr(name: string, value: string | true | null) {
+  const lower = name.toLowerCase();
+  if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
+  if (typeof value !== 'string' || !URL_ATTRS.has(lower)) return;
+  // eslint-disable-next-line no-control-regex
+  const url = value.replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '');
+  if (SCRIPT_URL.test(url)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
+}
+
 /**
  * Set, add (value string, or `true` for a bare attribute) or remove (`null`) an attribute.
- * An existing value is replaced inside its quotes; quoting style is kept.
+ * An existing value is replaced inside its quotes; quoting style is kept. Throws EditError
+ * 'unsafe-attr' for event handlers, srcdoc and script URLs (checkSafeAttr).
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
+  checkSafeAttr(name, value);
   const el = byId(scene, id), text = scene.text;
   if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
