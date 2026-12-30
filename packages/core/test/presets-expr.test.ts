@@ -122,6 +122,25 @@ describe('substitute', () => {
     expect(() => substitute('{tint + 1}', scope)).toThrow(PresetError);
   });
 
+  it('rejects a non-string template and a non-object scope with PresetError', () => {
+    const cases: [unknown, unknown][] = [[5, {}], ['{a}', null], ['x', undefined], ['x', []]];
+    for (const [t, s] of cases) expect(() => substitute(t as string, s as Scope)).toThrow(PresetError);
+  });
+
+  it('applies the identifier allowlist to colour params', () => {
+    for (const name of ['__proto__', 'constructor', 'prototype']) {
+      const imported = JSON.parse(`{"${name}":"red"}`) as Scope;
+      expect(() => substitute(`{${name}}`, imported), name).toThrow(PresetError);
+    }
+    expect(substitute('{ tint }', scope)).toBe('#ff0000');
+  });
+
+  it('rejects results too large to write as a plain decimal', () => {
+    expect(() => substitute(`{1${'0'.repeat(25)}}px`, scope)).toThrow(PresetError);
+    expect(() => substitute(`{-1${'0'.repeat(21)}}`, scope)).toThrow(PresetError);
+    expect(substitute(`{1${'0'.repeat(20)}}`, scope)).toBe(`1${'0'.repeat(20)}`);
+  });
+
   it('rejects unbalanced braces', () => {
     for (const t of ['{1', '1}', '{{1}}', '{}']) expect(() => substitute(t, scope), t).toThrow(PresetError);
   });
@@ -137,8 +156,13 @@ describe('isCssColour', () => {
 
   it('rejects anything else', () => {
     for (const c of ['#ffff1', 'url(x)', 'rgb(1,2,3);x', 'var(--a) x', 'var(--A)', 'expression(1)', 'red;',
-      'rgb(calc(1))', '', 'red\\', 'hsl(1 2 3) url(x)']) {
+      'rgb(calc(1))', '', 'red\\', 'hsl(1 2 3) url(x)', 'rgb(1 2\u20283)', 'rgb(1 2 3\ufeff)',
+      'rgb(1\n2\v3)', 'rgb(1\u00a02 3)', 'rgb()', 'hsl()', 'rgb(+-/%,,..)']) {
       expect(isCssColour(c), c).toBe(false);
     }
+  });
+
+  it('rejects non-string values', () => {
+    for (const v of [['red'], 1, null, undefined, { toString: () => 'red' }]) expect(isCssColour(v)).toBe(false);
   });
 });
