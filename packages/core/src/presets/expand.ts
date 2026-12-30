@@ -2,7 +2,8 @@
 // into LoweredCall[], the shape the runtime, the preview and effect steps (A3.6) all play.
 // Param problems fall back to defaults; any evaluation or safe-CSS failure rejects the preset.
 import { evaluate, substitute, isCssColour, PresetError, type Scope, type ScopeValue } from './expr.ts';
-import { cssProblem, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
+import { samplePath, type PathKeyframe, type PathSource } from './path.ts';
+import { cssProblem, isPathParam, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
 
 /** Keyframe properties applied relative to the element's static value (A3.8, A3.9, B7.1). */
 export const RELATIVE_PROPS = ['opacity', 'rotate', 'scale'] as const;
@@ -59,6 +60,8 @@ function resolveDur(preset: Preset, dur: number | undefined, problems: string[])
   return preset.dur;
 }
 
+const hasPath = (preset: Preset): boolean => preset.calls.some(c => c.path);
+
 /** Scope names the expander sets itself; a param of that name is reported and skipped. */
 const RESERVED_NAMES: ReadonlySet<string> = new Set(['dur']);
 
@@ -68,6 +71,7 @@ function buildScope(preset: Preset, opts: ExpandOptions, problems: string[]): Sc
   const named = new Set([...Object.keys(preset.params), ...Object.keys(given)]);
   [...named].filter(k => RESERVED_NAMES.has(k)).forEach(k => problems.push(`params.${k}: ${k} is reserved`));
   Object.keys(given).filter(k => !RESERVED_NAMES.has(k) && !Object.hasOwn(preset.params, k))
+    .filter(k => !(hasPath(preset) && isPathParam(k)))
     .forEach(k => problems.push(`params.${k}: unknown param`));
   const declared = Object.entries(preset.params).filter(([name]) => !RESERVED_NAMES.has(name));
   const entries = declared.map(([name, def]): [string, ScopeValue] => {
@@ -128,9 +132,22 @@ function checkEntranceEnd(kf: readonly LoweredKeyframe[], path: string): void {
   if (kf[kf.length - 1]!.opacity !== 1) throw new PresetError(`${path}: an entrance ends at opacity 1`);
 }
 
-function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope: Scope): LoweredCall {
+/** Samples params.points or params.d; null (keeping authored keyframes) when absent or bad. */
+function pathKeyframes(params: Readonly<Record<string, unknown>>, problems: string[]): PathKeyframe[] | null {
+  const name = params.points !== undefined ? 'points' : params.d !== undefined ? 'd' : null;
+  if (params.return !== undefined && typeof params.return !== 'boolean') problems.push('params.return: is not a boolean');
+  if (name === null) return null;
+  const source = params[name];
+  const isSource = name === 'd' ? typeof source === 'string' : Array.isArray(source);
+  const r = isSource ? samplePath(source as PathSource, { return: params.return === true })
+    : { kf: null, problem: name === 'd' ? 'is not a string' : 'is not an array of points' };
+  if (r.problem) problems.push(`params.${name}: ${r.problem}`);
+  return r.kf;
+}
+
+function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope: Scope, path: PathKeyframe[] | null): LoweredCall {
   const at = (field: string) => `calls.${i}.${field}`;
-  const kf = call.kf.map((k, j) => fillKeyframe(k, scope, at(`kf.${j}`)));
+  const kf: LoweredKeyframe[] = call.path && path ? path : call.kf.map((k, j) => fillKeyframe(k, scope, at(`kf.${j}`)));
   checkOffsets(kf, at('kf'));
   if (kind === 'entrance') checkEntranceEnd(kf, at('kf'));
   const easeProblem = call.ease === undefined ? null : cssProblem(call.ease);
@@ -153,8 +170,9 @@ function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope:
 export function expandPreset(preset: Preset, opts: ExpandOptions = {}): ExpandResult {
   const problems: string[] = [];
   const scope = buildScope(preset, opts, problems);
+  const path = hasPath(preset) ? pathKeyframes(opts.params ?? {}, problems) : null;
   try {
-    return { calls: preset.calls.map((c, i) => lowerCall(c, i, preset.category, scope)), problems };
+    return { calls: preset.calls.map((c, i) => lowerCall(c, i, preset.category, scope, path)), problems };
   } catch (err) {
     if (!(err instanceof PresetError)) throw err;
     return { calls: null, problems: [...problems, err.message] };
