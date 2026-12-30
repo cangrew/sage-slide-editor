@@ -3,10 +3,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { sceneChanges } from '../src/claude/attribution.ts';
+import { attribute, motionChanges, sceneChanges, spineChanges } from '../src/claude/attribution.ts';
 import { FIXTURE } from './helpers.ts';
 
 const TOOLS = fs.readFileSync(path.join(FIXTURE, 'scenes/tools.html'), 'utf8');
+const MOTION = fs.readFileSync(path.join(FIXTURE, 'beats/tools.js'), 'utf8');
+const SPINE = fs.readFileSync(path.join(FIXTURE, 'talk.json'), 'utf8');
 const EYE = '<div class="eyebrow" id="c5-eye" data-a style="position:absolute;left:120px;top:60px">Five repair techniques</div>';
 
 /** TOOLS with `from` replaced once by `to` (fails loudly when `from` is not in the scene). */
@@ -107,5 +109,100 @@ describe('sceneChanges', () => {
     const started = performance.now();
     expect(sceneChanges(scene('a'), scene('b'))).toEqual([{ id: `e${count - 1}`, change: 'changed', made: null }]);
     expect(performance.now() - started).toBeLessThan(600);
+  });
+});
+
+/** `text` with `from` replaced once by `to` (fails loudly when `from` is absent). */
+function swapped(text: string, from: string, to: string): string {
+  expect(text).toContain(from);
+  return text.replace(from, to);
+}
+
+describe('motionChanges', () => {
+  it('reports nothing for identical text', () => {
+    expect(motionChanges(MOTION, MOTION)).toEqual([]);
+  });
+
+  it('reports only the beat whose registration body was edited', () => {
+    const after = swapped(MOTION, 'B.lib.tools.tool(B, 2, 0.4)', 'B.lib.tools.tool(B, 2, 0.6)');
+    expect(motionChanges(MOTION, after)).toEqual([{ beat: 'tools.d4c', change: 'changed' }]);
+  });
+
+  it('reports an added registration and not its neighbours', () => {
+    const reg = "Talk.beat('tools.cr', (B) => B.lib.tools.tool(B, 3, 0.4));    // @153.1\n";
+    const after = swapped(MOTION, reg, `${reg}Talk.beat('tools.extra', (B) => B.in('#c5-eye', 0));\n`);
+    expect(motionChanges(MOTION, after)).toEqual([{ beat: 'tools.extra', change: 'added' }]);
+  });
+
+  it('reports a removed registration', () => {
+    const after = swapped(MOTION, "Talk.beat('tools.oh', (B) => B.lib.tools.tool(B, 4, 0.4));    // @158.1\n", '');
+    expect(motionChanges(MOTION, after)).toEqual([{ beat: 'tools.oh', change: 'removed' }]);
+  });
+});
+
+describe('spineChanges', () => {
+  const edit = (fn: (spine: { chapters: { id: string; beats: Record<string, unknown>[] }[] }) => void): string => {
+    const spine = JSON.parse(SPINE);
+    fn(spine);
+    return JSON.stringify(spine, null, 2);
+  };
+
+  it('reports nothing for a reformatted but equal spine', () => {
+    expect(spineChanges(SPINE, JSON.stringify(JSON.parse(SPINE)))).toEqual([]);
+  });
+
+  it('reports the beats whose notes and builds changed', () => {
+    const after = edit((s) => {
+      const tools = s.chapters.find((c) => c.id === 'tools')!;
+      tools.beats[0]!.notes = 'New notes';
+      tools.beats[2]!.builds = [{ sel: '#c5-eye', effect: 'in', t: 0.2, preset: 'rise' }];
+    });
+    expect(spineChanges(SPINE, after)).toEqual([
+      { beat: 'tools.rr', change: 'changed' },
+      { beat: 'tools.d4c', change: 'changed' },
+    ]);
+  });
+
+  it('reports an added and a removed beat', () => {
+    const after = edit((s) => {
+      const tools = s.chapters.find((c) => c.id === 'tools')!;
+      tools.beats = [...tools.beats.filter((b) => b.id !== 'ntr'), { id: 'extra', label: 'Extra' }];
+    });
+    expect(spineChanges(SPINE, after)).toEqual([
+      { beat: 'tools.extra', change: 'added' },
+      { beat: 'tools.ntr', change: 'removed' },
+    ]);
+  });
+
+  it('throws on a spine that is not JSON', () => {
+    expect(() => spineChanges(SPINE, '{')).toThrow(/talk\.json/);
+  });
+});
+
+describe('attribute', () => {
+  const chapter = {
+    id: 'tools',
+    beats: [{ id: 'rr' }, { id: 'ntr' }, { id: 'd4c', builds: [{ sel: '.box #c5-tool', effect: 'in', t: 0 }] }],
+  };
+  const motion = "Talk.beat('tools.rr', (B) => {});\nTalk.beat('tools.ntr', (B) => { B.in('#c5-eye', 0); B.in('#c5-tool', 0); });\n";
+
+  it('maps an element by its build sel first, then a #id mention, then the first beat', () => {
+    const changes = [
+      { id: 'c5-tool', change: 'changed' as const, made: null },
+      { id: 'c5-eye', change: 'changed' as const, made: null },
+      { id: 'c5-eyebrow', change: 'added' as const, made: 'claude' },
+      { id: null, change: 'changed' as const, made: null },
+    ];
+    expect(attribute(chapter, motion, changes)).toEqual([
+      { id: 'c5-tool', change: 'changed', made: null, beat: 'tools.d4c' },
+      { id: 'c5-eye', change: 'changed', made: null, beat: 'tools.ntr' },
+      { id: 'c5-eyebrow', change: 'added', made: 'claude', beat: 'tools.rr' },
+      { id: null, change: 'changed', made: null, beat: 'tools.rr' },
+    ]);
+  });
+
+  it('gives no beat to a chapter without beats', () => {
+    const changes = [{ id: 'x', change: 'added' as const, made: null }];
+    expect(attribute({ id: 'empty', beats: [] }, null, changes)).toEqual([{ id: 'x', change: 'added', made: null, beat: null }]);
   });
 });

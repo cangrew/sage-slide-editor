@@ -11,7 +11,13 @@
 // reported on its own. A duplicated id compares all its occurrences together, and only its
 // first occurrence leaves a marker, so adding or removing a copy reports the id alone.
 // Slices are compared as structured values, so no source text can forge a marker.
+//
+// Beats (F4.5): a motion file's beat owns the trimmed source from its Talk.beat registration
+// to the next one (text before the first registration belongs to no beat), and a talk.json
+// beat is its whole JSON value, builds and presets included. attribute() names the beat each
+// changed element belongs to.
 import { sceneElements, type SceneElement } from '@sage/core';
+import { beatRegistrations } from './beat-locator.ts';
 
 export type SceneChangeKind = 'added' | 'removed' | 'changed';
 
@@ -155,4 +161,97 @@ export function sceneChanges(before: string, after: string): SceneChange[] {
     .filter(([id]) => !now.has(id))
     .map(([id, o]) => ({ id, change: 'removed' as const, made: o.made }));
   return [...touched, ...removed];
+}
+
+export interface BeatChange {
+  /** The beat's `chapter.beat` id. */
+  beat: string;
+  change: SceneChangeKind;
+}
+
+/** Added and changed keys in the order of `after`, then removed keys in the order of `before`. */
+function diffKeyed(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): BeatChange[] {
+  const touched = [...after].flatMap(([beat, body]): BeatChange[] => {
+    const old = before.get(beat);
+    if (old === undefined) return [{ beat, change: 'added' }];
+    return old === body ? [] : [{ beat, change: 'changed' }];
+  });
+  const removed = [...before.keys()].filter((beat) => !after.has(beat)).map((beat) => ({ beat, change: 'removed' as const }));
+  return [...touched, ...removed];
+}
+
+/** Each registration's trimmed body [at, nextAt), keyed by beat id (a repeat keeps the first). */
+function motionBodies(src: string): Map<string, string> {
+  const regs = beatRegistrations(src);
+  const out = new Map<string, string>();
+  regs.forEach((r, k) => {
+    if (!out.has(r.id)) out.set(r.id, src.slice(r.at, regs[k + 1]?.at ?? src.length).trim());
+  });
+  return out;
+}
+
+/** The beats of a motion file whose registration was added, removed or edited. */
+export function motionChanges(before: string, after: string): BeatChange[] {
+  return diffKeyed(motionBodies(before), motionBodies(after));
+}
+
+interface BeatLike {
+  id: string;
+  builds?: readonly { sel?: unknown }[];
+}
+
+interface ChapterLike {
+  id: string;
+  beats?: readonly BeatLike[];
+}
+
+interface SpineJson {
+  chapters?: readonly ChapterLike[];
+  public?: { id?: string; beats?: readonly BeatLike[] };
+}
+
+function parseSpineJson(text: string, side: string): SpineJson {
+  try {
+    return JSON.parse(text) as SpineJson;
+  } catch (e) {
+    throw new Error(`talk.json ${side} the turn is not valid JSON: ${(e as Error).message}`);
+  }
+}
+
+/** Every beat's JSON keyed by `chapter.beat` (a repeat keeps the first), the public cut included when it has an id. */
+function spineBeats(spine: SpineJson): Map<string, string> {
+  const pub = spine.public?.id ? [{ id: spine.public.id, beats: spine.public.beats }] : [];
+  const chapters = [...(spine.chapters ?? []), ...pub];
+  const entries = chapters.flatMap((c) => (c.beats ?? []).map((b): [string, string] => [`${c.id}.${b.id}`, JSON.stringify(b)]));
+  return entries.reduce((out, [beat, json]) => (out.has(beat) ? out : out.set(beat, json)), new Map<string, string>());
+}
+
+/** The beats of talk.json whose JSON (notes, builds, presets and all) differs. */
+export function spineChanges(before: string, after: string): BeatChange[] {
+  return diffKeyed(spineBeats(parseSpineJson(before, 'before')), spineBeats(parseSpineJson(after, 'after')));
+}
+
+export interface AttributedChange extends SceneChange {
+  /** The `chapter.beat` the element belongs to, or null when the chapter has no beats. */
+  beat: string | null;
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+const mentionRe = (id: string): RegExp => new RegExp(`#${escapeRe(id)}(?![\\w-])`);
+
+/** The beat whose builds select `#id`, else the one whose registration first mentions it. */
+function beatOf(chapter: ChapterLike, motion: string | null, id: string): string | undefined {
+  const re = mentionRe(id);
+  const built = chapter.beats?.find((b) => b.builds?.some((s) => typeof s.sel === 'string' && re.test(s.sel)));
+  if (built) return `${chapter.id}.${built.id}`;
+  if (motion === null) return undefined;
+  const hit = re.exec(motion);
+  if (!hit) return undefined;
+  return beatRegistrations(motion).filter((r) => r.at <= hit.index).at(-1)?.id;
+}
+
+/** Each scene change with its beat: builds sel first, then #id mentions, then the chapter's first beat. */
+export function attribute(chapter: ChapterLike, motion: string | null, changes: readonly SceneChange[]): AttributedChange[] {
+  const first = chapter.beats?.[0] ? `${chapter.id}.${chapter.beats[0].id}` : null;
+  return changes.map((c) => ({ ...c, beat: (c.id === null ? undefined : beatOf(chapter, motion, c.id)) ?? first }));
 }
