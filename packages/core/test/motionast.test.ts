@@ -75,6 +75,26 @@ describe('callSites', () => {
     expect(rows.map((r) => src(text, r))).toEqual(['W.px(B, 1)', 'D.press(B, 2)', "B.in(B.els('#a'), 1)"]);
   });
 
+  it('reads string-keyed computed calls on B, and a non-time B method that passes B is a helper', () => {
+    const { rows } = sitesOf("{ B['in']('#a', 1); B[k]('#a', 1); B.helper(B, 2); B.els(B); }");
+    expect(rows.map(flags)).toEqual([
+      ['direct', 'in', false, false, false],
+      ['helper', null, false, false, false],
+      ['helper', null, false, false, false],
+    ]);
+  });
+
+  it('treats find, sort and the Array.from map callback as loops', () => {
+    const { rows } = sitesOf(`{
+  Array.from({ length: 9 }, (_, i) => B.in('#a', i));
+  Array.from(xs, f).forEach(() => B.out('#b', 1));
+  [1, 2].find((m) => B.in('#a', m));
+  xs.sort(() => B.set('#c', 1));
+  Array.from(() => B.show('#d', 1));
+}`);
+    expect(rows.map((r) => r.inLoop)).toEqual([true, true, true, true, false]);
+  });
+
   it('flags an expression body and gives it no statement', () => {
     const { rows } = sitesOf('B.lib.stations.station(B, 0, 0.7)');
     expect(rows.map(flags)).toEqual([['helper', null, false, false, true]]);
