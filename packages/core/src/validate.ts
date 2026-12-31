@@ -15,7 +15,12 @@
 //   script-syntax (error)          a lib/motion file does not parse (would blank the film)
 //   duplicate-chapter-id (error), duplicate-beat-id (error)
 //   duplicate-element-id (error)   the same id twice across layers and scenes
-//   selector-no-match (warning)    a motion call whose selector matches no element
+//   selector-no-match (warning)    a motion call whose selector matches no element; for a
+//                                  talk.json build step it points at the step (stepAt)
+//   build-step-invalid (error)     a build step checkBuildStep rejects (both or neither of effect
+//                                  and preset, an unknown effect, a bad start, t, dur, ease...),
+//                                  at the step in talk.json; the step is skipped
+//   build-step-unknown-key (warning)  a build step key no step or its effect reads
 //   asset-missing (error)          a scene/theme reference to a file that does not exist
 //   asset-not-in-build (warning)   a reference outside assets/ (the build copies assets/ only)
 //   notes-missing (warning)
@@ -28,18 +33,21 @@
 //                                  no longer fills backwards (registration order is semantic,
 //                                  re-checked after every reorder)
 //   escape-hatch (info)            use of B.at or B.T
-//   beat-no-motion (info)          a spine beat with no Talk.beat registration
+//   beat-no-motion (info)          a spine beat with no Talk.beat registration and no build
+//                                  step that ran
 //   beat-not-in-spine (warning)    a Talk.beat registration the spine does not list
 // In talk-render.ts (`talkc validate --render`, needs Chromium; tests in test/talk-render.test.ts):
 //   ghost-visible (error)          a data-a element visible at a hold that no beat has brought in
 //   render-page-error (error)      the compiled film threw in the browser
 import { parse as parseJs } from 'acorn';
+import { checkBuildStep } from './builds.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { assetRefs, cssUrls, isLocalRef, sceneElements } from './html.ts';
 import { offsetOf } from './jsonast.ts';
 import { layoutChapters } from './layout.ts';
 import { SPINE_FILE, type LoadedTalk, type SourceFile } from './load.ts';
 import { recordTalk, type CallLoc, type Recording } from './record.ts';
+import type { TalkSpine } from './schema.ts';
 import path from 'node:path';
 
 const EPS = 1e-6;
@@ -86,7 +94,15 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
     else beatPaths.set(id, ['public', 'beats', bi]);
   });
   const beatAt = (id: string, key?: string) => ({ ...at([...(beatPaths.get(id) ?? []), ...(key ? [key] : [])]), beat: id });
-  const stepAt = (id: string, i: number) => ({ ...at([...(beatPaths.get(id) ?? []), 'builds', i]), beat: id });
+  const buildAt = (id: string, i: number) => ({ ...stepAt(talk, beatPaths.get(id) ?? [], i), beat: id });
+
+  // ---- build steps (the schema keeps any step object; checkBuildStep says what is wrong) ----
+  for (const { id, path: p, builds } of spineBeats(spine)) builds.forEach((step, i) => {
+    const where = { ...stepAt(talk, p, i), beat: id };
+    const { errors, warnings } = checkBuildStep(step);
+    for (const e of errors) D.push(diag('build-step-invalid', 'error', `build step ${i} of ${id}: ${e}`, where));
+    for (const w of warnings) D.push(diag('build-step-unknown-key', 'warning', `build step ${i} of ${id}: ${w}`, where));
+  });
 
   // ---- element ids across layers + scenes; assets ----
   const htmlFiles: SourceFile[] = [];
@@ -120,7 +136,7 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
   for (const lb of r.layout.beats) {
     const b = r.beats.get(lb.id);
     if (!b) continue;
-    if (!b.registered) D.push(diag('beat-no-motion', 'info', `beat "${lb.label}" has no Talk.beat('${lb.id}') registration (a pure hold)`, beatAt(lb.id)));
+    if (!b.registered && b.builds === 0) D.push(diag('beat-no-motion', 'info', `beat "${lb.label}" has no Talk.beat('${lb.id}') registration (a pure hold)`, beatAt(lb.id)));
     if (!lb.auto && lb.hold < lb.lastEnd - EPS) D.push(diag('hold-before-motion-end', 'warning', `hold ${lb.hold} is before the beat's motion ends (${+lb.lastEnd.toFixed(3)})`, beatAt(lb.id, 'hold')));
     for (const e of b.escapes) D.push(diag('escape-hatch', 'info', `${e.what} used (absolute-time escape hatch)`, { ...callAt(e.loc), beat: lb.id }));
     for (const c of b.calls) {
@@ -129,7 +145,7 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
         // Build calls have no script frame: key them on the step and point at it in talk.json.
         const isBuild = c.origin === 'build';
         const key = isBuild ? `build:${lb.id}:${c.build}:${c.sel}` : `${loc?.file}:${loc?.line}:${loc?.col}:${c.sel}`;
-        const where = isBuild ? stepAt(lb.id, c.build ?? 0) : { ...callAt(loc), beat: lb.id };
+        const where = isBuild ? buildAt(lb.id, c.build ?? 0) : { ...callAt(loc), beat: lb.id };
         if (!noMatch.has(key)) { noMatch.add(key); D.push(diag('selector-no-match', 'warning', `${c.method}('${c.sel}') matches no element`, where)); }
       }
       if (c.kind === 'entrance' && c.n && c.start < b.start - EPS) {
@@ -147,6 +163,18 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
     }
   }
   return sortDiagnostics(D);
+}
+
+/** Where build step i of the beat at beatPath sits in talk.json, for diagnostics about that step. */
+export function stepAt(talk: LoadedTalk, beatPath: readonly (string | number)[], i: number): { file: string; text: string; offset: number } {
+  return { file: SPINE_FILE, text: talk.spineFile?.text ?? '', offset: talk.ast ? offsetOf(talk.ast, [...beatPath, 'builds', i]) : 0 };
+}
+
+/** Every spine beat with builds, by its index path, including duplicates (each step is checked where it is). */
+function spineBeats(spine: TalkSpine): { id: string; path: (string | number)[]; builds: Record<string, unknown>[] }[] {
+  const chapters = spine.chapters.flatMap((ch, ci) => ch.beats.map((b, bi) => ({ id: `${ch.id}.${b.id}`, path: ['chapters', ci, 'beats', bi], builds: b.builds ?? [] })));
+  const pub = spine.public?.beats.map((b, bi) => ({ id: `${spine.public!.id ?? 'public'}.${b.id}`, path: ['public', 'beats', bi], builds: b.builds ?? [] })) ?? [];
+  return [...chapters, ...pub].filter((b) => b.builds.length);
 }
 
 function checkAsset(talk: LoadedTalk, ref: string, where: { file: string; text: string; offset: number }, D: Diagnostic[]) {
