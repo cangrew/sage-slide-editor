@@ -1,0 +1,623 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`built-in presets > expands to the same calls as before 1`] = `
+{
+  "appear": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "steps(1, start)",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "blur-in": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "blur(12px)",
+          "opacity": 0,
+        },
+        {
+          "filter": "blur(0px)",
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "blur-out": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "blur(12px)",
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "dim": [
+    {
+      "at": 0,
+      "dur": 0.5,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 1,
+        },
+        {
+          "opacity": 0.4,
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "disappear": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "steps(1, start)",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "draw-line": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "inOut",
+      "fn": "draw",
+      "kf": [
+        {
+          "draw": 0,
+        },
+        {
+          "draw": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [],
+    },
+  ],
+  "drop": [
+    {
+      "at": 0,
+      "dur": 0.7,
+      "ease": "spring",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px -120px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "fade": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "fade-out": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "fly-in": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "-200px 0px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "fly-out": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "-200px 0px",
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "glow": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "blur(0px)",
+        },
+        {
+          "filter": "blur(0px) drop-shadow(0px 0px 16px #ffd54a)",
+        },
+        {
+          "filter": "blur(0px)",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [],
+    },
+  ],
+  "grow": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "scale": 1,
+        },
+        {
+          "scale": "1.2",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "scale",
+      ],
+    },
+  ],
+  "pop": [
+    {
+      "at": 0,
+      "dur": 0.5,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "opacity": 0,
+          "scale": 0.6,
+        },
+        {
+          "offset": 0.7,
+          "opacity": 1,
+          "scale": "1.1",
+        },
+        {
+          "offset": 1,
+          "opacity": 1,
+          "scale": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+        "scale",
+      ],
+    },
+  ],
+  "pulse": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "scale": 1,
+        },
+        {
+          "scale": "1.1",
+        },
+        {
+          "scale": 1,
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "scale",
+      ],
+    },
+  ],
+  "rise": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px 40px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "shake": [
+    {
+      "at": 0,
+      "dur": 0.5,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "translate": "0px 0px",
+        },
+        {
+          "translate": "-10px 0px",
+        },
+        {
+          "translate": "10px 0px",
+        },
+        {
+          "translate": "-10px 0px",
+        },
+        {
+          "translate": "10px 0px",
+        },
+        {
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [],
+    },
+  ],
+  "sink": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px 40px",
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "spin": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "rotate": "0deg",
+        },
+        {
+          "rotate": "360deg",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "rotate",
+      ],
+    },
+  ],
+  "teeter": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "rotate": "0deg",
+        },
+        {
+          "rotate": "-8deg",
+        },
+        {
+          "rotate": "8deg",
+        },
+        {
+          "rotate": "-8deg",
+        },
+        {
+          "rotate": "8deg",
+        },
+        {
+          "rotate": "0deg",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "rotate",
+      ],
+    },
+  ],
+  "typewriter": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+    {
+      "at": 0,
+      "dur": 1.2,
+      "ease": "linear",
+      "fn": "type",
+      "kf": [
+        {
+          "type": 0,
+        },
+        {
+          "type": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [],
+    },
+  ],
+  "wipe": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "clipPath": "inset(0% 100% 0% 0%)",
+          "offset": 0,
+          "opacity": 0,
+        },
+        {
+          "offset": 0.01,
+          "opacity": 1,
+        },
+        {
+          "clipPath": "inset(0% 0% 0% 0%)",
+          "offset": 1,
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "wipe-out": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "clipPath": "inset(0% 0% 0% 0%)",
+        },
+        {
+          "clipPath": "inset(0% 100% 0% 0%)",
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "words-rise": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px 20px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+      "stagger": 0.06,
+      "sub": " .w",
+    },
+  ],
+  "zoom-in": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "scale": "0.5",
+        },
+        {
+          "opacity": 1,
+          "scale": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+        "scale",
+      ],
+    },
+  ],
+  "zoom-out": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "scale": "0.5",
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+        "scale",
+      ],
+    },
+  ],
+}
+`;
