@@ -145,13 +145,17 @@ function siteCue(text: string, s: MotionSite): Omit<StaticCue, 'key'> & { method
   return { ...base, sel, lock: p.computed ? 'computed' : null, editable: p.editable, opts: p.opts, t: at('t') ?? null, dur };
 }
 
-/** Every motion site of one registration, keyed and classified for editing. */
-export function staticCues(fileText: string, registration: Registration): StaticCue[] {
+/** The motion sites of a registration's beat function; none without a simple B parameter. */
+function beatSites(registration: Registration): MotionSite[] {
   const fn = registration.fn as N | null;
   const bName = fn && isFnNode(fn) ? beatParam(fn) : null;
-  if (!fn || !bName) return [];
+  return fn && bName ? callSites(fn, bName) : [];
+}
+
+/** Every motion site of one registration, keyed and classified for editing. */
+export function staticCues(fileText: string, registration: Registration): StaticCue[] {
   const seen = new Map<string, number>();
-  return callSites(fn, bName).map((s) => {
+  return beatSites(registration).map((s) => {
     const { method, sel, ...rest } = siteCue(fileText, s);
     const id = JSON.stringify([method, sel]);
     const nth = seen.get(id) ?? 0;
@@ -194,9 +198,10 @@ export interface TalkCue {
 }
 export interface TalkCuesOptions { ref?: string | undefined; target?: string | undefined }
 
-interface SiteGroup { beat: string; file: string; reg: Registration; lines: number[]; cues: StaticCue[] }
+interface SiteGroup { beat: string; file: string; reg: Registration; lines: number[]; cues: StaticCue[]; helper: boolean[] }
 
-const lineStarts = (text: string) => [0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1)];
+/** Line start offsets, splitting on every ECMAScript line terminator as engines number stack frames. */
+const lineStarts = (text: string) => [0, ...[...text.matchAll(/\r\n?|[\n\u2028\u2029]/g)].map((m) => m.index + m[0].length)];
 
 /** Every registration of the talk's motion files with its static sites (unparseable files have none). */
 function siteGroups(talk: LoadedTalk): SiteGroup[] {
@@ -206,21 +211,26 @@ function siteGroups(talk: LoadedTalk): SiteGroup[] {
     let regs: Registration[];
     try { regs = registrations(f.text); } catch { return []; }
     const lines = lineStarts(f.text);
-    return regs.map((reg) => ({ beat: reg.id, file: f.path, reg, lines, cues: staticCues(f.text, reg) }));
+    return regs.map((reg) => ({
+      beat: reg.id, file: f.path, reg, lines, cues: staticCues(f.text, reg), helper: beatSites(reg).map((s) => s.kind === 'helper'),
+    }));
   });
 }
 
-/** The group and site of a JS call: its first motion frame inside the beat's registration that
- *  falls in a site, matched to the innermost site whose range holds it. */
-function siteOf(groups: SiteGroup[], call: MotionCall): [SiteGroup, number] | null {
-  for (const f of call.motionFrames ?? []) {
+/** A JS call joined to a site, with the index of its motion frame that fell in the site. */
+interface Joined { call: MotionCall; frame: number }
+
+/** The group, site and frame index of a JS call: its first motion frame inside the beat's
+ *  registration that falls in a site, matched to the innermost site whose range holds it. */
+function siteOf(groups: SiteGroup[], call: MotionCall): [SiteGroup, number, number] | null {
+  for (const [fi, f] of (call.motionFrames ?? []).entries()) {
     for (const g of groups) {
       if (g.beat !== call.beat || g.file !== f.file) continue;
       const at = (g.lines[f.line - 1] ?? Infinity) + f.col - 1;
       if (at < g.reg.start || at >= g.reg.end) continue;
       const hits = g.cues.map((c, i) => [c, i] as const).filter(([c]) => c.start <= at && at < c.end);
       const best = hits.sort(([a], [b]) => a.end - a.start - (b.end - b.start))[0];
-      if (best) return [g, best[1]];
+      if (best) return [g, best[1], fi];
     }
   }
   return null;
@@ -240,18 +250,32 @@ function joined(rec: Recording, calls: MotionCall[]) {
   };
 }
 
-/** Times a site ran. A beat runs once, so a helper site outside a loop ran at most once however
- *  many calls it made; a direct site ran once per CALLS_PER_INVOCATION calls. */
-function siteCount(cue: StaticCue, calls: number): number {
-  if (cue.lock === 'helper') return calls ? 1 : 0;
-  return Math.ceil(calls / (CALLS_PER_INVOCATION[cue.key.method.replace(/^T\./, '')] ?? 1));
+/** Times a helper site ran. Calls are grouped by the frames outside the site (one group per
+ *  caller context, as for a nested function called twice); within a group each run of the helper
+ *  repeats its first engine call's inner frames once (as across loop iterations). */
+function helperCount(calls: Joined[]): number {
+  const key = (fs: (CallLoc | undefined)[]) => JSON.stringify(fs.map((f) => f && [f.file, f.line, f.col]));
+  const outer = new Map<string, Joined[]>();
+  for (const j of calls) {
+    const k = key((j.call.motionFrames ?? []).slice(j.frame + 1));
+    outer.set(k, [...(outer.get(k) ?? []), j]);
+  }
+  const inner = (j: Joined) => key([j.call.loc, ...(j.call.motionFrames ?? []).slice(0, j.frame)]);
+  return [...outer.values()].reduce((n, js) => n + js.filter((j) => inner(j) === inner(js[0]!)).length, 0);
 }
 
-function jsRow(g: SiteGroup, cue: StaticCue, rec: Recording, calls: MotionCall[]): TalkCue {
+/** Times a site ran: a helper by its runs, a direct site once per CALLS_PER_INVOCATION calls. */
+function siteCount(cue: StaticCue, isHelper: boolean, calls: Joined[]): number {
+  if (isHelper) return helperCount(calls);
+  return Math.ceil(calls.length / (CALLS_PER_INVOCATION[cue.key.method.replace(/^T\./, '')] ?? 1));
+}
+
+function jsRow(g: SiteGroup, ci: number, rec: Recording, calls: Joined[]): TalkCue {
+  const cue = g.cues[ci]!;
   const { key, start, end, ...rest } = cue;
   return {
     beat: g.beat, origin: 'js', method: key.method, sel: key.sel, key, file: g.file, range: [start, end],
-    count: siteCount(cue, calls.length), ...rest, ...joined(rec, calls),
+    count: siteCount(cue, g.helper[ci]!, calls), ...rest, ...joined(rec, calls.map((j) => j.call)),
   };
 }
 
@@ -268,18 +292,18 @@ function buildRows(rec: Recording, beat: string): TalkCue[] {
  *  target the rows that animate that element key. */
 export function talkCues(talk: LoadedTalk, rec: Recording, o: TalkCuesOptions = {}): TalkCue[] {
   const groups = siteGroups(talk);
-  const joinedCalls = new Map<string, MotionCall[]>();
+  const joinedCalls = new Map<string, Joined[]>();
   for (const b of rec.beats.values()) {
     for (const c of b.calls) {
       const hit = c.origin ? null : siteOf(groups, c);
       if (!hit) continue;
       const id = `${groups.indexOf(hit[0])}:${hit[1]}`;
-      joinedCalls.set(id, [...(joinedCalls.get(id) ?? []), c]);
+      joinedCalls.set(id, [...(joinedCalls.get(id) ?? []), { call: c, frame: hit[2] }]);
     }
   }
   const beats = [...new Set([...rec.beats.keys(), ...groups.map((g) => g.beat)])].filter((b) => o.ref === undefined || b === o.ref);
   const rows = beats.flatMap((beat) => [
-    ...groups.flatMap((g, gi) => (g.beat !== beat ? [] : g.cues.map((cue, ci) => jsRow(g, cue, rec, joinedCalls.get(`${gi}:${ci}`) ?? [])))),
+    ...groups.flatMap((g, gi) => (g.beat !== beat ? [] : g.cues.map((_, ci) => jsRow(g, ci, rec, joinedCalls.get(`${gi}:${ci}`) ?? [])))),
     ...buildRows(rec, beat),
   ]);
   return o.target === undefined ? rows : rows.filter((r) => r.targets.includes(o.target!));

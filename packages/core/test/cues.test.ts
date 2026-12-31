@@ -186,6 +186,25 @@ describe('talkCues on small talks', () => {
     expect(rows.map((r) => [r.method, r.lock, r.count, r.start])).toEqual([['pop', 'helper', 1, 1], ['pop', 'helper', 1, 2]]);
   });
 
+  it('maps frames after a lone CR or a U+2028 to the right site', () => {
+    for (const body of ["  B.in('#h', 0);\r  B.out('#h', 2);", "  /* a\u2028b */ B.in('#h', 0);\u2029  B.out('#n', 1);"]) {
+      const t = oneChapter([['x', body]], SCENE);
+      const rec = recordTalk(t);
+      const rows = talkCues(t, rec);
+      expect(rows.map((r) => [r.method, r.count])).toEqual([['in', 1], ['out', 1]]);
+      expect(rows.reduce((n, r) => n + r.calls, 0)).toBe(rec.beats.get('c.x')!.calls.length);
+    }
+  });
+
+  it('counts a helper site by its runs, not its engine calls', () => {
+    const t = oneChapter([['x', `  for (let i = 0; i < 3; i++) pop(B, i);\n  const f = () => pop(B, 5);\n  f();\n  f();`]], SCENE);
+    const motion = t.chapters[0]!.motion!;
+    const helper = `function pop(B, t) {\n  B.in('#h', t);\n  B.out('#h', t + 1);\n}\n`;
+    const withHelper = { ...t, chapters: [{ ...t.chapters[0]!, motion: { ...motion, text: helper + motion.text } }] };
+    const rows = talkCues(withHelper, recordTalk(withHelper));
+    expect(rows.map((r) => [r.method, r.lock, r.count, r.calls])).toEqual([['pop', 'loop', 3, 6], ['pop', 'helper', 2, 4]]);
+  });
+
   it('turns effect build steps into build rows with their step index', () => {
     const spine = spineOf([{ id: 'c', scene: 'scenes/c.html', motion: 'beats/c.js', beats: [{ id: 'y', hold: 5, builds: [
       { sel: '#h', effect: 'in', t: 0.2 }, { sel: '.row', effect: 'out', start: 'after' },
