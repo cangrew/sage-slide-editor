@@ -314,7 +314,7 @@ export interface StyleArgs {
  * `id` may be an element address (`g1>div.t`: an element without an id under #g1; see core
  * edit-html.ts): the edit gives it an id first, returned as `assigned`.
  */
-export interface EditOps {
+export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
@@ -328,8 +328,17 @@ export interface EditOps {
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
 }
+export type LeafOpName = keyof LeafEditOps;
+export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const MAX_BATCH_OPS = 200;
+
+/** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
+export interface EditOps extends LeafEditOps {
+  batch: { title: string; ops: LeafEditParams[] };
+}
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const EDIT_OPS: readonly EditOpName[] = [...LEAF_OPS, 'batch'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -384,7 +393,7 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
-const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
+const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
@@ -444,13 +453,29 @@ export function checkEditResult(r: unknown): Problems {
   ];
 }
 
+/** Checks `{op, args}` at `at`; a batch's steps (`inBatch`) are leaf ops only. */
+function checkEditOp(p: unknown, at: string, inBatch = false): Problems {
+  if (!isObj(p)) return [`${at}: expected an object`];
+  const problems = keys(p, at, ['op', 'args']);
+  if (p.op === 'batch') return [...problems, ...(inBatch ? [`${at}.op: a batch cannot contain a batch`] : checkBatchArgs(p.args, `${at}.args`))];
+  if (!LEAF_OPS.includes(p.op as LeafOpName)) return [...problems, `${at}.op: expected one of ${(inBatch ? LEAF_OPS : EDIT_OPS).join(', ')}`];
+  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName])];
+}
+
+function checkBatchArgs(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [`${at}: expected an object`];
+  const ops = a.ops;
+  return [
+    ...keys(a, at, ['title', 'ops']),
+    ...('title' in a ? want(isStr(a.title) && a.title.trim().length > 0, `${at}.title: expected a non-empty string`) : []),
+    ...(!('ops' in a) ? [] : Array.isArray(ops) && ops.length >= 1 && ops.length <= MAX_BATCH_OPS
+      ? ops.flatMap((o, i) => checkEditOp(o, `${at}.ops[${i}]`, true))
+      : [`${at}.ops: expected 1 to ${MAX_BATCH_OPS} ops`]),
+  ];
+}
+
 export const editParamCheckers: { [M in keyof EditMethods]: (p: unknown) => Problems } = {
-  'talk.edit': (p) => {
-    if (!isObj(p)) return ['params: expected an object'];
-    const problems = keys(p, 'params', ['op', 'args']);
-    if (!EDIT_OPS.includes(p.op as EditOpName)) return [...problems, `params.op: expected one of ${EDIT_OPS.join(', ')}`];
-    return [...problems, ...checkArgsShape(p.args, 'params.args', EDIT_ARGS[p.op as EditOpName])];
-  },
+  'talk.edit': (p) => checkEditOp(p, 'params'),
   'talk.revert': (p) => checkInverse(p, 'params'),
 };
 
