@@ -82,6 +82,9 @@ describe('build steps (origin build)', () => {
   const PRESETS = {
     rise: { format: 'sage-preset/1', id: 'rise', name: 'Rise', category: 'entrance', dur: 0.5, params: {},
       calls: [{ fn: 'anim', dur: 'dur', kf: [{ opacity: 0 }, { opacity: 1 }] }, { fn: 'anim', sub: ' .w', at: 0.1, dur: 0.2, stagger: 0.1, kf: [{ opacity: 0 }, { opacity: 1 }] }] },
+    words: { format: 'sage-preset/1', id: 'words', name: 'Words', category: 'entrance', dur: 0.5, params: {},
+      calls: [{ fn: 'anim', dur: 'dur', kf: [{ opacity: 0 }, { opacity: 1 }] }, { fn: 'anim', sub: ' .w', dur: 0.5, stagger: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }] }] },
+    tw: { format: 'sage-preset/1', id: 'tw', name: 'Typewriter', category: 'emphasis', dur: 1, params: {}, calls: [{ fn: 'type', dur: 'dur', kf: [{ type: 0 }, { type: 1 }] }] },
     trace: { format: 'sage-preset/1', id: 'trace', name: 'Trace', category: 'emphasis', dur: 1, params: {}, calls: [{ fn: 'draw', dur: 'dur', kf: [{ draw: 0 }, { draw: 1 }] }] },
   };
   const talkWith = (builds: unknown[], body = '', hold?: number) => mini(spineOf(
@@ -129,5 +132,17 @@ describe('build steps (origin build)', () => {
     const r = recordTalk(talkWith([{ sel: '[[', effect: 'in', t: 0 }, { sel: '#h', effect: 'show', t: 1 }]));
     expect(r.beats.get('c.y')).toMatchObject({ builds: 1, lastEnd: 1.01, calls: [{ method: 'show', build: 1 }] });
     expect(r.diagnostics).toMatchObject([{ code: 'record-beat-failed', severity: 'warning', beat: 'c.y' }]);
+  });
+
+  it('an after step waits for a staggered sub selector that matches more elements than the step', () => {
+    const r = recordTalk(talkWith([{ sel: '#h', preset: 'words', t: 0 }, { sel: '#p', effect: 'in', start: 'after', dur: 0.1 }]));
+    const calls = r.beats.get('c.y')!.calls;
+    expect(calls.find((c) => c.sel === '#h .w')).toMatchObject({ n: 3, end: 6.5 });
+    expect(calls.find((c) => c.sel === '#p')).toMatchObject({ method: 'in', start: 6.5, build: 1 });
+  });
+
+  it('keeps the lowered fn, so a preset type call is visible as runtime text', () => {
+    const r = recordTalk(talkWith([{ sel: '#n', preset: 'tw', t: 0 }]));
+    expect(r.beats.get('c.y')!.calls).toMatchObject([{ method: 'preset:tw', fn: 'type', sel: '#n', origin: 'build' }]);
   });
 });

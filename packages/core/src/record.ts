@@ -39,6 +39,8 @@ export interface MotionCall {
   /** 'build' for calls a talk.json build step made (absent for beat JS), with the step's index in builds. */
   origin?: 'build' | undefined;
   build?: number | undefined;
+  /** For build calls: the lowered fn (`type` rewrites text even when method is `preset:<id>`). */
+  fn?: string | undefined;
 }
 export interface CallLoc { file: string; line: number; col: number }
 
@@ -221,7 +223,7 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     return [...stage.querySelectorAll(sel)];
   };
   // Set while build steps run, so their calls carry origin 'build' and the step index.
-  let tag: { origin: 'build'; build: number } | null = null;
+  let tag: { origin: 'build'; build: number; fn?: string } | null = null;
   const push = (c: Omit<MotionCall, 'beat' | 'loc' | 'beatLoc'>) => {
     if (!cur) return;
     const w = where();
@@ -312,8 +314,10 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     });
     const starts = resolveAnchors(steps.map((s): LoweredStep => s.step), lastEndAbs - start, (sel) => els(sel).length);
     steps.forEach(({ step, i, method }, k) => {
-      tag = { origin: 'build', build: i };
-      for (const c of step.x) playCall(c, step.sel + (c.sub ?? ''), r6(start + starts[k]! + c.at), method);
+      for (const c of step.x) {
+        tag = { origin: 'build', build: i, fn: c.fn };
+        playCall(c, step.sel + (c.sub ?? ''), r6(start + starts[k]! + c.at), method);
+      }
     });
     tag = null;
     return steps.length;
