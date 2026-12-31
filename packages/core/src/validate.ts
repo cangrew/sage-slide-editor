@@ -22,7 +22,9 @@
 //                                  at the step in talk.json; the step is skipped
 //   build-step-unknown-key (warning)  a build step key no step or its effect reads
 //   preset-invalid (error)         a talk preset (spine presets member) that fails sage-preset/1,
-//                                  at presets.<id>; the preset is left out of the catalog
+//                                  at presets.<id>; the preset is left out of the catalog. Also a
+//                                  valid one whose defaults do not expand (its steps then skip
+//                                  preset-param-invalid unless their own params or dur fix it)
 //   preset-shadows-builtin (info)  a talk preset whose id is also a built-in's, at presets.<id>
 //   preset-unknown (error)         a preset step naming no built-in or valid talk preset, at the
 //                                  step; the step is skipped
@@ -49,7 +51,7 @@
 //   render-page-error (error)      the compiled film threw in the browser
 import { parse as parseJs } from 'acorn';
 import { checkBuildStep } from './builds.ts';
-import { BUILTIN_PRESETS, lowerPresetStep, presetCatalog, type PresetCatalog } from './presets/index.ts';
+import { BUILTIN_PRESETS, expandPreset, lowerPresetStep, presetCatalog, type PresetCatalog } from './presets/index.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { assetRefs, cssUrls, isLocalRef, sceneElements } from './html.ts';
 import { offsetOf } from './jsonast.ts';
@@ -202,9 +204,11 @@ type Where = { file: string; text: string; offset: number };
 function talkPresetDiagnostics(raw: unknown, presetAt: (id: string) => Where): Diagnostic[] {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
   return Object.entries(raw).filter(([id]) => id !== '__proto__').flatMap(([id, doc]) => {
-    const { problems, notes } = presetCatalog({ [id]: doc }, BUILTIN_PRESETS);
+    const { catalog, problems, notes } = presetCatalog({ [id]: doc }, BUILTIN_PRESETS);
+    const entry = catalog.get(id);
+    const defaults = entry?.scope === 'talk' ? expandPreset(entry.doc).problems.map((m) => `presets.${id}: ${m}`) : [];
     return [
-      ...problems.map((m) => diag('preset-invalid', 'error', m, presetAt(id))),
+      ...[...problems, ...defaults].map((m) => diag('preset-invalid', 'error', m, presetAt(id))),
       ...notes.map((m) => diag('preset-shadows-builtin', 'info', m, presetAt(id))),
     ];
   });
@@ -215,6 +219,8 @@ function presetStepDiagnostics(step: Record<string, unknown>, catalog: PresetCat
   if (typeof step.preset !== 'string') return [];
   if (!catalog.has(step.preset)) return [diag('preset-unknown', 'error', `${label}: "${step.preset}" is not a known preset`, where)];
   const { calls, problems } = lowerPresetStep({ ...step, sel: String(step.sel ?? ''), preset: step.preset }, catalog);
+  // A preset whose own defaults fail is preset-invalid at presets.<id>; do not blame the step.
+  if (!calls && !expandPreset(catalog.get(step.preset)!.doc).calls) return [];
   const severity = calls ? 'warning' : 'error';
   return problems.map((m) => diag('preset-param-invalid', severity, `${label}: preset "${step.preset}": ${m}`, where));
 }

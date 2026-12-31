@@ -159,6 +159,28 @@ describe('validate: one positive and one negative per code', () => {
     expect(find(ds, 'build-step-invalid')).toHaveLength(1);
   });
 
+  it('a talk preset whose defaults fail to expand is preset-invalid at presets.<id>, not at its steps', () => {
+    const broken = { ...presetDoc('mine'), calls: [{ fn: 'anim', dur: 'dur * 1000', kf: [{ opacity: 0 }, { opacity: 1 }] }] };
+    const lone = withPresets({ mine: broken });
+    const [inv, ...rest] = find(codes(lone), 'preset-invalid');
+    expect(rest).toEqual([]);
+    expect(inv).toMatchObject({ file: 'talk.json', severity: 'error' });
+    expect(inv!.message).toMatch(/^presets\.mine: calls\.0\.dur: 500 is not between/);
+    expect(lone.spineFile!.text.split('\n')[inv!.line! - 1]).toContain('"mine": {');
+    const used = mini(spineOf([{ id: 'c', scene: 'scenes/c.html', beats: [{ id: 'a', hold: 2, builds: [{ sel: '#h', preset: 'mine', t: 0 }, { sel: '#p', preset: 'mine', t: 0, params: { nope: 1 } }] } as never] }], { presets: { mine: broken } }), { 'scenes/c.html': SCENE }, A);
+    const ds = codes(used);
+    expect(find(ds, 'preset-invalid')).toHaveLength(1);
+    expect(find(ds, 'preset-param-invalid')).toEqual([]);
+  });
+
+  it('a step dur that rescues a preset whose default dur fails still reports its own param problems', () => {
+    const doc = { ...presetDoc('mine'), params: { x: { type: 'number', default: 1 } }, calls: [{ fn: 'anim', dur: 'dur * 200', kf: [{ opacity: 0 }, { opacity: 1 }] }] };
+    const t = mini(spineOf([{ id: 'c', scene: 'scenes/c.html', beats: [{ id: 'a', hold: 2, builds: [{ sel: '#h', preset: 'mine', t: 0, dur: 0.1, params: { nope: 1 } }] } as never] }], { presets: { mine: doc } }), { 'scenes/c.html': SCENE }, A);
+    const ds = codes(t);
+    expect(find(ds, 'preset-invalid')).toHaveLength(1);
+    expect(find(ds, 'preset-param-invalid').map((d) => d.severity)).toEqual(['warning']);
+  });
+
   it('on an issta26 copy, a misspelled preset in tools.rr reports preset-unknown at its talk.json line', () => {
     const disk = diskHost(ISSTA);
     const spine = JSON.parse(disk.read('talk.json')!);
