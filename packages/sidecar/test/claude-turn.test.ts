@@ -155,6 +155,13 @@ describe('turnInverse', () => {
     ]);
     expect(inv).toEqual({ patches: [{ file: 'beats/a.js', range: [13, 14], newText: '4' }], digests: { 'beats/a.js': sha256(after) } });
   });
+
+  it('never splits a surrogate pair when an astral character changes', () => {
+    const before = 'x\u{1F600}y', after = 'x\u{1F601}y';
+    const { patches } = turnInverse([{ rel: 'scenes/e.html', before, after }]);
+    expect(patches).toEqual([{ file: 'scenes/e.html', range: [1, 3], newText: '\u{1F600}' }]);
+    expect(() => encodeURIComponent(patches[0]!.newText)).not.toThrow();
+  });
 });
 
 describe('Session claude.turn', () => {
