@@ -73,6 +73,18 @@ describe('publicSpine', () => {
 });
 
 describe('renderPublic', () => {
+  it('keeps lowered build steps in the public cut and drops presets', () => {
+    const fade = { format: 'sage-preset/1', id: 'fade', name: 'Fade', category: 'entrance', dur: 0.5, params: {}, calls: [{ fn: 'anim', dur: 'dur', kf: [{ opacity: 0 }, { opacity: 1 }] }] };
+    const dir = talkOnDisk({ spine: {
+      presets: { fade },
+      public: { id: 'end', label: 'Paper', tail: 0, scene: 'scenes/end.html', motion: 'beats/end.js', beats: [{ id: 'end', label: 'Paper', hold: 1.5, builds: [{ sel: '#eh', preset: 'fade', start: 'after' }] }] },
+    } });
+    const html = renderPublic(loadTalk(dir)).html!;
+    const s = JSON.parse(html.match(/id="talk-spine">\n(.*)\n<\/script>/)![1]!);
+    expect('presets' in s).toBe(false);
+    expect(s.chapters.at(-1).beats[0].builds).toMatchObject([{ sel: '#eh', start: 'after', t: 0, x: [{ fn: 'anim', dur: 0.5 }] }]);
+  });
+
   it('cuts by the spine and inlines everything', () => {
     const dir = talkOnDisk();
     const r = renderPublic(loadTalk(dir));

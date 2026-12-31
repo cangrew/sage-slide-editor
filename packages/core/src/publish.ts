@@ -22,6 +22,7 @@
 // (build-public.py skipped a pattern that no longer matched without a word).
 import fs from 'node:fs';
 import path from 'node:path';
+import { filmSpine, talkCatalog } from './builds.ts';
 import { defaultEngineDir } from './compile.ts';
 import { checkScript } from './compile.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
@@ -329,7 +330,7 @@ export function renderPublic(talk: LoadedTalk, opts: PublishOptions = {}): { htm
   const theme = talk.theme ? inlineCss(talk.theme.text, talk.theme.path) : '';
   const overrides = Object.keys(opts.overrides?.text ?? {}).length ? { text: opts.overrides!.text! } : null;
   const script = (f: SourceFile) => `<script>\n${scriptSafe(inlineHtml(trimEnd(f.text), f.path))}\n//# sourceURL=${f.path}\n</script>`;
-  const spineJson = JSON.stringify(publicSpine(talk.raw)).replace(/</g, '\\u003c');
+  const spineJson = JSON.stringify(publicSpine(filmSpine(talk.raw, talkCatalog(talk.raw)))).replace(/</g, '\\u003c');
   const title = `${esc(spine.title)}${spine.venue ? ' — ' + esc(spine.venue) : ''}`;
   const html = `<!doctype html>
 <html lang="en">
