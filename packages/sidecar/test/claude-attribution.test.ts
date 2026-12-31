@@ -138,6 +138,12 @@ describe('motionChanges', () => {
     const after = swapped(MOTION, "Talk.beat('tools.oh', (B) => B.lib.tools.tool(B, 4, 0.4));    // @158.1\n", '');
     expect(motionChanges(MOTION, after)).toEqual([{ beat: 'tools.oh', change: 'removed' }]);
   });
+
+  it('compares every registration of a repeated beat id, the live last one included', () => {
+    const dup = "Talk.beat('c.a', (B) => B.in('#x', 0));\nTalk.beat('c.a', (B) => B.in('#x', 1));\n";
+    expect(motionChanges(dup, swapped(dup, "'#x', 1", "'#x', 2"))).toEqual([{ beat: 'c.a', change: 'changed' }]);
+    expect(motionChanges(dup, "Talk.beat('c.a', (B) => B.in('#x', 0));\n")).toEqual([{ beat: 'c.a', change: 'changed' }]);
+  });
 });
 
 describe('spineChanges', () => {
@@ -183,6 +189,13 @@ describe('spineChanges', () => {
     expect(spineChanges('{}', '{"chapters":{}}')).toEqual([]);
     expect(spineChanges('{}', '{"chapters":[null,{"id":"c","beats":{}},{"id":"d","beats":[null,{"id":"b"}]}]}')).toEqual([{ beat: 'd.b', change: 'added' }]);
   });
+
+  it('compares every copy of a duplicated beat, and keeps dotted ids apart', () => {
+    const dup = (notes: string) => JSON.stringify({ chapters: [{ id: 'c', beats: [{ id: 'a' }, { id: 'a', notes }] }] });
+    expect(spineChanges(dup('x'), dup('y'))).toEqual([{ beat: 'c.a', change: 'changed' }]);
+    const dotted = (notes: number) => JSON.stringify({ chapters: [{ id: 'a.b', beats: [{ id: 'c' }] }, { id: 'a', beats: [{ id: 'b.c', notes }] }] });
+    expect(spineChanges(dotted(1), dotted(2))).toEqual([{ beat: 'a.b.c', change: 'changed' }]);
+  });
 });
 
 describe('attribute', () => {
@@ -210,5 +223,19 @@ describe('attribute', () => {
   it('gives no beat to a chapter without beats', () => {
     const changes = [{ id: 'x', change: 'added' as const, made: null }];
     expect(attribute({ id: 'empty', beats: [] }, null, changes)).toEqual([{ id: 'x', change: 'added', made: null, beat: null }]);
+  });
+
+  it('maps by a mention inside a registration, skipping preamble text', () => {
+    const preamble = "// helper uses #x\nTalk.beat('c.a', (B) => {});\nTalk.beat('c.b', (B) => B.in('#x', 0));\n";
+    const changes = [{ id: 'x', change: 'changed' as const, made: null }];
+    expect(attribute({ id: 'c', beats: [{ id: 'a' }, { id: 'b' }] }, preamble, changes)[0]!.beat).toBe('c.b');
+  });
+
+  it('survives a half-edited chapter shape', () => {
+    const changes = [{ id: 'x', change: 'changed' as const, made: null }];
+    const bad = (beats: unknown) => attribute({ id: 'c', beats } as never, null, changes)[0]!.beat;
+    expect(bad([{ id: 'a', builds: [null, 3] }])).toBe('c.a');
+    expect(bad({})).toBeNull();
+    expect(bad([{ builds: 'no' }, { id: 'b', builds: {} }])).toBe('c.b');
   });
 });
