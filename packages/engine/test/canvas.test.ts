@@ -886,3 +886,69 @@ describe('building (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('arrow endpoint handles (opts.build)', () => {
+  // core template('arrow', {id: 'arr', from: {x: 200, y: 300}, to: {x: 600, y: 300}})
+  const ARROW = '<svg class="x-arrow" id="arr" data-made="app" data-head="end" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px;overflow:visible;color:#333"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="head" d="M412 12 L402 17 L402 7 Z" fill="currentColor"/></svg>';
+  const openArrow = async (build: boolean) => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build });
+    await p.evaluate((html) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', html); (window as any).SageCanvas.select('arr'); }, ARROW);
+    await msgs(p);
+    return p;
+  };
+  const ends = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-end'))
+    .filter((n) => n.style.display !== 'none').map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.end, r.left + r.width / 2, r.top + r.height / 2]; }));
+  const shown = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-h')).filter((n) => n.style.display !== 'none').length);
+
+  it('shows two endpoint handles at the tips and no box handles', async () => {
+    const p = await openArrow(true);
+    expect(await shown(p)).toBe(0);
+    expect(await ends(p)).toEqual([['from', 200, 300], ['to', 600, 300]]);
+    await p.close();
+  });
+
+  it('an endpoint drag previews and posts arrow; smart guides snap unless the noSnapKey is held', async () => {
+    const p = await openArrow(true);
+    await p.mouse.move(600, 300);
+    await p.mouse.down();
+    await p.mouse.move(720, 380, { steps: 4 });
+    expect(await p.evaluate(() => { const l = document.querySelector('.sage-canvas-overlay .sc-prev line')!; return ['x1', 'y1', 'x2', 'y2'].map((k) => +l.getAttribute(k)!); })).toEqual([200, 300, 720, 380]);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } }]);
+    await drag(p, { x: 200, y: 300 }, 547, 82); // x 747 snaps to #b's centre line 750
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 750, y: 382 }, to: { x: 600, y: 300 } }]);
+    await drag(p, { x: 200, y: 300 }, 547, 82, true);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 747, y: 382 }, to: { x: 600, y: 300 } }]);
+    await p.close();
+  });
+
+  it('Shift snaps the angle to 45 degree steps', async () => {
+    const p = await openArrow(true);
+    await p.keyboard.down('Shift');
+    await drag(p, { x: 600, y: 300 }, 120, 30);
+    await drag(p, { x: 600, y: 300 }, 100, 330);
+    await p.keyboard.up('Shift');
+    const [flat, diag] = (await msgs(p)) as unknown as { to: { x: number; y: number } }[];
+    expect(flat!.to.y).toBe(300);
+    expect(flat!.to.x).toBeCloseTo(200 + Math.hypot(520, 30), 1);
+    expect(diag!.to.x - 200).toBeCloseTo(diag!.to.y - 300, 1);
+    expect(diag!.to.x - 200).toBeCloseTo(Math.hypot(500, 330) / Math.SQRT2, 1);
+    await p.close();
+  });
+
+  it('a body drag moves the arrow as a box', async () => {
+    const p = await openArrow(true);
+    await drag(p, { x: 400, y: 300 }, 40, 27, true); // Meta: no smart guides
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'arr', left: 228, top: 315 }]);
+    await p.close();
+  });
+
+  it('without opts.build nothing changes: no endpoint handles and no move', async () => {
+    const p = await openArrow(false);
+    expect(await ends(p)).toEqual([]);
+    expect(await shown(p)).toBe(0);
+    await drag(p, { x: 400, y: 300 }, 40, 27);
+    expect((await msgs(p)).filter((m) => m.type !== 'select')).toEqual([]);
+    await p.close();
+  });
+});
