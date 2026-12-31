@@ -11,7 +11,7 @@ export const FILE_CAP = 2 * 1024 * 1024;
 export const TURN_CAP = 16 * 1024 * 1024;
 
 export type OtherWriter = 'app' | 'external';
-export type ExcludeReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external';
+export type ExcludeReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external' | 'deleted';
 /**
  * Reads a talk-relative file, or null when it is missing. Return 'tooLarge' for a file over
  * FILE_CAP (found with a stat) so it is never read whole. A throw is recorded, not rethrown.
@@ -183,11 +183,16 @@ export function turnChanges(files: readonly TurnFile[], read: ReadText): { beats
   return { beats: [...beats].sort(), elements };
 }
 
+/** The files Claude wrote that were gone at turn end: talk.revert cannot recreate them. */
+function deleted(files: readonly TurnFile[]): Excluded[] {
+  return files.filter((f) => f.before !== null && f.after === null).map(({ rel }) => ({ rel, reason: 'deleted' }));
+}
+
 /** The claude.turn report of a finished turn, or null when the turn wrote and excluded nothing. */
 export function turnParams(turn: number, record: TurnRecord, read: ReadText): ClaudeTurnParams | null {
   const inverse = turnInverse(record.files);
   const files = Object.keys(inverse.digests).sort();
-  const excluded = record.excluded.map(({ rel, reason }) => ({ file: rel, reason }));
+  const excluded = [...record.excluded, ...deleted(record.files)].map(({ rel, reason }) => ({ file: rel, reason }));
   if (!files.length && !excluded.length) return null;
   return { turn, files, ...turnChanges(record.files, read), ...(excluded.length ? { excluded } : {}), inverse };
 }

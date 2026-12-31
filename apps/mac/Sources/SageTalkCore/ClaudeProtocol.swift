@@ -144,7 +144,7 @@ public enum ClaudeProtocol {
         public var made: String?
     }
 
-    public enum TurnExcludedReason: String, Codable, Sendable { case mixed, created, tooLarge, binary, external }
+    public enum TurnExcludedReason: String, Codable, Sendable { case mixed, created, tooLarge, binary, external, deleted }
 
     public struct TurnExcluded: Codable, Equatable, Sendable {
         public var file: String

@@ -685,8 +685,8 @@ export interface ClaudeResultParams {
 export interface ClaudeTurnElement { id: string; beat?: string; made?: string }
 
 /** Why a file Claude wrote is left out of the turn's inverse. */
-export type ClaudeTurnExcludedReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external';
-export const CLAUDE_TURN_EXCLUDED_REASONS: readonly ClaudeTurnExcludedReason[] = ['mixed', 'created', 'tooLarge', 'binary', 'external'];
+export type ClaudeTurnExcludedReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external' | 'deleted';
+export const CLAUDE_TURN_EXCLUDED_REASONS: readonly ClaudeTurnExcludedReason[] = ['mixed', 'created', 'tooLarge', 'binary', 'external', 'deleted'];
 
 /** Sent once after a turn that wrote talk files: what changed and how to undo it with talk.revert. */
 export interface ClaudeTurnParams {

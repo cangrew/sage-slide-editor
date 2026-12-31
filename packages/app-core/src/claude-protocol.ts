@@ -107,7 +107,7 @@ const turnParams = z.object({
   elements: z.array(z.object({ id: str, beat: str.exactOptional(), made: str.exactOptional() })),
   excluded: z.array(z.object({
     file: str,
-    reason: z.enum(['mixed', 'created', 'tooLarge', 'binary', 'external']),
+    reason: z.enum(['mixed', 'created', 'tooLarge', 'binary', 'external', 'deleted']),
   })).exactOptional(),
   inverse: inverseSchema,
 }) satisfies z.ZodType<TurnParams>;

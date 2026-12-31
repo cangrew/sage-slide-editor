@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeTurnRecorder, FILE_CAP, TURN_CAP, turnInverse } from '../src/claude/turn.ts';
+import { ClaudeTurnRecorder, FILE_CAP, TURN_CAP, turnInverse, turnParams } from '../src/claude/turn.ts';
 import { sha256 } from '../src/edit.ts';
 import { claudeNotificationCheckers, type ClaudeTurnParams } from '../src/protocol.ts';
 import { Session } from '../src/session.ts';
@@ -161,6 +161,15 @@ describe('turnInverse', () => {
     const { patches } = turnInverse([{ rel: 'scenes/e.html', before, after }]);
     expect(patches).toEqual([{ file: 'scenes/e.html', range: [1, 3], newText: '\u{1F600}' }]);
     expect(() => encodeURIComponent(patches[0]!.newText)).not.toThrow();
+  });
+});
+
+describe('turnParams', () => {
+  it('lists a file deleted by turn end as excluded, so a turn of only that file still emits', () => {
+    const files = [{ rel: 'beats/a.js', before: 'Talk.beat("a.x", () => {})', after: null }];
+    const p = turnParams(1, { turn: '1', files, excluded: [] }, () => null);
+    expect(p).toMatchObject({ turn: 1, files: [], excluded: [{ file: 'beats/a.js', reason: 'deleted' }], inverse: { patches: [], digests: {} } });
+    expect(claudeNotificationCheckers['claude.turn'](p)).toEqual([]);
   });
 });
 

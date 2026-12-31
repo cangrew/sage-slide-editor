@@ -312,7 +312,7 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 | `claude.delta` | `{text}`: Markdown to append to the current assistant message |
 | `claude.tool` | `{id, name, summary, status: 'running'\|'done'\|'error'\|'denied', detail?, path?, beat?}` |
 | `claude.result` | `{cost, totalCost, usage: {inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, contextTokens}, sessionId, durationMs, turns, error?: {kind: 'budget'\|'max_turns'\|'execution'\|'interrupted'\|'process', message}}` |
-| `claude.turn` | `{turn, files, beats, elements: [{id, beat?, made?}], excluded?: [{file, reason: 'mixed'\|'created'\|'tooLarge'\|'binary'\|'external'}], inverse: {patches, digests}}` |
+| `claude.turn` | `{turn, files, beats, elements: [{id, beat?, made?}], excluded?: [{file, reason: 'mixed'\|'created'\|'tooLarge'\|'binary'\|'external'\|'deleted'}], inverse: {patches, digests}}` |
 
 - `claude.turn` reports what one turn wrote in the talk: the talk-relative `files` the
   `inverse` restores (apply it with `talk.revert`), the `beats` (`chapter.beat`) and `elements`
