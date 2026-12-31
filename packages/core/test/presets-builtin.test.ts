@@ -93,12 +93,24 @@ describe('built-in presets', () => {
     }
   });
 
-  it.each(inCategory('exit').map(p => [p.id, p] as const))('%s has exactly one keyframe, at opacity 0', (_id, p) => {
+  // wipe-out is exempt from the one-keyframe rule: clip-path cannot interpolate from `none`, so it states its start.
+  it.each(inCategory('exit').map(p => [p.id, p] as const))('%s has exactly one keyframe, at opacity 0', (id, p) => {
     for (const params of [{}, ...variants(p)]) {
       const calls = expandPreset(p, { params }).calls ?? [];
       expect(calls.length).toBe(1);
-      expect(calls.map(c => c.kf.length)).toEqual([1]);
-      expect(calls[0]?.kf[0]?.opacity).toBe(0);
+      expect(calls.map(c => c.kf.length)).toEqual([id === 'wipe-out' ? 2 : 1]);
+      expect(calls[0]?.kf.at(-1)?.opacity).toBe(0);
+    }
+  });
+
+  it('every clip-path exit starts from a defined, unclipped inset', () => {
+    const clipped = inCategory('exit').filter(p => animated(expanded(p)).has('clipPath'));
+    expect(clipped.map(p => p.id)).toEqual(['wipe-out']);
+    for (const p of clipped) {
+      for (const params of [{}, ...variants(p)]) {
+        const [first] = expandPreset(p, { params }).calls?.[0]?.kf ?? [];
+        expect(first, JSON.stringify(params)).toEqual({ clipPath: 'inset(0% 0% 0% 0%)' });
+      }
     }
   });
 

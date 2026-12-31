@@ -63,7 +63,10 @@
     },
     "calls": [{
       "fn": "anim", "dur": "dur", "ease": "inOut",
-      "kf": [{ "opacity": 0, "clipPath": "inset({direction.t * 100}% {direction.r * 100}% {direction.b * 100}% {direction.l * 100}%)" }]
+      "kf": [
+        { "clipPath": "inset(0% 0% 0% 0%)" },
+        { "opacity": 0, "clipPath": "inset({direction.t * 100}% {direction.r * 100}% {direction.b * 100}% {direction.l * 100}%)" }
+      ]
     }]
   }
 ]
