@@ -12,12 +12,22 @@ export const FORMAT_VERSION = 'sage-talk/1' as const;
 const Id = z.string().regex(/^[A-Za-z0-9_-]+$/, 'ids use letters, digits, "-" and "_" only');
 const Time = z.number().finite().nonnegative();
 
-/** PLAN 3.4 declarative build step. Accepted by the schema; the runtime does not run them yet. */
+/**
+ * PLAN 3.4 declarative build step: an effect step or a preset step. Deliberately loose (no refine)
+ * so one bad step never nulls the spine; checkBuildStep (builds.ts) reports what is wrong.
+ */
 export const BuildStepSchema = z.object({
   sel: z.string(),
-  effect: z.enum(['in', 'out', 'show', 'hide', 'words', 'anim', 'set']),
-  t: Time,
-  dur: Time.optional(),
+  /** Loose like the rest: a with or after step may leave t out, and checkBuildStep checks its value. */
+  t: z.unknown().optional(),
+  effect: z.string().optional(),
+  preset: z.string().optional(),
+  params: z.unknown().optional(),
+  start: z.unknown().optional(),
+  dur: z.unknown().optional(),
+  ease: z.unknown().optional(),
+  repeat: z.unknown().optional(),
+  stagger: z.unknown().optional(),
 }).catchall(z.unknown());
 
 export const BeatSchema = z.object({
@@ -68,6 +78,12 @@ export const SpineSchema = z.object({
   defaults: z.object({ holdPad: Time.optional(), /** Seconds after the last hold; runtime default 1.0. */ tail: Time.optional() }).optional(),
   chapters: z.array(ChapterSchema),
   public: PublicSchema.optional(),
+  /**
+   * Talk presets (sage-preset/1) by name. Deliberately permissive so a bad presets member never
+   * nulls the spine: each preset is checked on its own by parsePreset, and a member that is not
+   * an object is dropped (parseSpine reports it as `schema-ignored`).
+   */
+  presets: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 
 export type TalkSpine = z.output<typeof SpineSchema>;
@@ -82,7 +98,7 @@ export const DEFAULT_HOLD_PAD = 1.0;
 export const DEFAULT_TAIL = 1.0;
 
 const KNOWN: Record<string, readonly string[]> = {
-  root: ['format', 'title', 'venue', 'stage', 'theme', 'layers', 'lib', 'materials', 'defaults', 'chapters', 'public'],
+  root: ['format', 'title', 'venue', 'stage', 'theme', 'layers', 'lib', 'materials', 'defaults', 'chapters', 'public', 'presets'],
   stage: ['width', 'height'],
   defaults: ['holdPad', 'tail'],
   chapter: ['id', 'label', 'scene', 'motion', 'dark', 'private', 'backup', 'beats'],
@@ -113,14 +129,31 @@ function unknownKeys(raw: unknown): { path: (string | number)[]; key: string }[]
   return out;
 }
 
+/** Preset names a plain record cannot hold: zod skips `__proto__`, so the preset would vanish. */
+const RESERVED_PRESET_NAMES: readonly string[] = ['__proto__'];
+
+/** What the schema silently drops from the presets member, so parseSpine can say so. */
+function ignoredPresets(raw: unknown): { path: string[]; message: string }[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Object.hasOwn(raw, 'presets')) return [];
+  const presets = (raw as { presets: unknown }).presets;
+  if (presets === undefined) return [];
+  if (!presets || typeof presets !== 'object' || Array.isArray(presets)) {
+    const got = presets === null ? 'null' : Array.isArray(presets) ? 'an array' : typeof presets;
+    return [{ path: ['presets'], message: `presets: expected an object of presets by name, got ${got}; the member is ignored` }];
+  }
+  return RESERVED_PRESET_NAMES.filter((name) => Object.hasOwn(presets, name))
+    .map((name) => ({ path: ['presets', name], message: `presets.${name}: reserved preset name; the preset is ignored` }));
+}
+
 /**
  * Validate a parsed talk.json value. `ast`/`text` (from jsonast) give diagnostics a location.
- * Codes: `schema-invalid` (error), `schema-unknown-key` (warning).
+ * Codes: `schema-invalid` (error), `schema-unknown-key` (warning), `schema-ignored` (warning).
  */
 export function parseSpine(raw: unknown, loc?: { file: string; text: string; ast: JsonNode }): { spine: TalkSpine | null; diagnostics: Diagnostic[] } {
   const diagnostics: Diagnostic[] = [];
   const where = (path: readonly PropertyKey[]) => (loc ? { file: loc.file, text: loc.text, offset: offsetOf(loc.ast, path) } : {});
   for (const u of unknownKeys(raw)) diagnostics.push(diag('schema-unknown-key', 'warning', `unknown key "${u.key}" at ${u.path.join('.')}`, where(u.path)));
+  for (const g of ignoredPresets(raw)) diagnostics.push(diag('schema-ignored', 'warning', g.message, where(g.path)));
   const r = SpineSchema.safeParse(raw);
   if (!r.success) {
     for (const issue of r.error.issues) {
