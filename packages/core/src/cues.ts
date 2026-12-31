@@ -84,9 +84,11 @@ function readOpts(o: N): { opts: Record<string, CueOptValue>; computed: string[]
   let opts: Record<string, CueOptValue> = {}, computed: string[] = [];
   for (const p of o.properties as N[]) {
     if (p.type !== 'Property' || p.computed || p.kind !== 'init') return null;
+    // A repeated key overrides the earlier one at runtime, so the last occurrence wins.
     const k = p.key.name ?? p.key.value, v = literal(p.value);
-    if (v === undefined) computed = [...computed, k];
-    else opts = { ...opts, [k]: v };
+    const { [k]: _prev, ...rest } = opts;
+    opts = v === undefined ? rest : { ...rest, [k]: v };
+    computed = [...computed.filter((c) => c !== k), ...(v === undefined ? [k] : [])];
   }
   return { opts, computed };
 }

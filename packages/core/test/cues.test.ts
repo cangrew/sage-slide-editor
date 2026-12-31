@@ -63,6 +63,14 @@ describe('staticCues editable fields and literal opts', () => {
     expect(c!.opts).toEqual({ dur: 0.8 });
   });
 
+  it('resolves a repeated option key last-wins', () => {
+    const [a, b] = cuesOf("{ B.in('#a', 0, { dur: 1, dur: k }); B.in('#b', 0, { dur: k, dur: 1 }); }");
+    expect([a!.lock, a!.dur, a!.opts]).toEqual(['computed', null, {}]);
+    expect(a!.editable).not.toContain('dur');
+    expect([b!.lock, b!.dur, b!.opts]).toEqual([null, 1, { dur: 1 }]);
+    expect(b!.editable).toContain('dur');
+  });
+
   it("locks count's format and keeps from editable", () => {
     const [c] = cuesOf("{ B.count('#n', 1, 2, 30, { from: 5, format: (v) => v }); }");
     expect(c!.lock).toBeNull();
