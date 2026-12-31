@@ -36,7 +36,7 @@
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
 //   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
-//                                                               from and to are {x, y} in stage px
+//                                                               from and to are {x, y} in the CSS px of its left and top
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -250,6 +250,7 @@
     },
     /** Stage px per CSS px of the element's own coordinates (a scaled ancestor, e.g. a camera). */
     unit(el) {
+      if (el instanceof SVGSVGElement) { const w = parseFloat(getComputedStyle(el).width); return (w && this.rectOf(el).w / w) || 1; }
       const p = el.offsetParent;
       if (!p || p === this.stage || !this.stage.contains(p) || !p.offsetWidth) return 1;
       return this.rectOf(p).w / p.offsetWidth || 1;
@@ -332,7 +333,8 @@
     isArrow(el) { return !!(this.opts.build && el instanceof SVGSVGElement && el.classList.contains('x-arrow')); },
     /**
      * An arrow's endpoints in stage px, read as core readArrow reads them (a head's tip, else the
-     * shaft's end, plus left and top), with `origin`, the offset from stage px to its CSS px.
+     * shaft's end), mapped through the shaft's screen transform (a scaled parent, the viewBox), with
+     * `origin`, what maps stage px back to its CSS px: left/top plus the stage delta over `u`.
      */
     arrowEnds(el) {
       const line = el.querySelector(':scope > line.shaft'), head = el.dataset.head;
@@ -345,8 +347,10 @@
       const a = head === 'both' ? tips[1] : { x: n('x1'), y: n('y1') };
       const b = head === 'none' ? { x: n('x2'), y: n('y2') } : tips[0];
       if (!a || !b) return null;
-      const r = this.rectOf(el), bx = this.box(el);
-      return { from: { x: r.x + a.x, y: r.y + a.y }, to: { x: r.x + b.x, y: r.y + b.y }, origin: { x: bx.left - r.x, y: bx.top - r.y } };
+      const m = line.getScreenCTM(), r = this.rectOf(el), bx = this.box(el);
+      if (!m) return null;
+      const stage = (q) => this.toStage(m.a * q.x + m.c * q.y + m.e, m.b * q.x + m.d * q.y + m.f);
+      return { from: stage(a), to: stage(b), origin: { x: bx.left, y: bx.top, sx: r.x, sy: r.y, u: this.unit(el) } };
     },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
@@ -810,12 +814,13 @@
       return { ...d.ends, [d.end]: p };
     },
     /**
-     * An endpoint drag ended: posts the arrow's new ends in stage px (CSS px of its left and top).
+     * An endpoint drag ended: posts the arrow's new ends in the CSS px of its left and top (stage px
+     * when nothing above it is scaled).
      * One function, so connectors (C5.17a) can make a release over an element a convert instead.
      */
     releaseEnd(d) {
       const { from, to, origin } = d.result;
-      const at = (p) => ({ x: r2(p.x + origin.x), y: r2(p.y + origin.y) });
+      const at = (p) => ({ x: r2(origin.x + (p.x - origin.sx) / origin.u), y: r2(origin.y + (p.y - origin.sy) / origin.u) });
       if (r2(from.x) === r2(to.x) && r2(from.y) === r2(to.y)) return; // a zero-length arrow is refused
       this.post({ type: 'arrow', id: this.keyOf(d.el), from: at(from), to: at(to) });
     },

@@ -890,9 +890,9 @@ describe('building (opts.build)', () => {
 describe('arrow endpoint handles (opts.build)', () => {
   // core template('arrow', {id: 'arr', from: {x: 200, y: 300}, to: {x: 600, y: 300}})
   const ARROW = '<svg class="x-arrow" id="arr" data-made="app" data-head="end" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px;overflow:visible;color:#333"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="head" d="M412 12 L402 17 L402 7 Z" fill="currentColor"/></svg>';
-  const openArrow = async (build: boolean) => {
+  const openArrow = async (build: boolean, html = ARROW) => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build });
-    await p.evaluate((html) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', html); (window as any).SageCanvas.select('arr'); }, ARROW);
+    await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, html);
     await msgs(p);
     return p;
   };
@@ -933,6 +933,20 @@ describe('arrow endpoint handles (opts.build)', () => {
     expect(flat!.to.x).toBeCloseTo(200 + Math.hypot(520, 30), 1);
     expect(diag!.to.x - 200).toBeCloseTo(diag!.to.y - 300, 1);
     expect(diag!.to.x - 200).toBeCloseTo(Math.hypot(500, 330) / Math.SQRT2, 1);
+    await p.close();
+  });
+
+  it('maps the ends through a scaled parent and a stretched viewBox', async () => {
+    const half = `<div id="cam" style="position:absolute;left:0;top:0;width:1920px;height:1080px;transform:scale(0.5);transform-origin:0 0">${ARROW}</div>`;
+    let p = await openArrow(true, half);
+    expect(await ends(p)).toEqual([['from', 100, 150], ['to', 300, 150]]);
+    await drag(p, { x: 300, y: 150 }, 50, 20, true); // 50, 20 stage px are 100, 40 CSS px in the camera
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 700, y: 340 } }]);
+    await drag(p, { x: 200, y: 150 }, 20, 10, true); // a body drag moves by CSS px too
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'arr', left: 228, top: 308 }]);
+    await p.close();
+    p = await openArrow(true, ARROW.replace('width:424px;height:24px', 'width:848px;height:48px'));
+    expect(await ends(p)).toEqual([['from', 212, 312], ['to', 1012, 312]]);
     await p.close();
   });
 
