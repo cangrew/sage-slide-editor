@@ -302,6 +302,12 @@ export interface Inverse { patches: WirePatch[]; digests: Record<string, string>
  * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
  * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
  */
+export interface ArrowPoint { x: number; y: number }
+export type ArrowHead = 'end' | 'both' | 'none';
+export const ARROW_HEADS: readonly ArrowHead[] = ['end', 'both', 'none'];
+export const MIN_ARROW_WIDTH = 1;
+export const MAX_ARROW_WIDTH = 24;
+
 export interface StyleArgs {
   left?: number | string | null; top?: number | string | null; width?: number | string | null; height?: number | string | null; fontSize?: number | string | null;
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
@@ -318,6 +324,8 @@ export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  /** Moves the endpoints of the x-arrow #id (stage px); head and width change only when given. */
+  setArrow: { id: string; from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -330,7 +338,7 @@ export interface LeafEditOps {
 }
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -386,6 +394,8 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
 const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
+const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
+const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
 const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
@@ -397,6 +407,11 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  setArrow: {
+    id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
+    head: [false, (v) => (ARROW_HEADS as readonly unknown[]).includes(v), 'end, both or none'],
+    width: [false, isArrowWidth, `a number from ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`], scene: [false, isStr, 'a string'],
+  },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],

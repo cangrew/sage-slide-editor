@@ -152,6 +152,7 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(color: .set(.css("red")))).title == "Text Color")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(textAlign: .set(.css("left")))).title == "Alignment")
         #expect(EditOp.setStyle(id: "a", style: .px(left: 1, top: 2)).title == "Move")
+        #expect(EditOp.setArrow(id: "a", from: ArrowPoint(x: 0, y: 0), to: ArrowPoint(x: 9, y: 9)).title == "Edit Arrow")
     }
 
     @Test func parseErrorKeepsNullId() throws {

@@ -119,6 +119,8 @@ describe('RPC fixtures', () => {
     expect(isTextFormat(style)).toBe(true);
     expect(isTextFormat(styleArgsPx({ left: 1 }))).toBe(false);
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { fontWeight: '700' } } })).toBe('Bold');
+    expect(editOpTitle({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 } } })).toBe('Edit Arrow');
+    expect(() => editOpSchema.parse({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 }, width: 0 } })).toThrow();
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');

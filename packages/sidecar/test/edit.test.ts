@@ -3,10 +3,10 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyPatches, applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, readArrow, recordTalk, template, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
-import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
+import { applyEdit, applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
+import { ErrorCode, RpcError, editResultCheckers, paramCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
 import { eventually, quiet, tempTalk } from './helpers.ts';
@@ -245,6 +245,53 @@ describe('foldEdits (batch over an overlay host)', () => {
     const ops: EditParams[] = [{ op: 'setStyle', args: { id: 'tin', style: { top: 40 } } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }];
     const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Group', ops: ops as LeafEditParams[] } });
     expect(e).toEqual(fold(ops));
+  });
+});
+
+describe('setArrow on an inserted arrow', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let before: Record<string, string>;
+  const scene = 'scenes/line.html';
+  const arrow = template('arrow', { id: 'arrow-1', from: { x: 200, y: 300 }, to: { x: 600, y: 300 } })
+    .replace(' style="', ' data-name="Flow" style="').replace('color:var(--ink)', 'color:#c33');
+  beforeAll(() => {
+    t = tempTalk();
+    const abs = path.join(t.root, scene), text = fs.readFileSync(abs, 'utf8'), at = text.lastIndexOf('</div>');
+    fs.writeFileSync(abs, `${text.slice(0, at)}${arrow}\n${text.slice(at)}`);
+    before = SOURCES(t.root);
+  });
+  afterAll(() => t.cleanup());
+
+  const move: EditParams = { op: 'setArrow', args: { id: 'arrow-1', from: { x: 200, y: 300 }, to: { x: 480, y: 120 } } };
+  const svgOf = (text: string) => text.slice(text.indexOf('<svg class="x-arrow" id="arrow-1"'), text.indexOf('</svg>', text.indexOf('id="arrow-1"')) + 6);
+  const failure = (fn: () => unknown) => { try { fn(); } catch (e) { return e instanceof RpcError ? (e.data as { code?: string }).code : 'other'; } return undefined; };
+
+  it('moves an endpoint, keeps id, data-made, data-name and colour, and reverts byte for byte', () => {
+    const r = applyEdit(t.root, null, move);
+    expect(r.changed).toEqual([scene]);
+    const svg = svgOf(fs.readFileSync(path.join(t.root, scene), 'utf8'));
+    expect(readArrow(svg)).toEqual({ from: { x: 200, y: 300 }, to: { x: 480, y: 120 }, head: 'end', width: 2 });
+    expect(svg).toMatch(/^<svg class="x-arrow" id="arrow-1" data-a data-made="app" data-head="end" viewBox="[^"]+" data-name="Flow" style=/);
+    expect(svg).toContain('color:#c33');
+    applyInverse(t.root, null, r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  it('refuses a NaN point and width 0', () => {
+    const check = paramCheckers['talk.edit'];
+    expect(check(move)).toEqual([]);
+    expect(check({ op: 'setArrow', args: { ...move.args, from: { x: Number.NaN, y: 0 } } })).toEqual(['params.args.from: expected a point {x, y} of finite numbers']);
+    expect(check({ op: 'setArrow', args: { ...move.args, width: 0 } })).toEqual(['params.args.width: expected a number from 1 to 24']);
+    expect(check({ op: 'setArrow', args: { ...move.args, head: 'start' } })).toEqual(['params.args.head: expected end, both or none']);
+    expect(failure(() => computeEdit(loadTalk(t.root), { op: 'setArrow', args: { ...move.args, width: 0 } } as EditParams))).toBe('bad-arrow');
+    expect(failure(() => computeEdit(loadTalk(t.root), { op: 'setArrow', args: { ...move.args, id: 't-g' } }))).toBe('not-arrow');
+  });
+
+  it('works inside a batch', () => {
+    const e = foldEdits(loadTalk(t.root), [move, { op: 'setArrow', args: { id: 'arrow-1', from: { x: 100, y: 100 }, to: { x: 480, y: 120 }, head: 'both', width: 4 } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }]);
+    const after = applyToTexts(before, e.patches);
+    expect(readArrow(svgOf(after[scene]!))).toEqual({ from: { x: 100, y: 100 }, to: { x: 480, y: 120 }, head: 'both', width: 4 });
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
   });
 });
 
