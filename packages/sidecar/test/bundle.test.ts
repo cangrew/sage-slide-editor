@@ -45,6 +45,11 @@ describe('the bundle', () => {
     expect(entrances).toEqual(['appear', 'fade', 'rise', 'fly-in', 'zoom-in', 'blur-in', 'wipe', 'pop', 'drop', 'words-rise', 'typewriter', 'draw-line']);
   });
 
+  it('main.mjs carries the built-in preset catalog (through compile and filmSpine)', () => {
+    const main = fs.readFileSync(path.join(side, 'dist/main.mjs'), 'utf8');
+    for (const id of ['fly-in', 'fade-out', 'path-arc']) expect(main).toContain(`"${id}"`);
+  });
+
   it('has only the Agent SDK and playwright-core as external packages', () => {
     const main = fs.readFileSync(path.join(side, 'dist/main.mjs'), 'utf8');
     const pkgs = new Set([...main.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]!).filter((s) => !s.startsWith('node:') && !/^[a-z_]+$/.test(s)));

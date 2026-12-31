@@ -7,8 +7,8 @@
 # Extracts the AppImage (no FUSE needed) and a temp copy of fixtures/issta26 into a fresh temp
 # folder, then runs everything from there with a clean environment (no SAGE_REPO, SAGE_NODE or
 # NODE_*; PATH with no node on it; cwd the temp folder), so nothing can reach the checkout:
-#   1. no file in the app mentions the repository's path; the desktop entry and the MIME types
-#      validate; the deb carries them and the document icons
+#   1. no file in the app mentions the repository's path; the sidecar bundle carries the built-in
+#      presets; the desktop entry and the MIME types validate; the deb carries them and the icons
 #   2. the app in SAGE_SELFTEST mode (under xvfb-run when there is no display): the sidecar starts
 #      from the bundle (expected mode: bundled) and every self-test check passes
 #   3. talkc, found on the PATH the sidecar gives Claude (resources/sidecar/bin first): publish
@@ -60,6 +60,10 @@ if "${CLEAN[@]}" /bin/sh -c 'command -v node >/dev/null'; then
 fi
 check "the bundled node runs ($("$RES/node/bin/node" --version 2>/dev/null))" "$RES/node/bin/node" -e 0
 check "the sidecar bundle is marked (manifest.json)" grep -q '"format": "sage-sidecar/1"' "$SIDE/manifest.json"
+# The built-in preset catalog rides in the sidecar bundle (B4.5c turns this into a presets.list call).
+for ID in fly-in fade-out path-arc; do
+  check "the sidecar bundle carries the built-in preset $ID" grep -qF "\"$ID\"" "$SIDE/dist/main.mjs"
+done
 check "the claude binary is executable" sh -c "test -x '$SIDE'/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude"
 DESKTOP="$(ls "$APP"/*.desktop | head -1)"
 check "the desktop entry validates" desktop-file-validate "$DESKTOP"
