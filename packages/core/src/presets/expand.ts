@@ -132,7 +132,7 @@ function checkEntranceEnd(kf: readonly LoweredKeyframe[], path: string): void {
   if (kf[kf.length - 1]!.opacity !== 1) throw new PresetError(`${path}: an entrance ends at opacity 1`);
 }
 
-/** Samples params.points or params.d; null (keeping authored keyframes) when absent or bad. */
+/** Samples params.points or params.d; null (keeping authored keyframes, see returnTrip) when absent or bad. */
 function pathKeyframes(params: Readonly<Record<string, unknown>>, problems: string[]): PathKeyframe[] | null {
   const name = params.points !== undefined ? 'points' : params.d !== undefined ? 'd' : null;
   if (params.return !== undefined && typeof params.return !== 'boolean') problems.push('params.return: is not a boolean');
@@ -145,9 +145,36 @@ function pathKeyframes(params: Readonly<Record<string, unknown>>, problems: stri
   return r.kf;
 }
 
-function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope: Scope, path: PathKeyframe[] | null): LoweredCall {
+/** Each keyframe's offset, spacing missing ones evenly between their known neighbours. */
+function resolveOffsets(kf: readonly LoweredKeyframe[]): number[] {
+  const last = kf.length - 1;
+  const known = kf.map((k, j) => typeof k.offset === 'number' ? k.offset : j === 0 ? 0 : j === last ? 1 : undefined);
+  return known.map((v, j) => {
+    if (v !== undefined) return v;
+    const a = known.slice(0, j).findLastIndex(o => o !== undefined);
+    const b = j + known.slice(j).findIndex(o => o !== undefined);
+    return known[a]! + (known[b]! - known[a]!) * (j - a) / (b - a);
+  });
+}
+
+/** The authored path in the first half, then straight back to the start, as samplePath does for points. */
+function returnTrip(kf: LoweredKeyframe[]): LoweredKeyframe[] {
+  const first = kf[0]!;
+  if (kf.length < 2 || first.translate === kf[kf.length - 1]!.translate) return kf;
+  const offsets = resolveOffsets(kf);
+  return [...kf.map((k, j) => ({ ...k, offset: offsets[j]! / 2 })), { ...first, offset: 1 }];
+}
+
+function callKeyframes(call: PresetCall, scope: Scope, path: PathKeyframe[] | null, isReturn: boolean, at: (f: string) => string): LoweredKeyframe[] {
+  if (call.path && path) return path;
+  const kf = call.kf.map((k, j) => fillKeyframe(k, scope, at(`kf.${j}`)));
+  checkOffsets(kf, at('kf'));
+  return call.path && isReturn ? returnTrip(kf) : kf;
+}
+
+function lowerCall(call: PresetCall, i: number, kind: Preset['category'], scope: Scope, path: PathKeyframe[] | null, isReturn: boolean): LoweredCall {
   const at = (field: string) => `calls.${i}.${field}`;
-  const kf: LoweredKeyframe[] = call.path && path ? path : call.kf.map((k, j) => fillKeyframe(k, scope, at(`kf.${j}`)));
+  const kf = callKeyframes(call, scope, path, isReturn, at);
   checkOffsets(kf, at('kf'));
   if (kind === 'entrance') checkEntranceEnd(kf, at('kf'));
   const easeProblem = call.ease === undefined ? null : cssProblem(call.ease);
@@ -171,8 +198,9 @@ export function expandPreset(preset: Preset, opts: ExpandOptions = {}): ExpandRe
   const problems: string[] = [];
   const scope = buildScope(preset, opts, problems);
   const path = hasPath(preset) ? pathKeyframes(opts.params ?? {}, problems) : null;
+  const isReturn = opts.params?.return === true;
   try {
-    return { calls: preset.calls.map((c, i) => lowerCall(c, i, preset.category, scope, path)), problems };
+    return { calls: preset.calls.map((c, i) => lowerCall(c, i, preset.category, scope, path, isReturn)), problems };
   } catch (err) {
     if (!(err instanceof PresetError)) throw err;
     return { calls: null, problems: [...problems, err.message] };

@@ -106,4 +106,20 @@ describe('the built-in catalog', () => {
     expect(kf.at(-2)?.translate).toBe('300px 0px');
     expect(kf.at(-1)).toEqual({ offset: 1, translate: '0px 0px' });
   });
+
+  it.each(paths.map(p => [p.id, p] as const))('%s comes back on return without points or d', (_id, p) => {
+    const kf = expandPreset(p, { params: { return: true } }).calls![0]!.kf;
+    expect(kf.at(-1)?.translate).toBe('0px 0px');
+  });
+
+  it('return compresses the authored keyframes into the first half', () => {
+    const line = paths.find(p => p.id === 'path-line')!;
+    const { calls, problems } = expandPreset(line, { params: { return: true } });
+    expect(problems).toEqual([]);
+    expect(calls![0]!.kf).toEqual([
+      { offset: 0, translate: '0px 0px' },
+      { offset: 0.5, translate: '200px 0px' },
+      { offset: 1, translate: '0px 0px' },
+    ]);
+  });
 });
