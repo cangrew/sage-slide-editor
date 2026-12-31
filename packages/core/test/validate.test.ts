@@ -126,9 +126,9 @@ describe('validate: one positive and one negative per code', () => {
     const OTHER = '<div class="scene"><h2 id="o" data-a>Other</h2></div>';
     const enter = [{ sel: '#h', effect: 'in', t: 0 }];
     /** Chapters given as [id, scene file, beat builds]; c.js holds beat JS for chapter c. */
-    const leakTalk = (chs: [string, string, Record<string, unknown>[]][], js = '') => mini(spineOf(chs.map(([id, scene, builds]) => ({
+    const leakTalk = (chs: [string, string, Record<string, unknown>[]][], js = '', jsBeat = 'c.b') => mini(spineOf(chs.map(([id, scene, builds]) => ({
       id, scene, ...(id === 'c' && js ? { motion: 'beats/c.js' } : {}), beats: [{ id: 'a', hold: 2, builds } as never, ...(id === 'c' && js ? [{ id: 'b', hold: 2 }] : [])],
-    }))), { 'scenes/c.html': SCENE, 'scenes/d.html': OTHER, ...(js ? { 'beats/c.js': `Talk.beat('c.b', (B) => {\n${js}\n});\n` } : {}) }, A);
+    }))), { 'scenes/c.html': SCENE, 'scenes/d.html': OTHER, ...(js ? { 'beats/c.js': `Talk.beat('${jsBeat}', (B) => {\n${js}\n});\n` } : {}) }, A);
     const leaks = (t: LoadedTalk) => find(codes(t), 'build-element-leak');
 
     it('warns at the step when a build-entered element is never exited before the scene changes', () => {
@@ -146,6 +146,10 @@ describe('validate: one positive and one negative per code', () => {
 
     it('a root faded out by JS takes the element with it', () => {
       expect(leaks(leakTalk([['c', 'scenes/c.html', enter], ['d', 'scenes/d.html', []]], "B.out('.scene', 0);"))).toEqual([]);
+    });
+
+    it('a JS exit on the element in the same beat still leaks, since the later build entrance fills over it', () => {
+      expect(leaks(leakTalk([['c', 'scenes/c.html', enter], ['d', 'scenes/d.html', []]], "B.out('#h', 1.5);", 'c.a'))).toHaveLength(1);
     });
 
     it('the last chapter never leaks', () => {
