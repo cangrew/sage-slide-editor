@@ -33,7 +33,8 @@ export interface CanvasPaint {
   borderWidth: number;
   borderStyle: string;
   borderColor: string;
-  radius: number;
+  /** The top-left corner radius in px; null when the corner is elliptical. */
+  radius: number | null;
   opacity: number;
 }
 
@@ -136,7 +137,7 @@ const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
 });
 const paintSchema = z.object({
-  fill: z.string(), borderWidth: z.number(), borderStyle: z.string(), borderColor: z.string(), radius: z.number(), opacity: z.number(),
+  fill: z.string(), borderWidth: z.number(), borderStyle: z.string(), borderColor: z.string(), radius: z.number().nullable(), opacity: z.number(),
 });
 const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.number(), z.literal('auto')]), position: z.string() }));
 const objectSchema = z.object({

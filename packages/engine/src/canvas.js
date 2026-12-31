@@ -475,10 +475,21 @@
         cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
         paint: {
           fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
-          borderColor: toHex(cs.borderTopColor), radius: r2(parseFloat(cs.borderTopLeftRadius) || 0), opacity: r2(parseFloat(cs.opacity)),
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
         root: el.closest('.scene')?.id || null,
       };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
     },
 
     /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
