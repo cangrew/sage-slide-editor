@@ -36,8 +36,8 @@ describe('staticCues lock reasons', () => {
   });
 
   it('treats a template selector with expressions and a spread option as locked', () => {
-    const cues = cuesOf("{ B.in(`#m${i}`, 0); B.out('#a', 0, { ...o }); }");
-    expect(cues.map((c) => [c.key.sel, c.lock])).toEqual([[null, 'computed'], ['#a', 'unparsed']]);
+    const cues = cuesOf("{ B.in(`#m${i}`, 0); B.out('#a', 0, { ...o }); B.in('#r', ...r); }");
+    expect(cues.map((c) => [c.key.sel, c.lock, c.editable])).toEqual([[null, 'computed', expect.anything()], ['#a', 'unparsed', []], ['#r', 'unparsed', []]]);
   });
 });
 

@@ -94,6 +94,7 @@ function readOpts(o: N): { opts: Record<string, CueOptValue>; computed: string[]
 function parseArgs(method: string, args: N[]): Parsed {
   const spec = CUE_OPTIONS[method]!;
   const res: Parsed = { opts: {}, editable: [], computed: false, unparsed: false };
+  if (args.some((a) => a.type === 'SpreadElement')) return { ...res, unparsed: true };
   spec.args.forEach((name, i) => {
     const a = args[i];
     const v = a && literal(a);
