@@ -156,8 +156,6 @@ export class ClaudeBridge {
   private closed = false;
   private effortLevel: ClaudeEffort | undefined;
   private turnOpen = false;
-  /** Messages sent in the open turn whose result has not arrived; the turn ends when it reaches 0. */
-  private pendingResults = 0;
   /** The last turnEnd; the next turn begins after it, so its record is never cut short. */
   private turnEnding: Promise<void> = Promise.resolve();
 
@@ -221,7 +219,6 @@ export class ClaudeBridge {
       : p.text;
     if (!this.turnOpen) await this.turnEnding;
     this.turns += 1;
-    this.pendingResults += 1;
     // A message sent mid-turn joins the open turn, so its record keeps every write.
     if (!this.turnOpen) { this.turnOpen = true; this.host.turnBegin?.(this.turns); }
     this.running = true;
@@ -294,17 +291,15 @@ export class ClaudeBridge {
   handleMessage(msg: SDKMessage) {
     this.opts.trace?.({ kind: 'sdk', msg });
     const isResult = (msg as { type?: string }).type === 'result';
-    if (isResult) {
-      this.pendingResults = Math.max(0, this.pendingResults - 1);
-      this.sawResult = true;
-      this.running = this.pendingResults > 0;
-    }
+    // Queued sends may coalesce into fewer results, so the turn ends when none is waiting.
+    const queued = isResult ? ((msg as { queued_turn_count?: number }).queued_turn_count ?? 0) : 0;
+    if (isResult) { this.sawResult = true; this.running = queued > 0; }
     this.translator.handle(msg);
     if (isResult) {
       if (this.live) this.live.spent += this.translator.lastCost;
       const sid = (msg as { session_id?: string }).session_id;
       if (sid) this.saveSession(sid);
-      if (this.pendingResults === 0) this.endTurn();
+      if (queued === 0) this.endTurn();
     }
   }
 
@@ -312,7 +307,6 @@ export class ClaudeBridge {
   private endTurn() {
     if (!this.turnOpen) return;
     this.turnOpen = false;
-    this.pendingResults = 0;
     const end = this.host.turnEnd?.() ?? Promise.resolve();
     this.turnEnding = end.then(() => {}, (e: Error) => this.host.log('warn', `ending the turn failed: ${e.message}`));
   }

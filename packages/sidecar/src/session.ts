@@ -1,4 +1,5 @@
 // session.ts — the open talk: method implementations, build serialization, watcher wiring.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,22 +21,47 @@ export interface SessionEvents {
   built: (p: BuiltParams) => void;
 }
 
-interface OpenTalk { root: string; kind: TalkKind; watcher: TalkWatcher | null; recorder: ClaudeTurnRecorder }
+/**
+ * A Claude write allowed in canUseTool whose PostToolUse has not run: `pending` counts those
+ * writes, `held` keeps the digests of the file when the watcher called it external meanwhile.
+ */
+interface AwaitingPost { pending: number; held: readonly (string | null)[] }
 
-/** Reads a talk file for the turn recorder: null when missing, 'tooLarge' (from a stat) over FILE_CAP. */
+interface OpenTalk {
+  root: string; kind: TalkKind; watcher: TalkWatcher | null; recorder: ClaudeTurnRecorder;
+  awaiting: ReadonlyMap<string, AwaitingPost>;
+}
+
+/**
+ * Reads a talk file for the turn recorder: null when missing, 'tooLarge' (from a stat) over
+ * FILE_CAP. A symlink, FIFO or device throws (recorded as binary): reading one could block or never end.
+ */
 function talkReader(root: string): ReadFile {
   return (rel) => {
     const abs = path.join(root, rel);
-    let size: number;
+    let st: fs.Stats;
     try {
-      size = fs.statSync(abs).size;
+      st = fs.lstatSync(abs);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw e;
     }
-    return size > FILE_CAP ? 'tooLarge' : fs.readFileSync(abs);
+    if (!st.isFile()) throw new Error(`${rel} is not a regular file`);
+    return st.size > FILE_CAP ? 'tooLarge' : fs.readFileSync(abs);
   };
 }
+
+/** The digest of a talk file's bytes, or null when it cannot be read as one. */
+function fileDigest(root: string, rel: string): string | null {
+  try {
+    const buf = talkReader(root)(rel);
+    return Buffer.isBuffer(buf) ? digest(buf) : null;
+  } catch {
+    return null;
+  }
+}
+
+const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
 
 export class Session {
   private talk: OpenTalk | null = null;
@@ -64,7 +90,7 @@ export class Session {
     else if (has('index.html') && has('talk.js')) kind = 'legacy';
     else throw new RpcError(ErrorCode.NotATalk, `${root} is not a talk folder (expected talk.json, or index.html with talk.js)`);
 
-    this.talk = { root, kind, watcher: null, recorder: new ClaudeTurnRecorder(talkReader(root)) };
+    this.talk = { root, kind, watcher: null, recorder: new ClaudeTurnRecorder(talkReader(root)), awaiting: new Map() };
     const result: OpenResult = { kind, root, filmURL: pathToFileURL(path.join(root, kind === 'legacy' ? 'index.html' : 'build/index.html')).href };
     if (kind === 'beatFormat') {
       const loaded = await this.load(); // NotATalk if talk.json is unusable
@@ -164,17 +190,27 @@ export class Session {
 
   /** Announces a write another author (the Claude bridge) is about to make, so the watcher labels it. */
   expectWrite(rel: string, content: string | Buffer | null, author: WriteAuthor, phase?: ExpectPhase) {
+    if (this.talk && author === 'claude' && phase === 'post') this.posted(this.talk, rel, content);
     this.talk?.watcher?.expectWrite(rel, content, author, phase);
   }
 
   /** A Claude turn starts: the recorder forgets any earlier turn. */
   turnBegin(turn: number) {
-    this.talk?.recorder.begin(String(turn));
+    if (!this.talk) return;
+    this.talk.awaiting = new Map();
+    this.talk.recorder.begin(String(turn));
   }
 
-  /** Claude is about to write `rel` (canUseTool allowed it): capture its before-text. */
+  /**
+   * Claude is about to write `rel` (canUseTool allowed it): capture its before-text. Until its
+   * PostToolUse runs, an external label on `rel` may be this very write (an Edit with no prediction).
+   */
   claudeWillWrite(rel: string) {
-    this.talk?.recorder.before(rel);
+    const t = this.talk;
+    if (!t) return;
+    const a = t.awaiting.get(rel) ?? { pending: 0, held: [] };
+    t.awaiting = new Map(t.awaiting).set(rel, { ...a, pending: a.pending + 1 });
+    t.recorder.before(rel);
   }
 
   /** Ends the turn: waits one debounce, flushes the watcher so external writes are seen, then finishes. */
@@ -184,7 +220,26 @@ export class Session {
     await new Promise((r) => setTimeout(r, this.debounceMs));
     if (this.talk !== t) return null;
     t.watcher?.flush();
+    // A write whose PostToolUse never ran cannot prove its held external labels were its own.
+    for (const [rel, a] of t.awaiting) if (a.held.length) t.recorder.noteOther(rel, 'external');
+    t.awaiting = new Map();
     return t.recorder.finish(talkReader(t.root));
+  }
+
+  /** PostToolUse for `rel`: held external labels showing other bytes than Claude's came from another writer. */
+  private posted(t: OpenTalk, rel: string, content: string | Buffer | null) {
+    const a = t.awaiting.get(rel);
+    if (!a) return;
+    const mine = content === null ? null : digest(content);
+    const held = a.held.filter((d) => d === null || d !== mine);
+    const pending = a.pending - 1;
+    const next = new Map(t.awaiting);
+    if (pending > 0) next.set(rel, { pending, held });
+    else {
+      next.delete(rel);
+      if (held.length) t.recorder.noteOther(rel, 'external');
+    }
+    t.awaiting = next;
   }
 
   get kind(): TalkKind | null { return this.talk?.kind ?? null; }
@@ -222,9 +277,16 @@ export class Session {
     else if (phase === 'pre') t.recorder.before(rel);
   }
 
+  /** An external label: held while Claude's write to `f` awaits its PostToolUse, else the file is mixed. */
+  private noteExternal(t: OpenTalk, f: string) {
+    const a = t.awaiting.get(f);
+    if (!a) return t.recorder.noteOther(f, 'external');
+    t.awaiting = new Map(t.awaiting).set(f, { ...a, held: [...a.held, fileDigest(t.root, f)] });
+  }
+
   private onBatch(t: OpenTalk, b: WatchBatch) {
     if (this.talk !== t) return; // stale watcher of a closed talk
-    for (const f of b.external) t.recorder.noteOther(f, 'external');
+    for (const f of b.external) this.noteExternal(t, f);
     if (b.external.length) this.events.changed({ paths: b.external, source: 'external' });
     if (b.app.length) this.events.changed({ paths: b.app, source: 'app' });
     if (b.claude?.length) this.events.changed({ paths: b.claude, source: 'claude' });

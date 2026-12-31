@@ -1,5 +1,6 @@
 // The bridge with a scripted query() (no SDK process): options, streaming, tool rows, budget
 // errors, recycling, interrupt and reset.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -332,7 +333,7 @@ describe('ClaudeBridge', () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const s = setup([
-      async () => { await gate; return [result(0)]; },
+      async () => { await gate; return [result(0, { queued_turn_count: 1 })]; },
       async (o) => {
         const write = { file_path: path.join(o.cwd!, 'beats/line.js'), content: 'new' };
         await o.canUseTool!('Write', write, { signal: new AbortController().signal, toolUseID: 'tw', requestId: 'r' } as never);
@@ -347,6 +348,21 @@ describe('ClaudeBridge', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(s.life).toEqual(['begin 1', 'willWrite beats/line.js', 'expect beats/line.js', 'end']);
     expect(s.bridge.isRunning).toBe(false);
+  });
+
+  it('turn lifecycle: one result answering two coalesced sends ends the turn', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    // The CLI folds 'second' into the running turn: one result, with no send left queued.
+    const s = setup([async () => { await gate; return []; }, () => [result(0, { queued_turn_count: 0 })]]);
+    await s.bridge.send({ text: 'first' });
+    await s.bridge.send({ text: 'second' });
+    release();
+    await s.waitResult();
+    await s.waitEnd();
+    expect(s.life).toEqual(['begin 1', 'end']);
+    expect(s.bridge.isRunning).toBe(false);
+    expect(await s.bridge.interrupt()).toEqual({ interrupted: false });
   });
 
   it('turn lifecycle: a process that ends without a result still ends the turn, once', async () => {
@@ -397,4 +413,55 @@ describe('Session turn recording', () => {
       await session.close();
     }
   }, 60_000);
+
+  async function withSession(run: (session: Session, root: string) => Promise<void>, prepare: (root: string) => void = () => {}) {
+    const t = tempTalk();
+    cleanup = t.cleanup;
+    prepare(t.root);
+    const session = new Session({ changed: () => {}, built: () => {} }, undefined, () => {}, 30);
+    try {
+      await session.open({ path: t.root, watch: true });
+      await run(session, t.root);
+    } finally {
+      await session.close();
+    }
+  }
+
+  it('an unannounced Edit labelled external before its PostToolUse stays Claude\'s', () => withSession(async (session, root) => {
+    const file = path.join(root, 'scenes/line.html');
+    const scene = fs.readFileSync(file, 'utf8');
+    session.turnBegin(1);
+    session.claudeWillWrite('scenes/line.html');
+    fs.writeFileSync(file, `${scene}<!-- c -->`);
+    await new Promise((r) => setTimeout(r, 200)); // longer than the debounce: the watcher calls it external
+    session.expectWrite('scenes/line.html', `${scene}<!-- c -->`, 'claude', 'post');
+    const rec = await session.turnEnd();
+    expect(rec?.files).toEqual([{ rel: 'scenes/line.html', before: scene, after: `${scene}<!-- c -->` }]);
+    expect(rec?.excluded).toEqual([]);
+  }), 60_000);
+
+  it('another writer after Claude\'s write, before its PostToolUse, still makes the file mixed', () => withSession(async (session, root) => {
+    const file = path.join(root, 'scenes/line.html');
+    const scene = fs.readFileSync(file, 'utf8');
+    session.turnBegin(1);
+    session.claudeWillWrite('scenes/line.html');
+    fs.writeFileSync(file, `${scene}<!-- other -->`);
+    await new Promise((r) => setTimeout(r, 200));
+    session.expectWrite('scenes/line.html', `${scene}<!-- c -->`, 'claude', 'post');
+    const rec = await session.turnEnd();
+    expect(rec?.excluded).toEqual([{ rel: 'scenes/line.html', reason: 'mixed' }]);
+  }), 60_000);
+
+  it('a symlink or FIFO in the talk is never read: it is excluded as binary', () => withSession(async (session) => {
+    session.turnBegin(1);
+    session.claudeWillWrite('notes.md');
+    session.claudeWillWrite('pipe.md');
+    const rec = await session.turnEnd();
+    expect(rec?.files).toEqual([]);
+    expect(rec?.excluded).toEqual([{ rel: 'notes.md', reason: 'binary' }, { rel: 'pipe.md', reason: 'binary' }]);
+  }, (root) => {
+    // Made before the talk opens, so the watcher sees no event for them.
+    fs.symlinkSync('/dev/null', path.join(root, 'notes.md'));
+    execFileSync('mkfifo', [path.join(root, 'pipe.md')]);
+  }), 60_000);
 });
