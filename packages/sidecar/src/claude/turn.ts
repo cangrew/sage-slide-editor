@@ -1,5 +1,9 @@
 // turn.ts: records the before-text of every talk file Claude writes during one turn, so the
-// turn can later be attributed and inverted. Inert until the session wires it (F4.3).
+// turn can later be attributed and inverted, then builds the turn's claude.turn report (F4.7).
+import { makeEdit } from '@sage/core';
+import { sha256 } from '../edit.ts';
+import type { ClaudeTurnElement, ClaudeTurnParams, Inverse } from '../protocol.ts';
+import { attribute, motionChanges, sceneChanges, spineChanges, type BeatChange } from './attribution.ts';
 
 /** Per-file cap on before or after text, in bytes. */
 export const FILE_CAP = 2 * 1024 * 1024;
@@ -122,4 +126,68 @@ export class ClaudeTurnRecorder {
     this.others = new Map();
     this.captured = 0;
   }
+}
+
+/**
+ * The patches that take each file Claude wrote back to its before-text, minimized against its
+ * after-text (makeEdit minimizes), with digests sha256(after) so talk.revert refuses once the
+ * file changes again. A created file (before null, listed as excluded) or a deleted one (after
+ * null, which talk.revert cannot recreate) is left out, as is a file that ended unchanged.
+ */
+export function turnInverse(files: readonly TurnFile[]): Inverse {
+  const parts = files.flatMap(({ rel, before, after }) => {
+    if (before === null || after === null) return [];
+    const { patches } = makeEdit({ [rel]: after }, [{ file: rel, range: [0, after.length], newText: before }]);
+    return patches.length ? [{ rel, patches, digest: sha256(after) }] : [];
+  });
+  return { patches: parts.flatMap((p) => p.patches), digests: Object.fromEntries(parts.map((p) => [p.rel, p.digest])) };
+}
+
+/** Reads a talk-relative file's current text, or null when it cannot be read. */
+export type ReadText = (rel: string) => string | null;
+
+interface ChapterRef { id: string; scene?: string; motion?: string; beats?: { id: string }[] }
+
+/** The spine's chapters (the public cut included when it has an id); a malformed spine has none. */
+function chaptersOf(text: string | null): ChapterRef[] {
+  let spine: { chapters?: unknown; public?: unknown };
+  try { spine = JSON.parse(text ?? '') ?? {}; } catch { return []; }
+  const list = [...(Array.isArray(spine.chapters) ? spine.chapters : []), spine.public];
+  return list.filter((c): c is ChapterRef => typeof c === 'object' && c !== null && typeof (c as ChapterRef).id === 'string');
+}
+
+/** spineChanges, or none when either side of talk.json is not a valid spine. */
+function safeSpineChanges(before: string, after: string): BeatChange[] {
+  try { return spineChanges(before, after); } catch { return []; }
+}
+
+/** The beats and elements a turn's files changed; `read` gives files the turn did not write. */
+export function turnChanges(files: readonly TurnFile[], read: ReadText): { beats: string[]; elements: ClaudeTurnElement[] } {
+  const now = (rel: string) => { const f = files.find((x) => x.rel === rel); return f ? f.after : read(rel); };
+  const chapters = chaptersOf(now('talk.json'));
+  const motionOf = (c: ChapterRef) => c.motion ?? `beats/${c.id}.js`;
+  const beats = new Set<string>();
+  const elements: ClaudeTurnElement[] = [];
+  for (const { rel, before, after } of files) {
+    const [b, a] = [before ?? '', after ?? ''];
+    if (rel === 'talk.json') safeSpineChanges(before ?? '{}', after ?? '{}').forEach((c) => beats.add(c.beat));
+    for (const c of chapters) {
+      if (motionOf(c) === rel) motionChanges(b, a).forEach((m) => beats.add(m.beat));
+      if (c.scene !== rel) continue;
+      for (const e of attribute(c, now(motionOf(c)), sceneChanges(b, a))) {
+        if (e.beat !== null) beats.add(e.beat);
+        if (e.id !== null) elements.push({ id: e.id, ...(e.beat !== null ? { beat: e.beat } : {}), ...(e.made !== null ? { made: e.made } : {}) });
+      }
+    }
+  }
+  return { beats: [...beats].sort(), elements };
+}
+
+/** The claude.turn report of a finished turn, or null when the turn wrote and excluded nothing. */
+export function turnParams(turn: number, record: TurnRecord, read: ReadText): ClaudeTurnParams | null {
+  const inverse = turnInverse(record.files);
+  const files = Object.keys(inverse.digests).sort();
+  const excluded = record.excluded.map(({ rel, reason }) => ({ file: rel, reason }));
+  if (!files.length && !excluded.length) return null;
+  return { turn, files, ...turnChanges(record.files, read), ...(excluded.length ? { excluded } : {}), inverse };
 }

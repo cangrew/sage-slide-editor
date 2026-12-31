@@ -8,17 +8,19 @@ import { sageCore as defaultCore } from './sage-core.ts';
 import {
   ErrorCode, RpcError,
   type BuildResult, type BuildTrigger, type BuiltParams, type ChangedParams, type LayoutResult, type OpenParams,
-  type OpenResult, type TalkKind, type EditParams, type EditResult, type Inverse,
+  type OpenResult, type TalkKind, type EditParams, type EditResult, type Inverse, type ClaudeTurnParams,
 } from './protocol.ts';
 import { applyComputed, applyEdit, applyInverse, type Applied } from './edit.ts';
 import type { Patch } from '@sage/core';
 import type { Log } from './rpc.ts';
 import { TalkWatcher, atomicAppWrite, type ExpectPhase, type WatchBatch, type WriteAuthor } from './watcher.ts';
-import { ClaudeTurnRecorder, FILE_CAP, type ReadFile, type TurnRecord } from './claude/turn.ts';
+import { ClaudeTurnRecorder, FILE_CAP, turnParams, type ReadFile, type TurnRecord } from './claude/turn.ts';
 
 export interface SessionEvents {
   changed: (p: ChangedParams) => void;
   built: (p: BuiltParams) => void;
+  /** A Claude turn that wrote talk files ended (claude.turn). */
+  turn?: (p: ClaudeTurnParams) => void;
 }
 
 /**
@@ -223,7 +225,28 @@ export class Session {
     // A write whose PostToolUse never ran cannot prove its held external labels were its own.
     for (const [rel, a] of t.awaiting) if (a.held.length) t.recorder.noteOther(rel, 'external');
     t.awaiting = new Map();
-    return t.recorder.finish(talkReader(t.root));
+    const record = t.recorder.finish(talkReader(t.root));
+    this.emitTurn(t, record);
+    return record;
+  }
+
+  /** Attributes a finished turn and reports it; an empty turn reports nothing. */
+  private emitTurn(t: OpenTalk, record: TurnRecord) {
+    if (record.turn === null) return;
+    const read = (rel: string) => {
+      try {
+        const buf = talkReader(t.root)(rel);
+        return Buffer.isBuffer(buf) ? buf.toString('utf8') : null;
+      } catch {
+        return null;
+      }
+    };
+    try {
+      const p = turnParams(Number(record.turn), record, read);
+      if (p) this.events.turn?.(p);
+    } catch (e) {
+      this.log('warn', `reporting Claude turn ${record.turn} failed: ${(e as Error).message}`);
+    }
   }
 
   /** PostToolUse for `rel`: held external labels showing other bytes than Claude's came from another writer. */

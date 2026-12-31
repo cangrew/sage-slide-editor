@@ -1,6 +1,12 @@
 // ClaudeTurnRecorder: pre-images of the files Claude writes during one turn, with exclusions.
+import fs from 'node:fs';
+import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeTurnRecorder, FILE_CAP, TURN_CAP } from '../src/claude/turn.ts';
+import { ClaudeTurnRecorder, FILE_CAP, TURN_CAP, turnInverse } from '../src/claude/turn.ts';
+import { sha256 } from '../src/edit.ts';
+import { claudeNotificationCheckers, type ClaudeTurnParams } from '../src/protocol.ts';
+import { Session } from '../src/session.ts';
+import { tempTalk } from './helpers.ts';
 
 let disk: Map<string, Buffer>, rec: ClaudeTurnRecorder;
 const read = (rel: string): Buffer | null => disk.get(rel) ?? null;
@@ -137,4 +143,66 @@ describe('ClaudeTurnRecorder', () => {
     rec.begin('t2');
     expect(rec.finish(read)).toEqual({ turn: 't2', files: [], excluded: [] });
   });
+});
+
+describe('turnInverse', () => {
+  it('is minimized to the changed bytes, digests the after-text and skips created files', () => {
+    const after = 'B.in("#a", 0.6);\n';
+    const inv = turnInverse([
+      { rel: 'beats/a.js', before: 'B.in("#a", 0.4);\n', after },
+      { rel: 'beats/new.js', before: null, after: 'new' },
+      { rel: 'beats/same.js', before: 'same', after: 'same' },
+    ]);
+    expect(inv).toEqual({ patches: [{ file: 'beats/a.js', range: [13, 14], newText: '4' }], digests: { 'beats/a.js': sha256(after) } });
+  });
+});
+
+describe('Session claude.turn', () => {
+  async function withTurn(run: (session: Session, root: string, turns: ClaudeTurnParams[]) => Promise<void>) {
+    const t = tempTalk();
+    const turns: ClaudeTurnParams[] = [];
+    const session = new Session({ changed: () => {}, built: () => {}, turn: (p) => turns.push(p) }, undefined, () => {}, 30);
+    try {
+      await session.open({ path: t.root, watch: true });
+      await run(session, t.root, turns);
+    } finally {
+      await session.close();
+      t.cleanup();
+    }
+  }
+
+  it('a Claude talk.edit plus a direct write emit one claude.turn whose inverse restores the bytes', () => withTurn(async (session, root, turns) => {
+    const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+    const spine = read('talk.json'), scene = read('scenes/line.html');
+    session.turnBegin(2);
+    await session.edit({ op: 'setNotes', args: { ref: 'line.fifteen', notes: 'Claude notes.' } }, 'claude');
+    session.claudeWillWrite('scenes/line.html');
+    const edited = scene.replace('Automated </span>', 'Automatic </span>');
+    fs.writeFileSync(path.join(root, 'scenes/line.html'), edited);
+    session.expectWrite('scenes/line.html', edited, 'claude', 'post');
+    await session.turnEnd();
+    expect(turns).toHaveLength(1);
+    const [p] = turns;
+    expect(p).toMatchObject({ turn: 2, files: ['scenes/line.html', 'talk.json'], beats: ['line.fifteen', 'line.title'], elements: [{ id: 't-h', beat: 'line.title' }] });
+    expect(p!.excluded).toBeUndefined();
+    expect(claudeNotificationCheckers['claude.turn'](p)).toEqual([]);
+    await session.revert(p!.inverse);
+    expect(read('talk.json')).toBe(spine);
+    expect(read('scenes/line.html')).toBe(scene);
+  }), 60_000);
+
+  it('lists a mixed file as excluded with its reason, outside the inverse', () => withTurn(async (session, root, turns) => {
+    const theme = fs.readFileSync(path.join(root, 'theme.css'), 'utf8');
+    session.turnBegin(1);
+    session.claudeWillWrite('theme.css');
+    session.writeFile('theme.css', `${theme}/* app */`);
+    await session.turnEnd();
+    expect(turns).toEqual([{ turn: 1, files: [], beats: [], elements: [], excluded: [{ file: 'theme.css', reason: 'mixed' }], inverse: { patches: [], digests: {} } }]);
+  }), 60_000);
+
+  it('an empty turn emits nothing', () => withTurn(async (session, _root, turns) => {
+    session.turnBegin(1);
+    await session.turnEnd();
+    expect(turns).toEqual([]);
+  }), 60_000);
 });
