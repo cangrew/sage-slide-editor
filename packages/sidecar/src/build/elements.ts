@@ -6,13 +6,43 @@ import type { ElementBuild, ElementResult } from '../protocol.ts';
 import { sceneFor } from '../edit.ts';
 
 const MADE: readonly string[] = ['app', 'claude'];
-const ID_IN_SELECTOR = /#([A-Za-z_][A-Za-z0-9_-]*)/g;
+// A CSS identifier (ASCII name chars, non-ASCII code points, escapes), read from just after a '#'.
+const IDENT = /(?:[A-Za-z0-9_-]|[^\0-\x7f]|\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f0-9a-fA-F])+/uy;
+const ESCAPE = /\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\(.)/gsu;
 
-/** Index k and the indices of its descendants, in document order. */
+/** An identifier with its CSS escapes decoded (an invalid code point becomes U+FFFD). */
+function unescapeIdent(raw: string): string {
+  return raw.replace(ESCAPE, (_, hex: string | undefined, ch: string | undefined) => {
+    if (hex === undefined) return ch!;
+    const cp = parseInt(hex, 16);
+    return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\ufffd' : String.fromCodePoint(cp);
+  });
+}
+
+/** The ids a selector names with `#id`, skipping escapes, quoted strings and attribute brackets. */
+function selectorIds(sel: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  for (let i = 0; i < sel.length; i++) {
+    const c = sel[i];
+    if (c === '\\') i++;
+    else if (c === '"' || c === "'") { while (++i < sel.length && sel[i] !== c) if (sel[i] === '\\') i++; }
+    else if (c === '[') depth++;
+    else if (c === ']') depth = Math.max(0, depth - 1);
+    else if (c === '#' && depth === 0) {
+      IDENT.lastIndex = i + 1;
+      const m = IDENT.exec(sel);
+      if (m) { out.push(unescapeIdent(m[0])); i += m[0].length; }
+    }
+  }
+  return out;
+}
+
+/** Index k and every element that starts inside its source range (so `ids` matches `html`). */
 function subtree(els: readonly SceneElement[], k: number): number[] {
-  const inside = new Set([k]);
-  els.forEach((e, i) => { if (i > k && inside.has(e.parent)) inside.add(i); });
-  return [...inside];
+  const { startOffset: start, endOffset: end } = els[k]!.loc;
+  const inside = els.flatMap((e, i) => (e.loc.startOffset >= start && e.loc.startOffset < end ? [i] : []));
+  return inside.sort((a, b) => els[a]!.loc.startOffset - els[b]!.loc.startOffset);
 }
 
 /** The id of the top-level element that holds els[k] ('' when it has none). */
@@ -31,7 +61,7 @@ function beatsOf(spine: TalkSpine | null) {
 
 /** The build steps whose sel names one of `ids`. */
 function buildsFor(spine: TalkSpine | null, ids: readonly string[]): ElementBuild[] {
-  const names = (sel: string) => [...sel.matchAll(ID_IN_SELECTOR)].some((m) => ids.includes(m[1]!));
+  const names = (sel: string) => selectorIds(sel).some((s) => ids.includes(s));
   return beatsOf(spine).flatMap(({ key, builds }) =>
     builds.flatMap((step, index) => (names(step.sel) ? [{ beat: key, index, step }] : [])));
 }
