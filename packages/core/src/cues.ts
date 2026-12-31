@@ -4,9 +4,13 @@
 // positional argument slots and their defaults, the slot of its options object, and that
 // object's destructured defaults. test/cues-options.test.ts parses talk.js and keeps the two in step.
 // staticCues reads one registration's sites (motionast.ts) into keyed rows with their editable
-// fields, literal options and the reason a row is locked.
+// fields, literal options and the reason a row is locked. talkCues joins a recording to those
+// sites (and adds one row per build step), the single feed of JS and build motion rows.
+import { r6 } from './layout.ts';
+import type { LoadedTalk, SourceFile } from './load.ts';
 import { beatParam, callSites, numLit, type MotionSite, type N } from './motionast.ts';
-import type { Registration } from './motionsrc.ts';
+import { registrations, type Registration } from './motionsrc.ts';
+import type { CallLoc, MotionCall, Recording } from './record.ts';
 
 /** A literal option value; null marks a default that is not a literal (count's format). */
 export type CueOptValue = number | string | boolean | null;
@@ -154,4 +158,123 @@ export function staticCues(fileText: string, registration: Registration): Static
     seen.set(id, nth + 1);
     return { key: { method, sel, nth, text: fileText.slice(rest.start, rest.end) }, ...rest };
   });
+}
+
+/** A motion row of a beat: a JS call site joined to its recorded calls, or one build step. */
+export interface TalkCue {
+  beat: string;
+  origin: 'js' | 'build';
+  /** Build rows: the step's index in the beat's builds. */
+  build?: number | undefined;
+  method: string;
+  sel: string | null;
+  /** JS rows: the site's key, motion file and character range there. */
+  key?: CueKey | undefined;
+  file?: string | undefined;
+  range?: [number, number] | undefined;
+  /** Times the site or step ran (words counts once though it records two calls); 0 when it never ran. */
+  count: number;
+  /** Recorded calls joined to the row. */
+  calls: number;
+  /** Beat-relative extent of the joined calls; null when none ran. */
+  start: number | null;
+  end: number | null;
+  /** Element keys (Recording.elements) the joined calls animate, first seen first. */
+  targets: string[];
+  /** The first joined call's frames (see MotionCall). */
+  loc?: CallLoc | undefined;
+  beatLoc?: CallLoc | undefined;
+  lock: CueLock | null;
+  editable: string[];
+  opts: Record<string, CueOptValue>;
+  t: number | null;
+  dur: number | null;
+  /** Some joined call animates opacity. */
+  opacity: boolean;
+}
+export interface TalkCuesOptions { ref?: string | undefined; target?: string | undefined }
+
+interface SiteGroup { beat: string; file: string; reg: Registration; lines: number[]; cues: StaticCue[] }
+
+const lineStarts = (text: string) => [0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1)];
+
+/** Every registration of the talk's motion files with its static sites (unparseable files have none). */
+function siteGroups(talk: LoadedTalk): SiteGroup[] {
+  const files = new Map<string, SourceFile>();
+  for (const c of [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])]) if (c.motion) files.set(c.motion.path, c.motion);
+  return [...files.values()].flatMap((f) => {
+    let regs: Registration[];
+    try { regs = registrations(f.text); } catch { return []; }
+    const lines = lineStarts(f.text);
+    return regs.map((reg) => ({ beat: reg.id, file: f.path, reg, lines, cues: staticCues(f.text, reg) }));
+  });
+}
+
+/** The group and site of a JS call: its first motion frame inside the beat's registration that
+ *  falls in a site, matched to the innermost site whose range holds it. */
+function siteOf(groups: SiteGroup[], call: MotionCall): [SiteGroup, number] | null {
+  for (const f of call.motionFrames ?? []) {
+    for (const g of groups) {
+      if (g.beat !== call.beat || g.file !== f.file) continue;
+      const at = (g.lines[f.line - 1] ?? Infinity) + f.col - 1;
+      if (at < g.reg.start || at >= g.reg.end) continue;
+      const hits = g.cues.map((c, i) => [c, i] as const).filter(([c]) => c.start <= at && at < c.end);
+      const best = hits.sort(([a], [b]) => a.end - a.start - (b.end - b.start))[0];
+      if (best) return [g, best[1]];
+    }
+  }
+  return null;
+}
+
+/** The fields a row takes from its joined calls. */
+function joined(rec: Recording, calls: MotionCall[]) {
+  const base = rec.beats.get(calls[0]?.beat ?? '')?.start ?? 0;
+  const first = calls[0];
+  return {
+    calls: calls.length,
+    start: first ? r6(Math.min(...calls.map((c) => c.start)) - base) : null,
+    end: first ? r6(Math.max(...calls.map((c) => c.end)) - base) : null,
+    targets: [...new Set(calls.flatMap((c) => c.targets))].map((i) => rec.elements[i]!.key),
+    loc: first?.loc, beatLoc: first?.beatLoc,
+    opacity: calls.some((c) => !!c.opacity),
+  };
+}
+
+function jsRow(g: SiteGroup, cue: StaticCue, rec: Recording, calls: MotionCall[]): TalkCue {
+  const per = CALLS_PER_INVOCATION[cue.key.method.replace(/^T\./, '')] ?? 1;
+  const { key, start, end, ...rest } = cue;
+  return {
+    beat: g.beat, origin: 'js', method: key.method, sel: key.sel, key, file: g.file, range: [start, end],
+    count: Math.ceil(calls.length / per), ...rest, ...joined(rec, calls),
+  };
+}
+
+function buildRows(rec: Recording, beat: string): TalkCue[] {
+  const steps = new Map<number, MotionCall[]>();
+  for (const c of rec.beats.get(beat)?.calls ?? []) if (c.origin === 'build') steps.set(c.build!, [...(steps.get(c.build!) ?? []), c]);
+  return [...steps].map(([build, calls]) => ({
+    beat, origin: 'build', build, method: calls[0]!.method, sel: calls[0]!.sel ?? null, count: 1,
+    lock: null, editable: [], opts: {}, t: null, dur: null, ...joined(rec, calls),
+  }));
+}
+
+/** The JS and build motion rows of a talk, per beat in recording order; ref keeps one beat and
+ *  target the rows that animate that element key. */
+export function talkCues(talk: LoadedTalk, rec: Recording, o: TalkCuesOptions = {}): TalkCue[] {
+  const groups = siteGroups(talk);
+  const joinedCalls = new Map<string, MotionCall[]>();
+  for (const b of rec.beats.values()) {
+    for (const c of b.calls) {
+      const hit = c.origin ? null : siteOf(groups, c);
+      if (!hit) continue;
+      const id = `${groups.indexOf(hit[0])}:${hit[1]}`;
+      joinedCalls.set(id, [...(joinedCalls.get(id) ?? []), c]);
+    }
+  }
+  const beats = [...new Set([...rec.beats.keys(), ...groups.map((g) => g.beat)])].filter((b) => o.ref === undefined || b === o.ref);
+  const rows = beats.flatMap((beat) => [
+    ...groups.flatMap((g, gi) => (g.beat !== beat ? [] : g.cues.map((cue, ci) => jsRow(g, cue, rec, joinedCalls.get(`${gi}:${ci}`) ?? [])))),
+    ...buildRows(rec, beat),
+  ]);
+  return o.target === undefined ? rows : rows.filter((r) => r.targets.includes(o.target!));
 }

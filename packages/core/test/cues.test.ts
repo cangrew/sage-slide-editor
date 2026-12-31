@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { staticCues, type StaticCue } from '../src/cues.ts';
+import { staticCues, talkCues, type StaticCue } from '../src/cues.ts';
+import { loadTalk } from '../src/load.ts';
 import { registrations } from '../src/motionsrc.ts';
+import { recordTalk } from '../src/record.ts';
+import { ISSTA, mini, oneChapter, spineOf } from './helpers.ts';
 
 const cuesOf = (body: string, params = '(B)') => {
   const text = `Talk.beat('c.x', ${params} => ${body});`;
@@ -121,5 +124,79 @@ describe('staticCues on issta26 tools.rr', () => {
     const gl = cues.find((c) => c.key.sel === '#gl')!;
     expect([gl.t, gl.dur, gl.lock]).toEqual([0.2, 0.4, null]);
     expect(gl.editable).toEqual(['t', 'dur', 'ease', 'stagger']);
+  });
+});
+
+describe('talkCues on issta26', () => {
+  const talk = loadTalk(ISSTA);
+  const rec = recordTalk(talk);
+  const rows = talkCues(talk, rec);
+
+  it('joins every recorded JS call to exactly one site', () => {
+    const jsCalls = [...rec.beats.values()].flatMap((b) => b.calls).filter((c) => !c.origin);
+    expect(jsCalls.length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.origin === 'js').reduce((n, r) => n + r.calls, 0)).toBe(jsCalls.length);
+  });
+
+  it("makes tools.rr's B.in('#c5-eye') editable and the tool helper locked", () => {
+    const rr = talkCues(talk, rec, { ref: 'tools.rr' });
+    expect(rr.every((r) => r.beat === 'tools.rr')).toBe(true);
+    const eye = rr.find((r) => r.sel === '#c5-eye')!;
+    expect(eye).toMatchObject({ origin: 'js', method: 'in', count: 1, calls: 1, start: 0.4, end: 1.2, targets: ['#c5-eye'], lock: null, opacity: true, file: 'beats/tools.js' });
+    expect(eye.editable).toContain('dur');
+    expect(eye.beatLoc).toMatchObject({ file: 'beats/tools.js', line: 11 });
+    const tool = rr.find((r) => r.method === 'B.lib.tools.tool')!;
+    expect(tool).toMatchObject({ lock: 'helper', editable: [] });
+    expect(tool.count).toBeGreaterThan(0);
+    expect(tool.loc!.file).not.toBe('beats/tools.js');
+  });
+
+  it('counts the line.fifteen loop sites 9 times and the line.title words row once', () => {
+    const loop = talkCues(talk, rec, { ref: 'line.fifteen' }).filter((r) => r.lock === 'loop');
+    expect(loop.map((r) => r.count)).toEqual([9, 9, 9, 9]);
+    const words = talkCues(talk, rec, { ref: 'line.title' }).find((r) => r.method === 'words')!;
+    expect(words).toMatchObject({ count: 1, calls: 2, sel: '#t-h', lock: null });
+  });
+
+  it('filters rows by target element key', () => {
+    const eye = talkCues(talk, rec, { target: '#c5-eye' });
+    expect(eye.length).toBeGreaterThan(0);
+    expect(eye.every((r) => r.targets.includes('#c5-eye'))).toBe(true);
+    expect(eye.some((r) => r.beat === 'tools.rr' && r.method === 'in')).toBe(true);
+  });
+});
+
+const SCENE = '<div class="scene"><h1 id="h">a</h1><p class="row">1</p><p class="row">2</p><b id="n">0</b></div>';
+
+describe('talkCues on small talks', () => {
+  it('keeps a site that never ran with count 0 and no times', () => {
+    const t = oneChapter([['x', `  B.in('#h', 0.5);\n  if (false) B.out('#n', 1);`]], SCENE);
+    const rows = talkCues(t, recordTalk(t));
+    expect(rows.map((r) => [r.method, r.count, r.start, r.end, r.targets, r.lock])).toEqual([
+      ['in', 1, 0.5, 1.5, ['#h'], null],
+      ['out', 0, null, null, [], 'conditional'],
+    ]);
+  });
+
+  it('maps calls of a helper defined in the beats file to the helper call site', () => {
+    const t = oneChapter([['x', `  pop(B, 1);\n  pop(B, 2);`]], SCENE);
+    const motion = t.chapters[0]!.motion!;
+    const helper = `function pop(B, t) {\n  B.in('#h', t);\n}\n`;
+    const withHelper = { ...t, chapters: [{ ...t.chapters[0]!, motion: { ...motion, text: helper + motion.text } }] };
+    const rows = talkCues(withHelper, recordTalk(withHelper));
+    expect(rows.map((r) => [r.method, r.lock, r.count, r.start])).toEqual([['pop', 'helper', 1, 1], ['pop', 'helper', 1, 2]]);
+  });
+
+  it('turns effect build steps into build rows with their step index', () => {
+    const spine = spineOf([{ id: 'c', scene: 'scenes/c.html', motion: 'beats/c.js', beats: [{ id: 'y', hold: 5, builds: [
+      { sel: '#h', effect: 'in', t: 0.2 }, { sel: '.row', effect: 'out', start: 'after' },
+    ] } as never] }]);
+    const t = mini(spine, { 'scenes/c.html': SCENE, 'beats/c.js': `Talk.beat('c.y', (B) => {\n  B.show('#n', 0);\n});\n` });
+    const rows = talkCues(t, recordTalk(t));
+    expect(rows.map((r) => [r.origin, r.method, r.build])).toEqual([['js', 'show', undefined], ['build', 'in', 0], ['build', 'out', 1]]);
+    expect(rows[1]).toMatchObject({ beat: 'c.y', sel: '#h', count: 1, start: 0.2, end: 1.2, targets: ['#h'], opacity: true, lock: null, editable: [] });
+    expect(rows[2]).toMatchObject({ sel: '.row', start: 1.2, end: 1.8 });
+    expect(rows[2]!.targets).toHaveLength(2);
+    expect(talkCues(t, recordTalk(t), { target: '#h' }).map((r) => r.build)).toEqual([0]);
   });
 });
