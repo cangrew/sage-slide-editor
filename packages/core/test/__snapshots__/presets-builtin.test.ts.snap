@@ -1,0 +1,329 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`built-in presets > expands to the same calls as before 1`] = `
+{
+  "appear": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "steps(1, start)",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "blur-in": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "blur(12px)",
+          "opacity": 0,
+        },
+        {
+          "filter": "blur(0px)",
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "draw-line": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "inOut",
+      "fn": "draw",
+      "kf": [
+        {
+          "draw": 0,
+        },
+        {
+          "draw": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [],
+    },
+  ],
+  "drop": [
+    {
+      "at": 0,
+      "dur": 0.7,
+      "ease": "spring",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px -120px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "fade": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "fly-in": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "-200px 0px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "pop": [
+    {
+      "at": 0,
+      "dur": 0.5,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "opacity": 0,
+          "scale": 0.6,
+        },
+        {
+          "offset": 0.7,
+          "opacity": 1,
+          "scale": "1.1",
+        },
+        {
+          "offset": 1,
+          "opacity": 1,
+          "scale": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+        "scale",
+      ],
+    },
+  ],
+  "rise": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px 40px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "typewriter": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+    {
+      "at": 0,
+      "dur": 1.2,
+      "ease": "linear",
+      "fn": "type",
+      "kf": [
+        {
+          "type": 0,
+        },
+        {
+          "type": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [],
+    },
+  ],
+  "wipe": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "clipPath": "inset(0% 100% 0% 0%)",
+          "offset": 0,
+          "opacity": 0,
+        },
+        {
+          "offset": 0.01,
+          "opacity": 1,
+        },
+        {
+          "clipPath": "inset(0% 0% 0% 0%)",
+          "offset": 1,
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "words-rise": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+        {
+          "opacity": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+    },
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px 20px",
+        },
+        {
+          "opacity": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+      ],
+      "stagger": 0.06,
+      "sub": " .w",
+    },
+  ],
+  "zoom-in": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "scale": "0.5",
+        },
+        {
+          "opacity": 1,
+          "scale": 1,
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+        "scale",
+      ],
+    },
+  ],
+}
+`;
