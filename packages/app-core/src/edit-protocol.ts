@@ -30,7 +30,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'batch',
+  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -72,6 +72,11 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setChapter', z.object({
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
+  })),
+  op('insertElement', z.object({
+    kind: z.enum(['text', 'box', 'ellipse', 'image']), root: str, id: str.regex(/^[^\s>]+$/),
+    box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }),
+    text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
   })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
@@ -142,15 +147,15 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, setArrow) edits: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setArrow, insertElement) edits or creates: an id or an address. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'insertElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */

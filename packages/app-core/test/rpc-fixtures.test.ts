@@ -137,6 +137,13 @@ describe('RPC fixtures', () => {
     expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
   });
 
+  it('insertElement is titled Insert and refuses an unknown maker', () => {
+    const args = { kind: 'box', root: 'c5', id: 'n1', box: { x: 1, y: 2, w: 3, h: 4 } } as const;
+    expect(editOpTitle(editOpSchema.parse({ op: 'insertElement', args }))).toBe('Insert');
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, made: 'robot' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
+  });
+
   it('parse error keeps a null id', () => {
     const message = decodeMessage(fixtureText('error.parse-error.json'));
     expect(message.id).toBeUndefined();
