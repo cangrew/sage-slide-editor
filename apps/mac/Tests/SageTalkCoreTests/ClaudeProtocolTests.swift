@@ -37,6 +37,7 @@ import Testing
         case (.notification, C.Notification.delta): try RPCFixtureTests.roundTrip(message.params, as: C.DeltaParams.self)
         case (.notification, C.Notification.tool): try RPCFixtureTests.roundTrip(message.params, as: C.ToolParams.self)
         case (.notification, C.Notification.result): try RPCFixtureTests.roundTrip(message.params, as: C.ResultParams.self)
+        case (.notification, C.Notification.turn): try RPCFixtureTests.roundTrip(message.params, as: C.TurnParams.self)
         default: Issue.record("no typed struct for \(kind) \(method)")
         }
     }
