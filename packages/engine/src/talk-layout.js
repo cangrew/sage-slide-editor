@@ -112,6 +112,14 @@
   const scaleKf = (kf, op) => kf.map((k) => (typeof k.opacity === 'number' ? { ...k, opacity: k.opacity * op } : k));
   const isScaled = (c) => (c.kind === 'entrance' || c.kind === 'emphasis') && (c.rel || []).includes('opacity');
 
+  // Only SVG geometry (path, line, ...) has a length to draw; T.draw throws on anything else.
+  // The other matches still end the call at + dur, as the recorder counts every match.
+  function drawCall(B, s, at, c) {
+    const all = B.els(s), paths = all.filter((el) => typeof el.getTotalLength === 'function');
+    if (paths.length) return B.draw(paths, at, c.dur, c.kf[0]?.draw ?? 0, c.kf[c.kf.length - 1]?.draw ?? 1, c.ease);
+    if (all.length) B.tween(at, c.dur, () => {});
+  }
+
   // One lowered call through B. It plays once on the whole selector when the keyframes keep
   // their values, else once per element at its own opacity with the stagger moved into t.
   function playCall(B, sel, t, c) {
@@ -124,7 +132,7 @@
         case 'show': return B.show(s, at, opt);
         case 'hide': return B.hide(s, at);
         case 'anim': return B.anim(s, at, c.dur, op !== 1 ? scaleKf(c.kf, op) : c.kf, timing);
-        case 'draw': return B.draw(s, at, c.dur, c.kf[0]?.draw ?? 0, c.kf[c.kf.length - 1]?.draw ?? 1, c.ease);
+        case 'draw': return drawCall(B, s, at, c);
         case 'type': return B.type(s, at, c.dur);
         case 'set': return B.set(s, at, c.opts || {});
       }

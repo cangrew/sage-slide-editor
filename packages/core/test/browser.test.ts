@@ -158,3 +158,25 @@ describe.skipIf(!hasChrome)('builds in the film (issta26 with builds)', () => {
     expect(got).toEqual(want);
   }, 120_000);
 });
+
+// A draw step on targets without getTotalLength (a div, a root <svg>) must not abort boot.
+describe.skipIf(!hasChrome)('draw builds on non-path targets', () => {
+  it('the film boots and its lastEnds equal the recorder\'s', async () => {
+    const dir = path.join(tmp, 'draw');
+    fs.cpSync(ISSTA, dir, { recursive: true, filter: (s) => !s.startsWith(path.join(ISSTA, 'build')) });
+    withBuilds(dir);
+    const scene = path.join(dir, 'scenes/line.html');
+    fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8') + '<svg class="x-arrow" id="db-svg"><path d="M0 0L90 90" stroke="#000"/></svg>\n');
+    const file = path.join(dir, 'talk.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { chapters: { id: string; beats: { id: string; builds?: unknown[] }[] }[] };
+    const draws = [{ sel: '#db-a', preset: 'draw-line', start: 'after' }, { sel: '#db-svg', preset: 'draw-line', t: 0 }, { sel: '#db-svg path', preset: 'draw-line', start: 'after' }];
+    const chapters = raw.chapters.map((c) => ({ ...c, beats: c.beats.map((b) => (c.id === 'line' && b.id === 'built' ? { ...b, builds: [...(b.builds ?? []), ...draws] } : b)) }));
+    fs.writeFileSync(file, JSON.stringify({ ...raw, chapters }));
+    const r = compileTalk(dir, { outDir: path.join(tmp, 'draw-out') });
+    expect(r.ok).toBe(true);
+    const want = recordTalk(loadTalk(dir)).layout.beats;
+    const got = (await browserLayout(r.outFile!)).layout.beats;
+    expect(got.map((y) => y.id)).toEqual(want.map((x) => x.id));
+    want.forEach((x, i) => expect(Math.abs(x.lastEnd - got[i]!.lastEnd)).toBeLessThan(1e-6));
+  }, 120_000);
+});
