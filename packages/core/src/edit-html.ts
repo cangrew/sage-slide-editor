@@ -86,12 +86,22 @@ export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: 
   return patch(st.endOffset, eol + own + indentUnit(own) + html + (closeOnOwnLine ? '' : eol + own));
 }
 
+/** An arrow insert's endpoints (stage px), head (default end) and shaft width (default 2). */
+export interface InsertArrow {
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head?: ArrowHead;
+  width?: number;
+}
+
 export interface InsertElementArgs {
-  kind: PrimitiveKind;
+  kind: PrimitiveKind | 'arrow';
   /** The id of the .scene element the new element goes in. */
   root: string;
   id: string;
-  box: PrimitiveBox;
+  /** Every kind but arrow; an arrow takes `arrow` instead. */
+  box?: PrimitiveBox;
+  arrow?: InsertArrow;
   text?: string;
   src?: string;
   alt?: string;
@@ -112,20 +122,30 @@ function isTalkFileRef(src: string): boolean {
   return !ref.split(/[?#]/)[0]!.split('/').some((seg) => /^(?:\.|%2e){2}$/i.test(seg));
 }
 
+/** The template() markup for an insert: an arrow takes `arrow` and no box, every other kind a box and no arrow. */
+function primitiveHtml({ kind, root: _root, index: _index, box, arrow, ...opts }: InsertElementArgs): string {
+  if (kind === 'arrow') {
+    if (!arrow || box) throw new Error('an arrow takes arrow {from, to} and no box');
+    return template('arrow', { id: opts.id, ...(opts.made ? { made: opts.made } : {}), ...arrow });
+  }
+  if (!box || arrow) throw new Error(`a ${kind} takes a box and no arrow`);
+  return template(kind, { ...opts, box });
+}
+
 /** Insert a primitive (template()) into the .scene element #root of this file. */
 export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
-  const { kind, root, index, ...opts } = args;
+  const { kind, root, index } = args;
   const els = sceneElements(scene.text);
   const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
   if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
   if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
   if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
-  if (kind === 'image' && opts.src && !isTalkFileRef(opts.src)) {
-    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
+  if (kind === 'image' && args.src && !isTalkFileRef(args.src)) {
+    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${args.src}"`);
   }
   let html: string;
   try {
-    html = template(kind, opts);
+    html = primitiveHtml(args);
   } catch (e) {
     throw new EditError('bad-element', (e as Error).message);
   }

@@ -237,8 +237,9 @@ extension KeyedDecodingContainer {
 }
 
 /// insertElement args: a new x-<kind> element in the .scene #root. `made` (default app) becomes data-made.
+/// Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
 public struct InsertElementArgs: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case text, box, ellipse, image }
+    public enum Kind: String, Codable, Sendable { case text, box, ellipse, image, arrow }
     public enum MadeBy: String, Codable, Sendable { case app, claude }
     public struct Box: Codable, Equatable, Sendable {
         public var x: Double
@@ -247,16 +248,29 @@ public struct InsertElementArgs: Codable, Equatable, Sendable {
         public var h: Double
         public init(x: Double, y: Double, w: Double, h: Double) { self.x = x; self.y = y; self.w = w; self.h = h }
     }
+    /// An arrow's endpoints (stage px), head (end, both or none; default end) and width (1 to 24; default 2).
+    public struct Arrow: Codable, Equatable, Sendable {
+        public var from: ArrowPoint
+        public var to: ArrowPoint
+        public var head: String?
+        public var width: Double?
+        public init(from: ArrowPoint, to: ArrowPoint, head: String? = nil, width: Double? = nil) {
+            self.from = from; self.to = to; self.head = head; self.width = width
+        }
+    }
     public var kind: Kind
     public var root: String
     public var id: String
-    public var box: Box
+    public var box: Box?
+    public var arrow: Arrow?
     public var text: String?
     public var src: String?
     public var alt: String?
     public var made: MadeBy?
-    public init(kind: Kind, root: String, id: String, box: Box, text: String? = nil, src: String? = nil, alt: String? = nil, made: MadeBy? = nil) {
-        self.kind = kind; self.root = root; self.id = id; self.box = box; self.text = text; self.src = src; self.alt = alt; self.made = made
+    public init(kind: Kind, root: String, id: String, box: Box? = nil, arrow: Arrow? = nil, text: String? = nil, src: String? = nil,
+                alt: String? = nil, made: MadeBy? = nil) {
+        self.kind = kind; self.root = root; self.id = id; self.box = box; self.arrow = arrow
+        self.text = text; self.src = src; self.alt = alt; self.made = made
     }
 }
 
@@ -323,7 +337,7 @@ public enum EditOp: Codable, Equatable, Sendable {
     private enum A: String, CodingKey {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops
         case from, to, head, width
-        case kind, root, box, text, src, alt, made
+        case kind, root, box, arrow, text, src, alt, made
     }
 
     public init(from decoder: Decoder) throws {
@@ -350,7 +364,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "insertElement":
             self = .insertElement(InsertElementArgs(
                 kind: try a.decode(InsertElementArgs.Kind.self, forKey: .kind), root: try a.decode(String.self, forKey: .root),
-                id: try a.decode(String.self, forKey: .id), box: try a.decode(InsertElementArgs.Box.self, forKey: .box),
+                id: try a.decode(String.self, forKey: .id), box: try a.decodeIfPresent(InsertElementArgs.Box.self, forKey: .box),
+                arrow: try a.decodeIfPresent(InsertElementArgs.Arrow.self, forKey: .arrow),
                 text: try a.decodeIfPresent(String.self, forKey: .text), src: try a.decodeIfPresent(String.self, forKey: .src),
                 alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(InsertElementArgs.MadeBy.self, forKey: .made)))
         case "batch":
@@ -404,7 +419,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
         case .insertElement(let e):
-            try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id); try a.encode(e.box, forKey: .box)
+            try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id)
+            try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
             try a.encodeIfPresent(e.text, forKey: .text); try a.encodeIfPresent(e.src, forKey: .src)
             try a.encodeIfPresent(e.alt, forKey: .alt); try a.encodeIfPresent(e.made, forKey: .made)
         case .batch(let title, let ops):

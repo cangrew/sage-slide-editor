@@ -142,6 +142,14 @@ describe('RPC fixtures', () => {
     expect(editOpTitle(editOpSchema.parse({ op: 'insertElement', args }))).toBe('Insert');
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, made: 'robot' } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
+    const arrow = { from: { x: 200, y: 300 }, to: { x: 600, y: 300 }, head: 'both', width: 4 } as const;
+    expect(editOpSchema.parse((fixtureJSON('talk.edit.request.insertElement-arrow.json') as { params: unknown }).params))
+      .toStrictEqual({ op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-arrow', arrow, made: 'claude' } });
+    const noBox = { kind: 'box', root: 'c5', id: 'n1' } as const;
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, kind: 'arrow', arrow } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...noBox, kind: 'arrow' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, arrow } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: noBox })).toThrow();
   });
 
   it('parse error keeps a null id', () => {

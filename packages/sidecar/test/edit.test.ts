@@ -358,9 +358,36 @@ describe('insertElement', () => {
     const check = (args: Record<string, unknown>) => editParamCheckers['talk.edit']({ op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'n1', box, ...args } });
     expect(check({ alt: 'A box', made: 'app' })).toEqual([]);
     expect(check({ made: 'robot' })).toEqual(['params.args.made: expected app or claude']);
-    expect(check({ kind: 'arrow' })).toHaveLength(1);
+    expect(check({ kind: 'line' })).toHaveLength(1);
     expect(check({ box: { x: 1, y: 2, w: 3 } })).toHaveLength(1);
     expect(check({ id: 'c5>div' })).toHaveLength(1);
+  });
+
+  it('inserts an arrow into #c5 as one x-arrow root, and reverts identically', () => {
+    const e = computeEdit(talk, { op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-arrow', arrow: { from: { x: 200, y: 300 }, to: { x: 600, y: 300 } } } });
+    const before = { 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
+    const after = applyToTexts(before, e.patches)['scenes/tools.html']!;
+    const [el, ...rest] = sceneElements(after).filter((x) => x.id === 'c5-arrow');
+    expect(rest).toEqual([]);
+    expect([el!.tag, el!.attrs.get('class'), el!.attrs.get('data-made')]).toEqual(['svg', 'x-arrow', 'app']);
+    expect(readArrow(after.slice(el!.loc.startOffset, el!.loc.endOffset))).toEqual({ from: { x: 200, y: 300 }, to: { x: 600, y: 300 }, head: 'end', width: 2 });
+    expect(applyToTexts({ 'scenes/tools.html': after }, e.inverse)).toEqual(before);
+  });
+
+  it('refuses an arrow with a box or without its points, and a box kind with arrow points', () => {
+    const arrow = { from: { x: 0, y: 0 }, to: { x: 9, y: 9 } };
+    const check = (args: Record<string, unknown>) => editParamCheckers['talk.edit']({ op: 'insertElement', args: { root: 'c5', id: 'n1', ...args } });
+    expect(check({ kind: 'arrow', arrow })).toEqual([]);
+    expect(check({ kind: 'arrow', arrow: { ...arrow, head: 'none', width: 24 } })).toEqual([]);
+    expect(check({ kind: 'arrow', arrow, box })).toHaveLength(1);
+    expect(check({ kind: 'arrow' })).toHaveLength(1);
+    expect(check({ kind: 'arrow', arrow: { from: arrow.from } })).toHaveLength(1);
+    expect(check({ kind: 'arrow', arrow: { ...arrow, width: 0 } })).toHaveLength(1);
+    expect(check({ kind: 'box', box, arrow })).toHaveLength(1);
+    expect(check({ kind: 'box' })).toHaveLength(1);
+    expect(fail({ op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-a', arrow, box } })).toEqual({ code: 'bad-element' });
+    expect(fail({ op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-a' } })).toEqual({ code: 'bad-element' });
+    expect(fail({ op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-a', arrow: { from: arrow.from, to: arrow.from } } })).toEqual({ code: 'bad-element' });
   });
 
   it('a batch inserts then styles the new id, and reverts byte for byte', () => {
