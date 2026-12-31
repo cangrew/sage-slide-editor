@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import emphasis from '../src/presets/builtin/emphasis.json' with { type: 'json' };
 import entrance from '../src/presets/builtin/entrance.json' with { type: 'json' };
 import exit from '../src/presets/builtin/exit.json' with { type: 'json' };
+import pathDocs from '../src/presets/builtin/path.json' with { type: 'json' };
 import { BUILTIN_PRESETS, expandPreset, parsePreset, type LoweredCall, type Preset } from '../src/index.ts';
 
 const run = promisify(execFile);
@@ -14,7 +15,8 @@ const ENTRANCE_IDS = [
 ];
 const EMPHASIS_IDS = ['pulse', 'shake', 'teeter', 'spin', 'grow', 'dim', 'glow'];
 const EXIT_IDS = ['disappear', 'fade-out', 'sink', 'fly-out', 'zoom-out', 'blur-out', 'wipe-out'];
-const ALL_IDS = [...ENTRANCE_IDS, ...EMPHASIS_IDS, ...EXIT_IDS];
+const PATH_IDS = ['path-line', 'path-arc', 'path-loop', 'path-zigzag', 'path-custom'];
+const ALL_IDS = [...ENTRANCE_IDS, ...EMPHASIS_IDS, ...EXIT_IDS, ...PATH_IDS];
 
 /** Every param override worth trying: each enum value, and each number param at its min and max. */
 function variants(p: Preset): Record<string, unknown>[] {
@@ -37,11 +39,12 @@ const animated = (calls: readonly LoweredCall[]) => new Set(calls.flatMap(c => c
 const relOf = (id: string) => expanded(BUILTIN_PRESETS.find(p => p.id === id)!).flatMap(c => c.rel);
 
 describe('built-in presets', () => {
-  it('ships the 12 entrances, 7 emphasis and 7 exits in order', () => {
+  it('ships the 12 entrances, 7 emphasis, 7 exits and 5 motion paths in order', () => {
     expect(BUILTIN_PRESETS.map(p => p.id)).toEqual(ALL_IDS);
     expect(inCategory('entrance').map(p => p.id)).toEqual(ENTRANCE_IDS);
     expect(inCategory('emphasis').map(p => p.id)).toEqual(EMPHASIS_IDS);
     expect(inCategory('exit').map(p => p.id)).toEqual(EXIT_IDS);
+    expect(inCategory('path').map(p => p.id)).toEqual(PATH_IDS);
     expect(Object.isFrozen(BUILTIN_PRESETS)).toBe(true);
   });
 
@@ -51,7 +54,7 @@ describe('built-in presets', () => {
     expect(BUILTIN_PRESETS.every(p => Object.isFrozen(p.params) && Object.isFrozen(p.calls))).toBe(true);
   });
 
-  it.each([...entrance, ...emphasis, ...exit].map(raw => [raw.id, raw] as const))('%s parses cleanly', (_id, raw) => {
+  it.each([...entrance, ...emphasis, ...exit, ...pathDocs].map(raw => [raw.id, raw] as const))('%s parses cleanly', (_id, raw) => {
     expect(parsePreset(raw).problems).toEqual([]);
   });
 

@@ -3,6 +3,7 @@
 import emphasis from './emphasis.json' with { type: 'json' };
 import entrance from './entrance.json' with { type: 'json' };
 import exit from './exit.json' with { type: 'json' };
+import path from './path.json' with { type: 'json' };
 import { parsePreset, type Preset } from '../schema.ts';
 
 /** Freezes a parsed document and everything under it, so the shared catalog cannot be edited. */
@@ -20,4 +21,4 @@ function load(raw: unknown): Preset {
   return deepFreeze(preset);
 }
 
-export const BUILTIN_PRESETS: readonly Preset[] = Object.freeze([...entrance, ...emphasis, ...exit].map(load));
+export const BUILTIN_PRESETS: readonly Preset[] = Object.freeze([...entrance, ...emphasis, ...exit, ...path].map(load));

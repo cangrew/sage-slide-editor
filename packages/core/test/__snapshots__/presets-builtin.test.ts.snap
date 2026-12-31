@@ -275,6 +275,154 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       ],
     },
   ],
+  "path-arc": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "translate": "0px 0px",
+        },
+        {
+          "offset": 0.25,
+          "translate": "75px -90px",
+        },
+        {
+          "offset": 0.5,
+          "translate": "150px -120px",
+        },
+        {
+          "offset": 0.75,
+          "translate": "225px -90px",
+        },
+        {
+          "offset": 1,
+          "translate": "300px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-custom": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "translate": "0px 0px",
+        },
+        {
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-line": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "translate": "0px 0px",
+        },
+        {
+          "translate": "200px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-loop": [
+    {
+      "at": 0,
+      "dur": 1.2,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "translate": "0px 0px",
+        },
+        {
+          "offset": 0.125,
+          "translate": "56.568px -23.432px",
+        },
+        {
+          "offset": 0.25,
+          "translate": "80px -80px",
+        },
+        {
+          "offset": 0.375,
+          "translate": "56.568px -136.568px",
+        },
+        {
+          "offset": 0.5,
+          "translate": "0px -160px",
+        },
+        {
+          "offset": 0.625,
+          "translate": "-56.568px -136.568px",
+        },
+        {
+          "offset": 0.75,
+          "translate": "-80px -80px",
+        },
+        {
+          "offset": 0.875,
+          "translate": "-56.568px -23.432px",
+        },
+        {
+          "offset": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-zigzag": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "translate": "0px 0px",
+        },
+        {
+          "offset": 0.25,
+          "translate": "75px -60px",
+        },
+        {
+          "offset": 0.5,
+          "translate": "150px 0px",
+        },
+        {
+          "offset": 0.75,
+          "translate": "225px -60px",
+        },
+        {
+          "offset": 1,
+          "translate": "300px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
   "pop": [
     {
       "at": 0,
