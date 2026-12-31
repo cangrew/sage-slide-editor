@@ -1,6 +1,9 @@
 // The freeze lock: every shipped built-in id is pinned to the sha256 of its canonical JSON, so a
 // shipped preset can never change or vanish. New ids pass until they are added to the lock.
+// To lock new ids, run `UPDATE_LOCK=1 pnpm --filter @sage/core test presets-freeze`: it appends
+// the pins of unlocked ids and never rewrites an existing pin.
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import lock from '../src/presets/builtin/builtin.lock.json' with { type: 'json' };
 import emphasis from '../src/presets/builtin/emphasis.json' with { type: 'json' };
@@ -32,6 +35,15 @@ function lockProblems(pins: Readonly<Record<string, string>>, docs: readonly Doc
   });
 }
 
+/** The lock with a pin appended for every shipped id it does not have yet; existing pins stay. */
+const withNewPins = (pins: Readonly<Record<string, string>>, docs: readonly Doc[]): Record<string, string> =>
+  ({ ...pins, ...Object.fromEntries(docs.filter(d => !(d.id in pins)).map(d => [d.id, digest(d)])) });
+
+if (process.env.UPDATE_LOCK === '1') {
+  const file = new URL('../src/presets/builtin/builtin.lock.json', import.meta.url);
+  writeFileSync(file, `${JSON.stringify(withNewPins(lock, SHIPPED), null, 2)}\n`);
+}
+
 const translateOnly = (p: Preset, params: Record<string, unknown>) => {
   const r = expandPreset(p, { params });
   expect(r.problems, `${p.id} ${JSON.stringify(params)}`).toEqual([]);
@@ -41,9 +53,9 @@ const translateOnly = (p: Preset, params: Record<string, unknown>) => {
 };
 
 describe('builtin.lock.json', () => {
-  it('pins every shipped id, and the shipped documents match their pins', () => {
-    expect(Object.keys(lock)).toEqual(SHIPPED.map(d => d.id));
+  it('every locked id is shipped unchanged, in catalog order', () => {
     expect(lockProblems(lock, SHIPPED)).toEqual([]);
+    expect(SHIPPED.map(d => d.id).filter(id => id in lock)).toEqual(Object.keys(lock));
   });
 
   it('fails when a locked preset changes', () => {
@@ -58,7 +70,11 @@ describe('builtin.lock.json', () => {
   });
 
   it('passes when an id is added', () => {
-    expect(lockProblems(lock, [...SHIPPED, { ...SHIPPED[0]!, id: 'brand-new' }])).toEqual([]);
+    const added = [...SHIPPED, { ...SHIPPED[0]!, id: 'brand-new' }];
+    expect(lockProblems(lock, added)).toEqual([]);
+    const relocked = withNewPins(lock, added);
+    expect(Object.keys(relocked)).toEqual([...Object.keys(lock), 'brand-new']);
+    expect(lockProblems(relocked, added)).toEqual([]);
   });
 
   it('ignores key order and formatting', () => {
