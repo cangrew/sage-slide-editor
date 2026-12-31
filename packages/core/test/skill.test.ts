@@ -117,6 +117,17 @@ describe('skill v2 files', () => {
     for (const s of ['effect', 'preset', '"beat"', '"with"', '"after"', 'setBuilds', 'build-step-invalid']) expect(builds, s).toContain(s);
   });
 
+  it('engine-api.md says which keys each kind of build step reads', () => {
+    const api = read('references/engine-api.md');
+    const builds = api.slice(api.indexOf('## Builds in talk.json'), api.indexOf('\n## ', api.indexOf('## Builds in talk.json') + 1));
+    // lowerEffect gives show and hide no keys, lowerPresetStep forwards only params and dur, and
+    // nothing reads repeat: the doc must not promise them as shared keys.
+    expect(builds).not.toMatch(/Shared keys:[^\n]*(ease|stagger|repeat)/);
+    expect(builds).toMatch(/`show` and `hide` read none of them/);
+    expect(builds).toMatch(/only `params` and `dur` override the preset/);
+    expect(builds).toMatch(/`repeat`[^.]*no effect/);
+  });
+
   it('engine-api.md documents data-made and the x-arrow element', () => {
     const api = read('references/engine-api.md');
     for (const s of ['data-made="app"', 'data-made="claude"', 'x-arrow', 'setArrow']) expect(api, s).toContain(s);

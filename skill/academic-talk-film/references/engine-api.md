@@ -129,10 +129,14 @@ what the app's Timing section and Animation pane write; a talk without builds pl
 ] }
 ```
 
-- Each step has `sel` and exactly one of `effect` (`in`, `out`, `show`, `hide`, the B methods of
-  the same name, with their `dur`, `x`, `y`, `scale`, `blur`, `ease`, `stagger`) or `preset` (a
-  built-in or talk-local preset id, with `params`). Shared keys: `t`, `dur`, `ease`, `stagger`,
-  `repeat`; times are seconds from 0 to 60.
+- Each step has `sel`, `t`, `start` and exactly one of `effect` (`in`, `out`, `show`, `hide`, the
+  B methods of the same name) or `preset` (a built-in or talk-local preset id). Times are
+  seconds from 0 to 60.
+- What each kind reads: `in` and `out` take `dur`, `x`, `y`, `scale`, `blur`, `ease` and
+  `stagger`; `show` and `hide` read none of them (they always run for 0.01 s). On a preset
+  step only `params` and `dur` override the preset; its `ease` and `stagger` are ignored.
+  `repeat` validates but currently has no effect on any step. None of these raise a
+  diagnostic when ignored, so do not rely on them.
 - `start` places the step: `"beat"` (the default) starts `t` after the beat's start and needs
   `t`; `"with"` starts `t` after the previous step's start (a first `with` anchors at the beat);
   `"after"` starts `t` after the previous step ends (a first `after` waits for the beat's JS to
