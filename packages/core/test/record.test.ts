@@ -124,4 +124,10 @@ describe('build steps (origin build)', () => {
     const r = recordTalk(talkWith([{ sel: '#h', effect: 'in', preset: 'rise', t: 0 }, { sel: '#h', effect: 'show', t: 1 }]));
     expect(r.beats.get('c.y')).toMatchObject({ builds: 1, lastEnd: 1.01, calls: [{ method: 'show', build: 1 }] });
   });
+
+  it('a step with a selector that is not valid CSS is skipped with a diagnostic', () => {
+    const r = recordTalk(talkWith([{ sel: '[[', effect: 'in', t: 0 }, { sel: '#h', effect: 'show', t: 1 }]));
+    expect(r.beats.get('c.y')).toMatchObject({ builds: 1, lastEnd: 1.01, calls: [{ method: 'show', build: 1 }] });
+    expect(r.diagnostics).toMatchObject([{ code: 'record-beat-failed', severity: 'warning', beat: 'c.y' }]);
+  });
 });

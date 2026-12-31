@@ -295,10 +295,20 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     const kind: CallKind = c.kind === 'entrance' || c.kind === 'exit' ? c.kind : 'anim';
     P.anim(sel, t, c.dur, c.kf, { stagger: c.stagger ?? 0 }, method, kind);
   };
+  // A step whose selector (or a preset's sub selector) is not valid CSS is skipped with a
+  // diagnostic, so querySelectorAll never throws out of the recording.
+  const badSel = (step: LoweredStep): string | undefined => {
+    for (const sel of [step.sel, ...step.x.map((c) => step.sel + (c.sub ?? ''))]) {
+      try { stage.querySelectorAll(sel); } catch (e) { return `${JSON.stringify(sel)}: ${(e as Error).message}`; }
+    }
+    return undefined;
+  };
   const runBuilds = (id: string, start: number): number => {
     const steps = (specs.get(id)?.builds ?? []).flatMap((raw, i) => {
       const step = lowerStep(raw, catalog);
-      return step ? [{ step, i, method: typeof raw.preset === 'string' ? `preset:${raw.preset}` : String(raw.effect) }] : [];
+      const bad = step && badSel(step);
+      if (bad) D.push(diag('record-beat-failed', 'warning', `beat ${id} build step ${i} has a bad selector ${bad}`, { beat: id }));
+      return step && !bad ? [{ step, i, method: typeof raw.preset === 'string' ? `preset:${raw.preset}` : String(raw.effect) }] : [];
     });
     const starts = resolveAnchors(steps.map((s): LoweredStep => s.step), lastEndAbs - start, (sel) => els(sel).length);
     steps.forEach(({ step, i, method }, k) => {
