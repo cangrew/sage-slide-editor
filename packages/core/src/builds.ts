@@ -181,7 +181,8 @@ const callEnd = (c: LoweredCall, n: number): number => c.at + c.dur + (c.stagger
 /**
  * Beat-relative starts, one per step. A beat step starts at t; with and after steps start t after
  * the previous step's start or end. A first with anchors at the beat, a first after at jsEnd.
- * countOf(sel) is how many elements sel matches, which sets how far stagger extends an end.
+ * countOf(sel) is how many elements sel matches, which sets how far stagger extends an end; each call
+ * counts its own target (the step's sel plus the call's sub), since a sub may match more elements.
  */
 export function resolveAnchors(steps: readonly LoweredStep[], jsEnd: number, countOf: (sel: string) => number): number[] {
   type Prev = { start: number; end: number };
@@ -189,8 +190,7 @@ export function resolveAnchors(steps: readonly LoweredStep[], jsEnd: number, cou
   return steps.reduce<{ starts: number[]; prev: Prev }>(({ starts, prev }, step) => {
     const anchor = step.start === 'beat' ? 0 : step.start === 'with' ? prev.start : prev.end;
     const start = anchor + step.t;
-    const n = countOf(step.sel);
-    const end = start + Math.max(0, ...step.x.map((c) => callEnd(c, n)));
+    const end = start + Math.max(0, ...step.x.map((c) => callEnd(c, countOf(step.sel + (c.sub ?? '')))));
     return { starts: [...starts, start], prev: { start, end } };
   }, { starts: [], prev: first }).starts;
 }
