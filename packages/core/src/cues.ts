@@ -240,12 +240,18 @@ function joined(rec: Recording, calls: MotionCall[]) {
   };
 }
 
+/** Times a site ran. A beat runs once, so a helper site outside a loop ran at most once however
+ *  many calls it made; a direct site ran once per CALLS_PER_INVOCATION calls. */
+function siteCount(cue: StaticCue, calls: number): number {
+  if (cue.lock === 'helper') return calls ? 1 : 0;
+  return Math.ceil(calls / (CALLS_PER_INVOCATION[cue.key.method.replace(/^T\./, '')] ?? 1));
+}
+
 function jsRow(g: SiteGroup, cue: StaticCue, rec: Recording, calls: MotionCall[]): TalkCue {
-  const per = CALLS_PER_INVOCATION[cue.key.method.replace(/^T\./, '')] ?? 1;
   const { key, start, end, ...rest } = cue;
   return {
     beat: g.beat, origin: 'js', method: key.method, sel: key.sel, key, file: g.file, range: [start, end],
-    count: Math.ceil(calls.length / per), ...rest, ...joined(rec, calls),
+    count: siteCount(cue, calls.length), ...rest, ...joined(rec, calls),
   };
 }
 

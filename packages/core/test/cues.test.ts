@@ -146,8 +146,7 @@ describe('talkCues on issta26', () => {
     expect(eye.editable).toContain('dur');
     expect(eye.beatLoc).toMatchObject({ file: 'beats/tools.js', line: 11 });
     const tool = rr.find((r) => r.method === 'B.lib.tools.tool')!;
-    expect(tool).toMatchObject({ lock: 'helper', editable: [] });
-    expect(tool.count).toBeGreaterThan(0);
+    expect(tool).toMatchObject({ lock: 'helper', editable: [], count: 1, calls: 11 });
     expect(tool.loc!.file).not.toBe('beats/tools.js');
   });
 
