@@ -87,6 +87,68 @@
     };
   }
 
+  // ---------------------------------------------------------------------------------------
+  // Builds: talk.json steps that core already lowered to {sel, start, t, x: LoweredCall[]}.
+  // They run after the beat's JS on the same B, so they count toward the auto hold.
+  // ---------------------------------------------------------------------------------------
+  // Where a call ends after its step starts: at + dur + stagger x (n minus 1) for n targets.
+  const callEnd = (c, n) => c.at + c.dur + (c.stagger || 0) * Math.max(n - 1, 0);
+
+  // Hand port of resolveAnchors (core builds.ts): beat steps start at t, with and after steps
+  // t after the previous step's start or end; a first with anchors at 0, a first after at jsEnd.
+  function resolveAnchors(steps, jsEnd, countOf) {
+    let prev = { start: 0, end: jsEnd };
+    return steps.map((step) => {
+      const anchor = step.start === 'with' ? prev.start : step.start === 'after' ? prev.end : 0;
+      const start = anchor + step.t;
+      const end = start + Math.max(0, ...step.x.map((c) => callEnd(c, countOf(step.sel + (c.sub || '')))));
+      prev = { start, end };
+      return start;
+    });
+  }
+
+  // The inline opacity a build keeps: entrances and emphasis end there instead of at 1.
+  const inlineOp = (el) => { const v = parseFloat(el.style.opacity); return Number.isFinite(v) ? v : 1; };
+  const scaleKf = (kf, op) => kf.map((k) => (typeof k.opacity === 'number' ? { ...k, opacity: k.opacity * op } : k));
+  const isScaled = (c) => (c.kind === 'entrance' || c.kind === 'emphasis') && (c.rel || []).includes('opacity');
+
+  // One lowered call through B. It plays once on the whole selector when the keyframes keep
+  // their values, else once per element at its own opacity with the stagger moved into t.
+  function playCall(B, sel, t, c) {
+    const play = (s, at, op, timing) => {
+      const o = { ...c.opts, dur: c.dur, ...timing };
+      const opt = op !== 1 ? { op } : {};
+      switch (c.fn) {
+        case 'in': return B.in(s, at, { ...o, ...opt });
+        case 'out': return B.out(s, at, o);
+        case 'show': return B.show(s, at, opt);
+        case 'hide': return B.hide(s, at);
+        case 'anim': return B.anim(s, at, c.dur, op !== 1 ? scaleKf(c.kf, op) : c.kf, timing);
+        case 'draw': return B.draw(s, at, c.dur, c.kf[0]?.draw ?? 0, c.kf[c.kf.length - 1]?.draw ?? 1, c.ease);
+        case 'type': return B.type(s, at, c.dur);
+        case 'set': return B.set(s, at, c.opts || {});
+      }
+    };
+    const stagger = c.stagger || 0;
+    const timing = { ...(c.ease ? { ease: c.ease } : {}), ...(stagger ? { stagger } : {}) };
+    const els = B.els(sel);
+    if (!isScaled(c) || els.every((el) => inlineOp(el) === 1)) return play(sel, t, 1, timing);
+    els.forEach((el, i) => play(el, t + i * stagger, inlineOp(el), { ...timing, stagger: 0 }));
+  }
+
+  // A selector (or a preset's sub selector) that is not valid CSS skips its step, as in the recorder.
+  const validSel = (T, sel) => { try { T.stage.querySelectorAll(sel); return true; } catch { return false; } };
+
+  function runBuilds(B, T, beat, jsEnd, diagnostics) {
+    const steps = (beat.builds || []).filter((step, i) => {
+      const ok = Array.isArray(step.x) && [step.sel, ...step.x.map((c) => step.sel + (c.sub || ''))].every((s) => validSel(T, s));
+      if (!ok) diagnostics.push({ beat: beat.key, code: 'build-bad-selector', step: i, sel: String(step.sel) });
+      return ok;
+    });
+    const starts = resolveAnchors(steps, jsEnd, (sel) => B.els(sel).length);
+    steps.forEach((step, k) => step.x.forEach((c) => playCall(B, step.sel + (c.sub || ''), starts[k] + c.at, c)));
+  }
+
   function boot() {
     const spineEl = document.getElementById('talk-spine');
     const spine = JSON.parse(spineEl.textContent);
@@ -127,6 +189,7 @@
         lastEnd = start; curBeat = id;
         const B = makeB(T, start, set, noteEnd); // built even without fn: builds run on it too
         if (fn) fn(B);
+        runBuilds(B, T, { builds: b.builds, key: id }, lastEnd - start, diagnostics);
         curBeat = null;
         const rel = r6(lastEnd - start);
         const hold = b.hold ?? r6(rel + holdPad);

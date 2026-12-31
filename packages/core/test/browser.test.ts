@@ -15,7 +15,7 @@ import { formatCplist } from '../src/layout.ts';
 import { loadTalk } from '../src/load.ts';
 import { recordTalk, type Recording } from '../src/record.ts';
 import { browserLayout, dumpDom, hasChrome, shoot } from './chrome.ts';
-import { ISSTA, REPO } from './helpers.ts';
+import { ISSTA, ISSTA_BUILD_OPACITY, ISSTA_BUILDS, REPO, withBuilds } from './helpers.ts';
 
 const run = promisify(execFile);
 let tmp = '', ours = '', spike = '', rec: Recording;
@@ -109,4 +109,52 @@ describe.skipIf(!hasChrome)('engine target opacity (op)', () => {
     expect(r.d!.end).toBe('1');
     expect(r.d!.kf).toEqual([{ opacity: '0' }, { opacity: '1' }]);
   }, 60_000);
+});
+
+// Builds in the film: an issta26 copy with effect and fly-in steps in all three start modes.
+interface Probe { sel: string; t: number }
+/** The compiled page with a script after boot that renders each probe time and reads the opacity. */
+const probePage = (html: string, probes: Probe[]) => html.replace('<script>Talk.boot();</script>', `<script>Talk.boot();
+const probes = ${JSON.stringify(probes)};
+const out = probes.map((p) => { T.render(p.t); return getComputedStyle(document.querySelector(p.sel)).opacity; });
+const pre = document.createElement('pre'); pre.id = 'probe'; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
+</script>`);
+
+describe.skipIf(!hasChrome)('builds in the film (issta26 with builds)', () => {
+  let dir = '', html = '', built: Recording;
+  beforeAll(() => {
+    dir = path.join(tmp, 'built');
+    fs.cpSync(ISSTA, dir, { recursive: true, filter: (s) => !s.startsWith(path.join(ISSTA, 'build')) });
+    withBuilds(dir);
+    const r = compileTalk(dir, { outDir: path.join(tmp, 'built-out') });
+    expect(r.ok).toBe(true);
+    html = r.outFile!;
+    built = recordTalk(loadTalk(dir));
+  }, 120_000);
+
+  it('Talk.layout lastEnds equal the recorder\'s for every beat', async () => {
+    const b = await browserLayout(html);
+    expect(b.layout.beats.length).toBe(built.layout.beats.length);
+    built.layout.beats.forEach((x, i) => {
+      const y = b.layout.beats[i]!;
+      expect([x.id, x.start, x.hold, x.at]).toEqual([y.id, y.start, y.hold, y.at]);
+      expect(Math.abs(x.lastEnd - y.lastEnd)).toBeLessThan(1e-6);
+    });
+    for (const id of Object.keys(ISSTA_BUILDS)) expect(built.beats.get(id)!.builds).toBe(ISSTA_BUILDS[id]!.length);
+    expect(b.layout.diagnostics.filter((d) => d.beat === 'line.built')).toEqual([]);
+  }, 120_000);
+
+  it('each target is hidden before its entrance and at full (or its inline) opacity at the hold', async () => {
+    const holds = new Map(built.layout.beats.map((x) => [x.id, x.at]));
+    const probes = Object.entries(ISSTA_BUILDS).flatMap(([id, steps]) => steps.flatMap((step) => {
+      const call = built.beats.get(id)!.calls.find((c) => c.origin === 'build' && c.sel === step.sel)!;
+      return [{ sel: String(step.sel), t: call.start - 0.05 }, { sel: String(step.sel), t: holds.get(id)! }];
+    }));
+    const file = path.join(tmp, 'built-out', 'probe.html');
+    fs.writeFileSync(file, probePage(fs.readFileSync(html, 'utf8'), probes));
+    const m = /<pre id="probe">([\s\S]*?)<\/pre>/.exec(await dumpDom(file));
+    const got = (JSON.parse(m![1]!.replace(/&quot;/g, '"')) as string[]).map(Number);
+    const want = probes.map((p, i) => (i % 2 ? ISSTA_BUILD_OPACITY[p.sel] ?? 1 : 0));
+    expect(got).toEqual(want);
+  }, 120_000);
 });
