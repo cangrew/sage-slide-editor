@@ -192,4 +192,12 @@ describe('setArrow', () => {
     expect(code(() => setArrow(file(text), 'o', { from: { x: 0, y: 0 }, to: { x: 9, y: 9 } }))).toBe('not-arrow');
     expect(code(() => setArrow(file(text), 'A', { from: { x: 5, y: 5 }, to: { x: 5, y: 5 } }))).toBe('bad-arrow');
   });
+  it('refuses a style whose left or top setArrow could not rewrite where readArrow reads it', () => {
+    const entity = text.replace(';left:188px', ';&#108;eft:188px');
+    const duplicate = text.replace('style="opacity', 'style="left:0px;opacity');
+    for (const t of [entity, duplicate]) {
+      expect(read(t)).not.toBeNull();
+      expect(code(() => setArrow(file(t), 'A', { from: { x: 100, y: 100 }, to: { x: 300, y: 100 } }))).toBe('arrow-edited');
+    }
+  });
 });
