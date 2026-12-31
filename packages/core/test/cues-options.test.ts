@@ -20,19 +20,29 @@ function engineMethods(): Map<string, N> {
 
 const literal = (n: N): CueOptValue => (n.type === 'Literal' ? n.value : n.type === 'UnaryExpression' && n.operator === '-' ? -n.argument.value : null);
 
-/** Positional slot names, the options-object slot and its destructured defaults. */
+/** Positional slot names and defaults, the options-object slot and its destructured defaults. */
 function signature(fn: N) {
   const args: string[] = [];
+  const argDefaults: Record<string, CueOptValue> = {};
   let opts: number | undefined;
   let defaults: Record<string, CueOptValue> = {};
   fn.params.forEach((p: N, i: number) => {
     const target = p.type === 'AssignmentPattern' ? p.left : p;
-    if (target.type !== 'ObjectPattern') { args.push(target.name); return; }
+    if (target.type !== 'ObjectPattern') {
+      args.push(target.name);
+      if (p.type === 'AssignmentPattern') argDefaults[target.name] = literal(p.right);
+      return;
+    }
     opts = i;
     args.push('opts');
     defaults = Object.fromEntries(target.properties.map((prop: N) => [prop.key.name, literal(prop.value.right)]));
   });
-  return { args, ...(opts === undefined ? {} : { opts }), defaults };
+  return {
+    args,
+    ...(Object.keys(argDefaults).length ? { argDefaults } : {}),
+    ...(opts === undefined ? {} : { opts }),
+    defaults,
+  };
 }
 
 describe('CUE_OPTIONS', () => {
@@ -61,6 +71,13 @@ describe('CUE_OPTIONS', () => {
     expect(CUE_OPTIONS.in!.defaults).toEqual({ dur: 1, y: 40, x: 0, scale: 1, blur: 12, stagger: 0, ease: 'out' });
     expect(CUE_OPTIONS.count!.defaults.format).toBeNull();
     expect(CUE_OPTIONS.show!.opts).toBeUndefined();
+  });
+
+  it('records positional slot defaults such as the ease of tween and draw', () => {
+    expect(CUE_OPTIONS.tween!.argDefaults).toEqual({ ease: 'out' });
+    expect(CUE_OPTIONS.draw!.argDefaults).toEqual({ ease: 'inOut' });
+    expect(signature(engine.get('draw')!).argDefaults).toEqual({ ease: 'inOut' });
+    expect(CUE_OPTIONS.in!.argDefaults).toBeUndefined();
   });
 });
 
