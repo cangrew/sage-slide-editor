@@ -96,6 +96,10 @@ function unknownKeyWarnings(step: Record<string, unknown>): string[] {
   return Object.keys(step).filter((k) => !known.has(k)).map((k) => `unknown step key "${k}"`);
 }
 
+/** Repeat unrolling lands with B1.4; until then lowering ignores repeat, so say so. */
+const repeatWarnings = (step: Record<string, unknown>): string[] =>
+  step.repeat !== undefined ? ['repeat is not played yet; the step runs once'] : [];
+
 /**
  * Check one build step: exactly one of effect or preset, a known effect, a string preset, a valid
  * start, t when the step starts at the beat, t, dur and stagger from 0 to MAX_SECONDS, numeric x, y,
@@ -104,7 +108,7 @@ function unknownKeyWarnings(step: Record<string, unknown>): string[] {
 export function checkBuildStep(step: Record<string, unknown>): BuildStepCheck {
   return {
     errors: [...sourceErrors(step), ...valueErrors(step)],
-    warnings: unknownKeyWarnings(step),
+    warnings: [...unknownKeyWarnings(step), ...repeatWarnings(step)],
   };
 }
 
@@ -146,10 +150,20 @@ function lowerEffect(effect: BuildEffect, step: Record<string, unknown>): Lowere
   };
 }
 
+/** A preset step's own ease overrides every call's; its stagger overrides anim calls' only. */
+function withStepTiming(call: LoweredCall, step: Record<string, unknown>): LoweredCall {
+  return {
+    ...call,
+    ...(typeof step.ease === 'string' ? { ease: step.ease } : {}),
+    ...(typeof step.stagger === 'number' && call.fn === 'anim' ? { stagger: step.stagger } : {}),
+  };
+}
+
 function lowerCalls(step: Record<string, unknown>, sel: string, catalog: PresetCatalog): LoweredCall[] | null {
   if (isEffect(step.effect)) return [lowerEffect(step.effect, step)];
   if (typeof step.preset !== 'string') return null;
-  return lowerPresetStep({ ...step, sel, preset: step.preset }, catalog).calls;
+  const calls = lowerPresetStep({ ...step, sel, preset: step.preset }, catalog).calls;
+  return calls ? calls.map((c) => withStepTiming(c, step)) : null;
 }
 
 /** Lowers one step, or null when checkBuildStep has errors, sel is missing or the preset fails. */

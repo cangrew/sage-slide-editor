@@ -69,6 +69,13 @@ describe('compile', () => {
     expect((t.raw as { presets?: unknown }).presets).toBeDefined(); // input untouched
   });
 
+  it('carries a preset step\'s own stagger and ease onto its anim calls', () => {
+    const builds = [{ sel: '.w', preset: 'fade', t: 0, stagger: 0.1, ease: 'linear' }];
+    const spine = spineOf([{ id: 'c', scene: 'scenes/c.html', motion: 'beats/c.js', beats: [{ id: 'a', hold: 5, builds } as never] }], { presets: { fade } });
+    const x = filmSpine(spine, talkCatalog(spine)) as { chapters: { beats: { builds: { x: unknown[] }[] }[] }[] };
+    expect(x.chapters[0]!.beats[0]!.builds[0]!.x).toMatchObject([{ fn: 'anim', dur: 0.5, stagger: 0.1, ease: 'linear' }]);
+  });
+
   it('fails when the talk has load errors', () => {
     const t = oneChapter([['a', '']], '');
     t.diagnostics.push({ code: 'file-missing', severity: 'error', message: 'x' });

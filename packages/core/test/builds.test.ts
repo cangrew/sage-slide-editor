@@ -53,6 +53,10 @@ describe('checkBuildStep', () => {
     expect(checkBuildStep({ sel: '#a', t: 0, effect: 'in', repeat: 3 }).errors).toEqual([]);
   });
 
+  it('warns that repeat is not played yet', () => {
+    expect(checkBuildStep({ sel: '#a', t: 0, preset: 'pop', repeat: 3 }).warnings).toEqual(['repeat is not played yet; the step runs once']);
+  });
+
   it.each([1, null])('rejects the preset %s', (preset) => {
     expect(checkBuildStep({ sel: '#a', t: 0, preset }).errors).toEqual(['preset must be a string']);
   });
