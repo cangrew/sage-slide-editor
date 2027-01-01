@@ -52,6 +52,11 @@ export type GotoResult = W.AppGotoResult;
 /** Reasoning effort (the Agent SDK's `effort` option; the pane's footer control). */
 export type Effort = W.ClaudeEffort;
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The most element ids a claude.send context carries (the sidecar's checker refuses more). */
+export const MAX_CONTEXT_SELECTION = 64;
+/** An element id the sidecar accepts in a context selection: no whitespace and no `>`. */
+export const CONTEXT_ID_RE = /^[^\s>]+$/;
 const EFFORT_LABELS: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 export const effortLabel = (e: Effort): string => EFFORT_LABELS[e];
 
@@ -103,7 +108,7 @@ export const schemas = {
     effort: effort.exactOptional(),
     model: str.exactOptional(),
     context: z.object({
-      selection: z.array(str),
+      selection: z.array(str.regex(CONTEXT_ID_RE)).max(MAX_CONTEXT_SELECTION),
       beat: str.exactOptional(),
       hold: int.exactOptional(),
       label: str.exactOptional(),
