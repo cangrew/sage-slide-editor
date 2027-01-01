@@ -300,8 +300,8 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
   starts with it, an idle live one switches with `Query.setModel` (else it restarts and resumes
   the conversation), and a change sent mid-request waits. The default is `claude-opus-5-5`.
 - `context` is the pane's context chip: the selected element ids (possibly none), the hold's
-  beat, 1-based number and label, and the `topic` Ask Claude was opened on. Absent: the message
-  carries no context. Fixture: `claude.send.request.context.json`.
+  beat, 1-based number and label, and the `topic` Ask Claude was opened on. At most 64 ids, each
+  without whitespace or `>`. Absent: the message carries no context. Fixture: `claude.send.request.context.json`.
 - The `claude.*` methods skip the request queue (like `app.ping`), so Stop works while a build
   runs. The bridge is created on the first `claude.*` call and closed by `talk.open`,
   `talk.close` and shutdown.
