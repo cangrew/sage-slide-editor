@@ -156,9 +156,14 @@ function callSource(cue: NewCue): string {
   const opts: Record<string, CueOptValue> = { ...cue.opts };
   if (cue.dur !== undefined && !spec.args.includes('dur')) {
     if (Object.hasOwn(opts, 'dur')) throw new EditError('cue-bad-key', 'dur is given twice');
+    numberSource(cue.dur);
     opts.dur = cue.dur;
   }
-  for (const k of Object.keys(opts)) if (!isSafeKey(method, k)) throw new EditError('cue-bad-key', `${method} has no option "${k}"`);
+  for (const k of Object.keys(opts)) {
+    if (!isSafeKey(method, k)) throw new EditError('cue-bad-key', `${method} has no option "${k}"`);
+    const d = spec.defaults[k];
+    if (d !== null && typeof opts[k] !== typeof d) throw new EditError('cue-unsafe-value', `${method} option "${k}" must be a ${typeof d}`);
+  }
   const optsText = Object.keys(spec.defaults).filter((k) => Object.hasOwn(opts, k)).map((k) => `${k}: ${literalSource(opts[k])}`);
   const args = spec.args.map((a) => {
     if (a === 'sel') return stringSource(cue.sel);
@@ -177,31 +182,47 @@ function stringSource(v: unknown): string {
 const lineStart = (text: string, at: number) => text.lastIndexOf('\n', at - 1) + 1;
 const indentAt = (text: string, at: number) => /^[ \t]*/.exec(text.slice(lineStart(text, at)))![0];
 
-/** The patch adding `stmt` after the body's last statement; an expression body becomes a block. */
+const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
+
+/** The patch adding `stmt` after the body's last statement (before a final return or throw). */
 function appendPatch(file: SourceFile, fn: N, stmt: string): Patch {
-  const text = file.text, body = fn.body as N;
-  if (body.type !== 'BlockStatement') {
-    const base = indentAt(text, fn.start);
-    const block = `{\n${base}${INDENT}${text.slice(body.start, body.end)};\n${base}${INDENT}${stmt}\n${base}}`;
-    return { file: file.path, range: [body.start, body.end], newText: block };
-  }
+  const text = file.text, body = fn.body as N, nl = eolOf(text);
+  if (body.type !== 'BlockStatement') return blockPatch(file, fn, stmt);
   const last = (body.body as N[]).at(-1);
   if (!last) return emptyBlockPatch(file, body, stmt);
+  const ind = indentAt(text, last.start);
+  if (last.type === 'ReturnStatement' || last.type === 'ThrowStatement') {
+    const ls = lineStart(text, last.start);
+    if (text.slice(ls, last.start).trim()) throw new EditError('cue-no-slot', 'the beat ends in a return that shares its line');
+    return { file: file.path, range: [ls, ls], newText: `${ind}${stmt}${nl}` };
+  }
   // After a same-line comment, so it stays with its statement; before a closing brace on that line.
-  const nl = text.indexOf('\n', last.end), eol = nl < 0 ? text.length : nl;
+  const lf = text.indexOf('\n', last.end), eol = lf < 0 ? text.length : lf - (text[lf - 1] === '\r' ? 1 : 0);
   const rest = text.slice(last.end, eol).trim();
   const at = !rest || rest.startsWith('//') ? eol : last.end;
-  return { file: file.path, range: [at, at], newText: `\n${indentAt(text, last.start)}${stmt}` };
+  return { file: file.path, range: [at, at], newText: `${nl}${ind}${stmt}` };
+}
+
+/** An expression body becomes a block opened on the arrow's line, its parentheses dropped. */
+function blockPatch(file: SourceFile, fn: N, stmt: string): Patch {
+  const text = file.text, body = fn.body as N, nl = eolOf(text);
+  const arrow = text.lastIndexOf('=>', body.start) + 2;
+  // fn.end is past any closing parentheses acorn leaves out of the body's range.
+  const bare = /^[\s(]*$/.test(text.slice(arrow, body.start)) && /^[\s)]*$/.test(text.slice(body.end, fn.end));
+  const range: [number, number] = bare ? [arrow, fn.end] : [body.start, body.end];
+  const base = indentAt(text, range[0]), inner = `${base}${INDENT}`;
+  const block = `${bare ? ' ' : ''}{${nl}${inner}${text.slice(body.start, body.end)};${nl}${inner}${stmt}${nl}${base}}`;
+  return { file: file.path, range, newText: block };
 }
 
 /** Insert at one point before the closing brace, so comments inside an empty block stay. */
 function emptyBlockPatch(file: SourceFile, body: N, stmt: string): Patch {
-  const text = file.text, base = indentAt(text, body.start), close = body.end - 1;
+  const text = file.text, base = indentAt(text, body.start), close = body.end - 1, nl = eolOf(text);
   const ls = Math.max(lineStart(text, close), body.start + 1);
   if (ls > body.start + 1 && !text.slice(ls, close).trim()) {
-    return { file: file.path, range: [ls, ls], newText: `${base}${INDENT}${stmt}\n` };
+    return { file: file.path, range: [ls, ls], newText: `${base}${INDENT}${stmt}${nl}` };
   }
   // Only the blanks before the brace are replaced, so no trailing space is left behind.
   const from = body.start + 1 + text.slice(body.start + 1, close).trimEnd().length;
-  return { file: file.path, range: [from, close], newText: `\n${base}${INDENT}${stmt}\n${base}` };
+  return { file: file.path, range: [from, close], newText: `${nl}${base}${INDENT}${stmt}${nl}${base}` };
 }

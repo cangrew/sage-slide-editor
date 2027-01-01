@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insertCue, locateCue, setCue } from '../src/cueedit.ts';
+import { insertCue, locateCue, setCue, type NewCue } from '../src/cueedit.ts';
 import { spineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles, type LoadedTalk } from '../src/load.ts';
 import { applyToTexts, EditError } from '../src/patch.ts';
@@ -143,10 +143,34 @@ describe('insertCue into an existing registration', () => {
     expect(applyToTexts(applyToTexts(tx, e.patches), e.inverse)).toEqual(tx);
   });
 
-  const oneLine = () => {
+  const withBeat = (code: string) => {
     const tx = textsOf(oneChapter([['x', '']], SCENE));
-    return loadTalkFrom(memoryHost({ ...tx, 'beats/c.js': "Talk.beat('c.x', (B) => { /* c */ });\n" }));
+    return loadTalkFrom(memoryHost({ ...tx, 'beats/c.js': code }));
   };
+  const oneLine = () => withBeat("Talk.beat('c.x', (B) => { /* c */ });\n");
+  const insertInto = (code: string, cue = { method: 'in', sel: '#p', t: 1 } as NewCue) => {
+    const lt = withBeat(code), tx = textsOf(lt), e = insertCue(spineSources(lt), 'c.x', cue);
+    const out = applyToTexts(tx, e.patches);
+    expect(applyToTexts(out, e.inverse)).toEqual(tx);
+    return { out: out['beats/c.js']!, calls: recordTalk(loadTalkFrom(memoryHost(out))).beats.get('c.x')!.calls };
+  };
+
+  it.each([
+    ['a parenthesized body', "Talk.beat('c.x', (B) => (B.in('#h', 0.5)));\n", "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  B.in(\"#p\", 1);\n});\n"],
+    ['a body on its own line', "Talk.beat('c.x', (B) =>\n  B.in('#h', 0.5));\n", "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  B.in(\"#p\", 1);\n});\n"],
+    ['a trailing return', "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  return;\n});\n", "  B.in('#h', 0.5);\n  B.in(\"#p\", 1);\n  return;\n"],
+    ['CRLF line endings', "Talk.beat('c.x', (B) => {\r\n  B.in('#h', 0.5);\r\n});\r\n", "{\r\n  B.in('#h', 0.5);\r\n  B.in(\"#p\", 1);\r\n});\r\n"],
+  ])('inserts into %s so the call runs', (_, code, want) => {
+    const { out, calls } = insertInto(code);
+    expect(out).toContain(want);
+    expect(calls.map((c) => c.sel)).toEqual(['#h', '#p']);
+  });
+
+  it('refuses a dur or option value whose type does not match its default', () => {
+    const code = "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n});\n";
+    expect(codeOf(() => insertInto(code, { method: 'in', sel: '#p', t: 1, dur: '2' as never }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => insertInto(code, { method: 'in', sel: '#p', t: 1, opts: { y: 'abc' } }))).toBe('cue-unsafe-value');
+  });
 
   it.each([
     ['a block holding only a comment', '  // todo later', '(B) => {\n  // todo later\n  B.hide("#h", 1);\n});'],
