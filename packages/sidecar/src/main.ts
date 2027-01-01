@@ -23,6 +23,7 @@ import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
 import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams } from './protocol.ts';
 import { composeAt } from './build/compose.ts';
+import { addAsset } from './build/assets.ts';
 
 const VERSION = '0.0.0';
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
@@ -99,6 +100,8 @@ buildMethod('talk.compose', ({ made: _made, ...intent }: ComposeParams) => {
   if (session.kind !== 'beatFormat') throw new RpcError(ErrorCode.UnsupportedForKind, 'talk.compose works on sage-talk/1 talks', { kind: session.kind });
   return composeAt(root, intent as ComposeIntent);
 });
+// Queued like edits: assets.add writes through session.computedEdit.
+buildMethod('assets.add', (p) => addAsset(session, p));
 
 // --- Themes and fonts ------------------------------------------------------------------------
 // theme.apply, theme.extract, fonts.add and fonts.list are queued like edits; the others need no
@@ -124,6 +127,7 @@ themeMethod('theme.extract', (p) => themer.extract(p ?? {}));
 themeMethod('fonts.search', (p) => themer.searchFonts(p));
 themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
+
 
 // --- Claude bridge (Phase 4) ---------------------------------------------------------------
 // One bridge per open talk, created on the first claude.* call and closed with the talk.
