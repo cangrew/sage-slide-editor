@@ -119,9 +119,37 @@ describe('RPC fixtures', () => {
     expect(isTextFormat(style)).toBe(true);
     expect(isTextFormat(styleArgsPx({ left: 1 }))).toBe(false);
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { fontWeight: '700' } } })).toBe('Bold');
+    expect(editOpTitle({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 } } })).toBe('Edit Arrow');
+    expect(() => editOpSchema.parse({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 }, width: 0 } })).toThrow();
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+  });
+
+  it('batch ops carry their title and refuse nesting', () => {
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } } as const;
+    const batch = editOpSchema.parse({ op: 'batch', args: { title: 'Group', ops: [hold] } });
+    expect(editOpTitle(batch)).toBe('Group');
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Outer', ops: [batch] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Empty', ops: [] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
+    expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
+  });
+
+  it('insertElement is titled Insert and refuses an unknown maker', () => {
+    const args = { kind: 'box', root: 'c5', id: 'n1', box: { x: 1, y: 2, w: 3, h: 4 } } as const;
+    expect(editOpTitle(editOpSchema.parse({ op: 'insertElement', args }))).toBe('Insert');
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, made: 'robot' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
+    const arrow = { from: { x: 200, y: 300 }, to: { x: 600, y: 300 }, head: 'both', width: 4 } as const;
+    expect(editOpSchema.parse((fixtureJSON('talk.edit.request.insertElement-arrow.json') as { params: unknown }).params))
+      .toStrictEqual({ op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-arrow', arrow, made: 'claude' } });
+    const noBox = { kind: 'box', root: 'c5', id: 'n1' } as const;
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, kind: 'arrow', arrow } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...noBox, kind: 'arrow' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, arrow } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: noBox })).toThrow();
   });
 
   it('parse error keeps a null id', () => {
