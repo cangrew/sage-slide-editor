@@ -1,14 +1,17 @@
 // Contract tests for the presets section of the protocol: every fixture in tests/rpc/presets is a
 // valid message of the kind and method its name says. app-core's preset-protocol.ts decodes the same files.
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PRESET_CONCURRENT, PRESET_METHOD_NAMES, PresetErrorCode, checkErrorObject, classify,
-  presetParamCheckers, presetResultCheckers, type PresetMethodName,
+  presetParamCheckers, presetResultCheckers, type PresetMethodName, type PresetsListResult,
 } from '../src/protocol.ts';
-import { RPC_FIXTURES } from './helpers.ts';
-import { LOWERED_FNS } from '@sage/core';
+import { RPC_FIXTURES, tempTalk } from './helpers.ts';
+import { tempDir } from './theme-helpers.ts';
+import { BUILTIN_PRESETS, LOWERED_FNS, expandPreset } from '@sage/core';
 
 function parseFixtureName(file: string) {
   const tokens = path.basename(file, '.json').split('.');
@@ -92,5 +95,99 @@ describe('presets validators reject drift', () => {
     expect(check({ sub: '</style><script>' })).toEqual(['result.calls[0].sub: expected a class suffix like " .w"']);
     expect(check({ ease: 'url(javascript:alert(1))' })).toEqual(['result.calls[0].ease: url() is not allowed']);
     for (const fn of LOWERED_FNS) expect(check({ fn })).toEqual([]);
+  });
+});
+
+// The real sidecar (src/main.ts) answering presets.* with a temp library, before and after a talk opens.
+type Reply = { result?: unknown; error?: { code: number; message: string; data?: { problems?: string[] } } };
+const flyIn = () => BUILTIN_PRESETS.find((p) => p.id === 'fly-in')!;
+const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const talkDoc = (id: string, patch: Record<string, unknown>) => ({
+  format: 'sage-preset/1', id, name: 'Pulse', category: 'emphasis', dur: 0.4,
+  calls: [{ fn: 'anim', dur: 'dur', kf: [{ scale: 1 }, { scale: 1.1 }, { scale: 1 }] }], ...patch,
+});
+
+describe('presets.* handlers', () => {
+  let proc: ChildProcessWithoutNullStreams;
+  let talk: ReturnType<typeof tempTalk>;
+  let lib: string;
+  const pending = new Map<number, (r: Reply) => void>();
+  let nextId = 1;
+  const call = (method: string, params?: unknown): Promise<Reply> => {
+    const id = nextId++;
+    proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) }) + '\n');
+    return new Promise((r) => pending.set(id, r));
+  };
+  const ok = async (method: PresetMethodName, params?: unknown) => {
+    const r = await call(method, params);
+    expect(r.error, JSON.stringify(r.error)).toBeUndefined();
+    expect(presetResultCheckers[method](r.result)).toEqual([]);
+    return r.result as Record<string, unknown>;
+  };
+  const ids = (r: Record<string, unknown>) => (r as unknown as PresetsListResult).presets.map((p) => `${p.scope}:${p.id}`);
+
+  beforeAll(() => {
+    talk = tempTalk();
+    const spine = JSON.parse(fs.readFileSync(path.join(talk.root, 'talk.json'), 'utf8'));
+    fs.writeFileSync(path.join(talk.root, 'talk.json'), JSON.stringify({ ...spine, presets: { pulse: talkDoc('pulse', { made: 'claude' }) } }));
+    lib = tempDir('sage-preset-lib-');
+    fs.writeFileSync(path.join(lib, 'wipe-out.sagepreset'), JSON.stringify(talkDoc('wipe-out', { name: 'Wipe Out', category: 'exit' })));
+    proc = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], { cwd: PKG, env: { ...process.env, SAGE_PRESET_LIBRARY: lib, SAGE_WATCH_DEBOUNCE_MS: '100' } });
+    let buf = '';
+    proc.stdout.on('data', (c: Buffer) => {
+      buf += c.toString('utf8');
+      for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+        const msg = JSON.parse(buf.slice(0, nl)) as Reply & { id?: number };
+        buf = buf.slice(nl + 1);
+        if (typeof msg.id === 'number') pending.get(msg.id)?.(msg);
+      }
+    });
+  });
+  afterAll(async () => {
+    proc.stdin.end();
+    await new Promise((r) => proc.on('exit', r));
+    talk.cleanup();
+    fs.rmSync(lib, { recursive: true, force: true });
+  });
+
+  it('lists built-in and library presets with no talk open', async () => {
+    const r = await ok('presets.list');
+    expect(ids(r)).toContain('builtin:fly-in');
+    expect(ids(r).filter((x) => !x.startsWith('builtin:'))).toEqual(['library:wipe-out']);
+    expect((r as unknown as PresetsListResult).presets.at(-1)!.path).toBe(path.join(fs.realpathSync(lib), 'wipe-out.sagepreset'));
+  });
+
+  it('lists the talk presets once a talk is open', async () => {
+    expect((await call('talk.open', { path: talk.root, watch: false })).error).toBeUndefined();
+    const r = await ok('presets.list');
+    expect(ids(r).filter((x) => !x.startsWith('builtin:'))).toEqual(['talk:pulse', 'library:wipe-out']);
+    expect((r as unknown as PresetsListResult).presets.find((p) => p.id === 'pulse')).toMatchObject({ made: 'claude', category: 'emphasis', dur: 0.4 });
+  });
+
+  it('gets a preset of each scope', async () => {
+    expect(await ok('presets.get', { id: 'fly-in', scope: 'builtin' })).toEqual({ id: 'fly-in', scope: 'builtin', doc: flyIn() });
+    expect(await ok('presets.get', { id: 'pulse', scope: 'talk' })).toMatchObject({ id: 'pulse', scope: 'talk', doc: { made: 'claude' } });
+    const got = await ok('presets.get', { id: 'wipe-out', scope: 'library' });
+    expect(got).toMatchObject({ id: 'wipe-out', scope: 'library', doc: { name: 'Wipe Out' }, path: path.join(fs.realpathSync(lib), 'wipe-out.sagepreset') });
+  });
+
+  it('expands fly-in by id and a draft doc, as the fixtures say', async () => {
+    const req = (f: string) => (load(f) as { params: unknown }).params;
+    const res = (f: string) => (load(f) as { result: unknown }).result;
+    // The fixtures sketch fly-in; the shipped built-in (B2.1) differs in ease and wording.
+    const byId = await ok('presets.expand', req('presets.expand.request.json'));
+    expect(byId).toEqual(expandPreset(flyIn(), { params: { direction: 'right', distance: 5000 }, dur: 0.8 }));
+    expect(byId).toMatchObject({ calls: [{ dur: 0.8, kf: [{ translate: '2000px 0px' }, {}] }], problems: (res('presets.expand.response.json') as { problems: string[] }).problems });
+    expect(await ok('presets.expand', req('presets.expand.request.doc.json'))).toEqual(res('presets.expand.response.failed.json'));
+  });
+
+  it('answers an unknown id or an invalid doc with PresetInvalid', async () => {
+    const fixture = (load('error.preset-invalid.json') as { error: unknown }).error;
+    expect((await call('presets.get', { id: 'fly-out', scope: 'builtin' })).error).toEqual(fixture);
+    for (const params of [{ id: 'fly-out', scope: 'builtin' }, { id: 'nope', scope: 'talk' }, { id: 'fly-in', scope: 'library' }, { doc: { format: 'sage-preset/1' } }]) {
+      const { error } = await call('presets.expand', params);
+      expect(error?.code, JSON.stringify(params)).toBe(PresetErrorCode.PresetInvalid);
+      expect(error?.data?.problems?.length).toBeGreaterThan(0);
+    }
   });
 });

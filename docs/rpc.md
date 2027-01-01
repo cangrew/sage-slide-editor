@@ -483,6 +483,45 @@ interface FontInfo { id: string /* Fontsource id */; family: string; category: s
 | -32030 | ThemeInvalid | The theme does not validate. `data.problems`: `field.path: message` |
 | -32031 | FontFailed | A font is not in the catalog (or not embeddable), lacks the weight/style/subset, could not be downloaded, or is not woff2. `data.code`: `unknown-font`, `variant`, `network`, `not-woff2` |
 
+## Presets
+
+A preset (`sage-preset/1`) is a named, parameterised animation the Timing picker offers. The
+schema is `PresetSchema` in `packages/core/src/presets/schema.ts`. Presets come from three
+scopes: `builtin` (shipped in `@sage/core`), `talk` (the open talk's `presets` member of
+talk.json) and `library` (`<id>.sagepreset` files in the personal preset folder, next to the
+theme library; `SAGE_PRESET_LIBRARY` for the sidecar). Its own section of `protocol.ts`
+(`PresetMethods`, `PresetErrorCode`); fixtures in `tests/rpc/presets/` (a subfolder: the Mac app
+has no preset UI), checked by `presets-protocol.test.ts` and app-core's `preset-protocol.ts`.
+Source: `packages/sidecar/src/presets/`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `presets.list` | none | `{presets: PresetSummary[], problems: string[], notes: string[]}` | |
+| `presets.get` | `{id, scope}` | `{id, scope, doc, path?}` | InvalidParams, PresetInvalid |
+| `presets.expand` | `{id, scope}` or `{doc}`, plus `{params?, dur?}` | `{calls: LoweredCall[] \| null, problems: string[]}` | InvalidParams, PresetInvalid |
+
+```ts
+interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; name: string;
+  category: 'entrance' | 'emphasis' | 'exit' | 'path'; dur: number; description?: string;
+  made?: 'app' | 'claude'; path?: string /* library only: the absolute .sagepreset file */ }
+```
+
+- **No talk needed.** With no talk open (or a legacy deck) the `talk` scope is empty, so
+  `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
+  PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
+  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the library
+  files skipped, and why (a symlink, over 64 KB, invalid, a mismatched id).
+- **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,
+  with `params` overrides and `dur`. A bad override falls back to its default with a problem
+  (`params.distance: 5000 is clamped to 2000`); a call that fails to evaluate gives
+  `calls: null` with the reason in `problems`. It skips the request queue (the preview expands on
+  every debounced change), so a talk id may be one edit stale; `presets.list` and `presets.get`
+  are queued with edits.
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32040 | PresetInvalid | No preset has that id in that scope, or the `doc` is not valid sage-preset/1. `data.problems`: `field: message` |
+
 ## Setup (Phase 6)
 
 The onboarding sheet's checks and the render browser download (docs/packaging.md). Source:
