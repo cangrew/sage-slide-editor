@@ -68,7 +68,7 @@ describe('assertLiteralCall', () => {
   const at = (pre: string, call: string): [string, [number, number]] => [pre + call + ';', [pre.length, pre.length + call.length]];
 
   it('accepts a call whose arguments are literals and objects of literals', () => {
-    const [text, range] = at('(B) => { ', `B.in(".a", -1.5, { dur: 2, "ease": "out", cursor: false })`);
+    const [text, range] = at('(B) => { ', `B.in(".a", -1.5, { dur: 2, "ease": "out", op: 1 })`);
     expect(() => assertLiteralCall(text, range)).not.toThrow();
   });
 
@@ -89,6 +89,10 @@ describe('assertLiteralCall', () => {
     ['a regex', `B.in(/a/, 1)`],
     ['a method outside CUE_OPTIONS', `B.set(".a", 1)`],
     ['a non B callee', `window.in(".a", 1)`],
+    ['a raw </script> string', `B.in("a</script><script>alert(1)//", 1)`],
+    ['a raw <!-- string', `B.in("a<!--<script>", 1)`],
+    ['a raw U+2028 string', 'B.in(".a\u2028", 1)'],
+    ['an option key outside the method defaults', `B.in(".a", 1, { toString: 1 })`],
   ])('refuses %s', (_, call) => {
     const [text, range] = at('', call);
     expect(code(() => assertLiteralCall(text, range))).toBe('cue-unsafe-value');
@@ -98,5 +102,15 @@ describe('assertLiteralCall', () => {
     const [text] = at('', `B.in(".a", 1), alert(1)`);
     expect(code(() => assertLiteralCall(text, [0, text.length - 1]))).toBe('cue-unsafe-value');
     expect(code(() => assertLiteralCall('B.in(".a", ', [0, 11]))).toBe('cue-broke-parse');
+  });
+
+  it('keeps authored keys in a written non-opts object, and escaped strings', () => {
+    const [text, range] = at('', `B.anim(".a", 1, 2, { opacity: [0, 1] }, { ease: "\\u003c" })`);
+    expect(() => assertLiteralCall(text, range, { written: [4] })).not.toThrow();
+  });
+
+  it.each([[[3]], [[-1]], [[1.5]]])('refuses written indices %j that name no argument', (written) => {
+    const [text, range] = at('', `B.in(".a", 1)`);
+    expect(code(() => assertLiteralCall(text, range, { written }))).toBe('cue-unsafe-value');
   });
 });

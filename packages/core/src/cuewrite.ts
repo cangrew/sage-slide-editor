@@ -39,21 +39,28 @@ export function isSafeKey(method: string, key: string): boolean {
   return !!spec && IDENT.test(key) && !FORBIDDEN_KEYS.has(key) && Object.hasOwn(spec.defaults, key);
 }
 
+// A raw '<', U+2028 or U+2029 is what literalSource escapes: refusing it keeps a string that
+// bypassed the writer from ending the inlined <script> block or a line.
+const RAW_UNSAFE = /[<\u2028\u2029]/;
+
 const isScalar = (n: N): boolean =>
-  (n.type === 'Literal' && !n.regex && n.bigint === undefined)
+  (n.type === 'Literal' && !n.regex && n.bigint === undefined && !(typeof n.value === 'string' && RAW_UNSAFE.test(n.raw)))
   || (n.type === 'UnaryExpression' && n.operator === '-' && n.argument.type === 'Literal' && typeof n.argument.value === 'number');
 
 const keyName = (p: N): string | null =>
   p.key.type === 'Identifier' ? p.key.name : p.key.type === 'Literal' && typeof p.key.value === 'string' ? p.key.value : null;
 
-function isLiteralProp(p: N): boolean {
+/** keyOk narrows the keys further: the options slot allows only the method's option keys. */
+function isLiteralProp(p: N, keyOk: (k: string) => boolean): boolean {
   if (p.type !== 'Property' || p.computed || p.method || p.shorthand || p.kind !== 'init') return false;
   const k = keyName(p);
-  return k !== null && !FORBIDDEN_KEYS.has(k) && isScalar(p.value);
+  return k !== null && !FORBIDDEN_KEYS.has(k) && keyOk(k) && isScalar(p.value);
 }
 
-const isLiteralArg = (n: N): boolean =>
-  isScalar(n) || (n.type === 'ObjectExpression' && n.properties.every(isLiteralProp));
+const anyKey = (): boolean => true;
+
+const isLiteralArg = (n: N, keyOk: (k: string) => boolean): boolean =>
+  isScalar(n) || (n.type === 'ObjectExpression' && n.properties.every((p: N) => isLiteralProp(p, keyOk)));
 
 export interface LiteralCallOptions {
   /** Argument indices the rewrite wrote; defaults to every argument. */
@@ -79,9 +86,13 @@ export function assertLiteralCall(text: string, range: readonly [number, number]
   const isDirect = c.type === 'MemberExpression' && !c.computed && c.object.type === 'Identifier'
     && c.object.name === (opts.bName ?? 'B') && c.property.type === 'Identifier';
   if (!isDirect || !methodAllowed(c.property.name)) throw unsafe('the patched call is not a direct cue method call');
-  const written = opts.written ?? call.arguments.map((_: N, i: number) => i);
+  const method: string = c.property.name;
+  const args: readonly N[] = call.arguments;
+  const written = opts.written ?? args.map((_, i) => i);
   for (const i of written) {
-    const arg = call.arguments[i] as N | undefined;
-    if (arg && !isLiteralArg(arg)) throw unsafe(`argument ${i} of the patched call is not a literal`);
+    const arg = Number.isInteger(i) ? args[i] : undefined;
+    if (!arg) throw unsafe(`written index ${i} names no argument of the patched call`);
+    const keyOk = i === CUE_OPTIONS[method]?.opts ? (k: string) => isSafeKey(method, k) : anyKey;
+    if (!isLiteralArg(arg, keyOk)) throw unsafe(`argument ${i} of the patched call is not a literal`);
   }
 }
