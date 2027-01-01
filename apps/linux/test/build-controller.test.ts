@@ -2,13 +2,17 @@
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { composeAt } from '@sage/sidecar/src/build/compose.ts';
 import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
 import { menuTemplate } from '../src/main/menu.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
-import { initialState, type AppState } from '../src/shared/state.ts';
+import { canBuild, initialState, type AppState } from '../src/shared/state.ts';
+import { BUILD_TOOLS, BuildToolbar, buildToolTestId } from '../src/renderer/src/canvas/BuildToolbar.tsx';
+import type { Command } from '../src/shared/commands.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
 import { buildFeature, installBuild } from '../src/main/build/install.ts';
@@ -21,6 +25,10 @@ import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+
+// The toolbar's renderer store: a state the tests set, and the commands it sends.
+const toolbar = vi.hoisted(() => ({ state: undefined as unknown, sent: [] as unknown[] }));
+vi.mock('../src/renderer/src/store.ts', () => ({ useAppState: () => toolbar.state, send: (c: unknown) => { toolbar.sent.push(c); } }));
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
@@ -570,5 +578,72 @@ describe('canvas keys', () => {
     // Assert
     expect(offered).toEqual(['Escape', 'Delete']);
     expect(moved).toEqual([]);
+  });
+});
+
+/** The state with the three parts of the build flag set. */
+function buildState(canEdit: boolean, playing: boolean, presenting: boolean): AppState {
+  return {
+    ...initialState,
+    editing: { ...initialState.editing, canEdit },
+    playback: { ...initialState.playback, playing },
+    present: { ...initialState.present, running: presenting },
+  };
+}
+
+describe('canBuild', () => {
+  it.each([
+    [true, false, false, true],
+    [false, false, false, false],
+    [true, true, false, false],
+    [true, false, true, false],
+  ])('canEdit %s, playing %s, presenting %s gives %s', (canEdit, playing, presenting, expected) => {
+    // Act, Assert
+    expect(canBuild(buildState(canEdit, playing, presenting))).toBe(expected);
+  });
+});
+
+/** The buttons in a rendered toolbar, by test id (the toolbar function is called with the store mocked). */
+function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>> {
+  const found = new Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>>();
+  const walk = (n: ReactNode): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(n)) return;
+    const id = n.props['data-testid'];
+    if (n.type === 'button' && id) found.set(id, n as never);
+    walk(n.props.children);
+  };
+  walk(tree);
+  return found;
+}
+
+describe('the BuildToolbar selftest hook', () => {
+  it('names each tool by a stable test id and sends its command', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, false);
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    for (const t of BUILD_TOOLS) buttons.get(buildToolTestId(t.id))?.props.onClick?.();
+    // Assert
+    expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.image']);
+    expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
+    expect(toolbar.sent).toEqual<Command[]>([
+      { type: 'build.insert', kind: 'text' }, { type: 'build.insert', kind: 'box' },
+      { type: 'build.insert', kind: 'ellipse' }, { type: 'build.insertImage' },
+    ]);
+    for (const t of BUILD_TOOLS) expect(commandSchema.safeParse(t.command).success).toBe(true);
+  });
+
+  it('disables every tool while the flag is off and shows the extra tools', () => {
+    // Arrange
+    toolbar.state = buildState(true, true, false);
+    // Act
+    const html = renderToStaticMarkup(createElement(BuildToolbar, { extraTools: createElement('button', { 'data-testid': 'build.tool.extra' }) }));
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+    expect(html).toContain('data-testid="build.toolbar"');
+    expect(html).toContain('data-testid="build.tool.extra"');
   });
 });

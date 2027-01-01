@@ -111,3 +111,8 @@ export const initialState: AppState = {
   status: null,
   error: null,
 };
+
+/** Direct building may run now: an editable talk, paused, and not presenting (which suspends the canvas). */
+export function canBuild(s: Pick<AppState, 'editing' | 'playback' | 'present'>): boolean {
+  return s.editing.canEdit && !s.playback.playing && !s.present.running;
+}
