@@ -1,0 +1,79 @@
+// talk_element (F5.1): Claude reads one element through the same elementInfo as talk.element,
+// plus the talkCues rows that animate it; editReport is the shared report of element and spine edits.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { editReport } from '../src/claude/element-tools.ts';
+import type { FrameRenderer } from '../src/claude/frames.ts';
+import { talkTools, type ToolContext } from '../src/claude/tools.ts';
+import { summarize } from '../src/claude/translate.ts';
+import type { EditResult } from '../src/protocol.ts';
+import { tempTalk } from './helpers.ts';
+
+const noFrames: FrameRenderer = { render: async () => ({ errors: [] }), close: async () => {} };
+const fail = async (): Promise<never> => { throw new Error('not used'); };
+
+let cleanup = () => {};
+afterEach(() => cleanup());
+
+function elementTool(root: string) {
+  const ctx: ToolContext = {
+    talkRoot: root, layout: fail, build: fail, materials: () => ({ dirs: [], entries: [] }) as never,
+    app: { state: fail, goto: fail }, frames: noFrames,
+  };
+  const tool = talkTools(ctx).find((t) => t.name === 'talk_element')!;
+  return async (id: string) => {
+    const r = await tool.handler({ id });
+    return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
+  };
+}
+
+function talk() {
+  const t = tempTalk();
+  cleanup = t.cleanup;
+  return t.root;
+}
+
+describe('talk_element', () => {
+  it('#c5-eye reports its scene and JS rows', async () => {
+    const r = await elementTool(talk())('c5-eye');
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain('#c5-eye in scenes/tools.html (root #c5), made by the author.');
+    expect(r.text).toContain('<div class="eyebrow" id="c5-eye"');
+    expect(r.text).toContain('Builds: none.');
+    expect(r.text).toMatch(/tools\.rr\tjs in #c5-eye\t0\.4\.\.1\.2 s\tbeats\/tools\.js@\d+-\d+\teditable: [^\n]*dur/);
+  });
+
+  it('an unknown id', async () => {
+    const r = await elementTool(talk())('nope');
+    expect(r).toEqual({ isError: true, text: expect.stringMatching(/^no element #nope in any scene file/) });
+  });
+
+  it('a duplicate id', async () => {
+    const root = talk();
+    const scene = path.join(root, 'scenes/results.html');
+    fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8').replace(/(<div[^>]* id="[^"]+"[^>]*>)/, '$1<i id="c5-eye"></i>'));
+    const r = await elementTool(root)('c5-eye');
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/#c5-eye is in scenes\/\w+\.html and scenes\/\w+\.html; name the scene/);
+  });
+
+  it('summarizes its row as the element id', () => {
+    expect(summarize('mcp__talk__talk_element', { id: 'c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+  });
+});
+
+describe('editReport', () => {
+  const r: EditResult = {
+    inverse: { patches: [] } as never, changed: ['scenes/tools.html'], ok: true, assigned: 'c5-x1',
+    holds: [{ index: 7, at: 31.5, beat: 'tools.rr', label: 'RR', chapter: 'tools' } as never],
+    diagnostics: [{ severity: 'warning', code: 'W1', message: 'odd', beat: 'tools.rr' } as never, { severity: 'info', code: 'I1', message: 'fine' } as never],
+  };
+
+  it('reports assigned ids, the new hold and diagnostics', () => {
+    expect(editReport('Inserted #c5-x1.', r, 'tools.rr')).toBe([
+      'Inserted #c5-x1.', 'Changed: scenes/tools.html.', 'Assigned id: #c5-x1.', 'It is hold 7 at t = 31.5 s.',
+      'Diagnostics (1):', 'warning W1: odd (tools.rr)',
+    ].join('\n'));
+  });
+});

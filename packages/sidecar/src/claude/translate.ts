@@ -64,6 +64,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
       return { summary: [`${s(input.id)} "${truncate(s(input.label), 40)}"`, where].filter(Boolean).join(' ') };
     }
     case 'talk_set_notes': return { summary: s(input.beat) };
+    case 'talk_element': return { summary: `#${s(input.id)}` };
     case 'talk_theme_create': {
       const t = (input.theme ?? {}) as Record<string, unknown>;
       return { summary: `"${truncate(s(t.name) || s(t.id), 40)}"${input.apply === false ? '' : ', applied'}` };
