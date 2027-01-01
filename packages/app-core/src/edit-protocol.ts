@@ -44,6 +44,8 @@ export const styleArgsSchema = z.object({
   left: settable(styleValue), top: settable(styleValue), width: settable(styleValue), height: settable(styleValue),
   fontSize: settable(styleValue), color: settable(str), textAlign: settable(str), fontWeight: settable(styleValue),
   fontStyle: settable(str), fontFamily: settable(str), textDecoration: settable(str), position: settable(str),
+  background: settable(str), borderColor: settable(str), borderWidth: settable(styleValue), borderStyle: settable(str),
+  borderRadius: settable(styleValue), opacity: settable(styleValue), zIndex: settable(styleValue),
 }) satisfies z.ZodType<StyleArgs>;
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
@@ -122,7 +124,9 @@ export function styleTitle(s: StyleArgs): string {
   if (has(s, 'left') || has(s, 'top')) return 'Move';
   const names: [keyof StyleArgs, string][] = [
     ['fontFamily', 'Font'], ['color', 'Text Color'], ['textAlign', 'Alignment'], ['fontWeight', 'Bold'],
-    ['fontStyle', 'Italic'], ['textDecoration', 'Underline'],
+    ['fontStyle', 'Italic'], ['textDecoration', 'Underline'], ['background', 'Fill'], ['borderColor', 'Border'],
+    ['borderWidth', 'Border'], ['borderStyle', 'Border'], ['borderRadius', 'Corner Radius'], ['opacity', 'Opacity'],
+    ['zIndex', 'Arrange'],
   ];
   return names.find(([k]) => has(s, k))?.[1] ?? 'Style';
 }
