@@ -51,6 +51,25 @@ describe('chapterRows', () => {
     const r = chapterRows([o('x', 'gone', 'dfb', '1')], ['dfb']);
     expect(ids(r)).toStrictEqual(['x']);
   });
+
+  it('a nested duplicate id keeps the first object and does not recurse', () => {
+    const r = chapterRows([o('a', null, 'r', '1'), o('b', 'a', 'r', '1'), o('a', 'b', 'r', '1')], ['r']);
+    expect(ids(r)).toStrictEqual(['a']);
+    expect(ids(r[0]!.children)).toStrictEqual(['b']);
+    expect(r[0]!.children[0]!.children).toStrictEqual([]);
+  });
+
+  it('duplicate siblings show once', () => {
+    const r = chapterRows([o('a', null, 'r', '1'), o('a', null, 'r', '1'), o('k', 'a', 'r', '1')], ['r']);
+    expect(ids(r)).toStrictEqual(['a']);
+    expect(ids(r[0]!.children)).toStrictEqual(['k']);
+  });
+
+  it('a parent cycle becomes top-level rows', () => {
+    const r = chapterRows([o('a', 'b', 'r', '1'), o('b', 'a', 'r', '1')], ['r']);
+    expect(ids(r)).toStrictEqual(['a']);
+    expect(ids(r[0]!.children)).toStrictEqual(['b']);
+  });
 });
 
 describe('labelOf', () => {
@@ -73,6 +92,12 @@ describe('visibility', () => {
     expect(rangeText({ ...find(rows, 'dfb')!, visible: [true, false, true] }, holds)).toBe('Holds 4, 6');
   });
 
+  it('rangeText joins only consecutive hold numbers', () => {
+    const row = find(rows, 'dfb')!;
+    expect(rangeText({ ...row, visible: [true, true, false] }, [4, 4, 5])).toBe('Hold 4');
+    expect(rangeText({ ...row, visible: [true, true, false] }, [2, 4, 5])).toBe('Holds 2, 4');
+  });
+
   it('visibleAt reads one probed time', () => {
     const chip = find(rows, 'bugchip')!;
     expect([0, 1, 2, 3].map((i) => visibleAt(chip, i))).toStrictEqual([false, false, true, false]);
@@ -84,5 +109,10 @@ describe('visibility', () => {
     expect(revealHold(row, 0)).toBe(0);
     expect(revealHold({ ...row, visible: [true, false, false] }, 1)).toBe(0);
     expect(revealHold(find(rows, 'stations')!, 0)).toBeUndefined();
+  });
+
+  it('revealHold treats a non-finite start as time 0', () => {
+    const row = { ...find(rows, 'dfb')!, visible: [true] };
+    expect(revealHold(row, Number.NaN)).toBe(0);
   });
 });
