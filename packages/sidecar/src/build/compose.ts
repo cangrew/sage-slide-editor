@@ -80,10 +80,9 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
-/** scene is the path of the chapter scene holding the source, when it is in one. */
-interface Source { html: string; root: string; scene?: string }
+interface Source { html: string; root: string }
 
-/** An element of a chapter scene: its outerHTML, the .scene root holding it and that scene's path. */
+/** An element of a chapter scene: its outerHTML and the .scene root holding it. */
 function sourceOf(talk: LoadedTalk, id: string): Source {
   for (const scene of chapterScenes(talk)) {
     const els = sceneElements(scene.text);
@@ -92,7 +91,7 @@ function sourceOf(talk: LoadedTalk, id: string): Source {
     let up = els[at]!.parent;
     while (up >= 0 && !classes(els[up]!).includes('scene')) up = els[up]!.parent;
     if (up < 0) throw new EditError('no-root', `#${id} is not inside a .scene root`);
-    return { html: scene.text.slice(els[at]!.loc.startOffset, els[at]!.loc.endOffset), root: els[up]!.id!, scene: scene.path };
+    return { html: scene.text.slice(els[at]!.loc.startOffset, els[at]!.loc.endOffset), root: els[up]!.id! };
   }
   throw new EditError('no-element', `no element #${id} in a chapter scene`);
 }
@@ -111,33 +110,29 @@ function rootScene(talk: LoadedTalk, root: string): SourceFile {
   return scene;
 }
 
-/** The path of the chapter scene holding a fragment's original top element, if one still does. */
-function homeOf(talk: LoadedTalk, html: string): string | undefined {
-  const top = sceneElements(html.trim())[0]?.id;
-  return top === undefined ? undefined : chapterScenes(talk).find((f) => sceneElements(f.text).some((e) => e.id === top))?.path;
-}
-
 /** One pasteElement per source, with ids unused across every scene and the batch, then the copied steps
- *  (only for a copy in its source's scene: another chapter's beats could not show it). */
+ *  (only of an old id in the copy's scene: another chapter's beats could not show the copy). */
 function duplicate(talk: LoadedTalk, i: ComposeDuplicateIntent, made: MadeBy, rand?: () => number): ComposeResult {
-  if (i.ids ? i.ids.length === 0 : i.html === undefined || i.root === undefined) throw new EditError('bad-intent', 'a duplicate takes ids or html with a root');
-  const sources = i.ids ? i.ids.map((id) => sourceOf(talk, id)) : [{ html: i.html ?? '', root: i.root ?? '', scene: homeOf(talk, i.html ?? '') }];
-  const taken = takenIds(talk), seen = new Set<string>(), idMap: Record<string, string> = {};
+  if (i.ids ? i.ids.length === 0 || i.html !== undefined : i.html === undefined || i.root === undefined) throw new EditError('bad-intent', 'a duplicate takes ids or html with a root');
+  const sources = i.ids ? i.ids.map((id) => sourceOf(talk, id)) : [{ html: i.html ?? '', root: i.root ?? '' }];
+  const taken = takenIds(talk), seen = new Set<string>(), pairs: [string, string][] = [];
   const pastes = sources.map((src) => {
     const root = i.root ?? src.root, scene = rootScene(talk, root);
+    const here = new Set(sceneElements(scene.text).map((e) => e.id));
     const id = freshId(talk, root, kindOf(src.html), rand, taken);
     const args = { id, root, html: src.html, dx: i.dx ?? PASTE_OFFSET, dy: i.dy ?? PASTE_OFFSET, made };
     pasteElement(scene, args); // refuses here what talk.edit would (unsafe html, more than one element)
     for (const [old, now] of pasteIdMap(id, src.html)) {
+      if (!elementId(now)) throw new EditError('bad-id', `"${now}" is not an id the wire can address; rename #${old} in the html`);
       if (taken.has(now)) throw new EditError('duplicate-id', `#${now} already exists in a scene of this talk`);
       if (old !== null && seen.has(old)) throw new EditError('bad-intent', `#${old} is duplicated twice in one intent`);
       taken.add(now);
       if (old !== null) seen.add(old);
-      if (old !== null && src.scene === scene.path) idMap[old] = now;
+      if (old !== null && here.has(old)) pairs.push([old, now]);
     }
     return { op: 'pasteElement' as const, args };
   });
-  const steps = i.steps === false ? [] : copyStepsOps(talk.raw, idMap) as LeafEditParams[];
+  const steps = i.steps === false ? [] : copyStepsOps(talk.raw, Object.fromEntries(pairs)) as LeafEditParams[];
   return { op: { op: 'batch', args: { title: i.ids ? 'Duplicate' : 'Paste', ops: [...pastes, ...steps] } }, ids: pastes.map((p) => p.args.id) };
 }
 

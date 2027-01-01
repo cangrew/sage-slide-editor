@@ -177,6 +177,33 @@ describe('compose duplicate', () => {
     applyInverse(t.root, null, applied.inverse);
     expect(read('scenes/tools.html')).toBe(original);
     expect(() => compose(talk, { intent: 'duplicate', ids: ['nope'] })).toThrow(expect.objectContaining({ code: 'no-element' }));
+    expect(() => compose(talk, { intent: 'duplicate', ids: ['c5-eye'], html: '<div></div>' })).toThrow(expect.objectContaining({ code: 'bad-intent' }));
+  });
+
+  it('copies the steps of an element whose id is __proto__', () => {
+    const { id } = inserted('box');
+    for (const f of ['talk.json', 'scenes/tools.html']) fs.writeFileSync(path.join(t.root, f), read(f).replaceAll(id, '__proto__'));
+    const r = compose(loadTalk(t.root), { intent: 'duplicate', ids: ['__proto__'] }, { rand: zero });
+    expect(opsOf(r).map((o) => o.op)).toEqual(['pasteElement', 'setBuilds', 'setBuilds']);
+  });
+
+  it('refuses a descendant id the wire cannot address as bad-id', () => {
+    for (const d of ['d' + 'x'.repeat(125), 'a b']) {
+      const html = `<div id="top"><span id="${d}">a</span></div>`;
+      expect(() => compose(talk, { intent: 'duplicate', html, root: 'c5' }), d).toThrow(expect.objectContaining({ code: 'bad-id' }));
+    }
+  });
+
+  it('copies the steps only of descendants found in the target scene', () => {
+    const { now, id } = inserted('box');
+    const html = `<div id="c5-eye"><span id="${id}"></span></div>`;
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c5' })).map((o) => o.op)).toEqual(['pasteElement', 'setBuilds', 'setBuilds']);
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c4' })).map((o) => o.op)).toEqual(['pasteElement']);
+    const other = compose(now, { intent: 'insert', kind: 'box', beat: 'dfb.needs', root: 'c4' }, { rand: zero });
+    applyEdit(t.root, null, other.op as EditParams);
+    const foreign = `<div id="c5-eye"><span id="${other.ids[0]}"></span></div>`;
+    const ops = opsOf(compose(loadTalk(t.root), { intent: 'duplicate', html: foreign, root: 'c5' }, { rand: zero }));
+    expect(ops.map((o) => o.op)).toEqual(['pasteElement']);
   });
 
   it('checks duplicate params and that the result ids name the new elements', () => {

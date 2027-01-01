@@ -553,10 +553,10 @@ Direct building: reading one element of the open talk, adding image bytes to its
   source's `x-<kind>` class (`box` for other markup), so an arrow's copy stays an arrow. `ids` in
   the result are the new ids in order, and the result checker holds them to the batch's
   `insertElement` and `pasteElement` ids. Unless `steps` is false, every talk.json step naming a
-  source id or a descendant is copied right after itself with the new ids, but only for a copy
-  pasted into the scene holding its source (for `html`, the scene still holding its top id), since
-  another chapter's beats cannot show it; a copy elsewhere gets no steps. The fragments are
-  checked as `pasteElement` checks them (`unsafe-html` first), no new id may already be in a
+  source id or a descendant is copied right after itself with the new ids, but only for an old id
+  found in the scene the copy is pasted into, since another chapter's beats cannot show the copy.
+  The fragments are checked as `pasteElement` checks them (`unsafe-html` first), every new id,
+  descendants included, must be a wire id (`bad-id`), no new id may already be in a
   scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
 
