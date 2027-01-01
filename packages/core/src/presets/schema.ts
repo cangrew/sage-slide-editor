@@ -145,6 +145,10 @@ export const CallSchema = z.strictObject({
   });
 });
 
+/** Step params read by the motion-path sampler (B1.5, B7.6) rather than the expression scope. */
+export const PATH_PARAMS = ['points', 'd', 'return'] as const;
+export const isPathParam = (name: string): boolean => (PATH_PARAMS as readonly string[]).includes(name);
+
 export const PresetSchema = z.strictObject({
   format: z.literal(PRESET_FORMAT),
   id: Slug,
@@ -156,6 +160,10 @@ export const PresetSchema = z.strictObject({
   calls: z.array(CallSchema).min(1).max(MAX_CALLS),
   /** Who made it; stamped by B9.2. */
   made: z.enum(['app', 'claude']).optional(),
+}).superRefine((p, ctx) => {
+  if (!p.calls.some(c => c.path)) return;
+  Object.keys(p.params).filter(isPathParam).forEach(name =>
+    ctx.addIssue({ code: 'custom', path: ['params', name], message: `${name} is read by the motion path` }));
 });
 
 export type Preset = z.infer<typeof PresetSchema>;
