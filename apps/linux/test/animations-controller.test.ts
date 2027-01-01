@@ -164,6 +164,13 @@ describe('animations controller edits', () => {
     expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined]]);
   });
 
+  it('cancels the reselection when the build fails after the edit', async () => {
+    const { app, editing } = edit([fade]);
+    editing.apply.mockResolvedValueOnce({ ok: false } as never);
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined]]);
+  });
+
   it('skips an anim.set that changes nothing', async () => {
     const { app, editing } = edit([fade]);
     await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0 });
@@ -274,5 +281,23 @@ describe('editing controller reselection', () => {
     ctl.booted({ enable } as never);
     await settle();
     expect(enable).toHaveBeenLastCalledWith('canvas.js', 'box');
+  });
+
+  it('drops the pending selection when a reload does not enable the overlay', async () => {
+    const store = new Store(initialState);
+    store.patch('editing', { canEdit: false, selection: { id: 'title' } as never });
+    const ctl = new EditingController({
+      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
+      script: () => 'canvas.js', nativeUndo: () => {},
+    });
+    const enable = vi.fn(async (_src: string, id: string | null) => ({ id }));
+    ctl.selectOnReload('box');
+    ctl.booted({ enable } as never);
+    await settle();
+    expect(enable).not.toHaveBeenCalled();
+    store.patch('editing', { canEdit: true });
+    ctl.booted({ enable } as never);
+    await settle();
+    expect(enable).toHaveBeenCalledWith('canvas.js', 'title');
   });
 });

@@ -96,7 +96,9 @@ async function editBuilds(app: App, status: RefusalStatus, ref: string, change: 
   // The edit reloads the canvas, maybe before apply resolves: the reload selects the step's element.
   const id = elementId(next.sel);
   if (id) app.editing.selectOnReload(id);
-  if (!(await app.editing.apply(op)) && id) app.editing.selectOnReload(undefined);
+  // Only a successful build reloads the canvas: otherwise cancel, or a later reload selects a stale element.
+  const r = await app.editing.apply(op);
+  if (id && !r?.ok) app.editing.selectOnReload(undefined);
 }
 
 /** The element id of a plain `#id` selector, or undefined for anything else. */
