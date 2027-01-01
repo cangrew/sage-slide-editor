@@ -16,6 +16,8 @@ export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FramePr
 export * from './edit.ts';
 export { walk, numLit, fmtNum, beatParam, callSites, TIME_ARGS, type MotionSite, type SiteKind } from './motionast.ts';
 export { staticCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATION, type CueKey, type CueLock, type StaticCue, type CueOptValue, type CueOptionSpec } from './cues.ts';
+export { literalSource, isSafeKey, methodAllowed, assertLiteralCall, type LiteralCallOptions } from './cuewrite.ts';
+export { locateCue, setCue, type CueSet, type LocatedCue } from './cueedit.ts';
 export { sceneElements, type SceneElement } from './html.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
