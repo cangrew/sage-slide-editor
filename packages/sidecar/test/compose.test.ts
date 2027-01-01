@@ -1,9 +1,11 @@
-// talk.compose insert and id intents (A7.5): the ops they build against issta26, applied in memory.
+// talk.compose insert and id intents (A7.5): the ops they build against issta26, applied through talk.edit.
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyPatches, loadTalk, loadTalkFrom, setBuilds, spineSources, validateTalk, type LoadedTalk } from '@sage/core';
+import { loadTalk, validateTalk, type LoadedTalk } from '@sage/core';
 import { compose } from '../src/build/compose.ts';
-import { applyEdit, computeEdit, foldEdits, overlayHost } from '../src/edit.ts';
-import { buildParamCheckers, type ComposedOp, type EditParams } from '../src/protocol.ts';
+import { applyEdit, applyInverse } from '../src/edit.ts';
+import { buildParamCheckers, buildResultCheckers, paramCheckers, type EditParams } from '../src/protocol.ts';
 import { tempTalk } from './helpers.ts';
 
 let t: ReturnType<typeof tempTalk>;
@@ -13,16 +15,7 @@ afterEach(() => t.cleanup());
 
 const zero = () => 0;
 const opsOf = (r: ReturnType<typeof compose>) => r.op!.args.ops;
-
-/** Applies composed ops in memory (setBuilds through core, the rest as talk.edit computes them). */
-function applyOps(ops: readonly ComposedOp[]): LoadedTalk {
-  const e = foldEdits(talk, ops as EditParams[], (cur, p, guard) => {
-    const q = p as ComposedOp;
-    return q.op === 'setBuilds' ? setBuilds(spineSources(cur), q.args.ref, q.args.builds as never) : computeEdit(cur, p, guard);
-  });
-  const overlay = new Map(e.patches.map((p) => [p.file, applyPatches(talk.host.read(p.file) ?? '', [p], p.file)]));
-  return loadTalkFrom(overlayHost(talk.host, overlay), talk.dir);
-}
+const read = (f: string) => fs.readFileSync(path.join(t.root, f), 'utf8');
 
 describe('compose insert', () => {
   it('at tools.d4c: an insert into #c5, a fade in at d4c and a fade-out at the first beat of results, and it validates clean', () => {
@@ -36,9 +29,15 @@ describe('compose insert', () => {
     expect(exit).toMatchObject({ op: 'setBuilds', args: { ref: 'results.rq1' } });
     expect((exit!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c5-x-text-0000', preset: 'fade-out' });
     const before = validateTalk(talk).filter((d) => d.severity === 'error');
-    const next = applyOps(opsOf(r));
+    expect(paramCheckers['talk.edit'](r.op)).toEqual([]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    const next = loadTalk(t.root);
     expect(next.chapters.find((c) => c.id === 'tools')!.scene!.text).toContain('id="c5-x-text-0000"');
     expect(validateTalk(next).filter((d) => d.severity === 'error')).toEqual(before);
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
   });
 
   it('takes an explicit box and root', () => {
@@ -78,6 +77,13 @@ describe('compose insert', () => {
     expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert or id']);
   });
 
+  it('refuses an image intent talk.edit would refuse', () => {
+    const check = buildParamCheckers['talk.compose'];
+    expect(check({ intent: 'insert', kind: 'image', beat: 'tools.d4c' })).toEqual(['params: an image needs a src']);
+    expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', src: 'assets/x.png', text: 'x' })).toEqual(['params: only an image takes src and alt', 'params: only a text takes text']);
+    expect(() => compose(talk, { intent: 'insert', kind: 'image', beat: 'tools.d4c', src: 'javascript:x' })).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+  });
+
   it('refuses a chapter with no scene', () => {
     expect(() => compose(talk, { intent: 'insert', kind: 'text', beat: 'backup.agent' })).toThrow(expect.objectContaining({ code: 'no-scene' }));
   });
@@ -88,5 +94,11 @@ describe('compose id', () => {
     applyEdit(t.root, null, { op: 'insertElement', args: { kind: 'box', root: 'c4', id: 'c5-x-box-0000', box: { x: 0, y: 0, w: 10, h: 10 } } });
     const r = compose(loadTalk(t.root), { intent: 'id', root: 'c5', kind: 'box' }, { rand: zero });
     expect(r).toEqual({ ids: ['c5-x-box-0001'] });
+  });
+
+  it('refuses a root too long for the id to fit the wire', () => {
+    const root = 'a'.repeat(128);
+    expect(buildParamCheckers['talk.compose']({ intent: 'id', root, kind: 'ellipse' })).toEqual([]);
+    expect(() => compose(talk, { intent: 'id', root, kind: 'ellipse' })).toThrow(expect.objectContaining({ code: 'bad-id' }));
   });
 });

@@ -41,6 +41,15 @@ describe('build fixtures', () => {
     const { width: _, ...rest } = message('assets.add.response.json').result as Record<string, unknown>;
     expect(() => B.assetsAddResultSchema.parse(rest)).toThrow();
   });
+
+  it('refuses compose params the sidecar refuses', () => {
+    const insert = { intent: 'insert', kind: 'box', beat: 'a.b' } as const;
+    for (const bad of [{ from: { x: 0, y: 0 } }, { src: 'assets/x.png' }, { root: 'a b' }, { extra: 1 }]) {
+      expect(B.composeParamsSchema.safeParse({ ...insert, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(B.composeParamsSchema.safeParse({ ...insert, kind: 'image' }).success).toBe(false);
+    expect(B.composeParamsSchema.parse({ ...insert, kind: 'image', src: 'assets/x.png' })).toEqual({ ...insert, kind: 'image', src: 'assets/x.png' });
+  });
 });
 
 describe('build client calls', () => {

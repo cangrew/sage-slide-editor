@@ -3,6 +3,7 @@
 // talk.compose turning an insert or id intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
 
 import { z } from 'zod';
+import { leafEditOpSchema } from './edit-protocol.ts';
 import type * as W from '../../sidecar/src/protocol.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 
@@ -53,25 +54,35 @@ export const assetsAddResultSchema = z.object({
 const point = z.object({ x: z.number(), y: z.number() });
 const kind = z.enum(['text', 'box', 'ellipse', 'image', 'arrow']);
 const made = z.literal('app').exactOptional();
+/** The sidecar's element id rule: at most 128 chars. */
+const elementId = str.regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+/** Fields only some kinds take, as the sidecar checker rules them. */
+const ONLY: readonly [readonly string[], (k: string) => boolean, string][] = [
+  [['from', 'to', 'head'], (k) => k === 'arrow', 'only an arrow takes from, to and head'],
+  [['box', 'natural'], (k) => k !== 'arrow', 'an arrow takes no box or natural'],
+  [['src', 'alt'], (k) => k === 'image', 'only an image takes src and alt'],
+  [['text'], (k) => k === 'text', 'only a text takes text'],
+];
 
 export const composeParamsSchema = z.discriminatedUnion('intent', [
-  z.object({
-    intent: z.literal('insert'), kind, beat: str, root: str.exactOptional(),
+  z.strictObject({
+    intent: z.literal('insert'), kind, beat: str, root: elementId.exactOptional(),
     box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).exactOptional(),
     from: point.exactOptional(), to: point.exactOptional(), head: z.enum(['end', 'both', 'none']).exactOptional(), at: point.exactOptional(),
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
-  z.object({ intent: z.literal('id'), root: str, kind, made }),
-]) satisfies z.ZodType<ComposeParams>;
+  z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+]).superRefine((p, ctx) => {
+  if (p.intent !== 'insert') return;
+  for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
+  if (p.kind === 'image' && p.src === undefined) ctx.addIssue({ code: 'custom', path: ['src'], message: 'an image needs a src' });
+}) satisfies z.ZodType<ComposeParams>;
 
-/** The composed batch; its steps are checked by the sidecar, so they pass through as {op, args}. */
+/** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
 export const composeResultSchema = z.object({
-  op: z.object({
-    op: z.literal('batch'),
-    args: z.object({ title: str, ops: z.array(z.object({ op: str, args: z.looseObject({}) })) }),
-  }).exactOptional(),
-  ids: z.array(str),
-});
+  op: z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) }).exactOptional(),
+  ids: z.array(elementId),
+}) satisfies z.ZodType<ComposeResult>;
 
 // Client calls.
 
@@ -89,5 +100,5 @@ export function addAsset(client: BuildClient, p: AssetsAddParams): Promise<Asset
 
 /** Turns an insert or id intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
 export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult> {
-  return client.call(Method.compose, composeResultSchema, p) as Promise<ComposeResult>;
+  return client.call(Method.compose, composeResultSchema, p);
 }

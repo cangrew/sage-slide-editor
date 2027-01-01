@@ -515,7 +515,8 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `buildParamCheckers`, `buildResultCheckers`), not in `METHOD_NAMES`; fixtures in
 `tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
-`talk.compose` `no-beat`, `no-scene`, `no-root`, `bad-intent`, `bad-id`.
+`talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`.
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
@@ -534,13 +535,15 @@ Direct building: reading one element of the open talk, adding image bytes to its
   and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
   natural size in CSS pixels; the same bytes again return `existed: true` and write nothing.
 - **talk.compose.** Reads the talk on disk and writes nothing; the host applies `op` with
-  `talk.edit`, one undo step. An insert gives `batch[insertElement, setBuilds...]`: the element
+  `talk.edit`, one undo step, before it composes again: each `setBuilds` carries the beat's
+  whole `builds` as composed, so a stale op would drop steps added since. An insert gives `batch[insertElement, setBuilds...]`: the element
   (id `<root>-x-<kind>-<4hex>`, unused in every scene, `made: 'app'`) goes into `root` (default:
   the only `.scene` root of the beat's chapter scene; a chapter with no scene is refused with
   `no-scene`), with a `fade` entrance at `beat` and a `fade-out` at the first beat of the next
   chapter in the same cut. The box is `box`, else an image's `natural` size fitted into 960x540,
   else the kind's default size; a default box or arrow is centred on `at` (default: the stage
-  centre). Only an arrow takes `from`, `to` (both or neither) and `head`. The id intent returns a
+  centre). Only an arrow takes `from`, `to` (both or neither) and `head`; only an image `src`
+  (required) and `alt`; only a text `text`. The id intent returns a
   fresh id only. Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
   process with `'claude'`.
 

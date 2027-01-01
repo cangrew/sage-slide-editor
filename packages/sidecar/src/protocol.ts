@@ -1489,10 +1489,8 @@ export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKi
 export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
-/** A composed step: a talk.edit leaf op, or setBuilds. */
-export type ComposedOp = LeafEditParams | { op: 'setBuilds'; args: { ref: string; builds: unknown[] | null } };
-/** op (insert only) is one undo step for talk.edit; ids are the new element ids. */
-export interface ComposeResult { op?: { op: 'batch'; args: { title: string; ops: ComposedOp[] } }; ids: string[] }
+/** op (insert only) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 
 export interface BuildMethods {
   'talk.element': { params: ElementParams; result: ElementResult };
@@ -1510,7 +1508,8 @@ export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
 const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
 const base64 = (v: unknown) =>
   typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
-const elementId = (v: unknown) => typeof v === 'string' && ELEMENT_ID.test(v);
+/** An id the wire carries: at most 128 chars. */
+export const elementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
 const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
 const posNum = (v: unknown) => isNum(v) && v > 0;
 const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
@@ -1536,15 +1535,14 @@ const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
   ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
   ...want(v.kind !== 'arrow' || !['box', 'natural'].some((k) => k in v), 'params: an arrow takes no box or natural'),
+  ...want(v.kind === 'image' || !['src', 'alt'].some((k) => k in v), 'params: only an image takes src and alt'),
+  ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
+  ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
 ];
-/** A composed step: a leaf op as talk.edit checks it, or setBuilds {ref, builds}. */
-const checkComposedOp = (x: unknown, at: string): Problems => isObj(x) && x.op === 'setBuilds'
-  ? shape(x, at, ['op', 'args'], [], (o) => want(isObj(o.args) && isStr(o.args.ref) && (o.args.builds === null || Array.isArray(o.args.builds)), `${at}.args: expected {ref, builds}`))
-  : checkEditOp(x, at, true);
-const checkComposedBatch = (v: unknown): Problems => shape(v, 'result.op', ['op', 'args'], [], (o) => [
-  ...want(o.op === 'batch' && isObj(o.args) && isStr(o.args.title), 'result.op: expected a batch with a title'),
-  ...(isObj(o.args) ? checkList(o.args.ops, 'result.op.args.ops', checkComposedOp) : []),
-]);
+/** The composed op exactly as talk.edit checks it, and a batch. */
+const checkComposedBatch = (v: unknown): Problems => [
+  ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
+];
 
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
   'talk.compose': (p) => !isObj(p) ? ['params: expected an object']

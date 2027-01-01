@@ -1,11 +1,14 @@
 // build/compose.ts: talk.compose intents turned into exact EditParams (A7). Pure over a loaded talk,
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
+// An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, defaultArrow, defaultBox, fitImage, insertLifetimeOps, loadTalk, newElementId, sceneElements,
+  EditError, defaultArrow, defaultBox, fitImage, insertElement, insertLifetimeOps, loadTalk, newElementId, sceneElements,
   type LoadedTalk, type MadeBy, type PrimitiveBox, type SourceFile,
 } from '@sage/core';
 import { takenIds } from '../edit.ts';
-import { ErrorCode, RpcError, type ArrowPoint, type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type LeafEditOps } from '../protocol.ts';
+import {
+  ErrorCode, RpcError, elementId, type ArrowPoint, type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type LeafEditOps, type LeafEditParams,
+} from '../protocol.ts';
 
 /** made is written as data-made (default 'app'); rand, in [0, 1), picks where the id search starts. */
 export interface ComposeOptions { made?: MadeBy; rand?: () => number }
@@ -55,19 +58,28 @@ function geometry(i: ComposeInsertIntent): Pick<InsertArgs, 'box' | 'arrow'> {
   return { arrow: { from: i.from ?? shift(d.from), to: i.to ?? shift(d.to), ...defined({ head: i.head }) } };
 }
 
+/** A fresh id under root, refused with bad-id when it is longer than the wire carries. */
+function freshId(talk: LoadedTalk, root: string, kind: ComposeIntent['kind'], rand?: () => number): string {
+  const id = placed(() => newElementId(root, kind, takenIds(talk), rand));
+  if (!elementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
+  return id;
+}
+
 function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: () => number): ComposeResult {
   const scene = beatScene(talk, i.beat);
   const root = sceneRoot(scene, i.root);
-  const id = placed(() => newElementId(root, i.kind, takenIds(talk), rand));
+  const id = freshId(talk, root, i.kind, rand);
   const args: InsertArgs = { kind: i.kind, root, id, ...placed(() => geometry(i)), ...defined({ text: i.text, src: i.src, alt: i.alt }), made };
-  const ops = [{ op: 'insertElement' as const, args }, ...insertLifetimeOps(talk.raw, i.beat, id)];
+  insertElement(scene, args); // refuses here what talk.edit would (a missing or unsafe src, a bad box)
+  // core's setBuilds steps are plain JSON; the talk.edit checker checks them as BuildStepArgs
+  const ops = [{ op: 'insertElement' as const, args }, ...insertLifetimeOps(talk.raw, i.beat, id) as LeafEditParams[]];
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
 /** An intent as exact EditParams (insert) or a fresh id (id). Throws EditError for a refused intent. */
 export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
-  return { ids: [placed(() => newElementId(intent.root, intent.kind, takenIds(talk), rand))] };
+  return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
 /** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
