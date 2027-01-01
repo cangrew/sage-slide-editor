@@ -827,16 +827,24 @@ describe('layers snapshot probe', () => {
     await allMsgs(p);
     let renders = 0;
     await p.exposeFunction('__countRender', () => { renders++; });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.__synced = [];
+      w.__bc = new BroadcastChannel('talk-sync');
+      w.__bc.onmessage = (e: MessageEvent) => w.__synced.push(e.data);
+    });
     const snap = await p.evaluate(() => {
       const T = (window as any).T, prev = T.onRender;
       T.onRender = (t: number) => { (window as any).__countRender(); prev?.(t); };
       const r = (window as any).SageCanvas.layers([5, 13.5]);
       T.onRender = prev;
-      return { r, t: T.t };
+      return { r, t: T.t, hasSync: typeof T.sync === 'function' };
     });
     await p.waitForTimeout(50);
     expect(await allMsgs(p)).toEqual([]);
     expect(renders).toBe(0); // the host's render hook does not see the probe
+    expect(snap.hasSync).toBe(true); // the presenter sync is back after the probe
+    expect(await p.evaluate(() => (window as any).__synced)).toEqual([]); // nothing went to a presenter
     expect(snap.t).toBe(20.5);
     const { r } = snap;
     expect(r.times).toEqual([5, 13.5]);
@@ -855,6 +863,25 @@ describe('layers snapshot probe', () => {
     expect(row('c4-eye').snippet).toBe('Building DroidFixBench');
     expect(JSON.parse(JSON.stringify(r))).toEqual(r); // plain JSON
     expect(await p.evaluate(() => (window as any).SageCanvas.layers('nope'))).toBeNull();
+    await p.close();
+  });
+
+  it('puts the render hooks back when a render throws during the probe', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    const out = await p.evaluate(() => {
+      const T = (window as any).T, C = (window as any).SageCanvas;
+      const hooks = { onRender: T.onRender, ui: T.ui, sync: T.sync };
+      T.tweens.push({ t: 0, dur: 1, ease: (x: number) => x, fn: () => { throw new Error('boom'); } });
+      let err = '';
+      try { C.layers([5]); } catch (e) { err = (e as Error).message; }
+      T.tweens.pop();
+      return {
+        err, probing: C._probing,
+        same: T.onRender === hooks.onRender && T.ui === hooks.ui && T.sync === hooks.sync,
+      };
+    });
+    expect(out).toEqual({ err: 'boom', probing: false, same: true });
     await p.close();
   });
 });

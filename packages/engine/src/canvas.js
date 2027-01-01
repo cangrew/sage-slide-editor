@@ -504,21 +504,26 @@
       return { times: [...times], rows: rows.map((row, i) => ({ ...row, bits: bits[i] })) };
     },
 
-    /** Renders each time with the hooks off and reads visible() per element; restores T.t. */
+    /**
+     * Renders each time with the hooks off (onRender, the film bar's ui and the presenter
+     * BroadcastChannel sync) and reads visible() per element; restores T.t. The hooks come
+     * back even when a render throws.
+     */
     probe(T, times, els) {
-      const t0 = T.t, onRender = T.onRender;
+      const t0 = T.t, hooks = { onRender: T.onRender, ui: T.ui, sync: T.sync };
       const seen = els.map(() => []);
       this._probing = true;
-      T.onRender = null;
+      Object.assign(T, { onRender: null, ui: null, sync: null });
       try {
         for (const t of times) {
           T.render(t);
           els.forEach((el, i) => seen[i].push(this.visible(el) ? '1' : '0'));
         }
       } finally {
-        T.render(t0);
-        T.onRender = onRender;
-        this._probing = false;
+        try { T.render(t0); } finally {
+          Object.assign(T, hooks);
+          this._probing = false;
+        }
       }
       return seen.map((b) => b.join(''));
     },
