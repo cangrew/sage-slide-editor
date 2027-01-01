@@ -408,6 +408,7 @@ const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MA
 const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
 const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'], ['head', 'width']).length === 0 &&
   isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
+const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
 const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
 const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
 const STYLE_PROPS = {
@@ -440,7 +441,7 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   insertElement: {
     kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
-    box: [false, (v) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum), '{x, y, w, h} as finite numbers'],
+    box: [false, isBox, '{x, y, w, h} as finite numbers'],
     text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
   },
 };
@@ -1412,7 +1413,7 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
 
 // =======================================================================================
 // Build (docs/rpc.md "Build"): reading one element of the open talk, and adding image bytes
-// to its assets/. talk.compose joins this section later. Fixtures: tests/rpc/build/, checked
+// to its assets/, and talk.compose turning an intent into exact EditParams. Fixtures: tests/rpc/build/, checked
 // by build-protocol.test.ts. These are not in METHOD_NAMES; their failures are EditFailed
 // with a data.code (no-element, unsupported-image, unsafe-svg, unsafe-asset-dir).
 // =======================================================================================
@@ -1459,12 +1460,32 @@ export interface AssetsAddResult {
   existed: boolean;
 }
 
+/** A new element, entering at `beat` and leaving at the first beat of the next chapter in its cut. */
+export interface ComposeInsertIntent {
+  intent: 'insert'; kind: PrimitiveKind | 'arrow';
+  /** `chapter.beat`; root defaults to the only .scene root of that chapter's scene. */
+  beat: string; root?: string; box?: PrimitiveBox;
+  /** Arrow only: both endpoints or neither. `at` centres a default box or arrow; `natural` fits an image. */
+  from?: ArrowPoint; to?: ArrowPoint; head?: ArrowHead; at?: ArrowPoint; natural?: { w: number; h: number };
+  text?: string; src?: string; alt?: string;
+}
+/** A fresh id for a new element of `kind` under `root`, unused in every scene. */
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent;
+/** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
+export type ComposeParams = ComposeIntent & { made?: 'app' };
+/** A composed step: a talk.edit leaf op, or setBuilds. */
+export type ComposedOp = LeafEditParams | { op: 'setBuilds'; args: { ref: string; builds: unknown[] | null } };
+/** op (insert only) is one undo step for talk.edit; ids are the new element ids. */
+export interface ComposeResult { op?: { op: 'batch'; args: { title: string; ops: ComposedOp[] } }; ids: string[] }
+
 export interface BuildMethods {
   'talk.element': { params: ElementParams; result: ElementResult };
   'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
+  'talk.compose': { params: ComposeParams; result: ComposeResult };
 }
 export type BuildMethodName = keyof BuildMethods;
-export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add'];
+export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add', 'talk.compose'];
 
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 // Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
@@ -1483,7 +1504,37 @@ const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'ind
   ...(isObj(b.step) ? want(typeof b.step.sel === 'string', `${at}.step.sel: expected a string`) : [`${at}.step: expected an object`]),
 ]);
 
+const isSize = (v: unknown) => isObj(v) && keys(v, 'size', ['w', 'h']).length === 0 && posNum(v.w) && posNum(v.h);
+type ArgSpec = Record<string, [boolean, (v: unknown) => boolean, string]>;
+const COMPOSE_COMMON: ArgSpec = {
+  intent: [true, isStr, 'insert or id'], kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')],
+  made: [false, (v) => v === 'app', "'app' (only in-process callers pass 'claude')"],
+};
+const COMPOSE_INSERT: ArgSpec = {
+  ...COMPOSE_COMMON, beat: [true, isStr, 'a beat ref'], root: [false, elementId, 'an element id'], box: [false, isBox, '{x, y, w, h} as finite numbers'],
+  from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
+  text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
+};
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+
+const checkComposeInsert = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_INSERT),
+  ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
+  ...want(v.kind !== 'arrow' || !['box', 'natural'].some((k) => k in v), 'params: an arrow takes no box or natural'),
+];
+/** A composed step: a leaf op as talk.edit checks it, or setBuilds {ref, builds}. */
+const checkComposedOp = (x: unknown, at: string): Problems => isObj(x) && x.op === 'setBuilds'
+  ? shape(x, at, ['op', 'args'], [], (o) => want(isObj(o.args) && isStr(o.args.ref) && (o.args.builds === null || Array.isArray(o.args.builds)), `${at}.args: expected {ref, builds}`))
+  : checkEditOp(x, at, true);
+const checkComposedBatch = (v: unknown): Problems => shape(v, 'result.op', ['op', 'args'], [], (o) => [
+  ...want(o.op === 'batch' && isObj(o.args) && isStr(o.args.title), 'result.op: expected a batch with a title'),
+  ...(isObj(o.args) ? checkList(o.args.ops, 'result.op.args.ops', checkComposedOp) : []),
+]);
+
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
+  'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
+    : p.intent === 'insert' ? checkComposeInsert(p)
+      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID) : ['params.intent: expected insert or id'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
@@ -1492,6 +1543,10 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
 };
 
 export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
+  'talk.compose': (r) => shape(r, 'result', ['ids'], ['op'], (v) => [
+    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...(v.op === undefined ? [] : checkComposedBatch(v.op)),
+  ]),
   'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
     ...strs(v, ['scene', 'root', 'html'], 'result'),
     ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
