@@ -4,6 +4,7 @@ import {
 } from '../src/renderer/src/claude/pane-text.ts';
 import { allFiles, materialRows } from '../src/renderer/src/claude/material-tree.ts';
 import { entryKey } from '../src/renderer/src/claude/drag.ts';
+import { isNewAsk } from '../src/renderer/src/claude/ask-focus.ts';
 import { claudeCommands } from '../src/shared/commands/claude.ts';
 import { initialClaude, type MaterialEntryView } from '../src/shared/state/claude.ts';
 
@@ -160,5 +161,21 @@ describe('no chip without context', () => {
   test('claude.removeContext is a declared command without arguments', () => {
     const removeContext = claudeCommands.find((c) => c.shape.type.value === 'claude.removeContext');
     expect(removeContext?.safeParse({ type: 'claude.removeContext' }).success).toBe(true);
+  });
+});
+
+describe('ask focus', () => {
+  test('only an ask made after the renderer loaded counts as new', () => {
+    // Arrange: main had counted 3 asks before a reload; the composer took none since.
+    const boot = 3;
+
+    // Act
+    const beforeMain = isNewAsk(3, undefined, 0);
+    const afterReload = isNewAsk(3, boot, 0);
+    const nextAsk = isNewAsk(4, boot, 0);
+    const alreadyTaken = isNewAsk(4, boot, 4);
+
+    // Assert
+    expect([beforeMain, afterReload, nextAsk, alreadyTaken]).toEqual([false, false, true, false]);
   });
 });

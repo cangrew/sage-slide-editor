@@ -65,6 +65,7 @@ async function claudeStep(app: App, ctx: SelfTestContext): Promise<void> {
     chat.setFollowsClaude(true);
     await replayAndCheck(app, ctx, claude, text);
     await requestsAndCard(app, ctx, claude);
+    await askAboutSelection(app, ctx, claude);
   } finally {
     chat.commands = claude.liveCommands;
   }
@@ -144,6 +145,29 @@ async function requestsAndCard(app: App, ctx: SelfTestContext, claude: ClaudeCon
   chat.setEffort('high');
   ctx.write('claude.txt', transcriptText(chat.state));
   await clickTab(app, '.right-pane', 'Inspector');
+}
+
+/** Ask Claude about Selection (the Edit menu's claude.askAbout): the Claude tab shows and the
+ *  composer has the focus with the prefilled draft. */
+async function askAboutSelection(app: App, ctx: SelfTestContext, claude: ClaudeController): Promise<void> {
+  const chat = claude.chat;
+  const title = app.store.state.document.holds.find((h) => h.beat === 'line.title');
+  if (title) await goToHold(app, title.index);
+  await app.dispatch({ type: 'canvas.selectObject', id: 't-lg' });
+  if (!ctx.check(app.store.state.editing.selection?.id === 't-lg', `ask: #t-lg selected (${app.store.state.editing.selection?.id ?? '-'})`)) return;
+  await app.dispatch({ type: 'claude.askAbout' });
+  const draft = chat.state.draft;
+  ctx.check(draft.startsWith('Change #t-lg in line.title') && chat.state.contextPinned === true, `ask: the draft is prefilled (${draft})`);
+  const want = JSON.stringify(draft);
+  const focused = await waitFor(5, () => pageEval<boolean>(app,
+    `document.querySelector('.right-pane .tabs .on')?.textContent === 'Claude' && document.activeElement?.dataset.testid === 'claude.prompt' && document.activeElement.value === ${want}`));
+  ctx.check(focused, 'ask: the Claude tab shows and the composer has the focus and the draft');
+  // Give the keyboard back to the canvas for the steps after this one.
+  await pageEval(app, 'document.activeElement?.blur()');
+  await clickTab(app, '.right-pane', 'Inspector');
+  chat.removeContext();
+  chat.setDraft('');
+  await app.dispatch({ type: 'canvas.selectObject', id: null });
 }
 
 export const claudeSteps: FeatureSteps = {
