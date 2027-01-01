@@ -25,9 +25,10 @@ export const animationsCommands = [
     .refine((c) => c.params === undefined || c.preset !== undefined, 'params need a preset'),
   cmd('anim.remove', { ref: id, index }),
   cmd('anim.move', { ref: id, from: index, to: index }),
-  // Changes one step: a null dur goes back to the default.
+  // Changes one step: a null dur, ease, repeat or stagger goes back to the default.
   cmd('anim.set', {
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
-    params: params.optional(), preset: id.optional(),
+    params: params.optional(), preset: id.optional(), ease: z.string().min(1).max(64).nullable().optional(),
+    repeat: z.number().int().min(1).max(100).nullable().optional(), stagger: seconds.nullable().optional(),
   }),
 ] as const;

@@ -171,6 +171,12 @@ describe('animations controller edits', () => {
     expect(editing.apply).not.toHaveBeenCalled();
   });
 
+  it('sets and clears ease, repeat and stagger in one anim.set', async () => {
+    const { app, editing } = edit([{ ...fade, ease: 'in' }]);
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, ease: null, repeat: 2, stagger: 0.1 });
+    expect(applied(editing)).toEqual([batch('Effect Options', [{ ...fade, repeat: 2, stagger: 0.1 }])]);
+  });
+
   it('clears its own refusal on the next edit but keeps a catalog error', async () => {
     const { app } = edit([fade]);
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 5 });

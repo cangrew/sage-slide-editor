@@ -209,6 +209,14 @@ export function setParams(builds: Builds, index: number, params: Record<string, 
   });
 }
 
+/** Sets ease, repeat and stagger (clamped to 0..MAX_SECONDS); a null removes one, so the default applies. */
+export function setOptions(builds: Builds, index: number, options: { ease?: string | null; repeat?: number | null; stagger?: number | null }): unknown[] {
+  const given = Object.entries(options).filter(([, v]) => v !== undefined)
+    .map(([k, v]) => [k, k === 'stagger' && typeof v === 'number' ? clampSeconds(v) : v] as const);
+  const dropped = new Set(given.filter(([, v]) => v === null).map(([k]) => k));
+  return updateStep(builds, index, (s) => Object.fromEntries(Object.entries({ ...s, ...Object.fromEntries(given) }).filter(([k]) => !dropped.has(k))));
+}
+
 /** Swaps the step's effect or preset for preset, dropping the effect options and the old params. */
 export function replacePreset(builds: Builds, index: number, preset: string, params?: Record<string, unknown>): unknown[] {
   return updateStep(builds, index, (s) => {
