@@ -3,7 +3,7 @@
 // batch through app.editing, so each is one undo step. Adding a library preset copies it into
 // talk.json first, in the same batch. Refused while the film plays or presenting.
 import {
-  addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
+  addStep, moveStep, moveToBeat, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { describeEditError } from '@sage/app-core/fonts';
@@ -45,11 +45,11 @@ export function installAnimationEdits(app: App): void {
     .on('anim.moveToBeat', (m) => edit((read) => {
       if (m.to === m.ref) throw new RefusedError(`The step is already on ${m.ref}.`);
       const from = read(m.ref);
-      const rest = removeStep(from, m.index);
-      // The target beat picks its own start for the step, as for a new one.
-      const { start: _s, ...step } = from[m.index] as Record<string, unknown>;
-      const writes = [{ ref: m.ref, builds: rest }, { ref: m.to, builds: addStep(read(m.to), step, m.toIndex) }];
-      return { title: 'Move Animation to Beat', writes, sel: step.sel };
+      const moved = moveToBeat(from, read(m.to), m.index);
+      // The step arrives last, unchanged; toIndex then places it within the target beat.
+      const to = m.toIndex === undefined ? moved.to : moveStep(moved.to, moved.to.length - 1, m.toIndex);
+      const writes = [{ ref: m.ref, builds: moved.from }, { ref: m.to, builds: to }];
+      return { title: 'Move Animation to Beat', writes, sel: stepSel(from, m.index) };
     }));
 }
 
@@ -68,13 +68,30 @@ async function libraryCopy(app: App, id: string): Promise<{ id: string; write?: 
   }
   const talk = app.editing.currentSpine?.presets ?? {};
   const builtins = new Set(app.store.state.animations.catalog.filter((p) => p.scope === 'builtin').map((p) => p.id));
+  if (id.length > MAX_PRESET_ID) throw new RefusedError(`The library preset id ${id} is longer than ${MAX_PRESET_ID} characters.`);
   for (let n = 1; ; n++) {
-    const candidate = n === 1 ? id : `${id}-${n}`;
+    const candidate = n === 1 ? id : renamed(id, n);
     const copy = { ...doc, id: candidate };
     const held = talk[candidate];
-    if (held !== undefined && JSON.stringify(held) === JSON.stringify(copy)) return { id: candidate };
+    if (held !== undefined && canonical(held) === canonical(copy)) return { id: candidate };
     if (held === undefined && !builtins.has(candidate)) return { id: candidate, write: { id: candidate, preset: copy } };
   }
+}
+
+/** Core's cap on a preset id (edit-spine MAX_ID). */
+const MAX_PRESET_ID = 64;
+
+/** id-n, with id shortened so the result stays within MAX_PRESET_ID and a valid slug. */
+function renamed(id: string, n: number): string {
+  const suffix = `-${n}`;
+  return `${id.slice(0, MAX_PRESET_ID - suffix.length).replace(/-+$/, '')}${suffix}`;
+}
+
+/** JSON with object keys sorted, so equal content compares equal whatever its key order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) => (v !== null && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : v));
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
@@ -131,6 +148,7 @@ async function editBuilds(app: App, status: RefusalStatus, change: Change): Prom
   try {
     checkEditable(app);
     next = await change((ref) => beatBuilds(app, ref));
+    checkEditable(app); // the change may await the sidecar, and the film may start meanwhile
     writes = next.writes.filter((w) => JSON.stringify(w.builds) !== JSON.stringify(beatBuilds(app, w.ref)));
   } catch (e) {
     if (!(e instanceof RefusedError || e instanceof RangeError)) throw e;
