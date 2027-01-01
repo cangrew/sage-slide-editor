@@ -1,5 +1,6 @@
 // Presets in the sidecar protocol (packages/sidecar/src/protocol.ts "Presets"): list, read and
-// expand sage-preset/1 documents for the Timing picker and the preset editor. The sidecar
+// expand sage-preset/1 documents for the Timing picker and the preset editor, and save, import and
+// export them in the personal library (import and export carry text; the main process owns files). The sidecar
 // validates documents fully (@sage/core's PresetSchema); these schemas decode the wire shapes.
 // Fixtures: tests/rpc/presets/, decoded by preset-protocol.test.ts.
 
@@ -12,11 +13,15 @@ export const PresetMethod = {
   list: 'presets.list',
   get: 'presets.get',
   expand: 'presets.expand',
-  all: ['presets.list', 'presets.get', 'presets.expand'],
+  save: 'presets.save',
+  import: 'presets.import',
+  export: 'presets.export',
+  all: ['presets.list', 'presets.get', 'presets.expand', 'presets.save', 'presets.import', 'presets.export'],
 } as const;
 
 export const PresetErrorCode = {
-  /** An unknown preset id, or a document that is not valid sage-preset/1; data.problems. */
+  /** An unknown preset id, a document that is not valid sage-preset/1, or a taken id on save
+   *  without replace; data.problems. */
   presetInvalid: -32040,
   all: [-32040],
 } as const;
@@ -31,6 +36,14 @@ export type Preset = GetResult['doc'];
 export type ExpandParams = W.PresetsExpandParams;
 export type ExpandResult = W.PresetsExpandResult;
 export type LoweredCall = NonNullable<ExpandResult['calls']>[number];
+export type SaveParams = W.PresetsSaveParams;
+export type ImportParams = W.PresetsImportParams;
+export type ExportParams = W.PresetsGetParams;
+export type WriteResult = W.PresetsWriteResult;
+export type ExportResult = W.PresetsExportResult;
+
+/** The largest preset text import takes and export gives (the sidecar's MAX_PRESET_TEXT). */
+export const MAX_PRESET_TEXT = 64 * 1024;
 
 // Schemas
 
@@ -87,13 +100,28 @@ export const expandResultSchema = z.object({
   calls: z.array(loweredCallSchema).nullable(), problems: strings,
 }) satisfies z.ZodType<ExpandResult>;
 
-// Service (B4.7b adds the writes)
+export const saveParamsSchema = z.object({ doc: z.unknown(), replace: z.boolean() }) satisfies z.ZodType<SaveParams>;
+/** Text, never a path: at most MAX_PRESET_TEXT bytes of UTF-8. */
+export const importParamsSchema = z.object({
+  text: str.refine((t) => new TextEncoder().encode(t).length <= MAX_PRESET_TEXT, 'expected at most 64 KB of text'),
+}) satisfies z.ZodType<ImportParams>;
+export const exportParamsSchema = getParamsSchema satisfies z.ZodType<ExportParams>;
+/** save and import: the library preset as written, its id renamed id-2, id-3 on an import clash. */
+export const writeResultSchema = z.object({
+  id: str, scope: z.literal('library'), doc: presetSchema, path: str,
+}) satisfies z.ZodType<WriteResult>;
+export const exportResultSchema = z.object({ text: str, filename: str }) satisfies z.ZodType<ExportResult>;
+
+// Service
 
 /** Presets through the sidecar; the client, or a fake in tests. */
 export interface PresetService {
   listPresets(): Promise<ListResult>;
   getPreset(p: GetParams): Promise<GetResult>;
   expandPreset(p: ExpandParams): Promise<ExpandResult>;
+  savePreset(p: SaveParams): Promise<WriteResult>;
+  importPreset(p: ImportParams): Promise<WriteResult>;
+  exportPreset(p: ExportParams): Promise<ExportResult>;
 }
 
 /** What `presetService` needs of a SidecarClient. */
@@ -107,5 +135,8 @@ export function presetService(client: PresetClient): PresetService {
     listPresets: () => client.call(PresetMethod.list, listResultSchema),
     getPreset: (p) => client.call(PresetMethod.get, getResultSchema, p),
     expandPreset: (p) => client.call(PresetMethod.expand, expandResultSchema, p),
+    savePreset: (p) => client.call(PresetMethod.save, writeResultSchema, p),
+    importPreset: (p) => client.call(PresetMethod.import, writeResultSchema, p),
+    exportPreset: (p) => client.call(PresetMethod.export, exportResultSchema, p),
   };
 }
