@@ -89,23 +89,40 @@ describe('SpineSnapshot', () => {
       {"id":"d4c","label":"D","builds":${JSON.stringify([fade])}},{"id":"none","label":"N","builds":[]}]}]}`);
     expect(s.locate('tools.d4c')?.beat.builds).toStrictEqual([fade]);
     expect(s.locate('tools.none')?.beat.builds).toStrictEqual([]);
-    expect(s.presets).toStrictEqual({ fade: { keyframes: [] }, pop: 3 });
+    expect({ ...s.presets }).toStrictEqual({ fade: { keyframes: [] }, pop: 3 });
   });
 
-  it('keeps a malformed step loose and drops what is not a step', () => {
+  it('keeps every step loose and verbatim, at its talk.json index', () => {
     const bad = { effect: 'spin', t: 'soon', extra: [1] };
+    const step = { sel: '#a', effect: 'in', t: 0 };
     const s = spine(`{"presets":[1],"chapters":[{"id":"a","beats":[
-      {"id":"x","label":"X","builds":${JSON.stringify([bad, 7, null, ['no']])}},{"id":"y","label":"Y","builds":"nope"}]}]}`);
-    expect(s.locate('a.x')?.beat.builds).toStrictEqual([bad]);
-    expect(s.locate('a.y')?.beat).toStrictEqual({ id: 'y', label: 'Y' });
-    expect(s.presets).toStrictEqual({});
+      {"id":"x","label":"X","builds":${JSON.stringify([bad, 7, null, ['no']])}},
+      {"id":"z","label":"Z","builds":${JSON.stringify(['todo: fade', step])}}]}]}`);
+    expect(s.locate('a.x')?.beat.builds).toStrictEqual([bad, 7, null, ['no']]);
+    expect(s.locate('a.z')?.beat.builds?.[1]).toStrictEqual(step);
+    expect({ ...s.presets }).toStrictEqual({});
+  });
+
+  it('keeps a builds member that is not an array apart, so writers do not clobber it', () => {
+    const s = spine(`{"chapters":[{"id":"a","beats":[
+      {"id":"y","label":"Y","builds":"nope"},{"id":"o","label":"O","builds":{"sel":"#a"}}]}]}`);
+    expect(s.locate('a.y')?.beat).toStrictEqual({ id: 'y', label: 'Y', malformedBuilds: 'nope' });
+    expect(s.locate('a.o')?.beat).toStrictEqual({ id: 'o', label: 'O', malformedBuilds: { sel: '#a' } });
+  });
+
+  it('does not read inherited keys as presets', () => {
+    const s = spine('{"presets":{"fade":{}},"chapters":[]}');
+    expect(Object.hasOwn(s.presets, 'fade')).toBe(true);
+    expect('constructor' in s.presets).toBe(false);
+    expect(s.presets['toString']).toBeUndefined();
+    expect('toString' in new SpineSnapshot([]).presets).toBe(false);
   });
 
   it('parses old snapshots without builds or presets', () => {
     const s = spine();
-    expect(s.presets).toStrictEqual({});
+    expect({ ...s.presets }).toStrictEqual({});
     expect(s.locate('line.title')?.beat).toStrictEqual({ id: 'title', label: 'Title', notes: 'Hi.', hold: 5 });
-    expect(new SpineSnapshot(s.chapters).presets).toStrictEqual({});
+    expect({ ...new SpineSnapshot(s.chapters).presets }).toStrictEqual({});
   });
 
   it('reports a beat whose builds changed', () => {

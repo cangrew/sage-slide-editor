@@ -19,7 +19,10 @@ export * from './inspector-canvas.ts';
  */
 export type SpineBuildStep = Readonly<Record<string, unknown>>;
 
-/** The top-level presets member, by name; each preset is unchecked here (core's parsePreset checks). */
+/**
+ * The top-level presets member, by name, with a null prototype so only the file's own names are
+ * presets; each preset is unchecked here (core's parsePreset checks).
+ */
 export type SpinePresets = Readonly<Record<string, unknown>>;
 
 export interface SpineBeat {
@@ -29,7 +32,10 @@ export interface SpineBeat {
   hold?: number;
   backup?: boolean;
   dark?: boolean;
-  builds?: readonly SpineBuildStep[];
+  /** The builds array verbatim, index for index with talk.json; entries that are not objects stay. */
+  builds?: readonly unknown[];
+  /** A builds member that is not an array, verbatim, so a writer knows not to replace it. */
+  malformedBuilds?: unknown;
 }
 
 export interface SpineChapter {
@@ -45,15 +51,16 @@ export interface SpineChapter {
 
 const optional = <T extends z.ZodType>(t: T) => t.nullish();
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-/** Steps that are objects, as written; anything else in or as the builds member is dropped. */
-const buildsSchema = z.unknown().optional().transform((v) => (Array.isArray(v) ? v.filter(isPlainObject) : undefined));
+/** A copy that inherits nothing, so `in` and lookups see only the file's own names. */
+const ownOnly = (v: Record<string, unknown>): SpinePresets => Object.assign(Object.create(null) as Record<string, unknown>, v);
 /** An object presets member as written; anything else reads as no presets. */
-const presetsSchema = z.unknown().optional().transform((v): SpinePresets => (isPlainObject(v) ? v : {}));
+const presetsSchema = z.unknown().optional().transform((v) => ownOnly(isPlainObject(v) ? v : {}));
+/** An array builds member stays `builds`; any other value moves to `malformedBuilds`. */
 const beatSchema = z.object({
   id: z.string(), label: z.string(),
   notes: optional(z.string()), hold: optional(z.number()), backup: optional(z.boolean()), dark: optional(z.boolean()),
-  builds: buildsSchema,
-});
+  builds: z.unknown().optional(),
+}).transform(({ builds, ...rest }) => (Array.isArray(builds) ? { ...rest, builds } : { ...rest, malformedBuilds: builds }));
 const chapterSchema = z.object({
   id: z.string(), label: optional(z.string()), scene: optional(z.string()), motion: optional(z.string()),
   dark: optional(z.boolean()), private: optional(z.boolean()), backup: optional(z.boolean()),
@@ -78,7 +85,7 @@ export class SpineSnapshot {
 
   constructor(chapters: readonly SpineChapter[], presets: SpinePresets = {}) {
     this.chapters = chapters;
-    this.presets = presets;
+    this.presets = ownOnly(presets);
   }
 
   /** Parses talk.json text; throws on malformed JSON or a chapter without an id. */
