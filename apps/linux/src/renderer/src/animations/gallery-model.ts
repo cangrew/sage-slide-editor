@@ -60,13 +60,31 @@ export const galleryItems = (sections: readonly GallerySection[]): GalleryItem[]
 /** How the draft names a preset of each category. */
 const DRAFT_KINDS: Readonly<Record<PresetCategory, string>> = { entrance: 'an entrance', emphasis: 'an emphasis', exit: 'an exit', path: 'a motion path' };
 
+/** The category with its article, as the draft and the card's tooltip name it ('an entrance'). */
+export const presetKind = (category: PresetCategory): string => DRAFT_KINDS[category];
+
+/** The Create with Claude... card's tooltip on the category's tab. */
+export const createCardTitle = (category: PresetCategory): string => `Ask Claude to create ${presetKind(category)} preset`;
+
 /** Asks Claude for a preset of category (about the element on beat ref when there is one), prefilling a draft to finish. */
 export function askClaudeCommand(category: PresetCategory, ref: string | null, elementId: string | null): CommandOf<'claude.askAbout'> {
   return {
     type: 'claude.askAbout', topic: 'preset', category,
     ...(elementId ? { id: elementId } : {}), ...(ref ? { beat: ref } : {}),
-    draft: `Create ${DRAFT_KINDS[category]} preset that `,
+    draft: `Create ${presetKind(category)} preset that `,
   };
+}
+
+/** What Create with Claude... needs from the app: the command sink and the right pane's tab switch. */
+export interface AskClaudeIo {
+  send: (m: CommandOf<'claude.askAbout'>) => void;
+  showTab: (tab: 'claude') => void;
+}
+
+/** Asks Claude for the preset, then brings up the Claude tab: the gallery sits in the Animation tab, which hides the chip and the draft. */
+export function askClaude(category: PresetCategory, ref: string | null, elementId: string | null, io: AskClaudeIo): void {
+  io.send(askClaudeCommand(category, ref, elementId));
+  io.showTab('claude');
 }
 
 /** The card focused after moving delta from index among count cards, wrapping at both ends; -1 when there are none. */

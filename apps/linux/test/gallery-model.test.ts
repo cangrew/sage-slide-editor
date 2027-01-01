@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { addCommand, askClaudeCommand, CREATE_CARD, galleryCards, galleryItems, GALLERY_TABS, galleryRequests, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
+import { addCommand, askClaude, askClaudeCommand, CREATE_CARD, createCardTitle, galleryCards, galleryItems, GALLERY_TABS, galleryRequests, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
 
 const catalog: PresetCardView[] = [
   { id: 'swing', name: 'Swing In', category: 'entrance', scope: 'talk', description: 'A gentle swing', made: 'claude' },
@@ -88,5 +88,18 @@ describe('gallery model', () => {
     expect(askClaudeCommand('emphasis', null, 'box')).toEqual({
       type: 'claude.askAbout', topic: 'preset', category: 'emphasis', id: 'box', draft: 'Create an emphasis preset that ',
     });
+  });
+
+  it('brings up the Claude tab after the ask, so the chip and the draft show', () => {
+    const calls: unknown[] = [];
+    askClaude('exit', 'line.title', 'box', { send: (m) => calls.push(m), showTab: (t) => calls.push(['tab', t]) });
+    expect(calls).toEqual([askClaudeCommand('exit', 'line.title', 'box'), ['tab', 'claude']]);
+  });
+
+  it('names the category in the tooltip as the draft does', () => {
+    expect(GALLERY_TABS.map(([c]) => createCardTitle(c))).toEqual([
+      'Ask Claude to create an entrance preset', 'Ask Claude to create an emphasis preset',
+      'Ask Claude to create an exit preset', 'Ask Claude to create a motion path preset',
+    ]);
   });
 });

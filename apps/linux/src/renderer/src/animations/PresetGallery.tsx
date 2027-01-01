@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { PresetCategory } from '@sage/app-core/animation-model';
 import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
-import { addCommand, askClaudeCommand, CREATE_CARD, galleryCards, galleryItems, gallerySections, GALLERY_TABS, previewCommand, wrapFocus, type GalleryCard } from './gallery-model.ts';
+import { rightTabRequests } from '../App.tsx';
+import { addCommand, askClaude, CREATE_CARD, createCardTitle, galleryCards, galleryItems, gallerySections, GALLERY_TABS, previewCommand, wrapFocus, type GalleryCard } from './gallery-model.ts';
 
 const cardKey = (c: GalleryCard): string => `${c.scope}.${c.id}`;
 const STEPS: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -17,7 +18,9 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const sections = gallerySections(s.animations.catalog, category, query);
   const cards = galleryCards(sections);
-  const count = galleryItems(sections).length; // the cards, then Create with Claude...
+  const items = galleryItems(sections); // the cards, then Create with Claude...
+  const count = items.length;
+  const createAt = items.indexOf(CREATE_CARD);
   // The previewed card's key: cards are rebuilt each render, so compare keys, not objects.
   const previewed = useRef<string | null>(null);
   const preview = (c: GalleryCard) => { const m = previewCommand(c, elementId); if (m) { previewed.current = cardKey(c); send(m); } };
@@ -36,9 +39,10 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
     send(m);
     onDone();
   };
-  const askClaude = () => {
+  const showTab = (tab: 'claude') => rightTabRequests.dispatchEvent(new CustomEvent('show', { detail: tab }));
+  const create = () => {
     stop();
-    send(askClaudeCommand(category, beat, elementId));
+    askClaude(category, beat, elementId, { send, showTab });
     onDone();
   };
   const onKey = (e: KeyboardEvent, i: number) => {
@@ -72,8 +76,8 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
         </section>
       ))}
       <button type="button" className="gallery-card gallery-create" data-id={`animations.gallery.${CREATE_CARD.id}`}
-        ref={(b) => { buttons.current[cards.length] = b; }} title={`Ask Claude to create a ${category} preset`}
-        onFocus={stop} onKeyDown={(e) => onKey(e, cards.length)} onClick={askClaude}>
+        ref={(b) => { buttons.current[createAt] = b; }} title={createCardTitle(category)}
+        onFocus={stop} onKeyDown={(e) => onKey(e, createAt)} onClick={create}>
         {CREATE_CARD.name}
       </button>
     </div>
