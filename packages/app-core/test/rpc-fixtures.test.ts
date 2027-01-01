@@ -118,6 +118,11 @@ describe('RPC fixtures', () => {
     const after = { sel: '#b', preset: 'fly-in', start: 'after' };
     expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } });
     expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
+    const removal = editOpSchema.parse((fixtureJSON('talk.edit.request.setPreset-remove.json') as { params: unknown }).params);
+    expect(JSON.stringify(removal)).toContain('"preset":null');
+    expect(editOpTitle(removal)).toBe('Animation Preset');
+    expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in', preset: [] } })).toThrow();
   });
 
   it('text style keys round-trip the fixture', () => {

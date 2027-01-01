@@ -142,6 +142,13 @@ enum RPCFixtures {
         #expect(builds.contains(#""builds":null"#))
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
         #expect(clear.title == "Timing")
+        let removal = EditOp.setPreset(id: "fly-in", preset: nil)
+        let preset = String(decoding: try JSONEncoder().encode(removal), as: UTF8.self)
+        #expect(preset.contains(#""preset":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(preset.utf8)) == removal)
+        let fixture = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setPreset-remove.json"))
+        #expect(try #require(fixture.params).decode(as: EditOp.self) == removal)
+        #expect(removal.title == "Animation Preset" && removal.elementId == nil)
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
