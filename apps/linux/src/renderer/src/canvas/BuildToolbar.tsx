@@ -19,6 +19,7 @@ export const BUILD_TOOLS: readonly BuildTool[] = [
   { id: 'text', label: 'Text', title: 'Insert a text box', command: { type: 'build.insert', kind: 'text' }, ready: true },
   { id: 'box', label: 'Box', title: 'Insert a box', command: { type: 'build.insert', kind: 'box' }, ready: true },
   { id: 'ellipse', label: 'Ellipse', title: 'Insert an ellipse', command: { type: 'build.insert', kind: 'ellipse' }, ready: true },
+  { id: 'arrow', label: 'Arrow', title: 'Insert an arrow', command: { type: 'build.insert', kind: 'arrow' }, ready: true },
   // Disabled until the image insert step lands, like Insert > Image.
   { id: 'image', label: 'Image', title: 'Insert an image', command: { type: 'build.insertImage' }, ready: false },
 ];
