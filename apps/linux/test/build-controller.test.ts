@@ -4,18 +4,26 @@ import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, MAX_LISTED_JS_REFS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
 import { installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
-import type { ComposeDeleteResult, ComposeParams } from '@sage/app-core/build-protocol';
+import { canInsert, insertMenu } from '../src/main/build/menu.ts';
+import type { MenuHost } from '../src/main/menu-types.ts';
+import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
+import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
 
 type Compose = ConstructorParameters<typeof BuildController>[0]['compose'];
+type ComposeInsert = ConstructorParameters<typeof BuildController>[0]['composeInsert'];
+
+const INSERT_OP: NonNullable<ComposeResult['op']> = { op: 'batch', args: { title: 'Insert Box', ops: [{ op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-box' } }] } };
+const D4C = { index: 7, at: 41, label: 'd4c', backup: false, chapter: 'tools', beat: 'tools.d4c' };
+const BACKUP = { index: 30, at: 200, label: 'b1', backup: true, chapter: 'backup', beat: 'backup.b1' };
 
 function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refuse?: string) {
   const store = new Store<AppState>(initialState);
@@ -29,9 +37,18 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
     if (refuse) throw new Error(refuse);
     return { op: DELETE_OP, jsRefs };
   };
+  const composeInsert: ComposeInsert = async (p) => {
+    calls.push('compose'); composed.push(p);
+    if (p.beat.startsWith('backup.')) throw new Error('chapter "backup" has no scene to insert into');
+    return { op: INSERT_OP, ids: [`${p.root ?? 'c5'}-${p.kind}`] };
+  };
+  const pending: [string, boolean][] = [];
   const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return { ok: true } as never; };
-  const ctl = new BuildController({ store, editable: () => gate.editable, compose, apply });
-  return { store, gate, ctl, calls, composed, applied };
+  const ctl = new BuildController({
+    store, editable: () => gate.editable, compose, composeInsert, apply,
+    activeRoot: async () => 'c5', selectAfterReload: (id, text) => { pending.push([id, text]); },
+  });
+  return { store, gate, ctl, calls, composed, applied, pending };
 }
 
 describe('build commands', () => {
@@ -182,11 +199,93 @@ describe('BuildController.delete', () => {
   });
 });
 
+describe('BuildController.insert', () => {
+  it('composes a box at the selected hold\'s beat in the active root, applies it and selects it after the reload', async () => {
+    // Arrange
+    const { store, ctl, calls, composed, applied, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['compose', 'apply']);
+    expect(composed).toEqual([{ intent: 'insert', kind: 'box', beat: 'tools.d4c', root: 'c5' }]);
+    expect(applied).toEqual([INSERT_OP]);
+    expect(pending).toEqual([['c5-box', false]]);
+  });
+
+  it('gives a text box its placeholder text and the caret after the reload', async () => {
+    // Arrange
+    const { store, ctl, composed, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    await ctl.insert('text');
+    // Assert
+    expect(composed).toEqual([{ intent: 'insert', kind: 'text', beat: 'tools.d4c', root: 'c5', text: 'Text' }]);
+    expect(pending).toEqual([['c5-text', true]]);
+  });
+
+  it('is refused in the backup chapter (no scene) and applies nothing', async () => {
+    // Arrange
+    const { store, ctl, applied, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] }, playback: { ...s.playback, selectedHold: 30 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(false);
+    expect(applied).toEqual([]);
+    expect(pending).toEqual([]);
+    expect(store.state.error).toBe('Could not insert a box: chapter "backup" has no scene to insert into');
+  });
+
+  it('asks for a hold when none with a beat is selected', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(true);
+    // Act
+    const done = await ctl.insert('ellipse');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(NO_BEAT_STATUS);
+  });
+});
+
+describe('the Insert menu', () => {
+  const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
+  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null }): AppState => ({
+    ...initialState,
+    document: { ...initialState.document, holds: [D4C] },
+    editing: { ...initialState.editing, canEdit: p.canEdit ?? true },
+    playback: { ...initialState.playback, playing: p.playing ?? false, selectedHold: p.hold === undefined ? 7 : p.hold },
+  });
+
+  it('lists Text, Box, Ellipse and Image...', () => {
+    // Act
+    const items = insertMenu(host, at({})).insert ?? [];
+    // Assert
+    expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Image…']);
+    expect(items.every((i) => i.type === 'separator' || i.enabled)).toBe(true);
+  });
+
+  it.each([
+    [{}, true],
+    [{ canEdit: false }, false],
+    [{ playing: true }, false],
+    [{ hold: null }, false],
+  ])('enablement at %j is %s', (p, enabled) => {
+    // Act
+    const items = insertMenu(host, at(p)).insert ?? [];
+    // Assert
+    expect(canInsert(at(p))).toBe(enabled);
+    expect(items.filter((i) => i.type !== 'separator').every((i) => i.enabled === enabled)).toBe(true);
+  });
+});
+
 function editing() {
   const store = new Store<AppState>(initialState);
   const opts = {
     store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} },
-    script: () => undefined, nativeUndo: () => {},
+    script: () => 'canvas.js', nativeUndo: () => {},
   } as unknown as EditingOptions;
   const ctl = new EditingController(opts);
   const asked: string[] = [];
@@ -225,6 +324,28 @@ describe('the canvas delete message', () => {
     ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
     // Assert
     expect(asked).toEqual(['c5-eye']);
+  });
+});
+
+describe('the pending selection', () => {
+  it('selects the inserted object on the next boot and puts the caret in a text box', async () => {
+    // Arrange
+    const { store, ctl } = editing();
+    store.patch('editing', { canEdit: true });
+    const calls: unknown[] = [];
+    const bridge = {
+      enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return { ...SELECTED, id: id ?? '' }; },
+      beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
+    } as unknown as CanvasBridge;
+    // Act
+    ctl.selectAfterReload('c5-text', true);
+    ctl.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+    ctl.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+    // Assert: the second boot restores the selection without the caret.
+    expect(calls).toEqual([['enable', 'c5-text'], ['beginText', 'c5-text'], ['enable', 'c5-text']]);
+    expect(store.state.editing.selection?.id).toBe('c5-text');
   });
 });
 
