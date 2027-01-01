@@ -39,14 +39,17 @@ export const initialAnimations: AnimationsState = {
   catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0,
 };
 
-const SCOPE_RANK: Readonly<Record<PresetScope, number>> = { builtin: 0, library: 1, talk: 2 };
-
-/** One card per id, a talk preset over a library one over a built-in, in the order ids first appear. */
+/**
+ * One card per id as core plays it: a talk preset over a built-in one, in the order ids first appear.
+ * Core's catalog holds only those two scopes (presetCatalog in core/src/presets/catalog.ts), so a
+ * library preset is left out until it is copied into the talk, and it never shadows a built-in.
+ */
 function resolvedCatalog(catalog: readonly PresetCardView[]): PresetCardView[] {
   const byId = new Map<string, PresetCardView>();
   for (const p of catalog) {
+    if (p.scope === 'library') continue;
     const had = byId.get(p.id);
-    if (!had || SCOPE_RANK[p.scope] > SCOPE_RANK[had.scope]) byId.set(p.id, p);
+    if (!had || (p.scope === 'talk' && had.scope !== 'talk')) byId.set(p.id, p);
   }
   return [...byId.values()];
 }

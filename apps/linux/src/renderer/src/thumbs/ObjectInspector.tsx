@@ -7,7 +7,8 @@ import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { primaryFamily } from './inspector-model.ts';
-import { hasTimingId, TimingSection } from './TimingSection.tsx';
+import { TimingSection } from './TimingSection.tsx';
+import { isElementId } from '../../../shared/element-id.ts';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
@@ -42,7 +43,7 @@ export function ObjectInspector() {
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       <TextSection o={o} />
-      {hasTimingId(o.id) && <TimingSection id={o.id} />}
+      {isElementId(o.id) && <TimingSection id={o.id} />}
       {o.tag === 'img' && (
         <Section title="Image">
           <TextCommitField title="Source" value={o.src ?? ''} id="src" onCommit={(v) => applyEdit({ op: 'setAttr', args: { id: o.id, name: 'src', value: v } })} />

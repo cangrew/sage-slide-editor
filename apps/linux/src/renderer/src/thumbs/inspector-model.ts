@@ -169,6 +169,8 @@ export interface TimingModel {
   leaves: TimingSideView | null;
   /** The element's animation rows (build steps; JS rows join with the motion lock). */
   count: number;
+  /** A step of the element names a preset the catalog does not know, so its kind is unknown. */
+  unknown: boolean;
   /** Every beat, in talk order, for the beat pickers. */
   beats: { ref: string; label: string }[];
 }
@@ -178,7 +180,7 @@ type Finder = (builds: Builds, sel: string, known: KnownPresets) => number;
 
 /** Where element `id` appears and leaves: its first entrance and exit step in talk order. */
 export function timingModel(chapters: readonly SpineChapter[] | null, id: string, known: KnownPresets): TimingModel {
-  if (!chapters) return { appears: null, leaves: null, count: 0, beats: [] };
+  if (!chapters) return { appears: null, leaves: null, count: 0, unknown: false, beats: [] };
   const spine = new SpineSnapshot(chapters);
   const rows = rowsForElement(spine, NO_CUES, id, known);
   const side = (of: Finder): TimingSideView | null => {
@@ -192,5 +194,6 @@ export function timingModel(chapters: readonly SpineChapter[] | null, id: string
     return null;
   };
   const beats = chapters.flatMap((c) => c.beats.map((b) => ({ ref: `${c.id}.${b.id}`, label: `${c.label}: ${b.label}` })));
-  return { appears: side(entranceOf), leaves: side(exitOf), count: rows.length, beats };
+  const unknown = rows.some((r) => r.origin === 'build' && r.unknownPreset);
+  return { appears: side(entranceOf), leaves: side(exitOf), count: rows.length, unknown, beats };
 }

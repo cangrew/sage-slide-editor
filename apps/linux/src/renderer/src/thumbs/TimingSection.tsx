@@ -11,9 +11,6 @@ type TimingChange = Omit<CommandOf<'build.timing'>, 'type' | 'id'>;
 type SideChange = Exclude<NonNullable<TimingChange['leaves']>, 'never'>;
 const NEVER = 'never';
 
-/** build.timing's element ids are plain CSS identifiers; an address without an id has no Timing. */
-export const hasTimingId = (id: string): boolean => /^[A-Za-z_][\w-]*$/.test(id);
-
 export function TimingSection({ id }: { id: string }) {
   const s = useAppState();
   const { catalog } = s.animations;
@@ -23,23 +20,27 @@ export function TimingSection({ id }: { id: string }) {
   const timing = (change: TimingChange) => send({ type: 'build.timing', id, ...change });
   const appears = (change: SideChange) => timing({ appears: change });
   const leaves = (change: SideChange) => timing({ leaves: change });
+  // build.timing refuses an element with a step of unknown kind, so nothing is offered until it loads.
+  const locked = m.unknown;
   return (
     <Section title="Timing">
       <Row label="Appears">
-        <BeatPicker label="Appears on beat" m={m} value={m.appears?.beat ?? ''} onPick={(beat) => appears({ beat })} />
-        <button type="button" disabled={!here || here === m.appears?.beat} title="Appear on the beat the canvas shows"
+        <BeatPicker label="Appears on beat" m={m} disabled={locked} value={m.appears?.beat ?? ''} onPick={(beat) => appears({ beat })} />
+        <button type="button" disabled={locked || !here || here === m.appears?.beat} title="Appear on the beat the canvas shows"
           onClick={() => here && appears({ beat: here })}>Appear here</button>
       </Row>
-      {m.appears ? <SideRows side={m.appears} presets={presetChoices(catalog, 'entrance')} what="Appears" onChange={appears} />
+      {locked ? <Hint>A step of this element uses a preset the catalog does not know, so its timing cannot be edited here.</Hint>
+        : m.appears ? <SideRows side={m.appears} presets={presetChoices(catalog, 'entrance')} what="Appears" onChange={appears} />
         : <Hint>No entrance step yet: choose a beat to give it one.</Hint>}
       <Row label="Leaves">
-        <BeatPicker label="Leaves on beat" m={m} value={m.leaves?.beat ?? NEVER}
+        <BeatPicker label="Leaves on beat" m={m} disabled={locked} value={m.leaves?.beat ?? NEVER}
           onPick={(beat) => (beat === NEVER ? timing({ leaves: NEVER }) : leaves({ beat }))} never />
-        <button type="button" disabled={!here || here === m.leaves?.beat} title="Leave on the beat the canvas shows"
+        <button type="button" disabled={locked || !here || here === m.leaves?.beat} title="Leave on the beat the canvas shows"
           onClick={() => here && leaves({ beat: here })}>Leave here</button>
       </Row>
-      {m.leaves && <SideRows side={m.leaves} presets={presetChoices(catalog, 'exit')} what="Leaves" onChange={leaves} />}
+      {!locked && m.leaves && <SideRows side={m.leaves} presets={presetChoices(catalog, 'exit')} what="Leaves" onChange={leaves} />}
       <Row label="">
+        {/* TODO(B6.4): open the pane in Element mode on this element, e.g. { type: 'animations.show', element: id }. */}
         <button type="button" className="insp-link" title="Show this element's animations"
           onClick={() => send({ type: 'animations.show' })}>Animations ({m.count})</button>
       </Row>
@@ -47,18 +48,17 @@ export function TimingSection({ id }: { id: string }) {
   );
 }
 
-function BeatPicker({ label, m, value, onPick, never }: { label: string; m: TimingModel; value: string; onPick: (beat: string) => void; never?: boolean }) {
+function BeatPicker({ label, m, value, onPick, never, disabled }: { label: string; m: TimingModel; value: string; onPick: (beat: string) => void; never?: boolean; disabled?: boolean }) {
   return (
-    <select aria-label={label} value={value} onChange={(e) => { if (e.target.value) onPick(e.target.value); }}>
+    <select aria-label={label} value={value} disabled={disabled} onChange={(e) => { if (e.target.value) onPick(e.target.value); }}>
       {never ? <option value={NEVER}>Never</option> : value === '' && <option value="" disabled>Choose a beat</option>}
       {m.beats.map((b) => <option key={b.ref} value={b.ref}>{b.label}</option>)}
     </select>
   );
 }
 
-/** The delay and the preset of one side's step. A step that is no preset shows its effect, not offered again. */
+/** The delay and the preset of one side's step. A plain effect step (no preset) shows its effect as a disabled choice. */
 function SideRows({ side, presets, what, onChange }: { side: TimingSideView; presets: readonly PresetCardView[]; what: string; onChange: (c: SideChange) => void }) {
-  const offered = side.preset === null || presets.some((p) => p.id === side.preset);
   return (
     <>
       <Row label="Delay">
@@ -67,7 +67,6 @@ function SideRows({ side, presets, what, onChange }: { side: TimingSideView; pre
       <Row label="Preset">
         <select aria-label={`${what} preset`} value={side.preset ?? ''} onChange={(e) => { if (e.target.value) onChange({ preset: e.target.value }); }}>
           {side.preset === null && <option value="" disabled>{side.label}</option>}
-          {!offered && <option value={side.preset!} disabled>{side.label}</option>}
           {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </Row>

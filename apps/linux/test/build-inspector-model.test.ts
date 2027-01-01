@@ -7,6 +7,7 @@ import type { SpineChapter } from '@sage/app-core/inspector';
 import {
   THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, timingModel, tokenOf,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { isElementId } from '../src/shared/element-id.ts';
 import { knownPresets, presetChoices, type PresetCardView } from '../src/shared/state/animations.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -238,7 +239,7 @@ describe('preset picker', () => {
     const entrances = presetChoices(CATALOG, 'entrance');
     const exits = presetChoices(CATALOG, 'exit');
     // Assert
-    expect(entrances.map((p) => [p.id, p.scope])).toStrictEqual([['fly-in', 'talk'], ['zoom-in', 'library']]);
+    expect(entrances.map((p) => [p.id, p.scope])).toStrictEqual([['fly-in', 'talk']]);
     expect(exits.map((p) => p.id)).toStrictEqual(['fade-out']);
   });
 
@@ -247,6 +248,22 @@ describe('preset picker', () => {
     const known = knownPresets([preset('x', 'entrance', 'talk'), preset('x', 'exit', 'builtin')]);
     // Assert
     expect([...known]).toStrictEqual([['x', 'entrance']]);
+  });
+
+  it('leaves out a library preset, which core cannot play until it is copied into the talk', () => {
+    // Act
+    const known = knownPresets(CATALOG);
+    // Assert
+    expect(known.has('zoom-in')).toBe(false);
+    expect(presetChoices(CATALOG, 'entrance').some((p) => p.id === 'zoom-in')).toBe(false);
+  });
+
+  it('never lets a library preset shadow the built-in with its id', () => {
+    // Act
+    const known = knownPresets([preset('fly-in', 'entrance'), preset('fly-in', 'exit', 'library')]);
+    // Assert
+    expect(known.get('fly-in')).toBe('entrance');
+    expect(presetChoices([preset('fly-in', 'entrance'), preset('fly-in', 'exit', 'library')], 'exit')).toStrictEqual([]);
   });
 });
 
@@ -265,6 +282,7 @@ describe('timingModel', () => {
     expect(m.appears).toStrictEqual({ beat: 'ch.a', t: 0.4, preset: 'fly-in', label: 'fly-in' });
     expect(m.leaves).toStrictEqual({ beat: 'ch.b', t: null, preset: null, label: 'Disappear' });
     expect(m.count).toBe(3);
+    expect(m.unknown).toBe(false);
     expect(m.beats).toStrictEqual([{ ref: 'ch.a', label: 'Ch: A' }, { ref: 'ch.b', label: 'Ch: B' }]);
   });
 
@@ -274,11 +292,18 @@ describe('timingModel', () => {
     // Assert
     expect(m.appears).toBeNull();
     expect(m.leaves?.beat).toBe('ch.b');
+    expect(m.unknown).toBe(true);
   });
 
   it('has no rows without a spine or for an element nothing builds', () => {
     // Act and Assert
-    expect(timingModel(null, 'p', new Map())).toStrictEqual({ appears: null, leaves: null, count: 0, beats: [] });
+    expect(timingModel(null, 'p', new Map())).toStrictEqual({ appears: null, leaves: null, count: 0, unknown: false, beats: [] });
     expect(timingModel(chapters, 'r', new Map()).count).toBe(0);
+  });
+
+  it('shows Timing only for the element ids build.timing accepts', () => {
+    // Act and Assert
+    expect(['p', '_a-1'].map(isElementId)).toStrictEqual([true, true]);
+    expect(['1a', 'a b', '.c', ''].map(isElementId)).toStrictEqual([false, false, false, false]);
   });
 });
