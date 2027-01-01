@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import { locateCue, setCue } from '../src/cueedit.ts';
+import { spineSources } from '../src/edit-spine.ts';
+import { loadTalk, loadTalkFrom, memoryHost, talkFiles, type LoadedTalk } from '../src/load.ts';
+import { applyToTexts, EditError } from '../src/patch.ts';
+import { recordTalk } from '../src/record.ts';
+import { ISSTA, oneChapter } from './helpers.ts';
+
+const textsOf = (t: LoadedTalk) => Object.fromEntries(talkFiles(t).map((f) => [f.path, f.text]));
+const codeOf = (f: () => unknown) => {
+  try { f(); } catch (e) { return (e as EditError).code; }
+  return 'no error';
+};
+const SCENE = '<div class="scene"><h1 id="h">x</h1><p id="p">y</p></div>';
+const key = (method: string, sel: string | null, text: string, nth = 0) => ({ method, sel, nth, text });
+
+describe('setCue on issta26 tools.rr', () => {
+  const t = loadTalk(ISSTA), src = spineSources(t), texts = textsOf(t);
+  const eye = key('in', '#c5-eye', "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })");
+
+  it('retimes with a minimal patch and an exact inverse', () => {
+    const e = setCue(src, 'tools.rr', eye, { t: 0.6 });
+    expect(e.patches).toHaveLength(1);
+    expect(e.patches[0]!.newText).toBe('6');
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/tools.js']).toContain("B.in('#c5-eye', 0.6, { dur: 0.8, y: 14 });");
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  it('rewrites dur in the options object and swaps in to out, both reverting byte-identically', () => {
+    const e = setCue(src, 'tools.rr', eye, { dur: 1.25, method: 'out' });
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/tools.js']).toContain("B.out('#c5-eye', 0.4, { dur: 1.25, y: 14 });");
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  it('rewrites a positional dur', () => {
+    const e = setCue(src, 'tools.rr', key('anim', '#gl', "B.anim('#gl', 0.2, 0.4, [{ opacity: 0 }])"), { dur: 0.5 });
+    expect(applyToTexts(texts, e.patches)['beats/tools.js']).toContain("B.anim('#gl', 0.2, 0.5, [{ opacity: 0 }]);");
+  });
+
+  it('refuses a helper row with cue-locked', () => {
+    const k = key('B.lib.tools.tool', null, 'B.lib.tools.tool(B, 0, 1.2)');
+    expect(codeOf(() => setCue(src, 'tools.rr', k, { t: 1 }))).toBe('cue-locked');
+  });
+});
+
+describe('locateCue and setCue refusals', () => {
+  const body = `  B.in('#h', 0.5, { dur: 1 });
+  [1, 2].forEach((i) => B.in('#p', i));
+  B.in('#p', k + 1, { dur: 0.5 });
+  B.show('#h', 1);
+  B.show('#p', 2, { op: 0.5 });`;
+  const src = spineSources(oneChapter([['x', body]], SCENE));
+
+  it('refuses a loop row with cue-locked', () => {
+    expect(codeOf(() => setCue(src, 'c.x', key('in', '#p', 'B.in(\'#p\', i)'), { t: 1 }))).toBe('cue-locked');
+  });
+
+  it('refuses a computed field with cue-locked but still writes a literal one', () => {
+    const k = key('in', '#p', "B.in('#p', k + 1, { dur: 0.5 })", 1);
+    expect(codeOf(() => setCue(src, 'c.x', k, { t: 2 }))).toBe('cue-locked');
+    expect(setCue(src, 'c.x', k, { dur: 2 }).patches.map((p) => p.newText)).toEqual(['2']);
+  });
+
+  it('refuses a stale text guard with cue-stale and an unknown key with cue-not-found', () => {
+    expect(codeOf(() => locateCue(src, 'c.x', key('in', '#h', "B.in('#h', 0.4, { dur: 1 })")))).toBe('cue-stale');
+    expect(codeOf(() => locateCue(src, 'c.x', key('in', '#h', "B.in('#h', 0.5, { dur: 1 })", 1)))).toBe('cue-not-found');
+  });
+
+  it('refuses a cross-family swap from in to show, and a swap the options do not fit', () => {
+    const k = key('in', '#h', "B.in('#h', 0.5, { dur: 1 })");
+    expect(codeOf(() => setCue(src, 'c.x', k, { method: 'show' }))).toBe('cue-cross-family');
+    expect(codeOf(() => setCue(src, 'c.x', k, { method: 'set' }))).toBe('cue-cross-family');
+    const show = key('show', '#p', "B.show('#p', 2, { op: 0.5 })");
+    expect(codeOf(() => setCue(src, 'c.x', show, { method: 'hide' }))).toBe('cue-bad-swap');
+  });
+
+  it('refuses non-literal values and unknown fields', () => {
+    const k = key('show', '#h', "B.show('#h', 1)");
+    expect(codeOf(() => setCue(src, 'c.x', k, { t: Number.NaN }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => setCue(src, 'c.x', k, { t: '1); alert(1' as unknown as number }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => setCue(src, 'c.x', k, { sel: '#p' } as never))).toBe('cue-bad-field');
+  });
+});
+
+describe('setCue and the recorder', () => {
+  it('moves the recorded start of the call', () => {
+    const t = oneChapter([['x', "  B.in('#h', 0.5, { dur: 1 });"]], SCENE), texts = textsOf(t);
+    const e = setCue(spineSources(t), 'c.x', key('in', '#h', "B.in('#h', 0.5, { dur: 1 })"), { t: 1.5 });
+    const startOf = (lt: LoadedTalk) => {
+      const r = recordTalk(lt);
+      return r.beats.get('c.x')!.calls[0]!.start - r.beats.get('c.x')!.start;
+    };
+    expect(startOf(t)).toBe(0.5);
+    expect(startOf(loadTalkFrom(memoryHost(applyToTexts(texts, e.patches))))).toBe(1.5);
+  });
+});
