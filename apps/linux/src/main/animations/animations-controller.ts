@@ -38,7 +38,7 @@ export function installAnimationEdits(app: App): void {
   app.commands
     .on('anim.add', (m) => edit(async (read) => {
       const { ref, type: _t, index, scope, ...step } = m;
-      const copy = scope === 'library' && m.preset !== undefined ? await libraryCopy(app, m.preset) : undefined;
+      const copy = scope === 'library' && m.preset !== undefined ? await talkCopy(app, m.preset, 'library') : undefined;
       const added = copy ? { ...step, preset: copy.id } : step;
       const builds = addStep(read(ref), added, index);
       return { title: 'Add Animation', presets: copy?.write ? [copy.write] : [], writes: [{ ref, builds }], sel: m.sel };
@@ -58,21 +58,21 @@ export function installAnimationEdits(app: App): void {
 }
 
 /**
- * The talk copy of library preset id: under id when free, else id-2, id-3 and on. An id a
+ * The talk copy of library or built-in preset id: under id when free, else id-2, id-3 and on. An id a
  * built-in has is not free (the copy would shadow it); a talk preset equal to the copy is reused.
  */
-async function libraryCopy(app: App, id: string): Promise<{ id: string; write?: PresetWrite }> {
+export async function talkCopy(app: App, id: string, scope: 'builtin' | 'library'): Promise<{ id: string; write?: PresetWrite }> {
   const client = app.sidecar.current?.client;
   if (!client) throw new RefusedError('The sidecar is not running.');
   let doc: Preset;
   try {
-    ({ doc } = await presetService(client).getPreset({ id, scope: 'library' }));
+    ({ doc } = await presetService(client).getPreset({ id, scope }));
   } catch (e) {
-    throw new RefusedError(`Could not read the library preset ${id}: ${describeEditError(e)}`);
+    throw new RefusedError(`Could not read the ${scope === 'library' ? 'library' : 'built-in'} preset ${id}: ${describeEditError(e)}`);
   }
   const talk = app.editing.currentSpine?.presets ?? {};
   const builtins = new Set(app.store.state.animations.catalog.filter((p) => p.scope === 'builtin').map((p) => p.id));
-  if (id.length > MAX_PRESET_ID) throw new RefusedError(`The library preset id ${id} is longer than ${MAX_PRESET_ID} characters.`);
+  if (id.length > MAX_PRESET_ID) throw new RefusedError(`The preset id ${id} is longer than ${MAX_PRESET_ID} characters.`);
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? id : renamed(id, n);
     const copy = { ...doc, id: candidate };
