@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BuildRow } from '@sage/app-core/animation-model';
 import type { Preset } from '@sage/app-core/preset-protocol';
 import { commandSchema } from '../src/shared/commands.ts';
-import { optionsView, setCommand } from '../src/renderer/src/animations/options-model.ts';
+import { colourValue, easeChoices, optionsView, setCommand, startChoices } from '../src/renderer/src/animations/options-model.ts';
 
 const row = (step: Record<string, unknown>, category?: BuildRow['category']): BuildRow => ({
   origin: 'build', beat: 'c.b', index: 1, sel: '#box', start: 0, label: 'x', unknownPreset: false, invalid: false, step, cue: null,
@@ -23,7 +23,7 @@ describe('effect options model', () => {
   it('gives each param type its control, with the step value over the default', () => {
     const v = optionsView(row({ sel: '#box', preset: 'fly-in', params: { from: 'right' } }, 'entrance'), preset('entrance'));
     expect(v.params).toStrictEqual([
-      { kind: 'number', key: 'distance', label: 'Distance', value: 40, min: 0, max: 200, step: 5 },
+      { kind: 'number', key: 'distance', label: 'Distance', value: 40 },
       { kind: 'enum', key: 'from', label: 'from', value: 'right', options: ['left', 'right'] },
       { kind: 'color', key: 'tint', label: 'Tint', value: 'var(--accent)' },
     ]);
@@ -67,5 +67,29 @@ describe('effect options model', () => {
     expect(setCommand(r, { params: { distance: -5 } }, p).params).toStrictEqual({ distance: 0 });
     expect(setCommand(r, { ease: null, dur: null }, p)).toMatchObject({ ease: null, dur: null });
     expect(commandSchema.safeParse(cmd).success).toBe(true);
+  });
+
+  it('shows the param value core plays: a clamped number, or the default for an unknown option or colour', () => {
+    const v = optionsView(row({ sel: '#box', preset: 'fly-in', params: { distance: 500, from: 'top', tint: 'not a colour' } }, 'entrance'), preset('entrance'));
+    expect(v.params.map((c) => c.value)).toStrictEqual([200, 'left', 'var(--accent)']);
+    expect(optionsView(row({ sel: '#box', preset: 'fly-in', params: { from: 'constructor' } }, 'entrance'), preset('entrance')).params[1]?.value).toBe('left');
+  });
+
+  it('adds an unknown start or ease to its menu, so any real choice commits', () => {
+    const v = optionsView(row({ sel: '#box', effect: 'in', start: 'soon', ease: 'ease-in' }), null);
+    expect(v.start).toBe('soon');
+    expect(startChoices(v.start).map(([k]) => k)).toStrictEqual(['beat', 'with', 'after', 'soon']);
+    expect(startChoices('with').map(([k]) => k)).toStrictEqual(['beat', 'with', 'after']);
+    expect(easeChoices(v.ease).map(([k]) => k)).toStrictEqual(['', 'out', 'inOut', 'in', 'spring', 'linear', 'ease-in']);
+    expect(easeChoices(null)).toHaveLength(6);
+  });
+
+  it('removes a blank colour and refuses one core would not play', () => {
+    expect(colourValue('  ')).toBeNull();
+    expect(colourValue(' #ff0000 ')).toBe('#ff0000');
+    expect(colourValue('var(--accent)')).toBe('var(--accent)');
+    expect(colourValue('red blue')).toBeUndefined();
+    expect(colourValue('url(x)')).toBeUndefined();
+    expect(colourValue(`#${'f'.repeat(300)}`)).toBeUndefined();
   });
 });

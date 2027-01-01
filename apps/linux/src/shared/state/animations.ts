@@ -1,6 +1,7 @@
 // The Animation pane and the preset catalog the Timing picker reads (Direct Building B6).
 // This feature's slice of AppState (AppState['animations']). Plain data only: the main process
 // fills the catalog from presets.list (animations/install.ts).
+import type { Preset } from '@sage/app-core/preset-protocol';
 
 /** Where a preset comes from; a talk preset shadows a library or built-in one with its id. */
 export type PresetScope = 'builtin' | 'library' | 'talk';
@@ -30,10 +31,12 @@ export interface AnimationsState {
   /** Why the last load or action failed, or what it did. */
   status: string | null;
   previewing: AnimationPreviewView | null;
+  /** The preset document the Effect Options panel shows params for (animations.options). */
+  options: Preset | null;
   /** Bumped by animations.show; the talk window switches to the Animation tab when it changes. */
   shown: number;
 }
 
 export const initialAnimations: AnimationsState = {
-  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0,
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null, options: null, shown: 0,
 };

@@ -22,7 +22,8 @@ export function installAnimations(app: App): void {
       store.patch('animations', { shown: store.state.animations.shown + 1 });
     })
     .on('animations.reload', () => catalog.load())
-    .on('animations.select', (m) => store.patch('animations', { selectedId: m.id }));
+    .on('animations.select', (m) => store.patch('animations', { selectedId: m.id }))
+    .on('animations.options', (m) => catalog.options(m.id));
   installAnimationEdits(app);
 }
 
@@ -30,13 +31,13 @@ const card = (p: PresetSummary): PresetCardView => ({
   id: p.id, name: p.name, category: p.category, scope: p.scope, description: p.description ?? null,
 });
 
-const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null } as const;
+const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null, options: null } as const;
 
 /**
  * Fills the slice from presets.list, but only while an editable talk is open; a reply that a
  * later load or clear superseded is dropped.
  */
-function catalogLoader(app: App): { open(editable: boolean): void; load(): Promise<void> } {
+function catalogLoader(app: App): { open(editable: boolean): void; load(): Promise<void>; options(id: string | null): Promise<void> } {
   const { store } = app;
   let generation = 0;
   let editable = false;
@@ -54,8 +55,23 @@ function catalogLoader(app: App): { open(editable: boolean): void; load(): Promi
       if (gen === generation) store.patch('animations', { loading: false, status: describeEditError(e) });
     }
   };
+  let request = 0;
+  /** The preset document for Effect Options, from the catalog's scope; a superseded reply is dropped. */
+  const options = async (id: string | null): Promise<void> => {
+    const req = ++request;
+    const card = store.state.animations.catalog.find((p) => p.id === id);
+    const client = app.sidecar.current?.client;
+    if (!card || !client) { store.patch('animations', { options: null }); return; }
+    try {
+      const { doc } = await presetService(client).getPreset({ id: card.id, scope: card.scope });
+      if (req === request) store.patch('animations', { options: doc });
+    } catch (e) {
+      if (req === request) store.patch('animations', { options: null, status: describeEditError(e) });
+    }
+  };
   return {
     open(isEditable) { editable = isEditable; if (isEditable) void load(); else clear(); },
     load,
+    options,
   };
 }

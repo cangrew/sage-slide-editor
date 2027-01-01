@@ -125,6 +125,18 @@ describe('animations catalog loading', () => {
     expect(app.store.state.animations).toMatchObject({ catalog: [], selectedId: null, loading: false, status: null });
   });
 
+  it('loads the Effect Options preset through presets.get with the card scope, and clears it', async () => {
+    const doc = { format: 'sage-preset/1', id: 'pop', name: 'Pop', category: 'emphasis', dur: 0.3, calls: [{ fn: 'anim', at: 0, dur: 1, kf: [{ offset: 0 }, { offset: 1 }] }], params: {} };
+    const { app, calls } = fakeApp(async () => ({ id: 'pop', scope: 'talk', doc }));
+    app.store.patch('animations', { catalog: [{ id: 'pop', name: 'Pop', category: 'emphasis', scope: 'talk', description: null }] });
+    await app.commands.dispatch({ type: 'animations.options', id: 'pop' });
+    expect(calls).toEqual(['presets.get']);
+    expect(app.store.state.animations.options).toMatchObject({ id: 'pop', dur: 0.3 });
+    await app.commands.dispatch({ type: 'animations.options', id: 'gone' });
+    expect(app.store.state.animations.options).toBeNull();
+    expect(calls).toEqual(['presets.get']);
+  });
+
   it('puts a failed presets.list in status', async () => {
     const { app, emit } = fakeApp(async () => { throw new Error('sidecar gone'); });
     emit((h) => h.opened?.(folder, film));

@@ -22,6 +22,8 @@ export const animationsCommands = [
   cmd('animations.show'),
   cmd('animations.reload'),
   cmd('animations.select', { id: id.nullable() }),
+  /** Loads the preset document of the step the Effect Options panel shows, or clears it. */
+  cmd('animations.options', { id: id.nullable() }),
   // Adds a step to beat ref for sel: a preset (with params) or a build effect.
   cmd('anim.add', {
     ref: id, sel: id, preset: id.optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),

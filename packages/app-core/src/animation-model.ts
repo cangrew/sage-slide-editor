@@ -210,7 +210,7 @@ export function setParams(builds: Builds, index: number, params: Record<string, 
 }
 
 /** Sets ease, repeat and stagger (clamped to 0..MAX_SECONDS); a null removes one, so the default applies. */
-export function setOptions(builds: Builds, index: number, options: { ease?: string | null; repeat?: number | null; stagger?: number | null }): unknown[] {
+export function setOptions(builds: Builds, index: number, options: { ease?: string | null | undefined; repeat?: number | null | undefined; stagger?: number | null | undefined }): unknown[] {
   const given = Object.entries(options).filter(([, v]) => v !== undefined)
     .map(([k, v]) => [k, k === 'stagger' && typeof v === 'number' ? clampSeconds(v) : v] as const);
   const dropped = new Set(given.filter(([, v]) => v === null).map(([k]) => k));
@@ -318,6 +318,14 @@ const EASE_FUNCTIONS = [
 const isSeconds = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SECONDS);
 /** Whether v is an ease core accepts (or absent): an EASE name, cubic-bezier() or steps(). */
 export const isEase = (v: unknown): boolean => v === undefined || (typeof v === 'string' && (EASE_NAMES.includes(v) || EASE_FUNCTIONS.some((re) => re.test(v))));
+/** Core's MAX_EXPR and isCssColour: hex, rgb(), hsl(), a bare colour keyword or var(--slug). */
+const MAX_COLOUR = 256;
+const COLOURS = [
+  /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i, /^(?:rgb|hsl)a?\((?=[^)]*\d)(?:[\d. ,/%+-]|deg|turn|rad|none)*\)$/,
+  /^[a-z]+$/, /^var\(--[a-z0-9]+(?:-[a-z0-9]+)*\)$/,
+];
+/** Whether v is a colour param value core's expander plays rather than replacing with the default. */
+export const isColour = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_COLOUR && COLOURS.some((re) => re.test(v));
 const isRepeat = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 1);
 const isOption = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v));
 

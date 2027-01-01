@@ -2,19 +2,20 @@
 // Duration, Easing and Stagger (in and out effects only: core's lowerPresetStep reads only params
 // and dur), Repeat (hidden until core unrolls it, B1.4) and a control per preset param, and the
 // clamped anim.set each change commits. Pure.
-import type { BuildRow, StepStart } from '@sage/app-core/animation-model';
+import { isColour, type BuildRow } from '@sage/app-core/animation-model';
 import type { Preset } from '@sage/app-core/preset-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 
 type ParamDef = Preset['params'][string];
 
 export type ParamControl =
-  | { kind: 'number'; key: string; label: string; value: number; min?: number; max?: number; step?: number }
+  | { kind: 'number'; key: string; label: string; value: number }
   | { kind: 'enum'; key: string; label: string; value: string; options: string[] }
   | { kind: 'color'; key: string; label: string; value: string };
 
 export interface OptionsView {
-  start: StepStart;
+  /** The step's start, or an unknown one as written (core rejects the step) so any choice commits. */
+  start: string;
   delay: number;
   duration: number;
   ease: string | null;
@@ -36,7 +37,7 @@ const MAX_SECONDS = 60;
 export const MAX_REPEAT = 10;
 /** The engine's named eases (core's EASE_NAMES), shown first in the Easing menu. */
 export const EASES = ['out', 'inOut', 'in', 'spring', 'linear'] as const;
-const STARTS: readonly unknown[] = ['beat', 'with', 'after'];
+export const STARTS: readonly [string, string][] = [['beat', 'With Beat'], ['with', 'With Previous'], ['after', 'After Previous']];
 /** The default dur of each build effect (core's EFFECT_SHAPES). */
 const EFFECT_DURS: Readonly<Record<string, number>> = { in: 1, out: 0.6 };
 const INSTANT_EFFECTS: readonly unknown[] = ['show', 'hide'];
@@ -49,16 +50,28 @@ const num = (v: unknown, fallback: number): number => (typeof v === 'number' && 
 const fields = (row: BuildRow): Record<string, unknown> =>
   (typeof row.step === 'object' && row.step !== null ? row.step as Record<string, unknown> : {});
 
+/** Each param's control, showing the value core's expander plays (resolveParam): clamped, or the default. */
 function paramControl(key: string, def: ParamDef, value: unknown): ParamControl {
   const label = def.label ?? key;
-  if (def.type === 'number') {
-    const { min, max, step } = def;
-    return { kind: 'number', key, label, value: num(value, def.default), ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }), ...(step === undefined ? {} : { step }) };
-  }
-  const text = typeof value === 'string' ? value : def.default;
-  return def.type === 'enum'
-    ? { kind: 'enum', key, label, value: text, options: Object.keys(def.values) }
-    : { kind: 'color', key, label, value: text };
+  if (def.type === 'number') return { kind: 'number', key, label, value: clamp(num(value, def.default), def.min ?? -Infinity, def.max ?? Infinity) };
+  if (def.type === 'color') return { kind: 'color', key, label, value: isColour(value) ? value : def.default };
+  const known = typeof value === 'string' && Object.hasOwn(def.values, value);
+  return { kind: 'enum', key, label, value: known ? value : def.default, options: Object.keys(def.values) };
+}
+
+/** A menu's choices, with the current value added when it is not one, so choosing any item commits. */
+const withCurrent = (choices: readonly [string, string][], value: string): [string, string][] =>
+  (choices.some(([v]) => v === value) ? [...choices] : [...choices, [value, value]]);
+export const startChoices = (start: string): [string, string][] => withCurrent(STARTS, start);
+export const easeChoices = (ease: string | null): [string, string][] =>
+  withCurrent([['', 'Default'], ...EASES.map((e): [string, string] => [e, e])], ease ?? '');
+
+/** A typed colour as a param value: blank removes it (the default applies), and a value core would
+ *  replace with the default is refused (undefined). */
+export function colourValue(text: string): string | null | undefined {
+  const value = text.trim();
+  if (value === '') return null;
+  return isColour(value) ? value : undefined;
 }
 
 export function optionsView(row: BuildRow, preset: Preset | null): OptionsView {
@@ -68,7 +81,7 @@ export function optionsView(row: BuildRow, preset: Preset | null): OptionsView {
   const timed = !INSTANT_EFFECTS.includes(step.effect);
   const eased = EASED_EFFECTS.includes(step.effect);
   return {
-    start: (STARTS.includes(step.start) ? step.start : 'beat') as StepStart,
+    start: step.start === undefined ? 'beat' : String(step.start),
     delay: num(step.t, 0),
     duration: num(step.dur, fallbackDur),
     ease: eased && typeof step.ease === 'string' ? step.ease : null,

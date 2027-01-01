@@ -7,7 +7,7 @@ import { rightTabRequests } from '../App.tsx';
 import { send } from '../store.ts';
 import { askClaude, lockReason, rowView, type BarGeometry, type RowActions } from './animations-view.ts';
 
-interface Props { row: Row; bar?: BarGeometry | undefined; actions: RowActions | null; canEdit: boolean }
+interface Props { row: Row; bar?: BarGeometry | undefined; actions: RowActions | null; canEdit: boolean; selected?: boolean; onSelect?: () => void }
 
 function Action({ cmds, label, glyph, disabled }: { cmds: readonly Command[] | null; label: string; glyph: string; disabled: boolean }) {
   return (
@@ -22,11 +22,12 @@ function askAbout(row: JsRow) {
   rightTabRequests.dispatchEvent(new CustomEvent('show', { detail: 'claude' }));
 }
 
-export function AnimationRow({ row, bar, actions, canEdit }: Props) {
+export function AnimationRow({ row, bar, actions, canEdit, selected = false, onSelect }: Props) {
   const v = rowView(row);
   const one = (c: Command | null) => (c ? [c] : null);
   return (
-    <li className={`anim-row${v.locked ? ' locked' : ''}`} data-id={`animations.${v.key}`}>
+    <li className={`anim-row${v.locked ? ' locked' : ''}${selected ? ' selected' : ''}`} data-id={`animations.${v.key}`}
+      aria-selected={selected} onClick={onSelect}>
       <span className={`anim-icon anim-icon-${v.icon}`} aria-label={v.icon} title={v.icon}>{v.glyph}</span>
       <span className="anim-label">{v.label}</span>
       <span className="anim-detail">{v.detail}</span>
