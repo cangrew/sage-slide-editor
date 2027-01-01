@@ -14,7 +14,8 @@ const newParams = z.record(paramKey, z.json().refine((v) => v !== null, 'a new s
 const start = z.enum(['beat', 'with', 'after']);
 
 export const animationsCommands = [
-  cmd('animations.show'),
+  // gallery opens the preset gallery too (Format > Add Animation...).
+  cmd('animations.show', { gallery: z.boolean().optional() }),
   cmd('animations.reload'),
   cmd('animations.select', { id: id.nullable() }),
   // Adds a step to beat ref for sel: a preset (with params) or a build effect.

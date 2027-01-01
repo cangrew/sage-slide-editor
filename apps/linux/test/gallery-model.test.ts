@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import type { PresetCardView } from '../src/shared/state/animations.ts';
+import { addCommand, galleryCards, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
+
+const catalog: PresetCardView[] = [
+  { id: 'swing', name: 'Swing In', category: 'entrance', scope: 'talk', description: 'A gentle swing', made: 'claude' },
+  { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'builtin', description: null, made: 'app' },
+  { id: 'my-drop', name: 'Drop', category: 'entrance', scope: 'library', description: 'Falls in' },
+  { id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null },
+  { id: 'pulse', name: 'Pulse', category: 'emphasis', scope: 'builtin', description: null },
+];
+
+const ids = (category: string, query = '') => gallerySections(catalog, category, query).map((s) => [s.scope, s.cards.map((c) => c.id)]);
+
+describe('gallery model', () => {
+  it('orders sections Built-in, This talk, My library and drops empty ones', () => {
+    expect(gallerySections(catalog, 'entrance', '').map((s) => s.title)).toEqual(['Built-in', 'This talk', 'My library']);
+    expect(ids('entrance')).toEqual([['builtin', ['fly-in', 'fade-in']], ['talk', ['swing']], ['library', ['my-drop']]]);
+    expect(ids('emphasis')).toEqual([['builtin', ['pulse']]]);
+    expect(ids('path')).toEqual([]);
+  });
+
+  it('filters by category and by a case-insensitive search of name, id and description', () => {
+    expect(ids('entrance', 'FADE')).toEqual([['builtin', ['fade-in']]]);
+    expect(ids('entrance', 'falls')).toEqual([['library', ['my-drop']]]);
+    expect(ids('entrance', '  swing ')).toEqual([['talk', ['swing']]]);
+    expect(ids('entrance', 'pulse')).toEqual([]);
+  });
+
+  it('badges only presets Claude made', () => {
+    const cards = galleryCards(gallerySections(catalog, 'entrance', ''));
+    expect(cards.map((c) => [c.id, c.claude])).toEqual([['fly-in', false], ['fade-in', false], ['swing', true], ['my-drop', false]]);
+  });
+
+  it('wraps focus around both ends', () => {
+    expect(wrapFocus(3, 1, 4)).toBe(0);
+    expect(wrapFocus(0, -1, 4)).toBe(3);
+    expect(wrapFocus(1, 1, 4)).toBe(2);
+    expect(wrapFocus(-1, 1, 4)).toBe(0);
+    expect(wrapFocus(0, 1, 0)).toBe(-1);
+  });
+
+  it('builds anim.add and anim.preview for the selected element', () => {
+    const [card] = galleryCards(gallerySections(catalog, 'entrance', 'swing'));
+    expect(addCommand(card!, 'line.title', 'box')).toEqual({ type: 'anim.add', ref: 'line.title', sel: '#box', preset: 'swing' });
+    expect(previewCommand(card!, 'box')).toEqual({ type: 'anim.preview', target: 'box', preset: 'swing', scope: 'talk' });
+    expect(addCommand(card!, null, 'box')).toBeNull();
+    expect(previewCommand(card!, null)).toBeNull();
+  });
+});

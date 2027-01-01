@@ -1,0 +1,61 @@
+// The preset gallery's view model (Direct Building B6.6): the catalog of one category, searched
+// and split into Built-in, This talk and My library, plus the commands a card sends. Pure.
+import type { PresetCategory } from '@sage/app-core/animation-model';
+import type { CommandOf } from '../../../shared/commands.ts';
+import type { PresetCardView, PresetScope } from '../../../shared/state/animations.ts';
+
+export const GALLERY_TABS: [PresetCategory, string][] = [
+  ['entrance', 'Entrance'], ['emphasis', 'Emphasis'], ['exit', 'Exit'], ['path', 'Motion Paths'],
+];
+const SECTIONS: readonly (readonly [PresetScope, string])[] = [['builtin', 'Built-in'], ['talk', 'This talk'], ['library', 'My library']];
+
+export interface GalleryCard {
+  id: string;
+  name: string;
+  scope: PresetScope;
+  description: string | null;
+  /** Claude made it: the card shows a Claude badge. */
+  claude: boolean;
+}
+
+export interface GallerySection {
+  scope: PresetScope;
+  title: string;
+  cards: GalleryCard[];
+}
+
+const toCard = (p: PresetCardView): GalleryCard => ({
+  id: p.id, name: p.name, scope: p.scope, description: p.description, claude: p.made === 'claude',
+});
+
+const matches = (p: PresetCardView, q: string): boolean =>
+  !q || [p.name, p.id, p.description ?? ''].some((t) => t.toLowerCase().includes(q));
+
+/** The category's presets matching query, by section in gallery order; empty sections are left out. */
+export function gallerySections(catalog: readonly PresetCardView[], category: string, query: string): GallerySection[] {
+  const q = query.trim().toLowerCase();
+  const shown = catalog.filter((p) => p.category === category && matches(p, q));
+  return SECTIONS
+    .map(([scope, title]) => ({ scope, title, cards: shown.filter((p) => p.scope === scope).map(toCard) }))
+    .filter((s) => s.cards.length > 0);
+}
+
+/** The cards in focus order. */
+export const galleryCards = (sections: readonly GallerySection[]): GalleryCard[] => sections.flatMap((s) => s.cards);
+
+/** The card focused after moving delta from index among count cards, wrapping at both ends; -1 when there are none. */
+export function wrapFocus(index: number, delta: number, count: number): number {
+  if (count <= 0) return -1;
+  const from = index < 0 ? (delta > 0 ? -1 : 0) : index;
+  return (((from + delta) % count) + count) % count;
+}
+
+/** Adds the card's preset for the element on beat ref, or null without both. */
+export function addCommand(card: GalleryCard, ref: string | null, elementId: string | null): CommandOf<'anim.add'> | null {
+  return ref && elementId ? { type: 'anim.add', ref, sel: `#${elementId}`, preset: card.id } : null;
+}
+
+/** Previews the card's preset on the element (B7.3), or null without one. */
+export function previewCommand(card: GalleryCard, elementId: string | null): CommandOf<'anim.preview'> | null {
+  return elementId ? { type: 'anim.preview', target: elementId, preset: card.id, scope: card.scope } : null;
+}
