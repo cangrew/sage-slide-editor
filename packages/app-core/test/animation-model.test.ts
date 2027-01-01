@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { rowsForBeat, rowsForElement } from '../src/animation-model.ts';
+import { rowsForBeat, rowsForElement, timelineFor } from '../src/animation-model.ts';
 import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
 import { SpineSnapshot } from '../src/inspector.ts';
 import { fixtureJSON, rpcDir } from './support/fixtures.ts';
@@ -97,5 +97,48 @@ describe('rowsForElement', () => {
     const cues = cuesOf({ ...js, build: 0 }, jsCue({ sel: '#p, #q', targets: ['#p', '#q'], start: 1 }));
     expect(rowsForElement(list, cues, 'q').map((r) => r.origin)).toStrictEqual(['build', 'js']);
     expect(rowsForElement(list, cuesOf(), 'q')).toStrictEqual([]);
+  });
+});
+
+describe('timelineFor', () => {
+  const buildCue = (build: number, start: number, end: number): Cue => {
+    const { key, file, range, ...js } = jsCue({ origin: 'build', start, end });
+    void [key, file, range];
+    return { ...js, build };
+  };
+  const bars = (s: SpineSnapshot, cues: CuesResult, withCues: boolean) =>
+    timelineFor('a.x', rowsForBeat(s, cues, 'a.x'), withCues ? cues : undefined).bars
+      .map((b) => [b.row.origin === 'build' ? b.row.index : b.row.label, b.start, b.end, b.exact, b.locked]);
+
+  it('approximates chains and overlaps from the step anchors', () => {
+    const s = spine({}, { x: [
+      { sel: '#p', effect: 'in', t: 0.5 }, { sel: '#q', effect: 'in', start: 'with', t: 0.25, dur: 2 },
+      { sel: '#r', effect: 'out', start: 'after', t: 0, dur: 0.5 }, { sel: '#s', effect: 'show', start: 'after', t: 0.75, dur: 3 },
+      { sel: '#t', preset: 'glow', t: 0 },
+    ] });
+    expect(bars(s, cuesOf(), false)).toStrictEqual([
+      [4, 0, 1, false, false], [0, 0.5, 1.5, false, false], [1, 0.75, 2.75, false, false],
+      [2, 2.75, 3.25, false, false], [3, 4, 4.01, false, false],
+    ]);
+  });
+
+  it('anchors a first after step at the end of the JS rows', () => {
+    const s = spine({}, { x: [{ sel: '#p', effect: 'in', start: 'after', t: 0 }] });
+    expect(bars(s, cuesOf(jsCue({ start: 0, end: 2 })), false)).toStrictEqual([['in', 0, 2, true, true], [0, 2, 3, false, false]]);
+  });
+
+  it('draws exact bars from the build and JS cues and approximates a step that did not run', () => {
+    const s = spine({}, { x: [{ sel: '#p', effect: 'in', t: 0 }, { sel: '#q', effect: 'in', start: 'after', t: 0.5 }] });
+    const cues = cuesOf(buildCue(0, 0.25, 1.75), jsCue({ start: 0.1, end: 0.4 }));
+    expect(bars(s, cues, true)).toStrictEqual([['in', 0.1, 0.4, true, true], [0, 0.25, 1.75, true, false], [1, 2.25, 3.25, false, false]]);
+    expect(timelineFor('a.x', rowsForBeat(s, cues, 'a.x'), cues).end).toBe(3.25);
+  });
+
+  it('locks every JS row and leaves a JS row that did not run without a bar', () => {
+    const s = spine({}, { x: [] });
+    const cues = cuesOf(jsCue({ start: 1, end: 2 }), jsCue({ lock: 'helper', start: 0, end: 3 }), jsCue({ start: null, end: null }));
+    const timeline = timelineFor('a.x', rowsForBeat(s, cues, 'a.x'), cues);
+    expect(timeline.bars.map((b) => [b.start, b.locked, b.lock])).toStrictEqual([[0, true, 'helper'], [1, true, null]]);
+    expect(timeline.end).toBe(3);
   });
 });

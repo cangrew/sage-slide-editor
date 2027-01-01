@@ -119,3 +119,75 @@ export function rowsForElement(spine: SpineSnapshot, cues: CuesResult, id: strin
   const matches = (r: AnimationRow) => r.sel === sel || (r.cue?.targets.includes(sel) ?? false);
   return spine.refs.flatMap((ref) => rowsForBeat(spine, cues, ref, known).filter(matches));
 }
+
+/** One bar of the pane's timeline, in beat-relative seconds. */
+export interface TimelineBar {
+  row: AnimationRow;
+  start: number;
+  end: number;
+  /** Recorded in talk.cues, rather than approximated from the step anchors. */
+  exact: boolean;
+  /** JS rows cannot be retimed from the timeline. */
+  locked: boolean;
+  lock: CueLock | null;
+}
+
+export interface Timeline { beat: string; bars: TimelineBar[]; end: number }
+
+/** The default dur of each build effect, matching core's EFFECT_SHAPES; presets approximate to 1 s. */
+const EFFECT_DURS = { in: 1, out: 0.6, show: 0.01, hide: 0.01 } satisfies Record<keyof typeof EFFECT_KEYS, number>;
+const DEFAULT_DUR = 1;
+
+type Span = { start: number; end: number };
+
+const recordedSpan = (cue: Cue | null | undefined): Span | null =>
+  cue && cue.start != null && cue.end != null ? { start: cue.start, end: cue.end } : null;
+
+/** The step's dur when its effect reads one (show and hide do not), else the effect default. */
+function approxDur(fields: Record<string, unknown>): number {
+  const { effect, dur } = fields;
+  const known = typeof effect === 'string' && Object.hasOwn(EFFECT_KEYS, effect) ? (effect as keyof typeof EFFECT_KEYS) : null;
+  const readsDur = !known || (EFFECT_KEYS[known] as readonly string[]).includes('dur');
+  if (readsDur && typeof dur === 'number') return dur;
+  return known ? EFFECT_DURS[known] : DEFAULT_DUR;
+}
+
+/** Resolves a step's beat, with or after anchor against the previous step's span. */
+function approxSpan(step: unknown, prev: Span): Span {
+  const fields = isRecord(step) ? step : {};
+  const t = typeof fields.t === 'number' ? fields.t : 0;
+  const anchor = fields.start === 'with' ? prev.start : fields.start === 'after' ? prev.end : 0;
+  const start = anchor + t;
+  return { start, end: start + approxDur(fields) };
+}
+
+function jsBar(row: JsRow): TimelineBar | null {
+  const span = recordedSpan(row.cue);
+  return span && { row, ...span, exact: true, locked: true, lock: row.lock };
+}
+
+/** Build bars in builds-array order, each anchored to the bar before it (the first after at jsEnd). */
+function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, jsEnd: number): TimelineBar[] {
+  const ordered = [...rows].sort((a, b) => a.index - b.index);
+  return ordered.reduce<{ bars: TimelineBar[]; prev: Span }>(({ bars, prev }, row) => {
+    const cue = cues?.find((c) => c.origin === 'build' && c.beat === row.beat && c.build === row.index);
+    const recorded = recordedSpan(cue);
+    const span = recorded ?? approxSpan(row.step, prev);
+    const bar: TimelineBar = { row, ...span, exact: recorded !== null, locked: false, lock: null };
+    return { bars: [...bars, bar], prev: span };
+  }, { bars: [], prev: { start: 0, end: jsEnd } }).bars;
+}
+
+/**
+ * The bars of one beat: exact from talk.cues when cues are given (build cues and JS rows), else
+ * approximated from the step anchors with each effect's dur. JS rows are always locked, and one that
+ * did not run has no bar. Bars are in start order; end is the latest bar end.
+ */
+export function timelineFor(beat: string, rows: readonly AnimationRow[], cues?: CuesResult): Timeline {
+  const own = rows.filter((r) => r.beat === beat);
+  const js = own.flatMap((r) => (r.origin === 'js' ? [jsBar(r)] : [])).filter((b): b is TimelineBar => b !== null);
+  const jsEnd = Math.max(0, ...js.map((b) => b.end));
+  const builds = buildBars(own.filter((r): r is BuildRow => r.origin === 'build'), cues?.cues, jsEnd);
+  const bars = [...js, ...builds].sort((a, b) => a.start - b.start);
+  return { beat, bars, end: Math.max(0, ...bars.map((b) => b.end)) };
+}
