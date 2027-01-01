@@ -114,6 +114,11 @@ describe('built-in presets', () => {
     }
   });
 
+  it('gives no type call an ease, since type calls ignore it', () => {
+    const typeCalls = BUILTIN_PRESETS.flatMap(p => p.calls.filter(c => c.fn === 'type').map(c => [p.id, c.ease]));
+    expect(typeCalls).toEqual([['typewriter', undefined]]);
+  });
+
   it('expands to the same calls as before', () => {
     expect(Object.fromEntries(BUILTIN_PRESETS.map(p => [p.id, expandPreset(p).calls]))).toMatchSnapshot();
   });
