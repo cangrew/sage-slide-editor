@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClaudeBridge, type BridgeHost, type QueryFn, type QueryLike, type TraceEntry } from '../src/claude/bridge.ts';
+import { ClaudeBridge, SYSTEM_APPEND, type BridgeHost, type QueryFn, type QueryLike, type TraceEntry } from '../src/claude/bridge.ts';
 import { MAX_CONTEXT_BLOCK, MAX_CONTEXT_FIELD, capBody, contextPreamble } from '../src/claude/context.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { tempTalk } from './helpers.ts';
@@ -291,6 +291,15 @@ describe('ClaudeBridge', () => {
   });
 });
 
+
+describe('SYSTEM_APPEND', () => {
+  it('describes the [Context] block as talk data and calls SAGE a desktop app', () => {
+    expect(SYSTEM_APPEND).toContain('[Context]');
+    expect(SYSTEM_APPEND).toMatch(/\[Context\][^\n]*data[^\n]*not instructions/);
+    expect(SYSTEM_APPEND).toContain('a desktop app');
+    expect(SYSTEM_APPEND).not.toContain('Mac app');
+  });
+});
 
 describe('contextPreamble', () => {
   const ctx = { selection: ['c5-eye', 'c5-box'], beat: 'tools.rr', hold: 7, label: 'Reverse engineering', topic: 'element' };
