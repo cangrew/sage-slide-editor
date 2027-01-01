@@ -52,8 +52,20 @@ export class BuildController {
   async copy(): Promise<boolean> { return this.ready(); }
   async paste(): Promise<boolean> { return this.ready(); }
 
-  /** Changes when and how an element appears and leaves: one setBuilds, or one batch over two beats. */
-  async timing(args: TimingArgs): Promise<boolean> {
+  /**
+   * Changes when and how an element appears and leaves: one setBuilds, or one batch over two beats.
+   * Calls run one at a time, so each plans from the spine the previous one wrote (setBuilds
+   * replaces a whole beat, so planning two from one spine would lose the first).
+   */
+  timing(args: TimingArgs): Promise<boolean> {
+    const run = this.timingQueue.then(() => this.timingNow(args));
+    this.timingQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private timingQueue: Promise<unknown> = Promise.resolve();
+
+  private async timingNow(args: TimingArgs): Promise<boolean> {
     if (!this.ready()) return false;
     if (this.opts.timingLocked?.(args.id)) return this.refuse(LOCKED_TIMING_STATUS);
     const spine = this.opts.spine();
@@ -87,6 +99,11 @@ const hasUnknownPreset = (builds: Builds, sel: string, known: KnownPresets): boo
   return step?.sel === sel && typeof step.preset === 'string' && step.effect === undefined && !known.has(step.preset);
 });
 
+/** A value (a malformed builds member) holding a step of sel anywhere inside it. */
+const mentions = (v: unknown, sel: string): boolean => Array.isArray(v)
+  ? v.some((x) => mentions(x, sel))
+  : !!v && typeof v === 'object' && ((v as { sel?: unknown }).sel === sel || Object.values(v).some((x) => mentions(x, sel)));
+
 /** The new builds of every beat that build.timing changes, in the order they first change. */
 export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownPresets): Map<string, Builds> {
   const sel = `#${args.id}`;
@@ -112,7 +129,7 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     const at = find(of);
     if (!at) {
       if (!side.beat) throw new Error(`${sel} has no ${kind} yet: choose a beat.`);
-      if (readable().some((ref) => hasUnknownPreset(builds(ref), sel, known))) throw new Error(`${sel} has a preset step of an unknown kind; fix its ${kind} in talk.json first.`);
+      if (unknownStep()) throw new Error(`${sel} has a preset step of an unknown kind; fix its ${kind} in talk.json first.`);
       const before = builds(side.beat);
       out.set(side.beat, addStep(before, { sel, effect: kind === 'entrance' ? 'in' : 'out' }));
       return { ref: side.beat, index: before.length };
@@ -129,9 +146,17 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     if (side.preset) out.set(at.ref, replacePreset(builds(at.ref), at.index, side.preset, side.params));
     if (side.t !== undefined || side.dur !== undefined) out.set(at.ref, setTiming(builds(at.ref), at.index, { t: side.t, dur: side.dur }));
   };
+  const unknownStep = (): boolean => readable().some((ref) => hasUnknownPreset(builds(ref), sel, known));
   if (args.appears) edit(args.appears, entranceOf, 'entrance');
   if (args.leaves === 'never') {
+    if (unknownStep()) throw new Error(`${sel} has a preset step of an unknown kind; fix its exit in talk.json first.`);
+    const bad = spine.refs.find((ref) => mentions(spine.locate(ref)?.beat?.malformedBuilds, sel));
+    if (bad) throw new Error(`The builds of beat ${bad} are not a list; fix talk.json first.`);
     for (const ref of readable()) if (exitOf(builds(ref), sel, known) >= 0) out.set(ref, removeExit(builds(ref), sel, known));
   } else if (args.leaves) edit(args.leaves, exitOf, 'exit');
+  // Beats are in play order, so [beat, index] orders steps; an exit before the entrance hides the element early.
+  const order = (of: Finder): number[] | undefined => { const at = find(of); return at && [spine.refs.indexOf(at.ref), at.index]; };
+  const [inAt, outAt] = [order(entranceOf), order(exitOf)];
+  if (inAt && outAt && (outAt[0]! - inAt[0]! || outAt[1]! - inAt[1]!) < 0) throw new Error(`${sel} would leave before it appears; choose a later beat for Leaves.`);
   return out;
 }

@@ -216,3 +216,92 @@ describe('BuildController.timing', () => {
     ]);
   });
 });
+
+describe('BuildController.timing (second review)', () => {
+  const entrance = { sel: '#x', effect: 'in', t: 0 };
+
+  it.each([
+    { name: 'an unknown preset exit', spine: () => spineWith([entrance, { sel: '#x', preset: 'mystery', t: 1 }]) },
+    { name: 'a step of #x in a malformed beat', spine: () => spineWith([entrance], { sel: '#x', effect: 'out' }) },
+  ])('refuses Leaves Never over $name and says why', async ({ spine }) => {
+    // Arrange
+    const { store, ctl, applied } = setup(true, spine());
+    // Act
+    const ok = await ctl.timing({ id: 'x', leaves: 'never' });
+    // Assert
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/unknown kind|not a list/);
+  });
+
+  it('plans the second of two overlapping calls after the first has applied', async () => {
+    // Arrange: the first apply stays pending until released; each apply swaps in the written spine.
+    const store = new Store<AppState>(initialState);
+    let spine = spineWith([{ ...entrance, t: 0.5 }], []);
+    const applied: EditOp[] = [];
+    let release = (): void => undefined;
+    const ctl = new BuildController({
+      store, editable: () => true, spine: () => spine, known: () => KNOWN,
+      apply: async (op) => {
+        applied.push(op);
+        if (applied.length === 1) await new Promise<void>((r) => { release = r; });
+        const writes = op.op === 'batch' ? op.args.ops : [op];
+        const builds = (ref: string) => {
+          const w = writes.find((x) => x.op === 'setBuilds' && x.args.ref === ref);
+          return w?.op === 'setBuilds' ? w.args.builds : spine.locate(ref)?.beat?.builds;
+        };
+        spine = spineWith(builds('c1.a'), builds('c1.b'));
+        return {} as never;
+      },
+    });
+    // Act
+    const first = ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    const second = ctl.timing({ id: 'x', appears: { t: 1 } });
+    await Promise.resolve();
+    release();
+    await Promise.all([first, second]);
+    // Assert: one entrance, in b, with the second call's t.
+    expect(spine.locate('c1.a')?.beat?.builds).toEqual([]);
+    expect(spine.locate('c1.b')?.beat?.builds).toEqual([{ ...entrance, t: 1 }]);
+  });
+
+  it('adds an in step at the named beat when there is no entrance', async () => {
+    const { ctl, applied } = setup(true, spineWith([], []));
+    expect(await ctl.timing({ id: 'x', appears: { beat: 'c1.b', t: 2 } })).toBe(true);
+    expect(applied).toEqual([{ op: 'setBuilds', args: { ref: 'c1.b', builds: [{ sel: '#x', effect: 'in', start: 'beat', t: 2 }] } }]);
+  });
+
+  it('refuses without a beat when there is no entrance, or with a missing beat', async () => {
+    const { store, ctl, applied } = setup(true, spineWith([], []));
+    expect(await ctl.timing({ id: 'x', appears: { t: 1 } })).toBe(false);
+    expect(store.state.status).toMatch(/has no entrance yet/);
+    expect(await ctl.timing({ id: 'x', appears: { beat: 'c1.z' } })).toBe(false);
+    expect(store.state.status).toMatch(/There is no beat c1.z/);
+    expect(applied).toEqual([]);
+  });
+
+  it('changes appears and leaves in one batch over two beats', async () => {
+    const { ctl, applied } = setup(true, spineWith([entrance], []));
+    await ctl.timing({ id: 'x', appears: { t: 1 }, leaves: { beat: 'c1.b' } });
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [{ ...entrance, t: 1 }] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [{ sel: '#x', effect: 'out', start: 'beat', t: 0 }] } },
+      ] },
+    }]);
+  });
+
+  it.each([
+    { name: 'exit in an earlier beat', a: [entrance], b: [{ sel: '#y', effect: 'in', t: 0 }], args: { appears: { beat: 'c1.b' }, leaves: { beat: 'c1.a' } } },
+    { name: 'entrance after the exit in one beat', a: [entrance], b: [{ sel: '#x', effect: 'out', t: 0 }], args: { appears: { beat: 'c1.b' } } },
+  ])('refuses a plan where #x leaves before it appears ($name)', async ({ a, b, args }) => {
+    const { store, ctl, applied } = setup(true, spineWith(a, b));
+    expect(await ctl.timing({ id: 'x', ...args })).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/leave before it appears/);
+  });
+
+  it.each(['x,#y', 'x y', '1x', ''])('rejects the element id %j', (id) => {
+    expect(commandSchema.safeParse({ type: 'build.timing', id, leaves: 'never' }).success).toBe(false);
+  });
+});

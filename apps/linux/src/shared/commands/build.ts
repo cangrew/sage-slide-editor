@@ -21,8 +21,11 @@ const timingSide = z.object({
 });
 export type TimingSide = z.infer<typeof timingSide>;
 
+/** An element id that is a plain CSS identifier, so '#' + id selects that element only. */
+const elementId = id.regex(/^[A-Za-z_][\w-]*$/, 'an element id is a CSS identifier');
+
 /** Appears is never 'never' (every element appears); Leaves may be, which removes its exit. */
-const timingArgs = { id, appears: timingSide.optional(), leaves: z.union([z.literal('never'), timingSide]).optional() };
+const timingArgs = { id: elementId, appears: timingSide.optional(), leaves: z.union([z.literal('never'), timingSide]).optional() };
 export type TimingArgs = z.infer<z.ZodObject<typeof timingArgs>>;
 
 export const buildCommands = [

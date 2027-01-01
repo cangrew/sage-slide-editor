@@ -18,6 +18,8 @@ export function installBuild(app: App): void {
     editable: () => app.editing.editable,
     spine: () => app.editing.currentSpine,
     apply: (op) => app.editing.apply(op),
+    // TODO(B6.1c): pass `known` from the catalog state that presets.list loads. Until then every
+    // preset is unknown here, so build.timing refuses preset swaps and preset steps.
   });
   features.set(app, build);
 
