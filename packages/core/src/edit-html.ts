@@ -4,7 +4,7 @@ import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './
 import type { SourceFile } from './load.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
-import { checkFragment } from './safe-html.ts';
+import { checkFragment, styleDanger, unsafeCssUrl } from './safe-html.ts';
 
 function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
@@ -171,7 +171,9 @@ function insertPoint(text: string, el: SceneElement): number {
 }
 
 /** Attributes whose value is a URL a browser may load or navigate to. */
-const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction']);
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'data']);
+/** Attributes whose value is CSS that may load a url(...), checked as pasteElement checks them. */
+const CSS_ATTRS = new Set(['style', 'fill', 'stroke', 'mask', 'clip-path']);
 /** SVG animation attributes that can write a URL into another attribute (`<set attributeName="href">`). */
 const ANIM_ATTRS = new Set(['to', 'from']);
 /** URL schemes that run script. */
@@ -201,7 +203,8 @@ function urlsIn(lower: string, value: string): string[] {
 
 /**
  * Refuse attributes that run script: event handlers (on*), srcdoc, and script URLs in URL
- * attributes and SVG animation values. Removing an attribute (`null`) is always allowed.
+ * attributes and SVG animation values, and style or paint CSS that pasteElement would refuse.
+ * Removing an attribute (`null`) is always allowed.
  */
 function checkSafeAttr(name: string, value: string | true | null) {
   if (value === null) return;
@@ -209,6 +212,8 @@ function checkSafeAttr(name: string, value: string | true | null) {
   if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
   if (typeof value !== 'string') return;
   if (urlsIn(lower, value).some(isScriptUrl)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
+  const css = !CSS_ATTRS.has(lower) ? null : (lower === 'style' ? styleDanger(value) : null) ?? unsafeCssUrl(value);
+  if (css !== null) throw new EditError('unsafe-attr', `setAttr does not write ${name} with ${css} (it loads or runs outside the talk)`);
 }
 
 /**

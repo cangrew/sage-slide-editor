@@ -1,5 +1,6 @@
 // docs/security.md: one negative case per checklist line, each through the real sidecar's RPC
 // (node --import tsx src/main.ts) on a temp copy of fixtures/issta26.
+import { createHash } from 'node:crypto';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,8 @@ type Reply = { result?: Record<string, unknown>; error?: { code: number; message
 const svg = (body: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${body}</svg>`).toString('base64');
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const flyIn = () => (JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'presets/presets.get.response.json'), 'utf8')) as { result: { doc: Record<string, unknown> } }).result.doc;
-const withTranslate = (expr: string) => ({ ...flyIn(), id: 'evil', calls: [{ fn: 'anim', at: 0, dur: 'dur', kf: [{ translate: `{${expr}}px 0px` }, { translate: '0px 0px' }] }] });
+const withKf = (translate: string) => ({ ...flyIn(), id: 'evil', calls: [{ fn: 'anim', at: 0, dur: 'dur', kf: [{ translate }, { translate: '0px 0px' }] }] });
+const withTranslate = (expr: string) => withKf(`{${expr}}px 0px`);
 const nested = (depth: number): unknown => (depth <= 1 ? 0 : { x: nested(depth - 1) });
 
 describe('security: the build surface over RPC', () => {
@@ -61,14 +63,18 @@ describe('security: the build surface over RPC', () => {
   });
 
   describe('assets.add', () => {
-    it('reads no path from the request', () => refused('assets.add', { name: 'x.png', data: PNG, path: '/etc/passwd' }, ErrorCode.InvalidParams));
-    it('refuses a name that is a path', () => refused('assets.add', { name: '../../x.png', data: PNG }, ErrorCode.InvalidParams));
+    it('reads no path from the request', async () => {
+      expect((await refused('assets.add', { name: 'x.png', data: PNG, path: '/etc/passwd' }, ErrorCode.InvalidParams)).message).toContain("unexpected 'path'");
+    });
+    it.each(['../../x.png', '..\\x.png', 'x\u0000.png'])('refuses a name that is a path: %j', async (name) => { await refused('assets.add', { name, data: PNG }, ErrorCode.InvalidParams); });
     it('slugs the name into assets/', async () => {
       const r = await call('assets.add', { name: 'Evil <img onerror=x>.png', data: PNG });
       expect(r.result?.path).toMatch(/^assets\/evil-img-onerror-x-[0-9a-f]{8}\.png$/);
     });
     it('refuses a scripted SVG', () => refused('assets.add', { name: 'x.svg', data: svg('<script>alert(1)</script>') }, ErrorCode.EditFailed, 'unsafe-svg'));
-    it('refuses data over 20 MB', () => refused('assets.add', { name: 'big.png', data: 'A'.repeat(Math.ceil((21 * MB) / 3) * 4) }, ErrorCode.InvalidParams));
+    it('refuses data over 20 MB', async () => {
+      expect((await refused('assets.add', { name: 'big.png', data: 'A'.repeat(Math.ceil((21 * MB) / 3) * 4) }, ErrorCode.InvalidParams)).message).toContain('20 MB');
+    });
     it('refuses to write through a symlinked assets/', async () => {
       const assets = path.join(talk.root, 'assets');
       fs.renameSync(assets, `${assets}.real`);
@@ -79,6 +85,18 @@ describe('security: the build surface over RPC', () => {
       } finally {
         fs.unlinkSync(assets);
         fs.renameSync(`${assets}.real`, assets);
+      }
+    });
+    it('refuses to write through a symlinked asset file', async () => {
+      const data = svg('<circle r="1"/>');
+      const sha = createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex').slice(0, 8);
+      const link = path.join(talk.root, `assets/z-${sha}.svg`);
+      fs.symlinkSync(path.join(outside, 'f'), link);
+      try {
+        await refused('assets.add', { name: 'z.svg', data }, ErrorCode.EditFailed, 'unsafe-asset-dir');
+        expect(fs.readdirSync(outside)).toEqual([]);
+      } finally {
+        fs.unlinkSync(link);
       }
     });
   });
@@ -92,8 +110,15 @@ describe('security: the build surface over RPC', () => {
   it('insertElement refuses an image src outside the talk (pasteElement is not on the wire yet)', () =>
     refused('talk.edit', { op: 'insertElement', args: { kind: 'image', root: 'c4', id: 'c4-evil', box: { x: 0, y: 0, w: 10, h: 10 }, src: 'javascript:alert(1)' } }, ErrorCode.EditFailed, 'unsafe-attr'));
 
+  // Open gap (docs/security.md): setText writes raw inner HTML. it.fails turns red once it is refused.
+  it.fails('setText refuses <img onerror> and <script> (open gap)', async () => {
+    await refused('talk.edit', { op: 'setText', args: { id: 'c1-eye', html: '<img src=x onerror=alert(1)><script>alert(2)</script>' } }, ErrorCode.EditFailed);
+  });
+
   describe('setAttr', () => {
-    it.each([['onclick', 'x()'], ['ONLOAD', 'x()'], ['srcdoc', '<script>x()</script>'], ['href', ' JaVaScript:alert(1)'], ['src', 'data:text/html,<script>x()</script>']])(
+    it.each([['onclick', 'x()'], ['ONLOAD', 'x()'], ['srcdoc', '<script>x()</script>'], ['href', ' JaVaScript:alert(1)'], ['src', 'data:text/html,<script>x()</script>'],
+      ['data', 'javascript:alert(1)'], ['DATA', 'data:text/html,<script>x()</script>'], ['style', 'background:url(https://evil.example/x)'],
+      ['style', 'background:url(javascript:alert(1))'], ['fill', 'url(https://evil.example/#a)']])(
       'refuses %s', async (name, value) => { await refused('talk.edit', { op: 'setAttr', args: { id: 'c1-eye', name, value } }, ErrorCode.EditFailed, 'unsafe-attr'); });
   });
 
@@ -102,6 +127,10 @@ describe('security: the build surface over RPC', () => {
     it('refuses nesting past the depth cap', async () => {
       const e = await refused('presets.import', { text: JSON.stringify({ ...flyIn(), id: 'deep', extra: nested(40) }) }, PresetErrorCode.PresetInvalid);
       expect(e.message).toContain('nested deeper than 16');
+    });
+    it.each(['url(https://evil.example/x)', '0px; color: red'])('refuses the keyframe value %s', async (value) => {
+      const e = await refused('presets.import', { text: JSON.stringify(withKf(value)) }, PresetErrorCode.PresetInvalid);
+      expect(e.message).toContain('kf.0.translate');
     });
     // Import stores the text; the no-eval evaluator refuses these when the preset is expanded.
     it.each(['constructor', 'process.env', 'distance.__proto__', 'alert(1)'])('expands no calls for %s', async (expr) => {
@@ -113,12 +142,18 @@ describe('security: the build surface over RPC', () => {
 
   describe('batch', () => {
     const step = { op: 'setText', args: { id: 'c1-eye', html: 'x' } };
-    it(`refuses more than ${MAX_BATCH_OPS} steps`, () =>
-      refused('talk.edit', { op: 'batch', args: { title: 'Big', ops: Array(MAX_BATCH_OPS + 1).fill(step) } }, ErrorCode.InvalidParams));
-    it(`applies ${MAX_BATCH_OPS} steps as one undo step`, async () => {
+    it(`refuses more than ${MAX_BATCH_OPS} steps`, async () => {
+      const e = await refused('talk.edit', { op: 'batch', args: { title: 'Big', ops: Array(MAX_BATCH_OPS + 1).fill(step) } }, ErrorCode.InvalidParams);
+      expect(e.message).toContain(`1 to ${MAX_BATCH_OPS} ops`);
+    });
+    it(`applies ${MAX_BATCH_OPS} steps as one edit that one revert undoes`, async () => {
+      const file = path.join(talk.root, 'scenes/line.html');
+      const before = fs.readFileSync(file, 'utf8');
       const r = await call('talk.edit', { op: 'batch', args: { title: 'Many', ops: Array(MAX_BATCH_OPS).fill(step) } });
       expect(r.error).toBeUndefined();
-      expect(r.result?.changed).toHaveLength(1);
+      expect(fs.readFileSync(file, 'utf8')).not.toBe(before);
+      expect((await call('talk.revert', r.result?.inverse)).error).toBeUndefined();
+      expect(fs.readFileSync(file, 'utf8')).toBe(before);
     }, 30_000);
   });
 
@@ -129,6 +164,13 @@ describe('security: the build surface over RPC', () => {
     }
   });
 
-  it("talk.compose refuses made 'claude' from an RPC caller", () =>
-    refused('talk.compose', { intent: 'insert', kind: 'text', beat: 'tools.d4c', text: 'Hi', made: 'claude' }, ErrorCode.InvalidParams));
+  describe('talk.compose made', () => {
+    const insert = { intent: 'insert', kind: 'text', beat: 'tools.d4c', text: 'Hi' };
+    it("refuses made 'claude' from an RPC caller", async () => {
+      expect((await refused('talk.compose', { ...insert, made: 'claude' }, ErrorCode.InvalidParams)).message).toContain('params.made');
+    });
+    it("accepts the same insert with made 'app'", async () => {
+      expect((await call('talk.compose', { ...insert, made: 'app' })).error).toBeUndefined();
+    });
+  });
 });

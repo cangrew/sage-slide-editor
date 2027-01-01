@@ -18,12 +18,12 @@ Source: `packages/sidecar/src/build/assets.ts`, `buildParamCheckers['assets.add'
 | Threat | Mitigation | Test |
 |---|---|---|
 | A request makes the sidecar read an arbitrary file | Params are exactly `{name, data}`; the bytes come from the app, never a path | security.test.ts "reads no path from the request" |
-| The name walks out of assets/ | `name` may not hold `/`, `\` or NUL; it only feeds the slug | "refuses a name that is a path" |
+| The name walks out of assets/ | `name` may not hold `/`, `\` or NUL; it only feeds the slug | "refuses a name that is a path" (`../`, `..\`, NUL) |
 | The name injects markup or odd file names | `assetSlug`: lowercase `[a-z0-9-]`, at most 40 chars, plus sha8 | "slugs the name into assets/" |
 | An SVG carries script | `checkFragment(svg, 'svg-file')` allowlist before any write (unsafe-svg) | "refuses a scripted SVG" |
 | A huge payload exhausts memory or disk | base64 checked to at most 20 MB decoded before decoding | "refuses data over 20 MB" |
-| A symlinked assets/ (or file) redirects the write outside the talk | `guardReal` lstat and realpath checks (unsafe-asset-dir); nothing is written | "refuses to write through a symlinked assets/" |
-| Large inlined assets make the public page heavy | publish warns: publish-asset-large over 5 MB, publish-size-large over 25 MB total | "publish warns when it inlines an asset over 5 MB"; core publish.test.ts |
+| A symlinked assets/ or asset file redirects the write outside the talk | `guardReal` lstat and realpath checks (unsafe-asset-dir); nothing is written | "refuses to write through a symlinked assets/", "a symlinked asset file" |
+| Large inlined assets make the public page heavy | publish warns: publish-asset-large over 5 MB, publish-size-large over 25 MB total | "publish warns when it inlines an asset over 5 MB"; publish-size-large is pinned at core level only (core publish.test.ts) |
 
 ## pasteElement and duplicate
 
@@ -39,13 +39,19 @@ each adding its RPC case to security.test.ts.
 
 ## setAttr
 
-Source: `setAttr` in `packages/core/src/edit-html.ts`; A2.12.
+Source: `setAttr` and `setText` in `packages/core/src/edit-html.ts`; A2.12.
 
 | Threat | Mitigation | Test |
 |---|---|---|
 | An event handler attribute runs code | names matching `on*` in any case are refused (unsafe-attr) | security.test.ts "setAttr refuses onclick", "refuses ONLOAD" |
 | srcdoc embeds a document | `srcdoc` is refused | "refuses srcdoc" |
-| A script URL in src, href, xlink:href, poster, action or formaction | `javascript:`, `vbscript:`, `data:text/html` refused after trimming, any case | "refuses href", "refuses src" |
+| A script URL in src, href, xlink:href, poster, action, formaction or data (`<object>`) | `javascript:`, `vbscript:`, `data:text/html` refused after trimming, any case | "refuses href", "refuses src", "refuses data", "refuses DATA" |
+| style or paint (fill, stroke, mask, clip-path) loads a URL or runs CSS script | `styleDanger` and `unsafeCssUrl` from safe-html.ts, as pasteElement applies them | "refuses style", "refuses fill" |
+| talk.edit setText writes script (`<img onerror>`, `<script>`) as inner HTML, the path the canvas page's text message commits to | **Open gap, not mitigated.** `setText` writes `html` raw, with no allowlist | security.test.ts "setText refuses <img onerror> and <script> (open gap)", an `it.fails` case; to be filed as its own fix PR before the release sprint |
+
+Note on the setText gap: the fix runs an inline allowlist (checkFragment 'element', or a
+text-level subset such as b, i, u, span style and span.w) on setText `html` at the RPC entry
+point, and turns the `it.fails` case into a plain negative case.
 
 ## Preset import
 
@@ -55,10 +61,10 @@ B1.1 to B1.3, B4.4a, B4.4b, B4.6.
 | Threat | Mitigation | Test |
 |---|---|---|
 | A huge preset text exhausts memory | `presets.import` text capped at 64 KB (InvalidParams); library files too | security.test.ts "refuses text over 64 KB" |
-| Deep nesting overflows the stack | `tooDeep` refuses nesting past 16 before parsing | "refuses nesting past the depth cap" |
+| Deep nesting overflows the stack | `tooDeep` refuses nesting past 16 after JSON.parse and before the schema parse, on presets.import and library files; presets.save and presets.expand `doc` params rely on the fixed-depth strict zod schema instead | "refuses nesting past the depth cap" |
 | An expression runs code | `expr.ts` is a tokenizer and Pratt parser: no eval, no Function, arithmetic only | "expands no calls for alert(1)"; core presets-expr.test.ts "rejects injection strings" |
 | An identifier reaches prototypes or globals | only declared params and enum fields resolve; `__proto__`, `constructor`, `prototype` refused | "expands no calls for constructor", "process.env", "distance.__proto__" |
-| A CSS value ends its declaration or loads a URL | `cssProblem`: no url(), expression(), javascript:, @import, quotes, `;`, `<`, `>` | core presets-schema.test.ts |
+| A CSS value ends its declaration or loads a URL | `cssProblem`: no url(), expression(), javascript:, @import, quotes, `;`, `<`, `>` | security.test.ts "refuses the keyframe value url(...)", "0px; color: red"; core presets-schema.test.ts |
 
 Note: import stores a preset whose expressions do not evaluate; it is never run as code, and
 `presets.expand` returns `calls: null` with the reason.
@@ -70,7 +76,7 @@ Source: `foldEdits` in `packages/sidecar/src/edit.ts`, `MAX_BATCH_OPS` in `proto
 | Threat | Mitigation | Test |
 |---|---|---|
 | A batch with unbounded steps ties up the sidecar | 1 to 200 steps (InvalidParams on the wire, batch-size inside) | security.test.ts "refuses more than 200 steps" |
-| Every step re-records the talk (quadratic cost) | the runtime-text recording runs once per batch, again only after a motion file changes | sidecar edit.test.ts "records the talk once for 50 setText steps, and still refuses runtime text"; security.test.ts "applies 200 steps as one undo step" |
+| Every step re-records the talk (quadratic cost) | the runtime-text recording runs once per batch, again only after a motion file changes | pinned in-process only: sidecar edit.test.ts "records the talk once for 50 setText steps, and still refuses runtime text"; security.test.ts "applies 200 steps as one edit that one revert undoes" pins the single inverse |
 
 ## Compose made
 
@@ -78,7 +84,7 @@ Source: `talk.compose` in `packages/sidecar/src/main.ts`, `COMPOSE_COMMON` in `p
 
 | Threat | Mitigation | Test |
 |---|---|---|
-| An RPC caller claims, through talk.compose, that an element was made by Claude | talk.compose `made` over RPC may only be `'app'`; only in-process callers pass `'claude'` | security.test.ts "talk.compose refuses made 'claude' from an RPC caller"; compose.test.ts |
+| An RPC caller claims, through talk.compose, that an element was made by Claude | talk.compose `made` over RPC may only be `'app'`; only in-process callers pass `'claude'` | security.test.ts "refuses made 'claude' from an RPC caller" (with the made 'app' control); compose.test.ts |
 | An RPC caller claims it through talk.edit instead | **Open gap, not mitigated.** talk.edit `insertElement` accepts `made: 'claude'` (`EDIT_ARGS` uses `MADE_BY`; the `insertElement-claude` fixture ships it), and `setAttr` accepts `data-made` with any value; both write `data-made="claude"` | none yet; to be filed as its own fix PR before the release sprint |
 
 Note on the gap: the op shape itself must keep `'claude'`, because Claude's in-process tools
