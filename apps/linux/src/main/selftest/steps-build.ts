@@ -6,10 +6,10 @@
 // Then undo the inserts one by one: each undo hashes as before its insert. Then each of these is
 // one undo step, and one undo restores the files: Delete #c5-eye, a theme fill on it, Send to Back
 // on #bugchip, a new arrow's head and its colour (then the arrow is undone too), and Insert Image
-// of ucf.png through a stubbed open dialog, at the file's aspect ratio; with the image in, talk.build
-// (which validates) reports no error the talk did not have at the start.
+// of ucf.png (and the wide umn.png) through a stubbed open dialog, at the file's aspect ratio; with
+// the image in, talk.build (which validates) reports no error the talk did not have at the start.
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { dialog } from 'electron';
 import { element } from '@sage/app-core/build-protocol';
@@ -31,7 +31,10 @@ const SETTLE_MS = 500;
 /** What the style steps change: an element at tools.d4c, and the chip Arrange sends back at dfb.needs. */
 const EYE = 'c5-eye', CHIP = 'bugchip', ARRANGE_BEAT = 'dfb.needs';
 const FILL_TOKEN = '--a1', ARROW_COLOR = '#d70015';
-const IMAGE = 'assets/ucf.png';
+/** ucf.png is square, so umn.png (799x205) also checks that the insert keeps a wide file's aspect. */
+const IMAGES = ['assets/ucf.png', 'assets/umn.png'];
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const IMG_IDS_JS = 'return [...document.querySelectorAll("img[id]")].map((e) => e.id)';
 /** How far an inserted image's width over height may be from the file's, as a fraction (its box is in whole px). */
 const ASPECT_SLACK = 0.02;
 
@@ -80,7 +83,7 @@ class Building {
   async errors(): Promise<string[] | undefined> {
     try {
       const r = await this.app.sidecar.current?.client.build();
-      return r?.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code}: ${d.message}`);
+      return r?.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code}: ${d.message} (${d.file ?? 'no file'})`);
     } catch { return undefined; }
   }
 
@@ -144,7 +147,13 @@ async function run(b: Building, ctx: SelfTestContext, log: string[]): Promise<vo
   if (!(await deleteAndFill(b, ctx, at))) return;
   if (!(await arrange(b, ctx))) return;
   if (!(await arrowStyle(b, ctx, at))) return;
-  await insertImage(b, ctx, at, baseline, log);
+  for (const image of IMAGES) if (!(await insertImage(b, ctx, at, image, baseline, log))) return;
+}
+
+/** Each diagnostic in `now` that occurs more times than in `was`. */
+function newErrors(was: readonly string[], now: readonly string[]): string[] {
+  const count = (list: readonly string[], key: string) => list.filter((e) => e === key).length;
+  return [...new Set(now)].filter((key) => count(now, key) > count(was, key));
 }
 
 /**
@@ -155,6 +164,8 @@ async function oneStep(b: Building, ctx: SelfTestContext, what: string, title: s
   const had = new Set(sources(b.copy).keys()), before = b.hash(), depth = b.edits.undoStack.length;
   const ok = await b.reloading(act);
   const step = b.edits.undoStack.at(-1)?.title;
+  // No new step: an undo now would pop an earlier one (the arrow's insert) and mislead.
+  if (b.edits.undoStack.length !== depth + 1) return ctx.check(false, `build: ${what} added ${b.edits.undoStack.length - depth} undo steps, not one (error ${b.edits.lastError ?? b.s.error ?? 'none'})`);
   const seen = ok && (await landed());
   ctx.check(seen && step === title && b.edits.undoStack.length === depth + 1 && b.hash() !== before,
     `build: ${what} is one '${step ?? 'none'}' step (want '${title}', stack ${b.edits.undoStack.length - depth}, landed ${seen}; error ${b.edits.lastError ?? b.s.error ?? 'none'}, status ${b.s.status ?? 'none'})`);
@@ -214,24 +225,42 @@ function boxOf(html: string): { w: number; h: number } | undefined {
   return w > 0 && h > 0 ? { w, h } : undefined;
 }
 
-/** Insert Image of ucf.png at the file's aspect; with it in, validate shows no new errors; one undo takes it out. */
-async function insertImage(b: Building, ctx: SelfTestContext, at: Hold, baseline: readonly string[], log: string[]): Promise<boolean> {
-  const png = readFileSync(join(b.copy, IMAGE));
-  const natural = { w: png.readUInt32BE(16), h: png.readUInt32BE(20) };
+/** The width and height in a PNG's IHDR, or undefined when `file` is missing or not a PNG. */
+function pngSize(file: string): { w: number; h: number } | undefined {
+  const png = existsSync(file) ? readFileSync(file) : undefined;
+  return png && png.length >= 24 && png.subarray(0, 8).equals(PNG_SIGNATURE) ? { w: png.readUInt32BE(16), h: png.readUInt32BE(20) } : undefined;
+}
+
+/** The ids of the <img>s on the canvas. */
+async function imgIds(b: Building): Promise<string[]> {
+  const ids = await b.call(IMG_IDS_JS);
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && !!id) : [];
+}
+
+/** Insert Image of `image` at the file's aspect; with it in, validate shows no new errors; one undo takes it out. */
+async function insertImage(b: Building, ctx: SelfTestContext, at: Hold, image: string, baseline: readonly string[], log: string[]): Promise<boolean> {
+  const file = join(b.copy, image);
+  if (!existsSync(file)) { ctx.log(`build: no ${image} in the talk, Insert Image of it skipped`); return true; }
+  const natural = pngSize(file);
+  if (!ctx.check(!!natural, `build: ${image} is a PNG whose size can be read`) || !natural) return false;
   await goToHold(b.app, at.index);
+  const was = b.sel, had = new Set(await imgIds(b));
   const landed = async () => {
-    // The new <img> on the canvas (its asset is ucf-<hash>.png), selected or not.
-    const found = await b.call('return document.querySelector(\'img[src*="ucf-"]\')?.id ?? null');
-    const id = typeof found === 'string' && found ? found : undefined;
+    // insertComposed selects the new image; an <img> id new on the canvas is only a logged fallback.
+    const selected = (await waitFor(5, () => !!b.sel && b.sel !== was)) ? b.sel : undefined;
+    const fresh = (await imgIds(b)).filter((id) => !had.has(id));
+    const isPicked = !!selected && fresh.includes(selected), id = isPicked ? selected : fresh.length === 1 ? fresh[0] : undefined;
     const box = id ? boxOf(await b.html(id)) : undefined;
     const aspect = box ? box.w / box.h / (natural.w / natural.h) : NaN;
-    ctx.check(Math.abs(aspect - 1) <= ASPECT_SLACK, `build: the image #${id ?? 'none'} is ${box ? `${box.w}x${box.h}` : 'unsized'}, at ${IMAGE}'s ${natural.w}x${natural.h} aspect`);
-    const now = await b.errors(), fresh = now?.filter((e) => !baseline.includes(e)) ?? [];
-    log.push(`image: #${id ?? 'none'} (selection #${b.sel ?? 'none'}) ${box ? `${box.w}x${box.h}` : 'unsized'}, new errors: ${fresh.join('; ') || 'none'}`);
-    ctx.check(!!now && fresh.length === 0, `build: validate shows no new errors with the image in (${now ? fresh.join('; ') || 'none new' : 'talk.build did not answer'})`);
+    // Known A8.7 issue: the selection sometimes stays empty (selectAfterReload's pending id used up by an earlier boot).
+    if (!isPicked) ctx.log(`build: Insert Image of ${image} left #${b.sel ?? 'none'} selected, not the new image; found it as the one new <img> #${id ?? 'none'}`);
+    ctx.check(Math.abs(aspect - 1) <= ASPECT_SLACK, `build: the image #${id ?? 'none'} is ${box ? `${box.w}x${box.h}` : 'unsized'}, at ${image}'s ${natural.w}x${natural.h} aspect`);
+    const now = await b.errors(), added = now ? newErrors(baseline, now) : [];
+    log.push(`image ${image}: #${id ?? 'none'} (selected ${isPicked}) ${box ? `${box.w}x${box.h}` : 'unsized'}, new errors: ${added.join('; ') || 'none'}`);
+    ctx.check(!!now && added.length === 0, `build: validate shows no new errors with ${image} in (${now ? added.join('; ') || 'none new' : 'talk.build did not answer'})`);
     return !!box;
   };
-  return oneStep(b, ctx, `Insert Image of ${IMAGE}`, 'Insert image', () => choosing(join(b.copy, IMAGE), () => b.app.dispatch({ type: 'build.insertImage' })), landed, true);
+  return oneStep(b, ctx, `Insert Image of ${image}`, 'Insert image', () => choosing(file, () => b.app.dispatch({ type: 'build.insertImage' })), landed, true);
 }
 
 /**
