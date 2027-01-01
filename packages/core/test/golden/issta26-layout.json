@@ -1,0 +1,1368 @@
+{
+  "beats": [
+    {
+      "id": "line.title",
+      "chapter": "line",
+      "label": "Title",
+      "notes": "Thank you. I am Kevin Moran from UCF. Joint work with colleagues at UCF, William & Mary, and Minnesota; Junayed Mahmud led it. The question in the title is literal.",
+      "start": 0,
+      "lastEnd": 4.3,
+      "hold": 5,
+      "auto": false,
+      "at": 5,
+      "backup": false,
+      "dark": false,
+      "number": 1
+    },
+    {
+      "id": "line.fifteen",
+      "chapter": "line",
+      "label": "Fifteen years",
+      "notes": "One line. GenProg searched over edits. PAR brought templates from human fixes. Defects4J gave everyone a shared benchmark in 2014. Prophet and Angelix, TBar, then translation models, then execution feedback, then a conversation with an LLM, and by 2024 agents.",
+      "start": 5,
+      "lastEnd": 8.5,
+      "hold": 8.5,
+      "auto": false,
+      "at": 13.5,
+      "backup": false,
+      "dark": false,
+      "number": 2
+    },
+    {
+      "id": "line.measured",
+      "chapter": "line",
+      "label": "Where it was measured",
+      "notes": "Every one of these was evaluated on benchmarks like these. They share one property: library and framework code checked by unit tests.",
+      "start": 13.5,
+      "lastEnd": 7.157142857142858,
+      "hold": 7,
+      "auto": false,
+      "at": 20.5,
+      "backup": false,
+      "dark": false,
+      "number": 3
+    },
+    {
+      "id": "line.never",
+      "chapter": "line",
+      "label": "Where it never went",
+      "notes": "The line never reached this. UI-centric programs. Mobile apps. The UI is nearly half of user-facing software, bugs are everywhere in it, and it is hard to test, which is exactly why repair research skipped it.",
+      "start": 20.5,
+      "lastEnd": 6.8,
+      "hold": 7,
+      "auto": false,
+      "at": 27.5,
+      "backup": false,
+      "dark": false,
+      "number": 4
+    },
+    {
+      "id": "phone.exploded",
+      "chapter": "phone",
+      "label": "Exploded view",
+      "notes": "Four reasons UI code is different, all visible in Android. The layout lives in XML, not in code. The code that reacts to a tap is a listener, and the framework decides when it runs. The screen has state. And the framework pauses, destroys, and re-creates it. Myers called this inside-out programming.",
+      "start": 27.5,
+      "lastEnd": 5.7,
+      "hold": 8.5,
+      "auto": false,
+      "at": 36,
+      "backup": false,
+      "dark": false,
+      "number": 5
+    },
+    {
+      "id": "phone.layout",
+      "chapter": "phone",
+      "label": "Layout",
+      "notes": "The layout is declared in XML, not drawn in code. Each view in that file becomes a view on screen, and the framework lays them out.",
+      "start": 36,
+      "lastEnd": 4.2,
+      "hold": 5,
+      "auto": false,
+      "at": 41,
+      "backup": false,
+      "dark": false,
+      "number": 6
+    },
+    {
+      "id": "phone.listeners",
+      "chapter": "phone",
+      "label": "Event listeners",
+      "notes": "The code that reacts to a tap is a listener. The user acts, and the framework decides which listener runs and in what order. Control is inverted. Myers called this inside-out programming.",
+      "start": 41,
+      "lastEnd": 2.7,
+      "hold": 5,
+      "auto": false,
+      "at": 46,
+      "backup": false,
+      "dark": false,
+      "number": 7
+    },
+    {
+      "id": "phone.state",
+      "chapter": "phone",
+      "label": "State",
+      "notes": "The screen has state. Where the user scrolled to, which comment they collapsed. That state is held by the screen, and it has to be kept.",
+      "start": 46,
+      "lastEnd": 3.7,
+      "hold": 5,
+      "auto": false,
+      "at": 51,
+      "backup": false,
+      "dark": false,
+      "number": 8
+    },
+    {
+      "id": "phone.lifecycle",
+      "chapter": "phone",
+      "label": "Lifecycle",
+      "notes": "And the framework pauses, destroys, and re-creates that screen whenever it likes. Rotate the phone, switch apps and come back. Anything the code did not save is gone. The output is a rendered screen, and that is what a repair tool has to reason about.",
+      "start": 51,
+      "lastEnd": 3.2,
+      "hold": 5.5,
+      "auto": false,
+      "at": 56.5,
+      "backup": false,
+      "dark": false,
+      "number": 9
+    },
+    {
+      "id": "phone.crash",
+      "chapter": "phone",
+      "label": "Crash",
+      "notes": "Prior work on 180 real Android bug reports groups them into four types. Crashes.",
+      "start": 56.5,
+      "lastEnd": 3.1,
+      "hold": 4,
+      "auto": false,
+      "at": 60.5,
+      "backup": false,
+      "dark": false,
+      "number": 10
+    },
+    {
+      "id": "phone.output",
+      "chapter": "phone",
+      "label": "Output",
+      "notes": "Output errors: the app computes or shows the wrong thing. These are the most common type in our real bugs.",
+      "start": 60.5,
+      "lastEnd": 0.9,
+      "hold": 2,
+      "auto": false,
+      "at": 62.5,
+      "backup": false,
+      "dark": false,
+      "number": 11
+    },
+    {
+      "id": "phone.cosmetic",
+      "chapter": "phone",
+      "label": "Cosmetic",
+      "notes": "Cosmetic issues: clipped, misplaced, or mis-styled components. The function is there, the rendering is wrong.",
+      "start": 62.5,
+      "lastEnd": 0.9,
+      "hold": 2,
+      "auto": false,
+      "at": 64.5,
+      "backup": false,
+      "dark": false,
+      "number": 12
+    },
+    {
+      "id": "phone.navigation",
+      "chapter": "phone",
+      "label": "Navigation",
+      "notes": "And navigation issues: the user ends up on the wrong screen, or cannot get to the right one. We use these four types throughout.",
+      "start": 64.5,
+      "lastEnd": 1,
+      "hold": 2,
+      "auto": false,
+      "at": 66.5,
+      "backup": false,
+      "dark": false,
+      "number": 13
+    },
+    {
+      "id": "bug.bug",
+      "chapter": "bug",
+      "label": "The bug",
+      "notes": "Harmonic is a Hacker News reader. Issue 114, as filed. You long-press a link in a comment. The context menu opens, which is right. And the link opens in the browser, which is wrong.",
+      "start": 66.5,
+      "lastEnd": 5.7,
+      "hold": 7,
+      "auto": false,
+      "at": 73.5,
+      "backup": false,
+      "dark": false,
+      "number": 14
+    },
+    {
+      "id": "bug.why",
+      "chapter": "bug",
+      "label": "Why it happens",
+      "notes": "Two listeners on one view. The long press reaches onItemClick and opens the menu. The ordinary click listener on the link fires as well and opens the browser. The framework orders them, and nothing in the code arbitrates.",
+      "start": 73.5,
+      "lastEnd": 6.8,
+      "hold": 8,
+      "auto": false,
+      "at": 81.5,
+      "backup": false,
+      "dark": false,
+      "number": 15
+    },
+    {
+      "id": "bug.fix",
+      "chapter": "bug",
+      "label": "The fix",
+      "notes": "The developer added a flag on the adapter. It is set while the menu is showing, consulted by the link listener, and cleared when the menu is dismissed. Nine lines across two methods. The difficulty is not the size. It is knowing that two listeners share a view and that the only way to arbitrate is state that outlives a single event.",
+      "start": 81.5,
+      "lastEnd": 4.4,
+      "hold": 5,
+      "auto": false,
+      "at": 86.5,
+      "backup": false,
+      "dark": false,
+      "number": 16
+    },
+    {
+      "id": "bug.fixed",
+      "chapter": "bug",
+      "label": "Fixed",
+      "notes": "Same gesture on the fixed build. The long press opens the menu, the click reaches the flag and stops. No browser.",
+      "start": 86.5,
+      "lastEnd": 4.2,
+      "hold": 5,
+      "auto": false,
+      "at": 91.5,
+      "backup": false,
+      "dark": false,
+      "number": 17
+    },
+    {
+      "id": "bug.none",
+      "chapter": "bug",
+      "label": "No tool fixed it",
+      "notes": "None of the five tools in our study produced a plausible patch for this bug. Hold that thought. We come back to it at the end.",
+      "start": 91.5,
+      "lastEnd": 3.6,
+      "hold": 4.5,
+      "auto": false,
+      "at": 96,
+      "backup": false,
+      "dark": false,
+      "number": 18
+    },
+    {
+      "id": "dfb.title",
+      "chapter": "dfb",
+      "label": "DroidFixBench",
+      "notes": "So we built DroidFixBench, the first Android bug benchmark made for program repair.",
+      "start": 96,
+      "lastEnd": 3.2,
+      "hold": 4.5,
+      "auto": false,
+      "at": 100.5,
+      "backup": false,
+      "dark": false,
+      "number": 19
+    },
+    {
+      "id": "dfb.needs",
+      "chapter": "dfb",
+      "label": "What a repair tool needs",
+      "notes": "To run any of these tools on a UI bug you need five things, and every one of them was missing from the Android bug datasets that existed. A buggy snapshot that compiles. The fault localized to the statement. The developer's fix. GUI tests that fail on the bug and pass on the fix. And a description. So we built DroidFixBench.",
+      "start": 100.5,
+      "lastEnd": 5.6,
+      "hold": 8,
+      "auto": false,
+      "at": 108.5,
+      "backup": false,
+      "dark": false,
+      "number": 20
+    },
+    {
+      "id": "dfb.sources",
+      "chapter": "dfb",
+      "label": "Three sources",
+      "notes": "Three sources of candidate bugs: our AndroR2+ dataset, the issue trackers of five recently updated F-Droid apps, and the FBO4A reports from Johnson et al. Every candidate then goes through five steps.",
+      "start": 108.5,
+      "lastEnd": 2.2,
+      "hold": 2.3,
+      "auto": false,
+      "at": 110.8,
+      "backup": false,
+      "dark": false,
+      "number": 21
+    },
+    {
+      "id": "dfb.build",
+      "chapter": "dfb",
+      "label": "Build",
+      "notes": "Build the buggy commit. Gradle versions, dead dependencies. Many historical snapshots never build at all.",
+      "start": 110.8,
+      "lastEnd": 2,
+      "hold": 2.1,
+      "auto": false,
+      "at": 112.9,
+      "backup": false,
+      "dark": false,
+      "number": 22
+    },
+    {
+      "id": "dfb.reproduce",
+      "chapter": "dfb",
+      "label": "Reproduce",
+      "notes": "Reproduce it on a Pixel 2 emulator with Android 9, following the steps in the report.",
+      "start": 112.9,
+      "lastEnd": 1.6,
+      "hold": 2,
+      "auto": false,
+      "at": 114.9,
+      "backup": false,
+      "dark": false,
+      "number": 23
+    },
+    {
+      "id": "dfb.localize",
+      "chapter": "dfb",
+      "label": "Localize",
+      "notes": "Localize the fault. Diff the buggy and fixed commits; two authors mark the statements that matter.",
+      "start": 114.9,
+      "lastEnd": 1.7,
+      "hold": 2,
+      "auto": false,
+      "at": 116.9,
+      "backup": false,
+      "dark": false,
+      "number": 24
+    },
+    {
+      "id": "dfb.tests",
+      "chapter": "dfb",
+      "label": "Write tests",
+      "notes": "Write two GUI tests, both fail-to-pass: one reproduces the report directly, one reaches the same bug through the surrounding UI.",
+      "start": 116.9,
+      "lastEnd": 1.7,
+      "hold": 2,
+      "auto": false,
+      "at": 118.9,
+      "backup": false,
+      "dark": false,
+      "number": 25
+    },
+    {
+      "id": "dfb.validate",
+      "chapter": "dfb",
+      "label": "Validate",
+      "notes": "Validate. Both tests flip from fail to pass between the buggy and fixed builds. Five steps per bug, and this is where the months went.",
+      "start": 118.9,
+      "lastEnd": 1.9,
+      "hold": 2,
+      "auto": false,
+      "at": 120.9,
+      "backup": false,
+      "dark": false,
+      "number": 26
+    },
+    {
+      "id": "dfb.fifty",
+      "chapter": "dfb",
+      "label": "Fifty real bugs",
+      "notes": "Fifty real bugs from twenty-three apps. Twelve crashes, twenty-five output errors, nine cosmetic, four navigation. Twenty-seven are fixed in one method and twenty-three across several. The largest fix changes ninety-two lines. These are not toy bugs, and this took several person-months.",
+      "start": 120.9,
+      "lastEnd": 4.3,
+      "hold": 5.5,
+      "auto": false,
+      "at": 126.4,
+      "backup": false,
+      "dark": false,
+      "number": 27
+    },
+    {
+      "id": "dfb.before",
+      "chapter": "dfb",
+      "label": "The mutant, before",
+      "notes": "This is launchPreferenceScreen in GPSLogger as the developers wrote it. MDroid+ has ten Android-specific mutation operators. On the next click it applies NullIntent here, and we build the mutant, run it, and describe what we see.",
+      "start": 126.4,
+      "lastEnd": 1.8,
+      "hold": 2,
+      "auto": false,
+      "at": 128.4,
+      "backup": false,
+      "dark": false,
+      "number": 28
+    },
+    {
+      "id": "dfb.mutant",
+      "chapter": "dfb",
+      "label": "A mutant",
+      "notes": "The synthetic half. We ran MDroid+, our Android-specific mutation tool, on the same five apps, keeping only mutants in Activities and Fragments so the bug shows on screen. This one replaces an Intent with null in GPSLogger. We built it, reproduced it on the emulator, and wrote the description from what we saw.",
+      "start": 128.4,
+      "lastEnd": 4.2,
+      "hold": 5.4,
+      "auto": false,
+      "at": 133.8,
+      "backup": false,
+      "dark": false,
+      "number": 29
+    },
+    {
+      "id": "dfb.synthetic",
+      "chapter": "dfb",
+      "label": "Forty-six synthetic bugs",
+      "notes": "Forty-six bugs across ten operators. Single-statement, single-method, with a known fix. They give us the easy end of the difficulty range. The real bugs give us the hard end.",
+      "start": 133.8,
+      "lastEnd": 2.65,
+      "hold": 3.5,
+      "auto": false,
+      "at": 137.3,
+      "backup": false,
+      "dark": false,
+      "number": 30
+    },
+    {
+      "id": "tools.rr",
+      "chapter": "tools",
+      "label": "RewardRepair",
+      "notes": "RewardRepair is a neural machine translation model, trained with compilation and test feedback. We used the authors' pre-trained model. It sees the buggy line and its method, nothing else. No report, no tests.",
+      "start": 137.3,
+      "lastEnd": 4.66,
+      "hold": 5.8,
+      "auto": false,
+      "at": 143.1,
+      "backup": false,
+      "dark": false,
+      "number": 31
+    },
+    {
+      "id": "tools.ntr",
+      "chapter": "tools",
+      "label": "NTR",
+      "notes": "NTR predicts which fix template applies and then has CodeLlama fill the template in. The templates come from traditional Java repair. None of them was designed for UI code.",
+      "start": 143.1,
+      "lastEnd": 3.2,
+      "hold": 5,
+      "auto": false,
+      "at": 148.1,
+      "backup": false,
+      "dark": false,
+      "number": 32
+    },
+    {
+      "id": "tools.d4c",
+      "chapter": "tools",
+      "label": "D4C",
+      "notes": "D4C prompts GPT-4 once with the method, the report, and the failing test, and asks for the whole function back. The response on screen is real patch 62 for this bug. It builds, it passes the tests, and it is not a fix.",
+      "start": 148.1,
+      "lastEnd": 2.7,
+      "hold": 5,
+      "auto": false,
+      "at": 153.1,
+      "backup": false,
+      "dark": false,
+      "number": 33
+    },
+    {
+      "id": "tools.cr",
+      "chapter": "tools",
+      "label": "ChatRepair",
+      "notes": "ChatRepair holds a conversation with GPT-3.5. It proposes a patch, runs the tests, and feeds the failure back into the next prompt, up to a hundred times on a real bug. It is the first tool here that sees its own test results.",
+      "start": 153.1,
+      "lastEnd": 4.6,
+      "hold": 5,
+      "auto": false,
+      "at": 158.1,
+      "backup": false,
+      "dark": false,
+      "number": 34
+    },
+    {
+      "id": "tools.oh",
+      "chapter": "tools",
+      "label": "OpenHands",
+      "notes": "OpenHands is a software engineering agent. It reads, edits, and runs commands in a sandbox until it decides it is done. We ran it with Qwen2.5-Coder, one patch per bug. Released code and default settings for all five.",
+      "start": 158.1,
+      "lastEnd": 3.75,
+      "hold": 5,
+      "auto": false,
+      "at": 163.1,
+      "backup": false,
+      "dark": false,
+      "number": 35
+    },
+    {
+      "id": "tools.pipeline",
+      "chapter": "tools",
+      "label": "Patch evaluation methodology",
+      "notes": "Every patch goes through the same pipeline. Splice it into the buggy snapshot, build the whole app, install it, run the two GUI tests on the emulator. A patch that builds and passes is plausible. Two authors then judge every plausible patch: correct if it is semantically the developer's fix, overfit if it passes only by targeting what the tests check. Three thousand and forty-nine patches.",
+      "start": 163.1,
+      "lastEnd": 9.675,
+      "hold": 10.2,
+      "auto": false,
+      "at": 173.3,
+      "backup": false,
+      "dark": false,
+      "number": 36
+    },
+    {
+      "id": "results.rq1",
+      "chapter": "results",
+      "label": "Effectiveness on synthetic bugs",
+      "notes": "RQ1, the synthetic bugs. Each bar is all of a tool's patches. Green is correct. The three tools built on large LLMs do well: OpenHands is correct on thirty-nine of forty-six, ChatRepair on sixty-seven percent of its patches, D4C on half. NTR, with templates written for traditional code, drops to seventeen percent. RewardRepair, with no report and no tests, almost never. Forty-one of forty-six bugs were fixed by at least one tool.",
+      "start": 173.3,
+      "lastEnd": 5.3,
+      "hold": 7,
+      "auto": false,
+      "at": 180.3,
+      "backup": false,
+      "dark": false,
+      "number": 37
+    },
+    {
+      "id": "results.rq2",
+      "chapter": "results",
+      "label": "Effectiveness on real bugs",
+      "notes": "RQ2, the real bugs. Same chart, same tools. The green nearly disappears. The best correct rate is OpenHands at twelve percent. ChatRepair reaches thirty-four percent plausible, but most of those do not match the developer. And look at the light gray. For three of the five tools, most patches do not even build. Eleven of fifty bugs were fixed by at least one tool, and they are the simple ones.",
+      "start": 180.3,
+      "lastEnd": 4,
+      "hold": 6.5,
+      "auto": false,
+      "at": 186.8,
+      "backup": false,
+      "dark": false,
+      "number": 38
+    },
+    {
+      "id": "results.overview",
+      "chapter": "results",
+      "label": "Results overview",
+      "notes": "Forty-one of forty-six, eleven of fifty. And the single biggest reason is the most basic one. Sixty-seven percent of the patches for real bugs did not compile. The tools reference things that do not exist in the project.",
+      "start": 186.8,
+      "lastEnd": 3.6,
+      "hold": 5,
+      "auto": false,
+      "at": 191.8,
+      "backup": false,
+      "dark": false,
+      "number": 39
+    },
+    {
+      "id": "results.limits",
+      "chapter": "results",
+      "label": "A preview of the limitations",
+      "notes": "A preview of what we will see in the taxonomy. TrainerApp, bug 1641: the report says the slider's training type is never stored. The real widget is a Spinner with an id the tools never saw. So they guess. D4C invents a component id and the build fails; ten patches, five different guessed ids. OpenHands invents methods that sound right and do not exist. Another D4C patch adds two methods and leaves them empty. And on FieldBook, NTR navigates to an Activity that does not exist. The tools see one method and a report, and they guess the rest.",
+      "start": 191.8,
+      "lastEnd": 9.1,
+      "hold": 9.5,
+      "auto": false,
+      "at": 201.3,
+      "backup": false,
+      "dark": false,
+      "number": 40
+    },
+    {
+      "id": "results.overfit",
+      "chapter": "results",
+      "label": "Overfitting",
+      "notes": "And overfitting is real. PSLab, bug 2678. The fix rounds a seek arc's progress into degrees. One plausible patch assigns zero. Both tests pass. Nineteen patches on the real bugs overfit this way. GUI tests are expensive to write, so each bug has two, and two leave room for this.",
+      "start": 201.3,
+      "lastEnd": 4.4,
+      "hold": 5.5,
+      "auto": false,
+      "at": 206.8,
+      "backup": false,
+      "dark": false,
+      "number": 41
+    },
+    {
+      "id": "results.nine",
+      "chapter": "results",
+      "label": "Nine categories",
+      "notes": "RQ3. We open-coded a statistically significant sample of 379 failed patches across all tools and both datasets. Three annotators, a gold set, two labels per patch. Nine categories. The piles with the green dot are specific to Android UI code.",
+      "start": 206.8,
+      "lastEnd": 4.46,
+      "hold": 6.5,
+      "auto": false,
+      "at": 213.3,
+      "backup": false,
+      "dark": false,
+      "number": 42
+    },
+    {
+      "id": "results.ui",
+      "chapter": "results",
+      "label": "UI-specific failures",
+      "notes": "Four of the nine categories are specific to UI code: GUI constructs, Android APIs, Activities and Intents, and threading on the UI thread. Together, 159 of 379. Forty-two percent of failures are about the UI, not about Java. And the individual causes are telling. Thirty-seven patches call a method that does not exist. Thirty-five reference a component ID that does not exist. Eighteen reference an Activity that does not exist. The tools are hallucinating the vocabulary of the app.",
+      "start": 213.3,
+      "lastEnd": 3.16,
+      "hold": 5,
+      "auto": false,
+      "at": 218.3,
+      "backup": false,
+      "dark": false,
+      "number": 43
+    },
+    {
+      "id": "impl.im1",
+      "chapter": "impl",
+      "label": "Implication 1",
+      "notes": "Four implications for anyone building repair tools for this domain. One. Do not make the tool guess the GUI vocabulary. Component IDs, Activities, Fragments. Fifty-five of the sampled failures hallucinated one of these. Hand them over.",
+      "start": 218.3,
+      "lastEnd": 3.8,
+      "hold": 4.5,
+      "auto": false,
+      "at": 222.8,
+      "backup": false,
+      "dark": false,
+      "number": 44
+    },
+    {
+      "id": "impl.im2",
+      "chapter": "impl",
+      "label": "Implication 2",
+      "notes": "Two. Expose the project's APIs. Fifty-two failures called methods that do not exist or called them wrong. The fix is often one class away from the buggy method, and the tool cannot see it.",
+      "start": 222.8,
+      "lastEnd": 3.1,
+      "hold": 4.5,
+      "auto": false,
+      "at": 227.3,
+      "backup": false,
+      "dark": false,
+      "number": 45
+    },
+    {
+      "id": "impl.im3",
+      "chapter": "impl",
+      "label": "Implication 3",
+      "notes": "Three. The UI itself is context. Screenshots and recordings of the bug and the surrounding screens carry information the text does not.",
+      "start": 227.3,
+      "lastEnd": 3.2,
+      "hold": 4.5,
+      "auto": false,
+      "at": 231.8,
+      "backup": false,
+      "dark": false,
+      "number": 46
+    },
+    {
+      "id": "impl.im4",
+      "chapter": "impl",
+      "label": "Implication 4",
+      "notes": "Four. Put the build in the loop. Seventeen hundred of the three thousand patches never compiled. A tool that compiles before it answers, and reads the compiler's errors, removes that class of failure entirely. Keep that one in mind.",
+      "start": 231.8,
+      "lastEnd": 4.3,
+      "hold": 5,
+      "auto": false,
+      "at": 236.8,
+      "backup": false,
+      "dark": false,
+      "number": 47
+    },
+    {
+      "id": "impl.summary",
+      "chapter": "impl",
+      "label": "Summary",
+      "notes": "To sum up. DroidFixBench is the first Android bug benchmark built for program repair. Five techniques, three thousand patches. Modern tools handle small UI bugs; on real ones the best tool fixes six of fifty, and forty-two percent of failures are specifically about UI code. The benchmark, the Docker harness for each tool, every patch, and the codebooks are on GitHub and archived on Zenodo.",
+      "start": 236.8,
+      "lastEnd": 3.1,
+      "hold": 4,
+      "auto": false,
+      "at": 240.8,
+      "backup": false,
+      "dark": false,
+      "number": 48
+    },
+    {
+      "id": "omt.omt",
+      "chapter": "omt",
+      "label": "One more thing",
+      "notes": "One more thing.",
+      "start": 240.8,
+      "lastEnd": 2.7,
+      "hold": 4,
+      "auto": false,
+      "at": 244.8,
+      "backup": false,
+      "dark": true,
+      "number": 49
+    },
+    {
+      "id": "omt.setup",
+      "chapter": "omt",
+      "label": "The setup",
+      "notes": "Placeholder notes for the example study: three tools, fifty example cases, four settings, six hundred runs. Every number in this chapter is invented for the test fixture.",
+      "start": 244.8,
+      "lastEnd": 7.996,
+      "hold": 9,
+      "auto": false,
+      "at": 253.8,
+      "backup": false,
+      "dark": true,
+      "number": 50
+    },
+    {
+      "id": "omt.but",
+      "chapter": "omt",
+      "label": "But",
+      "notes": "Every run of the example study. Fifty cases across, twelve setting rows down. The colours show invented outcomes for the test fixture.",
+      "start": 253.8,
+      "lastEnd": 6.3,
+      "hold": 8,
+      "auto": false,
+      "at": 261.8,
+      "backup": false,
+      "dark": true,
+      "number": 51
+    },
+    {
+      "id": "omt.thanks",
+      "chapter": "omt",
+      "label": "Thank you",
+      "notes": "So, how far are we? What remains is the hard part of UI programming, the part that is hard for people too: scope, lifecycle, state, and what a correct fix even is when there are many. The benchmark and the package are public. Thank you. Happy to take questions.",
+      "start": 261.8,
+      "lastEnd": 3.6,
+      "hold": 5,
+      "auto": false,
+      "at": 266.8,
+      "backup": false,
+      "dark": true,
+      "number": 52
+    },
+    {
+      "id": "omt.sparsh",
+      "chapter": "omt",
+      "label": "Sparsh",
+      "notes": "And one more thing. Sparsh Pandey is an undergraduate in my lab and a co-author on this paper, and he is applying to PhD programs in CS and software engineering this cycle. If you are recruiting, talk to him.",
+      "start": 266.8,
+      "lastEnd": 3.9,
+      "hold": 4.5,
+      "auto": false,
+      "at": 271.3,
+      "backup": false,
+      "dark": true,
+      "number": 53
+    },
+    {
+      "id": "backup.backup",
+      "chapter": "backup",
+      "label": "Backup",
+      "notes": "Backup slides.",
+      "start": 271.3,
+      "lastEnd": 1.4,
+      "hold": 2,
+      "auto": false,
+      "at": 273.3,
+      "backup": true,
+      "dark": true,
+      "number": 1
+    },
+    {
+      "id": "backup.agent",
+      "chapter": "backup",
+      "label": "A tool at work",
+      "notes": "An invented transcript of an example tool run. It reads two files and patches one; the check fails; it strengthens the patch and the check passes.",
+      "start": 273.3,
+      "lastEnd": 28.8,
+      "hold": 30.5,
+      "auto": false,
+      "at": 303.8,
+      "backup": true,
+      "dark": true,
+      "number": 2
+    },
+    {
+      "id": "backup.headline",
+      "chapter": "backup",
+      "label": "The headline",
+      "notes": "Placeholder headline numbers for the example study. They are invented for the test fixture.",
+      "start": 303.8,
+      "lastEnd": 3.1,
+      "hold": 5,
+      "auto": false,
+      "at": 308.8,
+      "backup": true,
+      "dark": true,
+      "number": 3
+    },
+    {
+      "id": "backup.patches",
+      "chapter": "backup",
+      "label": "Twelve variants, one task",
+      "notes": "Placeholder notes for the twelve variants of one example task.",
+      "start": 308.8,
+      "lastEnd": 6.4,
+      "hold": 8.5,
+      "auto": false,
+      "at": 317.3,
+      "backup": true,
+      "dark": true,
+      "number": 4
+    },
+    {
+      "id": "backup.tests",
+      "chapter": "backup",
+      "label": "Setting Y",
+      "notes": "Placeholder notes: setting Y changes the outcome more than setting X.",
+      "start": 317.3,
+      "lastEnd": 4.8,
+      "hold": 6.5,
+      "auto": false,
+      "at": 323.8,
+      "backup": true,
+      "dark": true,
+      "number": 5
+    },
+    {
+      "id": "backup.why",
+      "chapter": "backup",
+      "label": "Why runs fail",
+      "notes": "Placeholder notes for the six failure categories of the example study.",
+      "start": 323.8,
+      "lastEnd": 4.3,
+      "hold": 6.5,
+      "auto": false,
+      "at": 330.3,
+      "backup": true,
+      "dark": true,
+      "number": 6
+    },
+    {
+      "id": "backup.syntax",
+      "chapter": "backup",
+      "label": "One word at a time",
+      "notes": "Each word of the line animates in its turn.",
+      "start": 330.3,
+      "lastEnd": 1.9,
+      "hold": 3,
+      "auto": false,
+      "at": 333.3,
+      "backup": true,
+      "dark": true,
+      "number": 7
+    },
+    {
+      "id": "backup.twotests",
+      "chapter": "backup",
+      "label": "Two tests per bug",
+      "notes": "On the fixed build the same test finds the menu and passes. Both tests are fail-to-pass: test 1 reproduces the report directly, test 2 reaches the same bug through the surrounding UI with several assertions. Each test takes about two and a half minutes on the emulator.",
+      "start": 333.3,
+      "lastEnd": 7.8,
+      "hold": 9.2,
+      "auto": false,
+      "at": 342.5,
+      "backup": true,
+      "dark": false,
+      "number": 8
+    }
+  ],
+  "chapters": [
+    {
+      "id": "line",
+      "label": "The line",
+      "at": 0,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "phone",
+      "label": "Inside the phone",
+      "at": 27.6,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "bug",
+      "label": "One bug",
+      "at": 66.6,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "dfb",
+      "label": "DroidFixBench",
+      "at": 96.1,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "tools",
+      "label": "Five tools",
+      "at": 137.4,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "results",
+      "label": "Results",
+      "at": 173.4,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "impl",
+      "label": "Implications",
+      "at": 218.4,
+      "dark": false,
+      "private": false,
+      "backup": false
+    },
+    {
+      "id": "omt",
+      "label": "One more thing",
+      "at": 240.9,
+      "dark": true,
+      "private": true,
+      "backup": false
+    },
+    {
+      "id": "backup",
+      "label": "Backup",
+      "at": 271.4,
+      "dark": true,
+      "private": true,
+      "backup": true
+    }
+  ],
+  "duration": 343,
+  "darkWindows": [
+    [
+      240.8,
+      333.3
+    ]
+  ],
+  "checkpoints": [
+    {
+      "at": 5,
+      "label": "Title",
+      "notes": "Thank you. I am Kevin Moran from UCF. Joint work with colleagues at UCF, William & Mary, and Minnesota; Junayed Mahmud led it. The question in the title is literal.",
+      "backup": false,
+      "id": "line.title"
+    },
+    {
+      "at": 13.5,
+      "label": "Fifteen years",
+      "notes": "One line. GenProg searched over edits. PAR brought templates from human fixes. Defects4J gave everyone a shared benchmark in 2014. Prophet and Angelix, TBar, then translation models, then execution feedback, then a conversation with an LLM, and by 2024 agents.",
+      "backup": false,
+      "id": "line.fifteen"
+    },
+    {
+      "at": 20.5,
+      "label": "Where it was measured",
+      "notes": "Every one of these was evaluated on benchmarks like these. They share one property: library and framework code checked by unit tests.",
+      "backup": false,
+      "id": "line.measured"
+    },
+    {
+      "at": 27.5,
+      "label": "Where it never went",
+      "notes": "The line never reached this. UI-centric programs. Mobile apps. The UI is nearly half of user-facing software, bugs are everywhere in it, and it is hard to test, which is exactly why repair research skipped it.",
+      "backup": false,
+      "id": "line.never"
+    },
+    {
+      "at": 36,
+      "label": "Exploded view",
+      "notes": "Four reasons UI code is different, all visible in Android. The layout lives in XML, not in code. The code that reacts to a tap is a listener, and the framework decides when it runs. The screen has state. And the framework pauses, destroys, and re-creates it. Myers called this inside-out programming.",
+      "backup": false,
+      "id": "phone.exploded"
+    },
+    {
+      "at": 41,
+      "label": "Layout",
+      "notes": "The layout is declared in XML, not drawn in code. Each view in that file becomes a view on screen, and the framework lays them out.",
+      "backup": false,
+      "id": "phone.layout"
+    },
+    {
+      "at": 46,
+      "label": "Event listeners",
+      "notes": "The code that reacts to a tap is a listener. The user acts, and the framework decides which listener runs and in what order. Control is inverted. Myers called this inside-out programming.",
+      "backup": false,
+      "id": "phone.listeners"
+    },
+    {
+      "at": 51,
+      "label": "State",
+      "notes": "The screen has state. Where the user scrolled to, which comment they collapsed. That state is held by the screen, and it has to be kept.",
+      "backup": false,
+      "id": "phone.state"
+    },
+    {
+      "at": 56.5,
+      "label": "Lifecycle",
+      "notes": "And the framework pauses, destroys, and re-creates that screen whenever it likes. Rotate the phone, switch apps and come back. Anything the code did not save is gone. The output is a rendered screen, and that is what a repair tool has to reason about.",
+      "backup": false,
+      "id": "phone.lifecycle"
+    },
+    {
+      "at": 60.5,
+      "label": "Crash",
+      "notes": "Prior work on 180 real Android bug reports groups them into four types. Crashes.",
+      "backup": false,
+      "id": "phone.crash"
+    },
+    {
+      "at": 62.5,
+      "label": "Output",
+      "notes": "Output errors: the app computes or shows the wrong thing. These are the most common type in our real bugs.",
+      "backup": false,
+      "id": "phone.output"
+    },
+    {
+      "at": 64.5,
+      "label": "Cosmetic",
+      "notes": "Cosmetic issues: clipped, misplaced, or mis-styled components. The function is there, the rendering is wrong.",
+      "backup": false,
+      "id": "phone.cosmetic"
+    },
+    {
+      "at": 66.5,
+      "label": "Navigation",
+      "notes": "And navigation issues: the user ends up on the wrong screen, or cannot get to the right one. We use these four types throughout.",
+      "backup": false,
+      "id": "phone.navigation"
+    },
+    {
+      "at": 73.5,
+      "label": "The bug",
+      "notes": "Harmonic is a Hacker News reader. Issue 114, as filed. You long-press a link in a comment. The context menu opens, which is right. And the link opens in the browser, which is wrong.",
+      "backup": false,
+      "id": "bug.bug"
+    },
+    {
+      "at": 81.5,
+      "label": "Why it happens",
+      "notes": "Two listeners on one view. The long press reaches onItemClick and opens the menu. The ordinary click listener on the link fires as well and opens the browser. The framework orders them, and nothing in the code arbitrates.",
+      "backup": false,
+      "id": "bug.why"
+    },
+    {
+      "at": 86.5,
+      "label": "The fix",
+      "notes": "The developer added a flag on the adapter. It is set while the menu is showing, consulted by the link listener, and cleared when the menu is dismissed. Nine lines across two methods. The difficulty is not the size. It is knowing that two listeners share a view and that the only way to arbitrate is state that outlives a single event.",
+      "backup": false,
+      "id": "bug.fix"
+    },
+    {
+      "at": 91.5,
+      "label": "Fixed",
+      "notes": "Same gesture on the fixed build. The long press opens the menu, the click reaches the flag and stops. No browser.",
+      "backup": false,
+      "id": "bug.fixed"
+    },
+    {
+      "at": 96,
+      "label": "No tool fixed it",
+      "notes": "None of the five tools in our study produced a plausible patch for this bug. Hold that thought. We come back to it at the end.",
+      "backup": false,
+      "id": "bug.none"
+    },
+    {
+      "at": 100.5,
+      "label": "DroidFixBench",
+      "notes": "So we built DroidFixBench, the first Android bug benchmark made for program repair.",
+      "backup": false,
+      "id": "dfb.title"
+    },
+    {
+      "at": 108.5,
+      "label": "What a repair tool needs",
+      "notes": "To run any of these tools on a UI bug you need five things, and every one of them was missing from the Android bug datasets that existed. A buggy snapshot that compiles. The fault localized to the statement. The developer's fix. GUI tests that fail on the bug and pass on the fix. And a description. So we built DroidFixBench.",
+      "backup": false,
+      "id": "dfb.needs"
+    },
+    {
+      "at": 110.8,
+      "label": "Three sources",
+      "notes": "Three sources of candidate bugs: our AndroR2+ dataset, the issue trackers of five recently updated F-Droid apps, and the FBO4A reports from Johnson et al. Every candidate then goes through five steps.",
+      "backup": false,
+      "id": "dfb.sources"
+    },
+    {
+      "at": 112.9,
+      "label": "Build",
+      "notes": "Build the buggy commit. Gradle versions, dead dependencies. Many historical snapshots never build at all.",
+      "backup": false,
+      "id": "dfb.build"
+    },
+    {
+      "at": 114.9,
+      "label": "Reproduce",
+      "notes": "Reproduce it on a Pixel 2 emulator with Android 9, following the steps in the report.",
+      "backup": false,
+      "id": "dfb.reproduce"
+    },
+    {
+      "at": 116.9,
+      "label": "Localize",
+      "notes": "Localize the fault. Diff the buggy and fixed commits; two authors mark the statements that matter.",
+      "backup": false,
+      "id": "dfb.localize"
+    },
+    {
+      "at": 118.9,
+      "label": "Write tests",
+      "notes": "Write two GUI tests, both fail-to-pass: one reproduces the report directly, one reaches the same bug through the surrounding UI.",
+      "backup": false,
+      "id": "dfb.tests"
+    },
+    {
+      "at": 120.9,
+      "label": "Validate",
+      "notes": "Validate. Both tests flip from fail to pass between the buggy and fixed builds. Five steps per bug, and this is where the months went.",
+      "backup": false,
+      "id": "dfb.validate"
+    },
+    {
+      "at": 126.4,
+      "label": "Fifty real bugs",
+      "notes": "Fifty real bugs from twenty-three apps. Twelve crashes, twenty-five output errors, nine cosmetic, four navigation. Twenty-seven are fixed in one method and twenty-three across several. The largest fix changes ninety-two lines. These are not toy bugs, and this took several person-months.",
+      "backup": false,
+      "id": "dfb.fifty"
+    },
+    {
+      "at": 128.4,
+      "label": "The mutant, before",
+      "notes": "This is launchPreferenceScreen in GPSLogger as the developers wrote it. MDroid+ has ten Android-specific mutation operators. On the next click it applies NullIntent here, and we build the mutant, run it, and describe what we see.",
+      "backup": false,
+      "id": "dfb.before"
+    },
+    {
+      "at": 133.8,
+      "label": "A mutant",
+      "notes": "The synthetic half. We ran MDroid+, our Android-specific mutation tool, on the same five apps, keeping only mutants in Activities and Fragments so the bug shows on screen. This one replaces an Intent with null in GPSLogger. We built it, reproduced it on the emulator, and wrote the description from what we saw.",
+      "backup": false,
+      "id": "dfb.mutant"
+    },
+    {
+      "at": 137.3,
+      "label": "Forty-six synthetic bugs",
+      "notes": "Forty-six bugs across ten operators. Single-statement, single-method, with a known fix. They give us the easy end of the difficulty range. The real bugs give us the hard end.",
+      "backup": false,
+      "id": "dfb.synthetic"
+    },
+    {
+      "at": 143.1,
+      "label": "RewardRepair",
+      "notes": "RewardRepair is a neural machine translation model, trained with compilation and test feedback. We used the authors' pre-trained model. It sees the buggy line and its method, nothing else. No report, no tests.",
+      "backup": false,
+      "id": "tools.rr"
+    },
+    {
+      "at": 148.1,
+      "label": "NTR",
+      "notes": "NTR predicts which fix template applies and then has CodeLlama fill the template in. The templates come from traditional Java repair. None of them was designed for UI code.",
+      "backup": false,
+      "id": "tools.ntr"
+    },
+    {
+      "at": 153.1,
+      "label": "D4C",
+      "notes": "D4C prompts GPT-4 once with the method, the report, and the failing test, and asks for the whole function back. The response on screen is real patch 62 for this bug. It builds, it passes the tests, and it is not a fix.",
+      "backup": false,
+      "id": "tools.d4c"
+    },
+    {
+      "at": 158.1,
+      "label": "ChatRepair",
+      "notes": "ChatRepair holds a conversation with GPT-3.5. It proposes a patch, runs the tests, and feeds the failure back into the next prompt, up to a hundred times on a real bug. It is the first tool here that sees its own test results.",
+      "backup": false,
+      "id": "tools.cr"
+    },
+    {
+      "at": 163.1,
+      "label": "OpenHands",
+      "notes": "OpenHands is a software engineering agent. It reads, edits, and runs commands in a sandbox until it decides it is done. We ran it with Qwen2.5-Coder, one patch per bug. Released code and default settings for all five.",
+      "backup": false,
+      "id": "tools.oh"
+    },
+    {
+      "at": 173.3,
+      "label": "Patch evaluation methodology",
+      "notes": "Every patch goes through the same pipeline. Splice it into the buggy snapshot, build the whole app, install it, run the two GUI tests on the emulator. A patch that builds and passes is plausible. Two authors then judge every plausible patch: correct if it is semantically the developer's fix, overfit if it passes only by targeting what the tests check. Three thousand and forty-nine patches.",
+      "backup": false,
+      "id": "tools.pipeline"
+    },
+    {
+      "at": 180.3,
+      "label": "Effectiveness on synthetic bugs",
+      "notes": "RQ1, the synthetic bugs. Each bar is all of a tool's patches. Green is correct. The three tools built on large LLMs do well: OpenHands is correct on thirty-nine of forty-six, ChatRepair on sixty-seven percent of its patches, D4C on half. NTR, with templates written for traditional code, drops to seventeen percent. RewardRepair, with no report and no tests, almost never. Forty-one of forty-six bugs were fixed by at least one tool.",
+      "backup": false,
+      "id": "results.rq1"
+    },
+    {
+      "at": 186.8,
+      "label": "Effectiveness on real bugs",
+      "notes": "RQ2, the real bugs. Same chart, same tools. The green nearly disappears. The best correct rate is OpenHands at twelve percent. ChatRepair reaches thirty-four percent plausible, but most of those do not match the developer. And look at the light gray. For three of the five tools, most patches do not even build. Eleven of fifty bugs were fixed by at least one tool, and they are the simple ones.",
+      "backup": false,
+      "id": "results.rq2"
+    },
+    {
+      "at": 191.8,
+      "label": "Results overview",
+      "notes": "Forty-one of forty-six, eleven of fifty. And the single biggest reason is the most basic one. Sixty-seven percent of the patches for real bugs did not compile. The tools reference things that do not exist in the project.",
+      "backup": false,
+      "id": "results.overview"
+    },
+    {
+      "at": 201.3,
+      "label": "A preview of the limitations",
+      "notes": "A preview of what we will see in the taxonomy. TrainerApp, bug 1641: the report says the slider's training type is never stored. The real widget is a Spinner with an id the tools never saw. So they guess. D4C invents a component id and the build fails; ten patches, five different guessed ids. OpenHands invents methods that sound right and do not exist. Another D4C patch adds two methods and leaves them empty. And on FieldBook, NTR navigates to an Activity that does not exist. The tools see one method and a report, and they guess the rest.",
+      "backup": false,
+      "id": "results.limits"
+    },
+    {
+      "at": 206.8,
+      "label": "Overfitting",
+      "notes": "And overfitting is real. PSLab, bug 2678. The fix rounds a seek arc's progress into degrees. One plausible patch assigns zero. Both tests pass. Nineteen patches on the real bugs overfit this way. GUI tests are expensive to write, so each bug has two, and two leave room for this.",
+      "backup": false,
+      "id": "results.overfit"
+    },
+    {
+      "at": 213.3,
+      "label": "Nine categories",
+      "notes": "RQ3. We open-coded a statistically significant sample of 379 failed patches across all tools and both datasets. Three annotators, a gold set, two labels per patch. Nine categories. The piles with the green dot are specific to Android UI code.",
+      "backup": false,
+      "id": "results.nine"
+    },
+    {
+      "at": 218.3,
+      "label": "UI-specific failures",
+      "notes": "Four of the nine categories are specific to UI code: GUI constructs, Android APIs, Activities and Intents, and threading on the UI thread. Together, 159 of 379. Forty-two percent of failures are about the UI, not about Java. And the individual causes are telling. Thirty-seven patches call a method that does not exist. Thirty-five reference a component ID that does not exist. Eighteen reference an Activity that does not exist. The tools are hallucinating the vocabulary of the app.",
+      "backup": false,
+      "id": "results.ui"
+    },
+    {
+      "at": 222.8,
+      "label": "Implication 1",
+      "notes": "Four implications for anyone building repair tools for this domain. One. Do not make the tool guess the GUI vocabulary. Component IDs, Activities, Fragments. Fifty-five of the sampled failures hallucinated one of these. Hand them over.",
+      "backup": false,
+      "id": "impl.im1"
+    },
+    {
+      "at": 227.3,
+      "label": "Implication 2",
+      "notes": "Two. Expose the project's APIs. Fifty-two failures called methods that do not exist or called them wrong. The fix is often one class away from the buggy method, and the tool cannot see it.",
+      "backup": false,
+      "id": "impl.im2"
+    },
+    {
+      "at": 231.8,
+      "label": "Implication 3",
+      "notes": "Three. The UI itself is context. Screenshots and recordings of the bug and the surrounding screens carry information the text does not.",
+      "backup": false,
+      "id": "impl.im3"
+    },
+    {
+      "at": 236.8,
+      "label": "Implication 4",
+      "notes": "Four. Put the build in the loop. Seventeen hundred of the three thousand patches never compiled. A tool that compiles before it answers, and reads the compiler's errors, removes that class of failure entirely. Keep that one in mind.",
+      "backup": false,
+      "id": "impl.im4"
+    },
+    {
+      "at": 240.8,
+      "label": "Summary",
+      "notes": "To sum up. DroidFixBench is the first Android bug benchmark built for program repair. Five techniques, three thousand patches. Modern tools handle small UI bugs; on real ones the best tool fixes six of fifty, and forty-two percent of failures are specifically about UI code. The benchmark, the Docker harness for each tool, every patch, and the codebooks are on GitHub and archived on Zenodo.",
+      "backup": false,
+      "id": "impl.summary"
+    },
+    {
+      "at": 244.8,
+      "label": "One more thing",
+      "notes": "One more thing.",
+      "backup": false,
+      "id": "omt.omt"
+    },
+    {
+      "at": 253.8,
+      "label": "The setup",
+      "notes": "Placeholder notes for the example study: three tools, fifty example cases, four settings, six hundred runs. Every number in this chapter is invented for the test fixture.",
+      "backup": false,
+      "id": "omt.setup"
+    },
+    {
+      "at": 261.8,
+      "label": "But",
+      "notes": "Every run of the example study. Fifty cases across, twelve setting rows down. The colours show invented outcomes for the test fixture.",
+      "backup": false,
+      "id": "omt.but"
+    },
+    {
+      "at": 266.8,
+      "label": "Thank you",
+      "notes": "So, how far are we? What remains is the hard part of UI programming, the part that is hard for people too: scope, lifecycle, state, and what a correct fix even is when there are many. The benchmark and the package are public. Thank you. Happy to take questions.",
+      "backup": false,
+      "id": "omt.thanks"
+    },
+    {
+      "at": 271.3,
+      "label": "Sparsh",
+      "notes": "And one more thing. Sparsh Pandey is an undergraduate in my lab and a co-author on this paper, and he is applying to PhD programs in CS and software engineering this cycle. If you are recruiting, talk to him.",
+      "backup": false,
+      "id": "omt.sparsh"
+    },
+    {
+      "at": 273.3,
+      "label": "Backup",
+      "notes": "Backup slides.",
+      "backup": true,
+      "id": "backup.backup"
+    },
+    {
+      "at": 303.8,
+      "label": "A tool at work",
+      "notes": "An invented transcript of an example tool run. It reads two files and patches one; the check fails; it strengthens the patch and the check passes.",
+      "backup": true,
+      "id": "backup.agent"
+    },
+    {
+      "at": 308.8,
+      "label": "The headline",
+      "notes": "Placeholder headline numbers for the example study. They are invented for the test fixture.",
+      "backup": true,
+      "id": "backup.headline"
+    },
+    {
+      "at": 317.3,
+      "label": "Twelve variants, one task",
+      "notes": "Placeholder notes for the twelve variants of one example task.",
+      "backup": true,
+      "id": "backup.patches"
+    },
+    {
+      "at": 323.8,
+      "label": "Setting Y",
+      "notes": "Placeholder notes: setting Y changes the outcome more than setting X.",
+      "backup": true,
+      "id": "backup.tests"
+    },
+    {
+      "at": 330.3,
+      "label": "Why runs fail",
+      "notes": "Placeholder notes for the six failure categories of the example study.",
+      "backup": true,
+      "id": "backup.why"
+    },
+    {
+      "at": 333.3,
+      "label": "One word at a time",
+      "notes": "Each word of the line animates in its turn.",
+      "backup": true,
+      "id": "backup.syntax"
+    },
+    {
+      "at": 342.5,
+      "label": "Two tests per bug",
+      "notes": "On the fixed build the same test finds the menu and passes. Both tests are fail-to-pass: test 1 reproduces the report directly, test 2 reaches the same bug through the surrounding UI with several assertions. Each test takes about two and a half minutes on the emulator.",
+      "backup": true,
+      "id": "backup.twotests"
+    }
+  ]
+}
