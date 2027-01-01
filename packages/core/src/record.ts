@@ -2,12 +2,16 @@
 // context against a headless DOM (linkedom, built from layers + scenes) and a stub `Talk`/`B`
 // that records every call, its element count, and its end time — the same end-time rules as
 // talk-layout.js's instrument (anim: t + stagger·(n−1) + dur when n > 0; tween: t + dur;
-// set: t). Nothing animates. Scripts that cannot run headless become diagnostics.
+// set: t). Nothing animates. Scripts that cannot run headless become diagnostics. After the beat
+// JS, the beat's talk.json build steps are lowered (builds.ts) and recorded with origin 'build'.
 import vm from 'node:vm';
 import { parseHTML } from 'linkedom';
+import { lowerStep, resolveAnchors, type LoweredStep } from './builds.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
-import { layout, r6, type Layout, type LayoutOptions } from './layout.ts';
+import { layout, layoutChapters, r6, type Layout, type LayoutOptions } from './layout.ts';
 import type { LoadedTalk, SourceFile } from './load.ts';
+import { BUILTIN_PRESETS, presetCatalog, type LoweredCall, type PresetCatalog } from './presets/index.ts';
+import type { BeatSpec } from './schema.ts';
 
 export type CallKind = 'entrance' | 'exit' | 'anim' | 'tween' | 'set';
 
@@ -32,6 +36,13 @@ export interface MotionCall {
   /** First frame in a talk script (helper calls point into lib/), and the frame in the motion file. */
   loc?: CallLoc | undefined;
   beatLoc?: CallLoc | undefined;
+  /** Every motion-file frame of the call's stack, innermost first (beatLoc is the first). */
+  motionFrames?: CallLoc[] | undefined;
+  /** 'build' for calls a talk.json build step made (absent for beat JS), with the step's index in builds. */
+  origin?: 'build' | undefined;
+  build?: number | undefined;
+  /** For build calls: the lowered fn (`type` rewrites text even when method is `preset:<id>`). */
+  fn?: string | undefined;
 }
 export interface CallLoc { file: string; line: number; col: number }
 
@@ -41,6 +52,8 @@ export interface BeatRecording {
   /** Motion end relative to start (talk-layout.js's `rel`). */
   lastEnd: number;
   registered: boolean;
+  /** Build steps that lowered and ran after the beat JS. */
+  builds: number;
   calls: MotionCall[];
   /** `B.at` / `B.T` uses (escape hatches), with locations. */
   escapes: { what: 'B.at' | 'B.T'; loc?: CallLoc | undefined }[];
@@ -202,7 +215,8 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     const prev = Error.stackTraceLimit; Error.stackTraceLimit = MAX_STACK;
     const fs = frames(new Error().stack, scriptFiles);
     Error.stackTraceLimit = prev;
-    return { loc: fs[0], beatLoc: fs.find((f) => motionFiles.has(f.file)) };
+    const motionFrames = fs.filter((f) => motionFiles.has(f.file));
+    return { loc: fs[0], beatLoc: motionFrames[0], motionFrames };
   };
   const els = (sel: unknown): Element[] => {
     if (typeof sel !== 'string') {
@@ -211,10 +225,12 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     }
     return [...stage.querySelectorAll(sel)];
   };
-  const push = (c: Omit<MotionCall, 'beat' | 'loc' | 'beatLoc'>) => {
+  // Set while build steps run, so their calls carry origin 'build' and the step index.
+  let tag: { origin: 'build'; build: number; fn?: string } | null = null;
+  const push = (c: Omit<MotionCall, 'beat' | 'loc' | 'beatLoc' | 'motionFrames'>) => {
     if (!cur) return;
     const w = where();
-    cur.calls.push({ ...c, beat: cur.id, loc: w.loc, beatLoc: w.beatLoc });
+    cur.calls.push({ ...c, beat: cur.id, loc: w.loc, beatLoc: w.beatLoc, motionFrames: w.motionFrames, ...tag });
   };
   const selStr = (sel: unknown) => (typeof sel === 'string' ? sel : undefined);
   const kfInfo = (kf: unknown) => {
@@ -233,10 +249,10 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
       noteEnd(t + dur);
       push({ method, kind: 'tween', sel: selStr(sel), start: t, end: t + dur, n, targets });
     },
-    perEl(sel: unknown, t: number, dur: number, method: string) {
+    perEl(sel: unknown, t: number, dur: number, method: string, kind: CallKind = method === 'draw' ? 'anim' : 'tween') {
       const list = els(sel);
       if (list.length) noteEnd(t + dur);
-      push({ method, kind: method === 'draw' ? 'anim' : 'tween', sel: selStr(sel), start: t, end: list.length ? t + dur : t, n: list.length, targets: list.map(idx) });
+      push({ method, kind, sel: selStr(sel), start: t, end: list.length ? t + dur : t, n: list.length, targets: list.map(idx) });
     },
   };
   const ENTER_KF = [{ opacity: 0 }, { opacity: 1 }];
@@ -276,9 +292,43 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     return B;
   };
 
+  // Build steps: lowered once per beat, then played after the beat JS like talk-layout.js runBuilds.
+  const catalog: PresetCatalog = presetCatalog((talk.raw as { presets?: unknown } | null)?.presets, BUILTIN_PRESETS).catalog;
+  const specs = new Map<string, BeatSpec>(layoutChapters(spine, opts).flatMap((ch) => ch.beats.map((b): [string, BeatSpec] => [`${ch.id}.${b.id}`, b])));
+  const playCall = (c: LoweredCall, sel: string, t: number, method: string) => {
+    if (c.fn === 'draw' || c.fn === 'type') return P.perEl(sel, t, c.dur, method, c.fn === 'draw' ? 'anim' : 'tween');
+    const kind: CallKind = c.kind === 'entrance' || c.kind === 'exit' ? c.kind : 'anim';
+    P.anim(sel, t, c.dur, c.kf, { stagger: c.stagger ?? 0 }, method, kind);
+  };
+  // A step whose selector (or a preset's sub selector) is not valid CSS is skipped with a
+  // diagnostic, so querySelectorAll never throws out of the recording.
+  const badSel = (step: LoweredStep): string | undefined => {
+    for (const sel of [step.sel, ...step.x.map((c) => step.sel + (c.sub ?? ''))]) {
+      try { stage.querySelectorAll(sel); } catch (e) { return `${JSON.stringify(sel)}: ${(e as Error).message}`; }
+    }
+    return undefined;
+  };
+  const runBuilds = (id: string, start: number): number => {
+    const steps = (specs.get(id)?.builds ?? []).flatMap((raw, i) => {
+      const step = lowerStep(raw, catalog);
+      const bad = step && badSel(step);
+      if (bad) D.push(diag('record-beat-failed', 'warning', `beat ${id} build step ${i} has a bad selector ${bad}`, { beat: id }));
+      return step && !bad ? [{ step, i, method: typeof raw.preset === 'string' ? `preset:${raw.preset}` : String(raw.effect) }] : [];
+    });
+    const starts = resolveAnchors(steps.map((s): LoweredStep => s.step), lastEndAbs - start, (sel) => els(sel).length);
+    steps.forEach(({ step, i, method }, k) => {
+      for (const c of step.x) {
+        tag = { origin: 'build', build: i, fn: c.fn };
+        playCall(c, step.sel + (c.sub ?? ''), r6(start + starts[k]! + c.at), method);
+      }
+    });
+    tag = null;
+    return steps.length;
+  };
+
   const lay = layout(spine, (id, start) => {
     const fn = registry.get(id);
-    const rec: BeatRecording = { id, start, lastEnd: 0, registered: !!fn, calls: [], escapes: [] };
+    const rec: BeatRecording = { id, start, lastEnd: 0, registered: !!fn, builds: 0, calls: [], escapes: [] };
     beats.set(id, rec);
     cur = rec; lastEndAbs = start;
     reader = new Set(); lib.beatUses.set(id, reader);
@@ -288,6 +338,7 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
         D.push(diag('record-beat-failed', 'warning', `beat ${id} could not run headless: ${(e as Error).message}`, { file: loc?.file, line: loc?.line, col: loc?.col, beat: id }));
       }
     }
+    rec.builds = runBuilds(id, start);
     cur = null; reader = null;
     rec.lastEnd = r6(lastEndAbs - start);
     return rec.lastEnd;

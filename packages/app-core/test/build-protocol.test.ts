@@ -2,7 +2,7 @@
 // each payload must parse through its typed schema unchanged.
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { z } from 'zod';
+import { z } from 'zod';
 import * as B from '../src/build-protocol.ts';
 import { decodeMessage } from '../src/rpc.ts';
 import { SidecarClient } from '../src/sidecar-client.ts';
@@ -16,7 +16,7 @@ const message = (name: string) => decodeMessage(fixtureText(name, dir));
 const schemas: Record<string, { request: z.ZodType; response: z.ZodType }> = {
   [B.Method.element]: { request: B.elementParamsSchema, response: B.elementResultSchema },
   [B.Method.addAsset]: { request: B.assetsAddParamsSchema, response: B.assetsAddResultSchema },
-  [B.Method.compose]: { request: B.composeParamsSchema, response: B.composeResultSchema },
+  [B.Method.compose]: { request: B.composeParamsSchema, response: z.union([B.composeResultSchema, B.composeDeleteResultSchema]) },
 };
 
 describe('build fixtures', () => {
@@ -40,6 +40,14 @@ describe('build fixtures', () => {
   it('rejects a missing width', () => {
     const { width: _, ...rest } = message('assets.add.response.json').result as Record<string, unknown>;
     expect(() => B.assetsAddResultSchema.parse(rest)).toThrow();
+  });
+
+  it('refuses delete params and refs the sidecar refuses', () => {
+    expect(B.composeParamsSchema.safeParse({ intent: 'delete', ids: ['c5-eye', 'tin>div.issue'] }).success).toBe(true);
+    expect(B.composeParamsSchema.safeParse({ intent: 'delete', ids: ['#c5-eye'] }).success).toBe(false);
+    const result = (range: number[]) => ({ op: { op: 'deleteElement', args: { id: 'a>div' } }, jsRefs: [{ beat: 'a.b', file: 'f.js', range, method: 'in', sel: null }] });
+    expect(B.composeDeleteResultSchema.safeParse(result([1, 5])).success).toBe(true);
+    for (const range of [[5, 1], [0.5, 2], [-1, 2]]) expect(B.composeDeleteResultSchema.safeParse(result(range)).success, String(range)).toBe(false);
   });
 
   it('refuses compose params the sidecar refuses', () => {
@@ -74,5 +82,11 @@ describe('build client calls', () => {
     const composed = await B.compose(client, { intent: 'insert', kind: 'text', beat: 'tools.d4c' });
     expect(f.sent.at(-1)).toMatchObject({ method: 'talk.compose', params: { intent: 'insert', beat: 'tools.d4c' } });
     expect(composed.ids).toEqual(['c5-x-text-3a7f']);
+
+    fixture = 'talk.compose.response.delete.json';
+    const deleted = await B.compose(client, { intent: 'delete', ids: ['c5-eye'] });
+    expect(f.sent.at(-1)).toMatchObject({ method: 'talk.compose', params: { intent: 'delete', ids: ['c5-eye'] } });
+    expect(deleted.op.op).toBe('batch');
+    expect(deleted.jsRefs.length).toBeGreaterThan(0);
   });
 });
