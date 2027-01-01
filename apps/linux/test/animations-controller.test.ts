@@ -417,3 +417,49 @@ describe('editing controller reselection', () => {
     expect(enable).toHaveBeenLastCalledWith('canvas.js', 'box');
   });
 });
+
+describe('anim.playBeat and anim.playFrom', () => {
+  const holds = [
+    { index: 1, at: 4, label: 'One', backup: false, chapter: 'a', beat: 'a.one' },
+    { index: 2, at: 9, label: 'Two', backup: false, chapter: 'a', beat: 'a.two' },
+    { index: 3, at: 15, label: 'Three', backup: false, chapter: 'b', beat: 'b.three' },
+  ];
+  function playApp() {
+    const { app } = fakeApp(async () => listed);
+    const playRange = vi.fn((_from: number, _stopAt: number) => {});
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange } });
+    app.store.patch('document', { holds });
+    return { app, playRange };
+  }
+
+  it('plays the first beat from 0 to its hold', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
+    expect(playRange).toHaveBeenCalledWith(0, 4);
+  });
+
+  it('plays a middle beat from the previous hold to its own', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.two' });
+    expect(playRange).toHaveBeenCalledWith(4, 9);
+  });
+
+  it('plays from 0.2 s before a row, clamped at 0, to the beat hold', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'a.two', start: 1.5 });
+    const [from, stopAt] = playRange.mock.calls[0]!;
+    expect(from).toBeCloseTo(5.3);
+    expect(stopAt).toBe(9);
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'a.one', start: 0.1 });
+    expect(playRange).toHaveBeenLastCalledWith(0, 4);
+  });
+
+  it('refuses a beat the film has no hold for, and plays nothing while presenting', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.gone' });
+    expect(app.store.state.animations.status).toBe('There is no beat c.gone in the film.');
+    Object.assign(app.canvas, { suspended: true });
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
+    expect(playRange).not.toHaveBeenCalled();
+  });
+});

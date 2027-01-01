@@ -36,4 +36,7 @@ export const animationsCommands = [
     params: newParams.optional(), dur: seconds.optional(), loop: z.boolean().optional(),
   }),
   cmd('anim.previewStop'),
+  // Plays beat ref from the previous hold to its own; playFrom starts just before a row's beat-relative start.
+  cmd('anim.playBeat', { ref: id }),
+  cmd('anim.playFrom', { ref: id, start: seconds }),
 ] as const;

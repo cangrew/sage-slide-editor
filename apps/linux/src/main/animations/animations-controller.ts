@@ -7,6 +7,7 @@ import {
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { describeEditError } from '@sage/app-core/fonts';
 import { presetService, type LoweredCall } from '@sage/app-core/preset-protocol';
+import type { Hold } from '@sage/app-core/talk-folder';
 import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
 
@@ -15,6 +16,8 @@ type PreviewCommand = CommandOf<'anim.preview'>;
 
 /** A hover waits this long before it expands and plays, so sweeping the gallery plays only the last card. */
 export const PREVIEW_DEBOUNCE_MS = 150;
+/** Play from row starts this long before the row, so the frame before it shows first. */
+export const PLAY_FROM_LEAD_S = 0.2;
 
 /** A computed change: the beat's new builds, the undo title and the step whose element to reselect. */
 interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
@@ -88,6 +91,37 @@ async function expandForPreview(
   } catch (e) {
     return `${id} cannot be previewed: ${describeEditError(e)}`;
   }
+}
+
+/** A beat's span in the film: it starts at the previous hold (0 for the first beat) and stops at its own. */
+interface BeatSpan { start: number; hold: number }
+
+function beatSpan(holds: readonly Hold[], ref: string): BeatSpan | undefined {
+  const sorted = [...holds].sort((a, b) => a.at - b.at);
+  const i = sorted.findIndex((h) => h.beat === ref);
+  if (i < 0) return undefined;
+  return { start: sorted[i - 1]?.at ?? 0, hold: sorted[i]!.at };
+}
+
+/**
+ * anim.playBeat and anim.playFrom (B7.4): both play through the canvas film and stop at the
+ * beat's hold. playBeat starts at the previous hold; playFrom starts PLAY_FROM_LEAD_S before the
+ * row's beat-relative start. Nothing plays while presenting.
+ */
+export function installAnimationPlayback(app: App): void {
+  const status = refusalStatus(app);
+  const play = async (ref: string, from: (span: BeatSpan) => number): Promise<void> => {
+    const host = app.canvas.filmHost;
+    if (!host || app.canvas.suspended) return;
+    const span = beatSpan(app.store.state.document.holds, ref);
+    if (!span) return status.refuse(`There is no beat ${ref} in the film.`);
+    status.accepted();
+    if (app.store.state.animations.previewing) await endPreview(app);
+    host.playRange(Math.min(Math.max(0, from(span)), span.hold), span.hold);
+  };
+  app.commands
+    .on('anim.playBeat', (m) => play(m.ref, (s) => s.start))
+    .on('anim.playFrom', (m) => play(m.ref, (s) => s.start + m.start - PLAY_FROM_LEAD_S));
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
