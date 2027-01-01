@@ -4,6 +4,7 @@ import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-co
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasPaint } from '@sage/app-core/inspector-canvas';
 import type { ElementBuild } from '@sage/app-core/build-protocol';
+import type { EditArgs, LeafEditOp } from '@sage/app-core/edit-protocol';
 
 export interface CurrentBeat {
   ref: string;
@@ -150,3 +151,71 @@ export function opacityAllowed(info: { id: string; html: string }, builds: reado
   const own = `#${info.id}`;
   return builds.some((b) => ENTRANCES.has(String(b.step.effect)) && b.step.sel.split(',').some((s) => s.trim() === own));
 }
+
+// Arrow.
+
+export type ArrowHead = NonNullable<EditArgs<'setArrow'>['head']>;
+export const ARROW_HEADS: readonly ArrowHead[] = ['none', 'end', 'both'];
+export const ARROW_WIDTH = { min: 1, max: 24 } as const;
+
+interface Point { x: number; y: number }
+
+/** An x-arrow's values, in stage px: what setArrow needs to keep it where it is. */
+export interface ArrowValues { from: Point; to: Point; head: ArrowHead; width: number; color: string }
+
+const N = '(-?[\\d.]+)';
+const SHAFT = new RegExp(`^<line class="shaft" x1="${N}" y1="${N}" x2="${N}" y2="${N}" stroke="currentColor" stroke-width="${N}" stroke-linecap="round"/>`);
+const HEAD = new RegExp(`^<path class="head" d="M${N} ${N} L${N} ${N} L${N} ${N} Z" fill="currentColor"/>`);
+const HEAD_COUNT: Record<ArrowHead, number> = { none: 0, end: 1, both: 2 };
+
+const attr = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+const styleOf = (style: string, prop: string): string | undefined => new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`).exec(style)?.[1]?.trim();
+const px = (v: string | undefined): number | null => (v !== undefined && /^-?[\d.]+px$/.test(v) ? parseFloat(v) : null);
+const round = (v: number): number => Math.round(v * 100) / 100 || 0;
+
+/** The head tips after the shaft, or null when the inside holds anything else. */
+function headTips(rest: string, count: number): Point[] | null {
+  const tips: Point[] = [];
+  let left = rest;
+  for (let m = HEAD.exec(left); m; m = HEAD.exec(left)) {
+    tips.push({ x: Number(m[1]), y: Number(m[2]) });
+    left = left.slice(m[0].length);
+  }
+  return left === '' && tips.length === count ? tips : null;
+}
+
+/**
+ * The arrow talk.element's html describes, or null when it is not an x-arrow or its inside is
+ * not what the app generates (hand edited): then the section is read-only. The sidecar's
+ * readArrow is the full check, so setArrow may still refuse an arrow whose numbers were edited.
+ */
+export function arrowValues(html: string): ArrowValues | null {
+  const open = /^<svg\b[^>]*>/.exec(html)?.[0];
+  if (!open || !html.endsWith('</svg>') || !attr(open, 'class')?.split(/\s+/).includes('x-arrow')) return null;
+  const head = attr(open, 'data-head') as ArrowHead;
+  const style = attr(open, 'style') ?? '';
+  const left = px(styleOf(style, 'left')), top = px(styleOf(style, 'top'));
+  if (!ARROW_HEADS.includes(head) || left === null || top === null) return null;
+  const inner = html.slice(open.length, -'</svg>'.length);
+  const shaft = SHAFT.exec(inner);
+  const tips = shaft && headTips(inner.slice(shaft[0].length), HEAD_COUNT[head]);
+  if (!shaft || !tips) return null;
+  const [x1, y1, x2, y2, width] = shaft.slice(1).map(Number) as [number, number, number, number, number];
+  const a = head === 'both' ? tips[1]! : { x: x1, y: y1 };
+  const b = head === 'none' ? { x: x2, y: y2 } : tips[0]!;
+  const stage = (p: Point): Point => ({ x: round(left + p.x), y: round(top + p.y) });
+  return { from: stage(a), to: stage(b), head, width, color: styleOf(style, 'color') ?? '' };
+}
+
+type SetArrowOp = Extract<LeafEditOp, { op: 'setArrow' }>;
+type SetStyleOp = Extract<LeafEditOp, { op: 'setStyle' }>;
+
+export const arrowHeadOp = (id: string, v: ArrowValues, head: ArrowHead): SetArrowOp =>
+  ({ op: 'setArrow', args: { id, from: v.from, to: v.to, head } });
+
+/** Thickness is clamped to what setArrow accepts. */
+export const arrowWidthOp = (id: string, v: ArrowValues, width: number): SetArrowOp =>
+  ({ op: 'setArrow', args: { id, from: v.from, to: v.to, width: Math.min(ARROW_WIDTH.max, Math.max(ARROW_WIDTH.min, width)) } });
+
+/** The arrow draws in currentColor, so its colour is the element's CSS color. */
+export const arrowColorOp = (id: string, color: string): SetStyleOp => ({ op: 'setStyle', args: { id, style: { color } } });
