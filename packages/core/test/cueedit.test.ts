@@ -4,7 +4,7 @@ import { spineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles, type LoadedTalk } from '../src/load.ts';
 import { applyToTexts, EditError } from '../src/patch.ts';
 import { recordTalk } from '../src/record.ts';
-import { ISSTA, oneChapter } from './helpers.ts';
+import { ISSTA, mini, oneChapter, spineOf } from './helpers.ts';
 
 const textsOf = (t: LoadedTalk) => Object.fromEntries(talkFiles(t).map((f) => [f.path, f.text]));
 const codeOf = (f: () => unknown) => {
@@ -213,5 +213,70 @@ describe('insertCue into an existing registration', () => {
     expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'type', sel: '#h', t: 1 }))).toBe('cue-unsafe-value');
     expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'in', sel: '#h', t: 1, opts: { y: null } as never }))).toBe('cue-unsafe-value');
     expect(codeOf(() => insertCue(src, 'nope.x', { method: 'in', sel: '#h', t: 1 }))).not.toBe('no error');
+  });
+});
+
+describe('insertCue creating a registration', () => {
+  const beats = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const talkWith = (motion: string | null) => mini(
+    spineOf([{ id: 'c', scene: 'scenes/c.html', ...(motion === null ? {} : { motion: 'beats/c.js' }), beats }]),
+    { 'scenes/c.html': SCENE, ...(motion === null ? {} : { 'beats/c.js': motion }) },
+  );
+  const reg = (id: string) => `Talk.beat('c.${id}', (B) => {\n  B.in('#h', 0.5);\n});\n`;
+  const insertNew = (motion: string, ref: string) => {
+    const lt = talkWith(motion), tx = textsOf(lt);
+    const e = insertCue(spineSources(lt), ref, { method: 'show', sel: '#p', t: 1 });
+    const out = applyToTexts(tx, e.patches);
+    expect(applyToTexts(out, e.inverse)).toEqual(tx);
+    const r = recordTalk(loadTalkFrom(memoryHost(out))).beats.get(ref)!;
+    expect(r.calls.map((c) => [c.method, c.sel])).toEqual([['show', '#p']]);
+    return out['beats/c.js'];
+  };
+  const created = (id: string) => `Talk.beat('c.${id}', (B) => {\n  B.show("#p", 1);\n});\n`;
+
+  it('adds the registration of a middle beat after the previous beat in spine order', () => {
+    expect(insertNew(`${reg('a')}\n${reg('c')}`, 'c.b')).toBe(`${reg('a')}\n${created('b')}\n${reg('c')}`);
+  });
+
+  it('adds the registration of the first beat before the next registered beat', () => {
+    expect(insertNew(`${reg('b')}\n${reg('c')}`, 'c.a')).toBe(`${created('a')}\n${reg('b')}\n${reg('c')}`);
+  });
+
+  it('adds the registration to an empty motion file', () => {
+    expect(insertNew('', 'c.a')).toBe(created('a'));
+  });
+
+  it('keeps CRLF line endings on every placement path', () => {
+    const crlf = (s: string) => s.replace(/\n/g, '\r\n');
+    expect(insertNew(crlf(`${reg('a')}\n${reg('c')}`), 'c.b')).toBe(crlf(`${reg('a')}\n${created('b')}\n${reg('c')}`));
+    expect(insertNew(crlf(`${reg('b')}\n${reg('c')}`), 'c.a')).toBe(crlf(`${created('a')}\n${reg('b')}\n${reg('c')}`));
+    for (const head of ['// c\n', '// c\n\n']) {
+      expect(insertNew(crlf(head), 'c.a')).toBe(crlf(`// c\n\n${created('a')}`));
+    }
+  });
+
+  it('leaves one blank line after a last registration with no final newline', () => {
+    expect(insertNew(reg('a').trimEnd(), 'c.b')).toBe(`${reg('a')}\n${created('b')}`);
+  });
+
+  it('refuses a slot that a comment or template literal opened after the previous beat', () => {
+    const show = { method: 'show', sel: '#p', t: 1 };
+    for (const tail of [' /* x\n y */\n', ' const s = `\nz`;\n']) {
+      const src = spineSources(talkWith(reg('a').trimEnd() + tail));
+      expect(codeOf(() => insertCue(src, 'c.b', show))).toBe('cue-no-slot');
+    }
+  });
+
+  it('refuses a beat whose registration the static scan cannot resolve', () => {
+    const body = "(B) => {\n  B.in('#h', 0.5);\n}";
+    for (const motion of [`Talk.beat(\`c.b\`, ${body});\n`, `(() => { Talk.beat('c.b', ${body}); })();\n`, `const id = 'c.b';\nTalk.beat(id, ${body});\n`]) {
+      const src = spineSources(talkWith(motion));
+      expect(codeOf(() => insertCue(src, 'c.b', { method: 'show', sel: '#p', t: 1 }))).toBe('cue-no-slot');
+    }
+  });
+
+  it('refuses a chapter with no motion file with no-motion-file', () => {
+    const src = spineSources(talkWith(null));
+    expect(codeOf(() => insertCue(src, 'c.b', { method: 'show', sel: '#p', t: 1 }))).toBe('no-motion-file');
   });
 });

@@ -2,13 +2,14 @@
 //
 // locateCue finds a cue by its CueKey among the beat's staticCues, guarded by its text (cue-stale).
 // setCue rewrites t, dur and the method within EFFECT_FAMILIES, writing only through literalSource.
-// insertCue appends a new direct call to an existing registration, built only from literals.
+// insertCue appends a new direct call to the beat's registration, built only from literals,
+// creating the registration in spine order when the beat has none.
 import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type CueOptValue, type StaticCue } from './cues.ts';
 import { assertLiteralCall, isSafeKey, literalSource, methodAllowed } from './cuewrite.ts';
-import { locate, type SpineSources } from './edit-spine.ts';
+import { beatIdOf, locate, type SpineSources } from './edit-spine.ts';
 import type { SourceFile } from './load.ts';
-import { beatParam, callSites, numLit, type N } from './motionast.ts';
-import { parseScript, registrations } from './motionsrc.ts';
+import { beatParam, callSites, numLit, walk, type N } from './motionast.ts';
+import { insertionAfter, parseScript, quoteId, registrations } from './motionsrc.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 export interface LocatedCue { file: SourceFile; cue: StaticCue; call: N; bName: string }
@@ -129,12 +130,54 @@ export interface NewCue { method: string; sel: string | null; t: number; dur?: n
 const INSERT_ARGS = new Set(['sel', 't', 'dur', 'opts']);
 const INDENT = '  ';
 
-/** Append `B.<method>(...)` as the last statement of the beat's existing registration. */
+/** Append `B.<method>(...)` as the last statement of the beat's registration, adding one if missing. */
 export function insertCue(src: SpineSources, ref: string, cue: NewCue): Edit {
-  const { file, fn, bName } = beatOf(src, ref);
+  const { file, reg, fn, bName } = beatOf(src, ref);
+  if (!reg) return insertRegistration(src, file, ref, cue);
   if (!fn || !bName) throw new EditError('cue-not-found', `${ref} has no beat function with a B parameter`);
   const callText = `${bName}.${callSource(cue)}`;
-  const patch = appendPatch(file, fn, `${callText};`);
+  return checkedInsert(file, appendPatch(file, fn, `${callText};`), callText, bName);
+}
+
+/** A new `Talk.beat` holding the one call, after the previous registered beat in spine order. */
+function insertRegistration(src: SpineSources, file: SourceFile, ref: string, cue: NewCue): Edit {
+  refuseUnresolved(file.text, ref);
+  const callText = `B.${callSource(cue)}`, nl = eolOf(file.text);
+  const block = `Talk.beat(${quoteId(ref, "'")}, (B) => {${nl}${INDENT}${callText};${nl}});${nl}`;
+  const { at, newText } = registrationSlot(src, file.text, ref, block);
+  return checkedInsert(file, { file: file.path, range: [at, at], newText }, callText, 'B', ref);
+}
+
+/** Refuse when a Talk.beat the static scan skips (computed id, or not top level) may register `ref`. */
+function refuseUnresolved(text: string, ref: string) {
+  const known = new Set(registrations(text).map((r) => r.start));
+  walk(parseScript(text).ast as N, (n) => {
+    const c = n.type === 'CallExpression' ? n.callee : null;
+    if (c?.type !== 'MemberExpression' || c.object.name !== 'Talk' || (c.property.name ?? c.property.value) !== 'beat') return;
+    if (known.has(n.start)) return;
+    const a0 = (n.arguments as N[])[0];
+    if (a0?.type === 'Literal' && a0.value !== ref) return;
+    throw new EditError('cue-no-slot', `${ref} may be registered by a Talk.beat call the editor cannot read`);
+  });
+}
+
+/** After the nearest earlier beat's registration, else before the nearest later one, else at the end. */
+function registrationSlot(src: SpineSources, text: string, ref: string, block: string): { at: number; newText: string } {
+  const { ch, index, chId } = locate(src, ref), regs = registrations(text), items = ch.beats.items;
+  const regAt = (i: number) => regs.find((r) => r.id === `${chId}.${beatIdOf(items[i]!)}`), nl = eolOf(text);
+  for (let i = index - 1; i >= 0; i--) {
+    const r = regAt(i);
+    if (r) return insertionAfter(text, r, block, nl);
+  }
+  for (let i = index + 1; i < items.length; i++) {
+    const r = regAt(i);
+    if (r) return { at: r.blockStart, newText: `${block}${nl}` };
+  }
+  return insertionAfter(text, undefined, block, nl);
+}
+
+/** Build the insert's edit and check the written call is literal and the file still parses. */
+function checkedInsert(file: SourceFile, patch: Patch, callText: string, bName: string, created?: string): Edit {
   const edit = makeEdit({ [file.path]: file.text }, [patch]);
   const text = applyPatches(file.text, edit.patches, file.path);
   // The unminimized patch's offsets hold in the new text: nothing before its range moved.
@@ -145,7 +188,15 @@ export function insertCue(src: SpineSources, ref: string, cue: NewCue): Edit {
   } catch (e) {
     throw new EditError('cue-broke-parse', `the patched motion file no longer parses: ${(e as Error).message}`);
   }
+  if (created !== undefined) requireCreated(text, created, start);
   return edit;
+}
+
+/** The new registration must be the only one for `ref` and hold the written call as a real call node. */
+function requireCreated(text: string, ref: string, start: number) {
+  const regs = registrations(text).filter((r) => r.id === ref), fn = regs[0]?.fn as N | null | undefined;
+  if (regs.length === 1 && fn && callSites(fn, 'B').some((s) => s.call.start === start)) return;
+  throw new EditError('cue-no-slot', `the new registration of ${ref} would not run (it lands in a comment or string)`);
 }
 
 /** `<method>(<literal args>)`, options written in CUE_OPTIONS order. */
