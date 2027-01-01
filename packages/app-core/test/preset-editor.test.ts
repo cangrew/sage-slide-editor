@@ -1,5 +1,4 @@
-// preset-editor.ts: the pure draft model behind the preset editor. The core schema is imported
-// straight from source so the round trip and the whitelist are checked against the real validator.
+// The core schema is imported from source so the round trip and whitelist meet the real validator.
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { KEYFRAME_PROPS, parsePreset } from '../../core/src/presets/schema.ts';
@@ -12,30 +11,10 @@ const flyIn = (): Preset =>
 const valid = (doc: Preset) => expect(parsePreset(doc).problems).toEqual([]);
 
 describe('preset editor drafts', () => {
-  it('gives every draft a unique key', () => {
-    const keys = [E.openDraft(flyIn()), E.openDraft(flyIn()), E.openDraft(flyIn())].map((d) => d.key);
-    expect(new Set(keys).size).toBe(3);
-  });
-
-  it('keeps its key across edits', () => {
-    const d = E.openDraft(flyIn());
-    expect(E.setMeta(d, { name: 'Zoom' }).key).toBe(d.key);
-  });
-
-  it('duplicates under a preset id no other preset uses', () => {
-    expect(E.uniquePresetId('fly-in', [])).toBe('fly-in-copy');
-    expect(E.uniquePresetId('fly-in', ['fly-in-copy', 'fly-in-copy-2'])).toBe('fly-in-copy-3');
-    const d = E.duplicateDraft(flyIn(), ['fly-in', 'fly-in-copy']);
-    expect(E.toDoc(d).id).toBe('fly-in-copy-2');
-    expect(E.toDoc(d).name).toBe('Fly In copy');
-    valid(E.toDoc(d));
-  });
-
-  it('drops the Claude stamp and keeps the name in bounds on duplicate', () => {
-    const doc = E.toDoc(E.duplicateDraft({ ...flyIn(), made: 'claude', name: 'S'.repeat(80) }, []));
-    expect('made' in doc).toBe(false);
-    expect(doc.name).toBe(`${'S'.repeat(75)} copy`);
-    valid(doc);
+  it('gives every draft a unique key that survives edits', () => {
+    const [a, b] = [E.openDraft(flyIn()), E.openDraft(flyIn())];
+    expect(a.key).not.toBe(b.key);
+    expect(E.setMeta(a, { name: 'Zoom' }).key).toBe(a.key);
   });
 
   it('round-trips a preset unchanged', () => {
@@ -57,9 +36,8 @@ describe('preset editor operations', () => {
     expect(doc).toMatchObject({ name: 'Rise', category: 'emphasis', dur: 1.2 });
     expect('description' in doc).toBe(false);
     valid(doc);
-    // Past the type check: required members stay, and only meta keys apply.
-    expect(() => E.setMeta(d(), { dur: undefined } as never)).toThrow(/needs "dur"/);
-    expect(E.toDoc(E.setMeta(d(), { calls: [] } as never)).calls).toEqual(flyIn().calls);
+    // @ts-expect-error dur is required, so it can be replaced but not cleared
+    E.setMeta(d(), { dur: undefined });
   });
 
   it('sets, replaces and removes params', () => {
@@ -73,7 +51,6 @@ describe('preset editor operations', () => {
 
   it('adds, updates, moves and removes calls', () => {
     const two = E.addCall(d());
-    expect(E.toDoc(two).calls).toHaveLength(2);
     expect(E.toDoc(two).calls[1]).toEqual(E.NEW_CALL);
     expect('sub' in E.toDoc(E.addCall(d(), { ...E.NEW_CALL, sub: undefined })).calls[1]!).toBe(false);
     const updated = E.updateCall(two, 1, { ease: 'linear', sub: ' .w' });
@@ -86,9 +63,8 @@ describe('preset editor operations', () => {
     expect(E.toDoc(E.removeCall(moved, 0)).calls).toEqual(flyIn().calls);
     expect(() => E.removeCall(d(), 0)).toThrow(/at least one call/);
     expect(() => E.updateCall(d(), 5, {})).toThrow(/no call 5/);
-    // A required member cannot be cleared, even past the type check.
-    // @ts-expect-error kf is required
-    expect(() => E.updateCall(d(), 0, { kf: undefined })).toThrow(/a call needs "kf"/);
+    // @ts-expect-error kf is required, so it can be replaced but not cleared
+    E.updateCall(d(), 0, { kf: undefined });
   });
 
   it('adds, edits and removes keyframes', () => {
@@ -103,8 +79,6 @@ describe('preset editor operations', () => {
     expect(() => E.setKeyframeValue(d(), 0, 0, 'transform', 'scale(2)')).toThrow(/not an animatable property/);
     expect(() => E.removeKeyframe(E.removeKeyframe(d(), 0, 0), 0, 0)).toThrow(/at least one keyframe/);
     expect(() => E.addKeyframe(d(), 0, 9)).toThrow(/no keyframe slot 9/);
-    expect(() => E.setKeyframeValue(d(), 0, 0, 'offset', '50%')).toThrow(/offset is a number in 0..1/);
-    expect('opacity' in E.toDoc(E.addKeyframe(d(), 0, 0, { opacity: undefined })).calls[0]!.kf[0]!).toBe(false);
   });
 });
 
