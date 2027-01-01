@@ -3,6 +3,7 @@
 import { addAsset, compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
+import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
 import { chooseImage, electronImageFiles } from './images.ts';
 
@@ -28,7 +29,11 @@ export function installBuild(app: App): void {
     compose: async (p) => compose(sidecar(), p),
     composeInsert: async (p) => compose(sidecar(), p),
     composeDuplicate: async (p) => compose(sidecar(), p),
-    element: async (id) => element(sidecar(), id),
+    element: (id) => {
+      const client = app.sidecar.current?.client;
+      return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
+    },
+    log: app.opts.log,
     clipboard: new ObjectClipboard(),
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
@@ -39,6 +44,7 @@ export function installBuild(app: App): void {
   });
   features.set(app, build);
   app.editing.onDelete((id) => { void build.delete(id); });
+  build.watchSelection();
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })

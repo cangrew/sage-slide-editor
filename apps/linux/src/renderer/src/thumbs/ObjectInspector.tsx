@@ -6,7 +6,8 @@ import type { CommandOf } from '../../../shared/commands.ts';
 import { altCommit } from '../../../shared/commands/build.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { primaryFamily } from './inspector-model.ts';
+import { fillBorderFromPaint, fillBorderOp, inlineFillToken, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
+import { FillBorderSection } from './FillBorderSection.tsx';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
@@ -19,9 +20,15 @@ const STACK_BUTTONS: readonly [string, string, CommandOf<'build.arrange'>['to']]
   ['Back', 'Send to Back (Ctrl+Shift+[)', 'back'],
 ];
 
+const commitFillBorder = (ids: readonly string[], change: Partial<FillBorder>) => {
+  const op = fillBorderOp(ids, change);
+  if (op) applyEdit(op);
+};
+
 export function ObjectInspector() {
   const s = useAppState();
   const o = s.editing.selection;
+  const el = s.editing.element;
   if (!s.editing.canEdit) return <EmptyHint title="Read-only talk">Editing needs a beat-format talk (talk.json).</EmptyHint>;
   if (!o) {
     return (
@@ -55,6 +62,14 @@ export function ObjectInspector() {
         </Row>
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
+      {/* An arrow's stroke and heads belong to its own section (A9.6). */}
+      {/* opacityAllowed is null (unknown, no hint) while talk.element is fetching or cannot read the selection. */}
+      {o.paint && o.tag !== 'x-arrow' && (
+        <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)} computedBorderStyle={o.paint.borderStyle}
+          activeToken={el ? inlineFillToken(el.html) : undefined}
+          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null}
+          onCommit={(change) => commitFillBorder([o.id], change)} />
+      )}
       <TextSection o={o} />
       {o.tag === 'img' && (
         <Section title="Image">
