@@ -74,5 +74,11 @@ describe('build client calls', () => {
     const composed = await B.compose(client, { intent: 'insert', kind: 'text', beat: 'tools.d4c' });
     expect(f.sent.at(-1)).toMatchObject({ method: 'talk.compose', params: { intent: 'insert', beat: 'tools.d4c' } });
     expect(composed.ids).toEqual(['c5-x-text-3a7f']);
+
+    fixture = 'talk.compose.response.delete.json';
+    const deleted = await B.compose(client, { intent: 'delete', ids: ['c5-eye'] });
+    expect(f.sent.at(-1)).toMatchObject({ method: 'talk.compose', params: { intent: 'delete', ids: ['c5-eye'] } });
+    expect(deleted.op.op).toBe('batch');
+    expect(deleted.jsRefs.length).toBeGreaterThan(0);
   });
 });

@@ -106,7 +106,9 @@ export function addAsset(client: BuildClient, p: AssetsAddParams): Promise<Asset
   return client.call(Method.addAsset, assetsAddResultSchema, p);
 }
 
-/** Turns an insert or id intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
-export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult> {
-  return client.call(Method.compose, composeResultSchema, p);
+/** Turns an intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. A delete answers with its op and refs. */
+export function compose(client: BuildClient, p: Extract<ComposeParams, { intent: 'delete' }>): Promise<ComposeDeleteResult>;
+export function compose(client: BuildClient, p: Exclude<ComposeParams, { intent: 'delete' }>): Promise<ComposeResult>;
+export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult | ComposeDeleteResult> {
+  return p.intent === 'delete' ? client.call(Method.compose, composeDeleteResultSchema, p) : client.call(Method.compose, composeResultSchema, p);
 }

@@ -122,6 +122,19 @@ describe('compose delete', () => {
     expect(files.map(read)).toEqual(original);
   });
 
+  it('removes the steps of an id\'d descendant too', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#m-rr', preset: 'fade', t: 0 }] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tc-rr'] });
+    expect((r.op.args as { ops: EditParams[] }).ops).toEqual([
+      { op: 'deleteElement', args: { id: 'tc-rr' } }, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: null } },
+    ]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(read('talk.json')).not.toContain('#m-rr');
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
   it('two ids give one batch', () => {
     const r = compose(talk, { intent: 'delete', ids: ['c5-eye', 'tin'] });
     expect(r.op.op).toBe('batch');

@@ -121,7 +121,7 @@ function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResu
   const gone = new Set(roots.flatMap((t) => t.inside));
   const ops = [
     ...roots.map((t) => ({ op: 'deleteElement' as const, args: { id: t.id } })),
-    ...removeStepsOps(talk.raw, roots.map((t) => t.id)) as LeafEditParams[],
+    ...removeStepsOps(talk.raw, [...gone]) as LeafEditParams[],
   ];
   return { op: { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: jsRefs(talk, [], gone) };
 }
