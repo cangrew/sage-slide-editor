@@ -43,6 +43,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((id: string) => void) | undefined;
+  /** The object an insert made, selected (with the caret for text) once the reload shows it. */
+  private pendingSelection: { id: string; text: boolean } | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -111,6 +113,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   // --- canvas listener ---------------------------------------------------------------
 
   reset(): void {
+    this.pendingSelection = undefined;
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
@@ -126,14 +129,26 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
+  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean): () => void {
+    const pending = { id, text };
+    this.pendingSelection = pending;
+    return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
+  }
+
   private async restore(bridge: CanvasBridge): Promise<void> {
+    // The next boot uses up the pending selection even when it cannot select, so it never goes stale.
+    const pending = this.pendingSelection;
+    this.pendingSelection = undefined;
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.state.selection?.id ?? null;
+    const id = pending?.id ?? this.state.selection?.id ?? null;
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
-    if (id !== null && !this.suspended) this.patch({ selection: obj });
+    if (id === null || this.suspended) return;
+    this.patch({ selection: obj });
+    if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
 
   canvasMessage(raw: Record<string, unknown>): void {

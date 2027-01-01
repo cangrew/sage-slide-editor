@@ -7,16 +7,17 @@ import { claudeMenu, claudeMenuKey } from './claude/menu.ts';
 import { themesMenu, themesMenuKey } from './themes/menu.ts';
 import { publishMenu, publishMenuKey } from './publish/menu.ts';
 import { presentMenu, presentMenuKey } from './present/menu.ts';
+import { insertMenu, insertMenuKey } from './build/menu.ts';
 
 export type { MenuHost } from './menu-types.ts';
 
-const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu];
-const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey];
+const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu];
+const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey];
 
 function extras(host: MenuHost, s: AppState): Required<MenuExtras> {
   const all = FEATURE_MENUS.map((m) => m(host, s));
   const pick = (k: keyof MenuExtras) => all.flatMap((e) => e[k] ?? []);
-  return { file: pick('file'), edit: pick('edit'), format: pick('format'), play: pick('play'), view: pick('view'), help: pick('help') };
+  return { file: pick('file'), edit: pick('edit'), insert: pick('insert'), format: pick('format'), play: pick('play'), view: pick('view'), help: pick('help') };
 }
 
 export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOptions[] {
@@ -50,6 +51,7 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         ...section(x.edit),
       ],
     },
+    ...(x.insert.length ? [{ label: '&Insert', submenu: x.insert }] : []),
     {
       label: '&Play',
       submenu: [
