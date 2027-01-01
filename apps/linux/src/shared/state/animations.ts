@@ -1,6 +1,6 @@
 // The Animation pane and the preset catalog the Timing picker reads (Direct Building B6).
 // This feature's slice of AppState (AppState['animations']). Plain data only: the main process
-// fills the catalog from presets.list.
+// fills the catalog from presets.list (animations/install.ts).
 
 /** Where a preset comes from; a talk preset shadows a library or built-in one with its id. */
 export type PresetScope = 'builtin' | 'library' | 'talk';
@@ -9,7 +9,7 @@ export type PresetScope = 'builtin' | 'library' | 'talk';
 export interface PresetCardView {
   id: string;
   name: string;
-  /** entrance, emphasis, exit or motion, as the preset document declares it. */
+  /** entrance, emphasis, exit or path, as the preset document declares it. */
   category: string;
   scope: PresetScope;
   description: string | null;
