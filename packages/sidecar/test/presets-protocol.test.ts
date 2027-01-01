@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PRESET_CONCURRENT, PRESET_METHOD_NAMES, PresetErrorCode, checkErrorObject, classify,
-  presetParamCheckers, presetResultCheckers, type PresetMethodName, type PresetsListResult,
+  RpcError, presetParamCheckers, presetResultCheckers, type PresetMethodName, type PresetsListResult,
 } from '../src/protocol.ts';
+import { PresetLibrary } from '../src/presets/library.ts';
+import { PresetReader } from '../src/presets/rpc.ts';
 import { RPC_FIXTURES, tempTalk } from './helpers.ts';
 import { tempDir } from './theme-helpers.ts';
 import { BUILTIN_PRESETS, LOWERED_FNS, expandPreset } from '@sage/core';
@@ -64,6 +66,15 @@ describe('presets validators reject drift', () => {
     expect(presetParamCheckers['presets.expand']({ doc: 'fly-in' })).toEqual(['params.doc: expected an object']);
     expect(presetParamCheckers['presets.expand']({ id: 'fly-in', scope: 'builtin', params: [1] })).toEqual(['params.params: expected an object']);
     expect(presetParamCheckers['presets.expand']({ id: 'fly-in', scope: 'builtin', dur: 0 })).toEqual(['params.dur: expected seconds in (0, 60]']);
+  });
+  it('check the write params', () => {
+    expect(presetParamCheckers['presets.save']({ doc: 'x', replace: false })).toEqual(['params.doc: expected an object']);
+    expect(presetParamCheckers['presets.save']({ doc: doc() })).toEqual(["params: missing 'replace'", 'params.replace: expected a boolean']);
+    expect(presetParamCheckers['presets.import']({ text: 'x'.repeat(64 * 1024 + 1) })).toEqual(['params.text: expected at most 64 KB of text']);
+    expect(presetParamCheckers['presets.import']({ path: '/tmp/x.sagepreset' })).toEqual(["params: missing 'text'", "params: unexpected 'path'", 'params.text: expected a string']);
+    expect(presetParamCheckers['presets.export']({ id: 'fly-in', scope: 'disk' })).toEqual(['params.scope: bad value']);
+    expect(presetResultCheckers['presets.export']({ text: '{}', filename: '../fly-in.sagepreset' })).toEqual(['result.filename: expected <id>.sagepreset']);
+    expect(presetResultCheckers['presets.save']({ id: 'fly-in', scope: 'builtin', doc: doc(), path: '/p/fly-in.sagepreset' })).toEqual(['result.scope: expected library']);
   });
   it('bad results', () => {
     expect(presetResultCheckers['presets.get']({ id: 'fly-in', scope: 'builtin', doc: { ...doc(), calls: [] } })[0]).toMatch(/^result\.doc\.calls/);
@@ -224,5 +235,70 @@ describe('presets.* handlers', () => {
     } finally {
       fs.writeFileSync(file, good);
     }
+  });
+  it('saves a preset that the list then shows, and refuses its id again without replace', async () => {
+    const saved = await ok('presets.save', { doc: talkDoc('bounce', { name: 'Bounce' }), replace: false });
+    expect(saved).toMatchObject({ id: 'bounce', scope: 'library', path: path.join(fs.realpathSync(lib), 'bounce.sagepreset') });
+    expect(ids(await ok('presets.list'))).toContain('library:bounce');
+    const again = await call('presets.save', { doc: talkDoc('bounce', {}), replace: false });
+    expect(again.error?.code).toBe(PresetErrorCode.PresetInvalid);
+    expect(await ok('presets.save', { doc: talkDoc('bounce', { name: 'Bounce 2' }), replace: true })).toMatchObject({ doc: { name: 'Bounce 2' } });
+  });
+
+  it('exports fly-in as the fixture says, and importing it back gives a renamed id', async () => {
+    const exported = await ok('presets.export', { id: 'fly-in', scope: 'builtin' });
+    expect(exported).toEqual((load('presets.export.response.json') as { result: unknown }).result);
+    const imported = await ok('presets.import', { text: exported.text });
+    expect(imported).toMatchObject({ id: 'fly-in-2', scope: 'library', doc: { ...flyIn(), id: 'fly-in-2' } });
+    expect(ids(await ok('presets.list'))).toContain('library:fly-in-2');
+  });
+
+  it('refuses an import whose renamed id would pass 128 characters, writing nothing', async () => {
+    const id = 'a'.repeat(128);
+    await ok('presets.save', { doc: talkDoc(id, {}), replace: false });
+    const before = fs.readdirSync(lib).sort();
+    const { error } = await call('presets.import', { text: JSON.stringify(talkDoc(id, {})) });
+    expect(error?.code).toBe(PresetErrorCode.PresetInvalid);
+    expect(fs.readdirSync(lib).sort()).toEqual(before);
+  });
+
+  it('answers an invalid preset with PresetInvalid and over-size import text with InvalidParams', async () => {
+    for (const [method, params] of [['presets.save', { doc: { format: 'sage-preset/1' }, replace: false }], ['presets.import', { text: '{"format": "sage-preset/1"}' }], ['presets.import', { text: 'not json' }], ['presets.export', { id: 'nope', scope: 'library' }]] as const) {
+      const { error } = await call(method, params);
+      expect(error?.code, `${method} ${JSON.stringify(params)}`).toBe(PresetErrorCode.PresetInvalid);
+      expect(error?.data?.problems?.length).toBeGreaterThan(0);
+    }
+    expect((await call('presets.import', { text: 'x'.repeat(64 * 1024 + 1) })).error?.code).toBe(-32602);
+  });
+});
+
+// PresetReader without the sidecar process: the export cap and the wrapping of refused writes.
+describe('PresetReader writes', () => {
+  const kf = Array.from({ length: 32 }, () => ({ opacity: 1, translate: `${'0px '.repeat(60)}0px` }));
+  const big = talkDoc('big', { calls: Array.from({ length: 8 }, () => ({ fn: 'anim', dur: 'dur', kf })) });
+  const reader = (dir: string) => new PresetReader(new PresetLibrary({ library: dir }), async () => ({ big }));
+  const refusal = async (run: () => unknown) => {
+    try { await run(); } catch (e) { return e as RpcError; }
+    throw new Error('expected a refusal');
+  };
+
+  it('refuses to export a talk preset over 64 KB', async () => {
+    const e = await refusal(() => reader(tempDir('sage-preset-lib-')).exportText({ id: 'big', scope: 'talk' }));
+    expect(e.code).toBe(PresetErrorCode.PresetInvalid);
+    expect((e.data as { problems: string[] }).problems).toEqual(['id: the preset is larger than 64 KB']);
+  });
+
+  it('names params.text when import text is not JSON', async () => {
+    const e = await refusal(() => reader(tempDir('sage-preset-lib-')).importText({ text: 'not json' }));
+    expect(e.code).toBe(PresetErrorCode.PresetInvalid);
+    expect((e.data as { problems: string[] }).problems[0]).toMatch(/^text: /);
+  });
+
+  it('answers a library fs failure with PresetInvalid', async () => {
+    const dir = tempDir('sage-preset-lib-');
+    fs.mkdirSync(path.join(dir, 'pulse.sagepreset'));
+    const e = await refusal(() => reader(dir).save({ doc: talkDoc('pulse', {}), replace: true }));
+    expect(e.code).toBe(PresetErrorCode.PresetInvalid);
+    expect((e.data as { problems: string[] }).problems[0]).toMatch(/^library: /);
   });
 });
