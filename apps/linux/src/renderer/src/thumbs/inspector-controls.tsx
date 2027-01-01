@@ -5,6 +5,7 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { InspectorFormat } from '@sage/app-core/inspector';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { send } from '../store.ts';
+import { numberToCommit } from './inspector-model.ts';
 
 export const applyEdit = (op: EditOp): void => send({ type: 'edit.apply', op });
 
@@ -49,14 +50,17 @@ const onEnter = (commit: () => void) => (e: KeyboardEvent<HTMLInputElement>) => 
   if (e.key === 'Enter') { e.preventDefault(); commit(); }
 };
 
-/** A number field that commits on Enter or blur; text that is not a number reverts. */
-export function NumberField({ label, value, id, onCommit }: { label: string; value: number; id: string; onCommit: (v: number) => void }) {
-  const [text, setText] = useState(InspectorFormat.number(value));
-  useEffect(() => setText(InspectorFormat.number(value)), [value]);
+/** A number field that commits on Enter or blur, capped at `max`; a null value shows empty, and text below `min` reverts. */
+export function NumberField({ label, value, id, min, max = Infinity, onCommit }: { label: string; value: number | null; id: string; min?: number; max?: number; onCommit: (v: number) => void }) {
+  const shown = value === null ? '' : InspectorFormat.number(value);
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
   const commit = () => {
-    const v = InspectorFormat.parse(text);
-    if (v === undefined) { setText(InspectorFormat.number(value)); return; }
-    if (Math.abs(v - value) > 1e-9) onCommit(v);
+    const v = numberToCommit(text, value, min);
+    if (v === undefined) { setText(shown); return; }
+    const capped = Math.min(max, v);
+    setText(InspectorFormat.number(capped));
+    if (value === null || Math.abs(capped - value) > 1e-9) onCommit(capped);
   };
   return (
     <span className="insp-number">
@@ -68,17 +72,18 @@ export function NumberField({ label, value, id, onCommit }: { label: string; val
 }
 
 /** A text field that commits on Enter or blur (multi-line with `multiline`, where Shift+Enter adds a line). */
-export function TextCommitField({ title, value, id, multiline, onCommit }: { title: string; value: string; id: string; multiline?: boolean; onCommit: (v: string) => void }) {
+/** `unset` marks a value that is missing rather than empty: committing it unchanged still commits. */
+export function TextCommitField({ title, value, id, multiline, unset, placeholder, onCommit }: { title: string; value: string; id: string; multiline?: boolean; unset?: boolean; placeholder?: string; onCommit: (v: string) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
-  const commit = () => { if (text !== value) onCommit(text); };
+  const commit = () => { if (unset || text !== value) onCommit(text); };
   return (
     <label className="insp-field">
       <span className="insp-label">{title}</span>
       {multiline
         ? <textarea rows={3} value={text} data-id={`inspector.${id}`} onChange={(e) => setText(e.target.value)} onBlur={commit}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } }} />
-        : <input type="text" value={text} data-id={`inspector.${id}`} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onEnter(commit)} />}
+        : <input type="text" value={text} placeholder={placeholder} data-id={`inspector.${id}`} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onEnter(commit)} />}
     </label>
   );
 }

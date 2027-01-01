@@ -64,6 +64,8 @@ export interface CanvasObject {
   editable: boolean;
   html?: string;
   src?: string;
+  /** An image's alt attribute. */
+  alt?: string;
   /** Where the element is in the canvas web view: the format bar floats there. */
   rect?: CanvasRect;
   /** Its computed text formatting. */
@@ -152,7 +154,7 @@ const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
-  html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
+  html: z.string().nullish(), src: z.string().nullish(), alt: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
   cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
 });
 const textStateSchema = z.object({
@@ -165,7 +167,7 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, cls, made, paint, root, ...rest } = r.data;
+  const { html, src, alt, rect, text: info, cls, made, paint, root, ...rest } = r.data;
   return {
     ...rest,
     ...(cls != null ? { cls } : {}),
@@ -174,6 +176,7 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
     ...(root != null ? { root } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
+    ...(alt != null ? { alt } : {}),
     ...(rect != null ? { rect } : {}),
     ...(info != null ? { text: info } : {}),
   };
