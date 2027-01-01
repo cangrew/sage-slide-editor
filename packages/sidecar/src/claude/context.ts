@@ -19,7 +19,7 @@ const escape = (s: string) => s.replace(/[\\[\]]/g, (c) => `\\${c}`);
 const field = (s: string) => escape(truncate(s.replace(CONTROL_RE, ' ').trim(), MAX_CONTEXT_FIELD));
 
 /** Cuts the body to max characters without leaving half of an escape at the cut. */
-function capBody(body: string, max: number): string {
+export function capBody(body: string, max: number): string {
   if (body.length <= max) return body;
   const cut = body.slice(0, max - 1);
   const dangling = (cut.match(/\\+$/)?.[0].length ?? 0) % 2;

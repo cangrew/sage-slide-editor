@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeBridge, type BridgeHost, type QueryFn, type QueryLike, type TraceEntry } from '../src/claude/bridge.ts';
-import { MAX_CONTEXT_BLOCK, MAX_CONTEXT_FIELD, contextPreamble } from '../src/claude/context.ts';
+import { MAX_CONTEXT_BLOCK, MAX_CONTEXT_FIELD, capBody, contextPreamble } from '../src/claude/context.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { tempTalk } from './helpers.ts';
 
@@ -321,6 +321,17 @@ describe('contextPreamble', () => {
     expect(many.endsWith('\n[/Context]\n\n')).toBe(true);
     expect(many.match(/\[\/Context\]/g)).toHaveLength(1);
     expect(many).not.toMatch(/(^|[^\\])(\\\\)*\\\n/); // no escape cut in half at a line end
+  });
+
+  it('never leaves half of an escape where the block cap cuts', () => {
+    const halfEscape = /(^|[^\\])(\\\\)*\\$/;
+    const odd = capBody(`${'a'.repeat(8)}\\[b`, 10);
+    expect(odd).toBe(`${'a'.repeat(8)}…`);
+    expect(odd.replace(/…$/, '')).not.toMatch(halfEscape);
+    const even = capBody(`${'a'.repeat(7)}\\\\[b`, 10);
+    expect(even).toBe(`${'a'.repeat(7)}\\\\…`);
+    expect(even.replace(/…$/, '')).not.toMatch(halfEscape);
+    expect(capBody('short', 10)).toBe('short');
   });
 });
 
