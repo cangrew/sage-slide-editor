@@ -427,7 +427,7 @@ describe('anim.playBeat and anim.playFrom', () => {
   function playApp() {
     const { app } = fakeApp(async () => listed);
     const playRange = vi.fn((_from: number, _stopAt: number) => {});
-    Object.assign(app.canvas, { suspended: false, filmHost: { playRange } });
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange, waitUntilReady: async () => ({}) } });
     app.store.patch('document', { holds });
     return { app, playRange };
   }
@@ -461,5 +461,74 @@ describe('anim.playBeat and anim.playFrom', () => {
     Object.assign(app.canvas, { suspended: true });
     await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
     expect(playRange).not.toHaveBeenCalled();
+  });
+});
+
+describe('anim.playBeat ordering and supersession', () => {
+  const holdsOf = (at: number) => [
+    { index: 1, at: 4, label: 'One', backup: false, chapter: 'a', beat: 'a.one' },
+    { index: 2, at, label: 'B', backup: false, chapter: 'c', beat: 'c.b' },
+  ];
+  function setup(reply: (method: string) => Promise<unknown> = async () => listed) {
+    const { app, editing, bridge } = fakeApp(reply, [{ sel: '#box', preset: 'fade-in' }, { sel: '#t', preset: 'pop' }]);
+    const playRange = vi.fn((_from: number, _stopAt: number) => {});
+    const waitUntilReady = vi.fn(async (): Promise<unknown> => ({}));
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange, waitUntilReady } });
+    app.store.patch('document', { holds: holdsOf(9) });
+    return { app, editing, bridge, playRange, waitUntilReady };
+  }
+
+  it('plays after an edit dispatched before it, with the holds the edit wrote', async () => {
+    const { app, editing, playRange } = setup();
+    editing.apply.mockImplementationOnce(async () => {
+      app.store.patch('document', { holds: holdsOf(11) });
+      return { ok: true };
+    });
+    const move = app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await Promise.all([move, play]);
+    expect(playRange).toHaveBeenCalledWith(4, 11);
+    expect(editing.apply.mock.invocationCallOrder[0]).toBeLessThan(playRange.mock.invocationCallOrder[0]!);
+  });
+
+  it('waits for the reloaded film, and refuses when it never becomes ready', async () => {
+    const { app, playRange, waitUntilReady } = setup();
+    let ready: (v: unknown) => void = () => {};
+    waitUntilReady.mockImplementationOnce(() => new Promise((r) => { ready = r; }));
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await settle();
+    expect(playRange).not.toHaveBeenCalled();
+    ready({});
+    await play;
+    expect(playRange).toHaveBeenCalledWith(4, 9);
+    waitUntilReady.mockResolvedValueOnce(undefined);
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    expect(playRange).toHaveBeenCalledTimes(1);
+    expect(app.store.state.animations.status).toBe('The film is not ready to play.');
+  });
+
+  it('refuses play from a row that starts after the beat hold', async () => {
+    const { app, playRange } = setup();
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'c.b', start: 5.5 });
+    expect(playRange).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('This row starts after the hold of c.b, so nothing plays.');
+  });
+
+  it('supersedes a preview whose expand is still in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (v: unknown) => void = () => {};
+      const slow = new Promise((r) => { answer = r; });
+      const { app, bridge, playRange } = setup(async (method) => (method === 'presets.expand' ? slow : listed));
+      await app.commands.dispatch({ type: 'anim.preview', target: 'box', preset: 'fade-in', scope: 'builtin' });
+      await vi.advanceTimersByTimeAsync(150);
+      await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+      expect(playRange).toHaveBeenCalledWith(4, 9);
+      answer({ calls: [{ fn: 'anim', at: 0, dur: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] }], problems: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.preview).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -24,8 +24,10 @@ interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
 
 class RefusedError extends Error {}
 
-export function installAnimationEdits(app: App): void {
-  const run = serialized();
+/** The queue edits and playback share, so a play runs after the edits dispatched before it. */
+export type TaskQueue = (task: () => Promise<void>) => Promise<void>;
+
+export function installAnimationEdits(app: App, run: TaskQueue = serialized()): void {
   const status = refusalStatus(app);
   const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
   app.commands
@@ -66,6 +68,7 @@ async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, i
   if (!app.editing.editable) return endPreview(app); // a hover while playing or presenting plays nothing
   const result = await expandForPreview(client, m);
   if (!isCurrent()) return;
+  if (!app.editing.editable) return endPreview(app); // playback began during the expand
   if (typeof result === 'string') {
     status.refuse(result);
     return endPreview(app);
@@ -106,26 +109,30 @@ function beatSpan(holds: readonly Hold[], ref: string): BeatSpan | undefined {
 /**
  * anim.playBeat and anim.playFrom (B7.4): both play through the canvas film and stop at the
  * beat's hold. playBeat starts at the previous hold; playFrom starts PLAY_FROM_LEAD_S before the
- * row's beat-relative start. Nothing plays while presenting.
+ * row's beat-relative start. Nothing plays while presenting. A play waits in the edits' queue
+ * and then for the reloaded film, so it reads the holds the edits before it wrote.
  */
-export function installAnimationPlayback(app: App): void {
+export function installAnimationPlayback(app: App, run: TaskQueue = serialized()): void {
   const status = refusalStatus(app);
-  const play = async (ref: string, from: (span: BeatSpan) => number): Promise<void> => {
+  const play = (ref: string, from: (span: BeatSpan) => number): Promise<void> => run(async () => {
     const host = app.canvas.filmHost;
     if (!host || app.canvas.suspended) return;
+    if (!(await host.waitUntilReady())) return status.refuse('The film is not ready to play.');
     const span = beatSpan(app.store.state.document.holds, ref);
     if (!span) return status.refuse(`There is no beat ${ref} in the film.`);
+    const start = Math.max(0, from(span));
+    if (start >= span.hold) return status.refuse(`This row starts after the hold of ${ref}, so nothing plays.`);
     status.accepted();
-    if (app.store.state.animations.previewing) await endPreview(app);
-    host.playRange(Math.min(Math.max(0, from(span)), span.hold), span.hold);
-  };
+    await app.commands.dispatch({ type: 'anim.previewStop' }); // supersedes a pending preview too
+    host.playRange(start, span.hold);
+  });
   app.commands
     .on('anim.playBeat', (m) => play(m.ref, (s) => s.start))
     .on('anim.playFrom', (m) => play(m.ref, (s) => s.start + m.start - PLAY_FROM_LEAD_S));
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
-function serialized(): (task: () => Promise<void>) => Promise<void> {
+export function serialized(): TaskQueue {
   let tail: Promise<void> = Promise.resolve();
   return (task) => {
     const next = tail.then(task);
