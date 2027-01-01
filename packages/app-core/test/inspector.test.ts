@@ -83,6 +83,37 @@ describe('SpineSnapshot', () => {
     expect(s.chapters[1]!.beats[0]).toStrictEqual({ id: 'z', label: 'Z' });
   });
 
+  it('parses beat builds and the top-level presets map', () => {
+    const fade = { sel: '#d4c', effect: 'in', t: 0, dur: 0.4, preset: 'fade' };
+    const s = spine(`{"presets":{"fade":{"keyframes":[]},"pop":3},"chapters":[{"id":"tools","beats":[
+      {"id":"d4c","label":"D","builds":${JSON.stringify([fade])}},{"id":"none","label":"N","builds":[]}]}]}`);
+    expect(s.locate('tools.d4c')?.beat.builds).toStrictEqual([fade]);
+    expect(s.locate('tools.none')?.beat.builds).toStrictEqual([]);
+    expect(s.presets).toStrictEqual({ fade: { keyframes: [] }, pop: 3 });
+  });
+
+  it('keeps a malformed step loose and drops what is not a step', () => {
+    const bad = { effect: 'spin', t: 'soon', extra: [1] };
+    const s = spine(`{"presets":[1],"chapters":[{"id":"a","beats":[
+      {"id":"x","label":"X","builds":${JSON.stringify([bad, 7, null, ['no']])}},{"id":"y","label":"Y","builds":"nope"}]}]}`);
+    expect(s.locate('a.x')?.beat.builds).toStrictEqual([bad]);
+    expect(s.locate('a.y')?.beat).toStrictEqual({ id: 'y', label: 'Y' });
+    expect(s.presets).toStrictEqual({});
+  });
+
+  it('parses old snapshots without builds or presets', () => {
+    const s = spine();
+    expect(s.presets).toStrictEqual({});
+    expect(s.locate('line.title')?.beat).toStrictEqual({ id: 'title', label: 'Title', notes: 'Hi.', hold: 5 });
+    expect(new SpineSnapshot(s.chapters).presets).toStrictEqual({});
+  });
+
+  it('reports a beat whose builds changed', () => {
+    const before = spine('{"chapters":[{"id":"a","beats":[{"id":"x","label":"X","builds":[{"sel":"#p","effect":"in","t":0}]}]}]}');
+    const after = spine('{"chapters":[{"id":"a","beats":[{"id":"x","label":"X","builds":[{"sel":"#p","effect":"in","t":1}]}]}]}');
+    expect(SpineSnapshot.changedBeats(before, after)).toStrictEqual(new Set(['a.x']));
+  });
+
   it('rejects malformed spines', () => {
     expect(() => spine('{"chapters":[{"label":"no id"}]}')).toThrow();
     expect(() => spine('not json')).toThrow();
