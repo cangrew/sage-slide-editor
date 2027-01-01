@@ -79,10 +79,21 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
   }
 }
 
-/** The app's spine tools; their result names the beat they changed (for the canvas to follow). */
+/**
+ * The app tools that write (TalkTool.writes); their result names the beat they changed (for the
+ * canvas to follow). Keep it in step with app-core's EDITING_TOOLS: test/claude-tool-lists.test.ts.
+ */
 export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes']);
+const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
+/** The spine tools' heads, then the element tools' 'at beat <chapter.beat>' anywhere in the head line. */
+const BEAT_FORMS = [new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`), new RegExp(`\\bat beat ${BEAT_REF}`)];
 export function spineToolBeat(result: string): string | undefined {
-  return /^(?:Inserted beat|Set the notes of) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/.exec(result)?.[1];
+  const head = result.split('\n', 1)[0] ?? '';
+  for (const form of BEAT_FORMS) {
+    const m = form.exec(head);
+    if (m) return m[1];
+  }
+  return undefined;
 }
 
 function resultText(content: unknown): string {
