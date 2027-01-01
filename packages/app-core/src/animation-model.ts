@@ -246,3 +246,34 @@ export function removeExit(builds: Builds, sel: string, known: KnownPresets): un
   const isExit = isKind('exit', sel, known);
   return resetFirst(builds.filter((s) => !isExit(s)));
 }
+
+// Animation Painter (B5.4): copies one element's build steps to others, beat by beat.
+
+export interface CopyAnimationsResult {
+  /** One new builds array per beat that changes, for setBuilds. */
+  edits: { beat: string; builds: unknown[] }[];
+  /** The source's JS rows, not copied here (B6.12 converts the editable ones). */
+  jsRows: JsRow[];
+  skipped: number;
+}
+
+/**
+ * In every beat where '#fromId' has build steps, each target's exact '#id' steps are replaced by
+ * copies of the source's, appended in order with their start modes, sel rewritten to the target.
+ */
+export function copyAnimations(
+  spine: SpineSnapshot, fromId: string, toIds: readonly string[], cues: CuesResult = { cues: [], digests: {} },
+): CopyAnimationsResult {
+  const from = `#${fromId}`;
+  const targets = [...new Set(toIds)].filter((id) => id !== fromId).map((id) => `#${id}`);
+  const edits = targets.length === 0 ? [] : spine.refs.flatMap((beat) => {
+    const builds = spine.locate(beat)?.beat.builds ?? [];
+    const source = builds.filter((s) => asStep(s).sel === from);
+    if (source.length === 0) return [];
+    const kept = builds.filter((s) => !targets.includes(asStep(s).sel as string));
+    const copies = targets.flatMap((sel) => source.map((s) => ({ ...structuredClone(asStep(s)), sel })));
+    return [{ beat, builds: resetFirst([...kept, ...copies]) }];
+  });
+  const jsRows = rowsForElement(spine, cues, fromId).flatMap((r) => (r.origin === 'js' ? [r] : []));
+  return { edits, jsRows, skipped: jsRows.length };
+}

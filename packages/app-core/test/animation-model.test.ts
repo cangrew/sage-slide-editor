@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addStep, entranceOf, exitOf, moveStep, moveToBeat, removeExit, removeStep, replacePreset, rowsForBeat, rowsForElement,
+  addStep, copyAnimations, entranceOf, exitOf, moveStep, moveToBeat, removeExit, removeStep, replacePreset, rowsForBeat, rowsForElement,
   setParams, setStart, setTiming,
 } from '../src/animation-model.ts';
 import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
@@ -185,3 +185,55 @@ describe('edit transforms', () => {
     expect(removeExit(builds(), '#q', known)).toStrictEqual(builds());
   });
 });
+
+describe('copyAnimations', () => {
+  const deepFreeze = <T>(v: T): T => {
+    if (v && typeof v === 'object') Object.values(v).forEach(deepFreeze);
+    return Object.freeze(v);
+  };
+  const talk = () => spine({}, deepFreeze({
+    x: [
+      { sel: '#p', effect: 'in', t: 0.5, dur: 2 }, { sel: '#q', effect: 'show', start: 'after', t: 0 },
+      { sel: '#p', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } }, { sel: '#r', effect: 'in', start: 'after', t: 0 },
+    ],
+    y: [{ sel: '#q', effect: 'out', t: 0 }],
+  }));
+
+  it('copies the source steps to one target in every beat where the source has steps', () => {
+    const { edits, jsRows, skipped } = copyAnimations(talk(), 'p', ['r']);
+    expect(edits).toStrictEqual([{ beat: 'a.x', builds: [
+      { sel: '#p', effect: 'in', t: 0.5, dur: 2 }, { sel: '#q', effect: 'show', start: 'after', t: 0 },
+      { sel: '#p', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } },
+      { sel: '#r', effect: 'in', t: 0.5, dur: 2 }, { sel: '#r', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } },
+    ] }]);
+    expect([jsRows, skipped]).toStrictEqual([[], 0]);
+  });
+
+  it('copies to two targets, replacing their existing steps, and ignores the source as a target', () => {
+    const { edits } = copyAnimations(talk(), 'p', ['q', 'p', 's']);
+    expect(edits.map((e) => e.beat)).toStrictEqual(['a.x']);
+    expect(edits[0]!.builds.map((b) => [asSel(b), (b as { start?: string }).start])).toStrictEqual([
+      ['#p', undefined], ['#p', 'with'], ['#r', 'after'], ['#q', undefined], ['#q', 'with'], ['#s', undefined], ['#s', 'with'],
+    ]);
+  });
+
+  it('returns and counts the source JS rows without copying them', () => {
+    const cues = cuesOf(jsCue({ beat: 'a.x', sel: '#p' }), jsCue({ beat: 'a.y', sel: '#p', lock: 'helper' }), jsCue({ sel: '#q', targets: ['#q'] }));
+    const { edits, jsRows, skipped } = copyAnimations(talk(), 'p', ['q'], cues);
+    expect(jsRows.map((r) => [r.beat, r.editable, r.lock])).toStrictEqual([['a.x', true, null], ['a.y', false, 'helper']]);
+    expect(skipped).toBe(2);
+    expect(edits.map((e) => [e.beat, e.builds.filter((b) => asSel(b) === '#q').length])).toStrictEqual([['a.x', 2]]);
+  });
+
+  it('returns no edits for the source alone and mutates no input', () => {
+    const s = talk();
+    const before = structuredClone(s.chapters);
+    const toIds = Object.freeze(['p', 'q']);
+    const { edits } = copyAnimations(s, 'p', toIds);
+    expect(copyAnimations(s, 'p', ['p']).edits).toStrictEqual([]);
+    expect(s.chapters).toStrictEqual(before);
+    expect(JSON.parse(JSON.stringify(edits))).toStrictEqual(edits);
+  });
+});
+
+const asSel = (b: unknown): unknown => (b as { sel?: unknown }).sel;
