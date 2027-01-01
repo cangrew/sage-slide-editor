@@ -89,6 +89,16 @@ describe('claude fixtures', () => {
     }
     for (const n of Object.values(ClaudeNotification)) expect(has(n, 'notification'), `${n} fixture`).toBe(true);
   });
+
+  it('keeps selected and selectedHold through decode', () => {
+    const message = decodeMessage(fixtureText('app.state.response.selection.json', dir));
+    const state = C.stateResult.parse(message.result);
+    expect(state.selection).toStrictEqual(['c5-eye']);
+    expect(state.selectedHold).toBe(6);
+    expect(state.selected?.[0]).toMatchObject({ id: 'c5-eye', tag: 'img', box: { x: 120, y: 64.5, w: 320, h: 180 }, made: 'app' });
+    expect(state.selected?.[0]?.builds).toStrictEqual([{ beat: 'tools.rr', index: 0 }]);
+    expect(() => C.stateResult.parse({ ...(message.result as object), selected: [{ id: 'x' }] })).toThrow();
+  });
 });
 
 describe('models and efforts', () => {

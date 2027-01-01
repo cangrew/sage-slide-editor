@@ -331,12 +331,15 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 | Request | Params | Result |
 |---|---|---|
 | `app.ask` | `{tool, title, summary, path?, reason, scope}` | `{decision: 'allow'\|'allowTalk'\|'deny'}` |
-| `app.state` | none | `{t, playing, hold?, beat?, label?, selection: string[], pinned}` |
+| `app.state` | none | `{t, playing, hold?, beat?, label?, selection: string[], selected?: SelectedObject[], selectedHold?, pinned}` |
 | `app.goto` | `{t, beat?}` | `{t}` |
 
 - `app.ask` is the approval card behind `canUseTool`. `scope` describes what `allowTalk` saves
   in `.sage/permissions.json` (for example `Bash commands starting with "npx talkc"`). It waits
   up to 30 minutes; an interrupt or a timeout counts as deny.
+- `SelectedObject` is `{id, tag, scene, root, box: {x, y, w, h}, text?, made?: 'app'|'claude',
+  builds?: [{beat, index}]}`, one per id in `selection`. `selectedHold` is the 1-based hold the
+  inspector shows. Both are optional, so older apps that omit them still decode.
 - `app.state` answers `talk_state`; `app.goto` moves the canvas for `talk_goto` and `talk_frame`.
   Both time out after 15 s.
 

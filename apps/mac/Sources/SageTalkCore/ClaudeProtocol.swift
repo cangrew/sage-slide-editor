@@ -154,6 +154,37 @@ public enum ClaudeProtocol {
         public init(decision: AskDecision) { self.decision = decision }
     }
 
+    public enum Made: String, Codable, Sendable { case app, claude }
+
+    public struct SelectedBox: Codable, Equatable, Sendable {
+        public var x: Double
+        public var y: Double
+        public var w: Double
+        public var h: Double
+        public init(x: Double, y: Double, w: Double, h: Double) { self.x = x; self.y = y; self.w = w; self.h = h }
+    }
+
+    public struct SelectedBuildRef: Codable, Equatable, Sendable {
+        public var beat: String
+        public var index: Int
+        public init(beat: String, index: Int) { self.beat = beat; self.index = index }
+    }
+
+    /// One selected object as talk_state reports it (protocol.ts SelectedObject).
+    public struct SelectedObject: Codable, Equatable, Sendable {
+        public var id: String
+        public var tag: String
+        public var scene: String
+        public var root: String
+        public var box: SelectedBox
+        public var text: String?
+        public var made: Made?
+        public var builds: [SelectedBuildRef]?
+        public init(id: String, tag: String, scene: String, root: String, box: SelectedBox, text: String? = nil, made: Made? = nil, builds: [SelectedBuildRef]? = nil) {
+            self.id = id; self.tag = tag; self.scene = scene; self.root = root; self.box = box; self.text = text; self.made = made; self.builds = builds
+        }
+    }
+
     public struct StateResult: Codable, Equatable, Sendable {
         public var t: Double
         public var playing: Bool
@@ -161,9 +192,12 @@ public enum ClaudeProtocol {
         public var beat: String?
         public var label: String?
         public var selection: [String]
+        public var selected: [SelectedObject]?
+        public var selectedHold: Int?
         public var pinned: Bool
-        public init(t: Double, playing: Bool, hold: Int? = nil, beat: String? = nil, label: String? = nil, selection: [String] = [], pinned: Bool) {
-            self.t = t; self.playing = playing; self.hold = hold; self.beat = beat; self.label = label; self.selection = selection; self.pinned = pinned
+        public init(t: Double, playing: Bool, hold: Int? = nil, beat: String? = nil, label: String? = nil, selection: [String] = [], selected: [SelectedObject]? = nil, selectedHold: Int? = nil, pinned: Bool) {
+            self.t = t; self.playing = playing; self.hold = hold; self.beat = beat; self.label = label; self.selection = selection
+            self.selected = selected; self.selectedHold = selectedHold; self.pinned = pinned
         }
     }
 

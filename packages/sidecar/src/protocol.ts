@@ -705,6 +705,27 @@ export interface AskParams {
 export type AskDecision = 'allow' | 'allowTalk' | 'deny';
 export interface AskResult { decision: AskDecision }
 
+/** A canvas box in CSS px, top-left origin. */
+export interface SelectedBox { x: number; y: number; w: number; h: number }
+/** A beat build step that targets the object (index into the beat's builds). */
+export interface SelectedBuildRef { beat: string; index: number }
+/** One selected object as talk_state reports it. */
+export interface SelectedObject {
+  id: string;
+  /** Lower-case tag name, e.g. "img". */
+  tag: string;
+  /** Scene file stem (scenes/<scene>.html). */
+  scene: string;
+  /** Id of the .scene root the object sits under. */
+  root: string;
+  box: SelectedBox;
+  /** Plain text, tags stripped and capped. */
+  text?: string;
+  /** The data-made value, when there is one. */
+  made?: 'app' | 'claude';
+  builds?: SelectedBuildRef[];
+}
+
 export interface AppStateResult {
   /** Canvas time in seconds. */
   t: number;
@@ -715,6 +736,10 @@ export interface AppStateResult {
   label?: string;
   /** Selected object ids on the canvas (Phase 3). */
   selection: string[];
+  /** The selected objects in detail, in selection order. */
+  selected?: SelectedObject[];
+  /** The hold (1-based) the inspector shows, when it differs from the hold at t. */
+  selectedHold?: number;
   /** True when the user pinned the canvas (it does not follow Claude). */
   pinned: boolean;
 }
@@ -801,15 +826,31 @@ export const appRequestParamCheckers: { [M in AppRequestName]: (p: unknown) => P
   ]),
 };
 
+const nonNeg = (v: unknown) => isNum(v) && v >= 0;
+const checkSelectedBox = (b: unknown, at: string) => shape(b, at, ['x', 'y', 'w', 'h'], [], (v) => [
+  ...want(isNum(v.x), `${at}.x: expected a number`), ...want(isNum(v.y), `${at}.y: expected a number`),
+  ...want(nonNeg(v.w), `${at}.w: expected a non-negative number`), ...want(nonNeg(v.h), `${at}.h: expected a non-negative number`),
+]);
+const checkBuildRef = (r: unknown, at: string) => shape(r, at, ['beat', 'index'], [], (v) => [
+  ...strs(v, ['beat'], at), ...want(isInt(v.index) && v.index >= 0, `${at}.index: expected a non-negative integer`),
+]);
+const checkSelectedObject = (o: unknown, at: string) => shape(o, at, ['id', 'tag', 'scene', 'root', 'box'], ['text', 'made', 'builds'], (v) => [
+  ...strs(v, ['id', 'tag', 'scene', 'root'], at), ...checkSelectedBox(v.box, `${at}.box`), ...optStrAt(v, 'text', at),
+  ...(v.made === undefined ? [] : oneOf(v.made, ['app', 'claude'], `${at}.made`)),
+  ...(v.builds === undefined ? [] : checkList(v.builds, `${at}.builds`, checkBuildRef)),
+]);
+
 export const appRequestResultCheckers: { [M in AppRequestName]: (r: unknown) => Problems } = {
   'app.ask': (r) => shape(r, 'result', ['decision'], [], (v) => oneOf(v.decision, ['allow', 'allowTalk', 'deny'], 'result.decision')),
-  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label'], (v) => [
+  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label', 'selected', 'selectedHold'], (v) => [
     ...want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number'),
     ...want(typeof v.playing === 'boolean', 'result.playing: expected a boolean'),
     ...want(typeof v.pinned === 'boolean', 'result.pinned: expected a boolean'),
     ...checkList(v.selection, 'result.selection', (x, at) => want(typeof x === 'string', `${at}: expected a string`)),
     ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), 'result.hold: expected a positive integer'),
     ...optStrAt(v, 'beat', 'result'), ...optStrAt(v, 'label', 'result'),
+    ...(v.selected === undefined ? [] : checkList(v.selected, 'result.selected', checkSelectedObject)),
+    ...want(v.selectedHold === undefined || (isInt(v.selectedHold) && v.selectedHold >= 1), 'result.selectedHold: expected a positive integer'),
   ]),
   'app.goto': (r) => shape(r, 'result', ['t'], [], (v) => want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number')),
 };

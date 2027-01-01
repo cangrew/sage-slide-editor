@@ -68,3 +68,22 @@ describe('Claude validators reject drift', () => {
     expect(claudeNotificationCheckers['claude.result']({ ...r, error: { kind: 'oops', message: 'x' } })).toEqual(['params.error.kind: bad value']);
   });
 });
+
+describe('app.state selected objects', () => {
+  const sel = (load('app.state.response.selection.json') as { result: Record<string, unknown> }).result;
+  const first = (sel.selected as Record<string, unknown>[])[0]!;
+  const withFirst = (patch: Record<string, unknown>) => ({ ...sel, selected: [{ ...first, ...patch }] });
+
+  it('accepts the selection fixture', () => {
+    expect(appRequestResultCheckers['app.state'](sel)).toEqual([]);
+  });
+
+  it('rejects a bad box, made, builds and selectedHold', () => {
+    const check = appRequestResultCheckers['app.state'];
+    expect(check(withFirst({ box: { x: 0, y: 0, w: -1, h: 2 } }))).toEqual(['result.selected[0].box.w: expected a non-negative number']);
+    expect(check(withFirst({ box: { x: 0, y: 0, w: 1 } }))).toEqual(["result.selected[0].box: missing 'h'", 'result.selected[0].box.h: expected a non-negative number']);
+    expect(check(withFirst({ made: 'human' }))).toEqual(['result.selected[0].made: bad value']);
+    expect(check(withFirst({ builds: [{ beat: 'tools.rr', index: -1 }] }))).toEqual(['result.selected[0].builds[0].index: expected a non-negative integer']);
+    expect(check({ ...sel, selectedHold: 0 })).toEqual(['result.selectedHold: expected a positive integer']);
+  });
+});
