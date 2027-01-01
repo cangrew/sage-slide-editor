@@ -1,10 +1,11 @@
 // The Fill & Border model (theme tokens, setStyle mapping, the opacity rule) and the
 // controller's talk.element fetch on selection.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import {
-  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken, opacityAllowed, tokenOf, withVisibleBorder,
+  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken, opacityAllowed,
+  commitQueue, numberToCommit, tokenOf, withVisibleBorder,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -107,22 +108,82 @@ describe('inlineFillToken', () => {
     expect(inlineFillToken('<div style="background: #3b82f6">')).toBeUndefined();
     expect(inlineFillToken('<div><p style="background: var(--a1)"></p></div>')).toBeUndefined();
     expect(inlineFillToken('<div data-style="background: var(--a1)">')).toBeUndefined();
+    expect(inlineFillToken(`<div title=" style='background:var(--a1)'" style="background:#fff">`)).toBeUndefined();
+  });
+
+  it('reads an unquoted style', () => {
+    // Act, Assert
+    expect(inlineFillToken('<div style=background:var(--a2)>')?.name).toBe('--a2');
   });
 });
 
 describe('withVisibleBorder', () => {
-  const none = { fill: null, borderWidth: 0, borderStyle: 'none', borderColor: null, radius: 0, opacity: 1 } as const;
-
   it('adds a solid style when a width or colour is set on a borderless element', () => {
     // Act, Assert
-    expect(withVisibleBorder(none, { borderWidth: 2 })).toStrictEqual({ borderWidth: 2, borderStyle: 'solid' });
-    expect(withVisibleBorder(none, { borderColor: '#ff0000' })).toStrictEqual({ borderColor: '#ff0000', borderStyle: 'solid' });
+    expect(withVisibleBorder('none', { borderWidth: 2 })).toStrictEqual({ borderWidth: 2, borderStyle: 'solid' });
+    expect(withVisibleBorder('hidden', { borderColor: '#ff0000' })).toStrictEqual({ borderColor: '#ff0000', borderStyle: 'solid' });
   });
 
   it('leaves a zero width or an existing style alone', () => {
     // Act, Assert
-    expect(withVisibleBorder(none, { borderWidth: 0 })).toStrictEqual({ borderWidth: 0 });
-    expect(withVisibleBorder({ ...none, borderStyle: 'dashed' }, { borderWidth: 2 })).toStrictEqual({ borderWidth: 2 });
+    expect(withVisibleBorder('none', { borderWidth: 0 })).toStrictEqual({ borderWidth: 0 });
+    expect(withVisibleBorder('dashed', { borderWidth: 2 })).toStrictEqual({ borderWidth: 2 });
+  });
+
+  it('keeps a visible style the section cannot offer, such as double', () => {
+    // Arrange
+    const paint = { fill: '#ffffff', borderWidth: 2, borderStyle: 'double', borderColor: '#ff0000', radius: 0, opacity: 1 };
+    // Act, Assert
+    expect(fillBorderFromPaint(paint).borderStyle).toBe('none');
+    expect(withVisibleBorder(paint.borderStyle, { borderWidth: 4 })).toStrictEqual({ borderWidth: 4 });
+  });
+});
+
+describe('numberToCommit', () => {
+  it('commits any number when there is no value yet, such as an elliptical radius', () => {
+    // Act, Assert
+    expect(numberToCommit('0', null)).toBe(0);
+    expect(numberToCommit('0', 0)).toBeUndefined();
+    expect(numberToCommit('3', 0)).toBe(3);
+  });
+
+  it('commits nothing below the minimum or for unparsed text', () => {
+    // Act, Assert
+    expect(numberToCommit('-3', 0, 0)).toBeUndefined();
+    expect(numberToCommit('abc', null, 0)).toBeUndefined();
+  });
+});
+
+describe('commitQueue', () => {
+  it('fires a waiting commit before an immediate one, so the last choice wins', () => {
+    // Arrange
+    vi.useFakeTimers();
+    const log: string[] = [];
+    const queue = commitQueue(300);
+    // Act
+    queue.later(() => log.push('#ff0000'));
+    queue.now(() => log.push('var(--a1)'));
+    vi.advanceTimersByTime(300);
+    vi.useRealTimers();
+    // Assert
+    expect(log).toStrictEqual(['#ff0000', 'var(--a1)']);
+  });
+
+  it('commits only the last of a drag, when it rests or is flushed', () => {
+    // Arrange
+    vi.useFakeTimers();
+    const log: number[] = [];
+    const queue = commitQueue(300);
+    // Act
+    queue.later(() => log.push(0.2));
+    queue.later(() => log.push(0.4));
+    vi.advanceTimersByTime(300);
+    queue.later(() => log.push(0.6));
+    queue.flush();
+    vi.advanceTimersByTime(300);
+    vi.useRealTimers();
+    // Assert
+    expect(log).toStrictEqual([0.4, 0.6]);
   });
 });
 

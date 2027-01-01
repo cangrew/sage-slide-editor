@@ -114,9 +114,16 @@ export function fillBorderOp(ids: readonly string[], change: Partial<FillBorder>
   return { op: 'batch', args: { title: styleTitle(style), ops } };
 }
 
-/** A border width or colour shows nothing while the style is none, so such a commit also sets solid. */
-export function withVisibleBorder(values: FillBorder, change: Partial<FillBorder>): Partial<FillBorder> {
-  const hidden = (values.borderStyle ?? 'none') === 'none';
+/** Whether a computed border-style draws no border (its computed width then reads 0). */
+export const isBorderless = (computedStyle: string): boolean => computedStyle === 'none' || computedStyle === 'hidden';
+
+/**
+ * A border width or colour shows nothing while the style is none, so such a commit also sets solid.
+ * `computedStyle` is the canvas's raw border-style: a double or groove border is visible though
+ * the section cannot offer it.
+ */
+export function withVisibleBorder(computedStyle: string, change: Partial<FillBorder>): Partial<FillBorder> {
+  const hidden = isBorderless(computedStyle);
   const shown = (change.borderWidth ?? 0) > 0 || change.borderColor != null;
   return hidden && shown && change.borderStyle === undefined ? { ...change, borderStyle: 'solid' } : change;
 }
@@ -159,8 +166,9 @@ function hasDataA(html: string): boolean {
  * computed colour ('#3b82f6'), so the applied token is read from the source instead.
  */
 export function inlineFillToken(html: string): ThemeToken | undefined {
-  const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(openTagOf(html));
-  const decls = (style?.[1] ?? style?.[2] ?? '').split(';').map((d) => d.split(':'));
+  const attrs = [...openTagOf(html).matchAll(/\s([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)];
+  const style = attrs.find((a) => a[1]?.toLowerCase() === 'style');
+  const decls = (style?.[2] ?? style?.[3] ?? style?.[4] ?? '').split(';').map((d) => d.split(':'));
   const fill = decls.filter(([k]) => /^\s*background(?:-color)?\s*$/i.test(k ?? '')).at(-1);
   return fill ? tokenOf(fill.slice(1).join(':')) : undefined;
 }
@@ -177,4 +185,27 @@ export function opacityAllowed(info: { id: string; html: string }, builds: reado
   if (!hasDataA(info.html)) return true;
   const own = `#${info.id}`;
   return builds.some((b) => ENTRANCES.has(String(b.step.effect)) && b.step.sel.split(',').some((s) => s.trim() === own));
+}
+
+/** What a number field commits for `text`: nothing when unparsed, below `min` or unchanged (a null value has no number yet, so any counts). */
+export function numberToCommit(text: string, value: number | null, min = -Infinity): number | undefined {
+  const v = InspectorFormat.parse(text);
+  if (v === undefined || v < min) return undefined;
+  return value === null || Math.abs(v - value) > 1e-9 ? v : undefined;
+}
+
+/**
+ * Commits that land in the order they were made: `later` waits until calls stop for `ms` (a drag
+ * is one undo step), and `now` and `flush` fire a waiting commit first, so a stale colour cannot
+ * land after a later swatch click.
+ */
+export function commitQueue(ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: (() => void) | null = null;
+  const flush = (): void => { clearTimeout(timer); const fire = pending; pending = null; fire?.(); };
+  return {
+    flush,
+    now: (fire: () => void): void => { flush(); fire(); },
+    later: (fire: () => void): void => { clearTimeout(timer); pending = fire; timer = setTimeout(flush, ms); },
+  };
 }

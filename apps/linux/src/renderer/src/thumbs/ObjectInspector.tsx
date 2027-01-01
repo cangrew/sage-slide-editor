@@ -19,6 +19,7 @@ const commitFillBorder = (ids: readonly string[], change: Partial<FillBorder>) =
 export function ObjectInspector() {
   const s = useAppState();
   const o = s.editing.selection;
+  const el = s.editing.element;
   if (!s.editing.canEdit) return <EmptyHint title="Read-only talk">Editing needs a beat-format talk (talk.json).</EmptyHint>;
   if (!o) {
     return (
@@ -45,10 +46,11 @@ export function ObjectInspector() {
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       {/* An arrow's stroke and heads belong to its own section (A9.6). */}
+      {/* opacityAllowed is null (unknown, no hint) while talk.element is fetching or cannot read the selection. */}
       {o.paint && o.tag !== 'x-arrow' && (
-        <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)}
-          activeToken={s.editing.element ? inlineFillToken(s.editing.element.html) : undefined}
-          opacityAllowed={s.editing.element !== null && opacityAllowed({ id: o.id, html: s.editing.element.html }, s.editing.element.builds)}
+        <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)} computedBorderStyle={o.paint.borderStyle}
+          activeToken={el ? inlineFillToken(el.html) : undefined}
+          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null}
           onCommit={(change) => commitFillBorder([o.id], change)} />
       )}
       <TextSection o={o} />
