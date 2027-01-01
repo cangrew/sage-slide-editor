@@ -4,16 +4,17 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import type { AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
-import { selectedBeat } from './controller.ts';
+import { isElementId, selectedBeat } from './controller.ts';
 
 /** An insert can run now: an editable, paused canvas at a hold with a beat. */
 export function canInsert(s: AppState): boolean {
   return s.editing.canEdit && !s.playback.playing && !!selectedBeat(s);
 }
 
-/** A duplicate can run now: an editable, paused canvas with an object selected. */
-function canDuplicate(s: AppState): boolean {
-  return s.editing.canEdit && !s.playback.playing && !!s.editing.selection;
+/** A duplicate can run now: an editable, paused canvas with an object that has an id selected, no text being edited. */
+export function canDuplicate(s: AppState): boolean {
+  const id = s.editing.selection?.id;
+  return s.editing.canEdit && !s.playback.playing && !!id && isElementId(id) && s.editing.textEditing === null;
 }
 
 export function insertMenu(host: MenuHost, s: AppState): MenuExtras {

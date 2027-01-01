@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { EDIT_COMMANDS, ObjectClipboard, objectsHaveFocus, routeEditCommand, setObjectEditHandler, type EditCommand } from '../src/main/build/clipboard.ts';
-import { BuildController } from '../src/main/build/controller.ts';
+import { BuildController, NO_ID_STATUS, NO_SCENE_STATUS, TEXT_DUPLICATE_STATUS } from '../src/main/build/controller.ts';
+import { canDuplicate } from '../src/main/build/menu.ts';
 import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 
@@ -213,5 +214,64 @@ describe('object clipboard', () => {
     expect(clipboard.get()?.html).toBe('<p id="old">o</p>');
     expect(calls).toEqual([]);
     expect(store.state.error).toBe('Could not copy #c5-eye: no such element');
+  });
+
+  it('a cut whose delete refuses leaves the clipboard and the object alone', async () => {
+    // Arrange: talk.element answers, then text editing starts before the delete runs.
+    const { ctl, clipboard, calls, store } = objects('c5', async () => { store.patch('editing', { textEditing: 'c5-eye' }); return EYE; });
+    clipboard.set({ html: '<p id="old">o</p>', steps: [], root: 'c5' });
+    // Act
+    const ok = await ctl.cut();
+    // Assert
+    expect(ok).toBe(false);
+    expect(clipboard.get()?.html).toBe('<p id="old">o</p>');
+    expect(calls).toEqual(['element c5-eye']);
+  });
+
+  it.each(['copy', 'cut', 'duplicate'] as const)('%s of an address selection (no id) refuses with a status', async (action) => {
+    // Arrange: the canvas names an id-less element by its address.
+    const { ctl, calls, store, clipboard } = objects();
+    store.patch('editing', { selection: { ...SELECTED, id: 'g1>div.t' } });
+    // Act
+    const ok = await ctl[action]();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(clipboard.get()).toBeNull();
+    expect(store.state.status).toBe(NO_ID_STATUS);
+    expect(store.state.error).toBeNull();
+  });
+
+  it('Edit > Duplicate is disabled for an address selection and while text is edited', () => {
+    // Arrange
+    const at = (editing: Partial<AppState['editing']>): AppState => ({ ...initialState, editing: { ...initialState.editing, canEdit: true, ...editing } });
+    // Act and assert
+    expect(canDuplicate(at({ selection: SELECTED }))).toBe(true);
+    expect(canDuplicate(at({ selection: { ...SELECTED, id: 'g1>div.t' } }))).toBe(false);
+    expect(canDuplicate(at({ selection: SELECTED, textEditing: 'c5-eye' }))).toBe(false);
+  });
+
+  it('duplicate while canvas text is edited stays with the text', async () => {
+    // Arrange
+    const { ctl, calls, store } = objects();
+    store.patch('editing', { textEditing: 'c5-eye' });
+    // Act
+    const ok = await ctl.duplicate();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(TEXT_DUPLICATE_STATUS);
+  });
+
+  it('paste with no scene on the canvas refuses instead of using the copied root', async () => {
+    // Arrange
+    const { ctl, calls, store, clipboard } = objects(null);
+    clipboard.set({ html: EYE_HTML, steps: [], root: 'c5' });
+    // Act
+    const ok = await ctl.paste();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(NO_SCENE_STATUS);
   });
 });

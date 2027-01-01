@@ -1,14 +1,14 @@
 // Direct building (insert, delete, duplicate, arrange, images, the object clipboard). Every action
 // first checks that the canvas is editable now. Delete runs (talk.compose, then talk.edit as one
 // undo step), as do Insert (talk.compose insert at the selected hold's beat), Duplicate and Paste
-// (talk.compose duplicate) and Cut (Copy, then Delete); the other actions arrive in later steps, so
+// (talk.compose duplicate) and Cut (talk.element, Delete, then the clipboard); the other actions arrive in later steps, so
 // for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
-import type { ObjectClipboard } from './clipboard.ts';
+import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
 
 export interface BuildControllerOptions {
   store: Store<AppState>;
@@ -40,6 +40,13 @@ export const TEXT_EDITING_STATUS = 'Finish editing the text before deleting the 
 export const NO_SELECTION_STATUS = 'Select an object to delete.';
 export const NO_OBJECT_STATUS = 'Select an object first.';
 export const NO_BEAT_STATUS = 'Select a hold of the talk to insert at.';
+export const NO_ID_STATUS = 'Give the object an id to copy or duplicate it.';
+export const TEXT_DUPLICATE_STATUS = 'Finish editing the text before duplicating the object.';
+export const NO_SCENE_STATUS = 'Show a scene to paste into.';
+
+/** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
+const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+export const isElementId = (id: string): boolean => ELEMENT_ID.test(id);
 
 /** The text a new text box starts with (selected, so typing replaces it). */
 export const NEW_TEXT = 'Text';
@@ -112,32 +119,30 @@ export class BuildController {
   /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the copy. */
   async duplicate(): Promise<boolean> {
     if (!this.ready()) return false;
-    await this.opts.saveText();
-    const id = this.opts.store.state.editing.selection?.id;
-    if (!id) return this.refuse(NO_OBJECT_STATUS);
+    // Ctrl+D with the caret in canvas text stays with the text, as Cut, Copy and Paste do.
+    if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_DUPLICATE_STATUS);
+    const id = this.selectedId();
+    if (!id) return false;
     return this.place(`duplicate #${id}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids: [id] }));
   }
   async arrange(_to: ArrangeDirection): Promise<boolean> { return this.ready(); }
   async insertImage(): Promise<boolean> { return this.ready(); }
   async replaceImage(): Promise<boolean> { return this.ready(); }
-  /** Copies the selection, then deletes it (and its steps) as one undo step. */
+  /** Copies the selection, then deletes it (and its steps) as one undo step; a failed delete leaves the clipboard alone. */
   async cut(): Promise<boolean> {
-    const id = this.opts.store.state.editing.selection?.id;
-    return (await this.copy()) && this.delete(id);
+    const id = this.ready() && this.selectedId();
+    const clip = id && (await this.read(id));
+    if (!id || !clip || !(await this.delete(id))) return false;
+    this.opts.clipboard.set(clip);
+    return true;
   }
   /** Puts the selection's html, steps and root on the object clipboard; the talk is unchanged. */
   async copy(): Promise<boolean> {
-    if (!this.ready()) return false;
-    const id = this.opts.store.state.editing.selection?.id;
-    if (!id) return this.refuse(NO_OBJECT_STATUS);
-    try {
-      const e = await this.opts.element(id);
-      this.opts.clipboard.set({ html: e.html, steps: e.builds, root: e.root });
-      return true;
-    } catch (e) {
-      this.opts.store.set('error', `Could not copy #${id}: ${(e as Error).message}`);
-      return false;
-    }
+    const id = this.ready() && this.selectedId();
+    const clip = id && (await this.read(id));
+    if (!clip) return false;
+    this.opts.clipboard.set(clip);
+    return true;
   }
   /**
    * Pastes the object clipboard into the shown scene as one undo step; an empty clipboard does nothing.
@@ -149,7 +154,9 @@ export class BuildController {
     const clip = this.opts.clipboard.get();
     if (!clip) return false;
     await this.opts.saveText();
-    const root = (await this.opts.activeRoot()) ?? clip.root;
+    // clip.root may be a scene the canvas does not show (or another talk's), so no fallback to it.
+    const root = await this.opts.activeRoot();
+    if (!root) return this.refuse(NO_SCENE_STATUS);
     return this.place('paste', false, () => this.opts.composeDuplicate({ intent: 'duplicate', html: clip.html, root }));
   }
 
@@ -169,6 +176,24 @@ export class BuildController {
     if (await this.opts.apply(composed.op)) return true;
     cancel(); // the reload that drops the failed edit restores the previous selection
     return false;
+  }
+
+  /** The selection's element id, or false (with a status) when nothing or only an address is selected. */
+  private selectedId(): string | false {
+    const id = this.opts.store.state.editing.selection?.id;
+    if (!id) return this.refuse(NO_OBJECT_STATUS);
+    return isElementId(id) ? id : this.refuse(NO_ID_STATUS);
+  }
+
+  /** What Copy keeps of `id`, from talk.element (null when it refuses; the error is shown). */
+  private async read(id: string): Promise<ObjectClip | null> {
+    try {
+      const e = await this.opts.element(id);
+      return { html: e.html, steps: e.builds, root: e.root };
+    } catch (e) {
+      this.opts.store.set('error', `Could not copy #${id}: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   private refuse(status: string): false {
