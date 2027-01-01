@@ -14,7 +14,7 @@
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
-//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
+//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src, alt,
 //    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
@@ -463,6 +463,7 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
+        alt: el.tagName === 'IMG' ? el.getAttribute('alt') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
         ...(this.opts.build ? this.buildInfo(el) : {}),
       };

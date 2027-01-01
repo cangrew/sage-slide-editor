@@ -53,7 +53,7 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
   const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return gate.applyOk ? { ok: true } as never : undefined; };
   const ctl = new BuildController({
     store, editable: () => gate.editable, compose, composeInsert, apply,
-    activeRoot: async () => gate.root,
+    activeRoot: async () => gate.root, chooseImage: async () => undefined,
     selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
   });
@@ -319,13 +319,13 @@ describe('the Insert menu', () => {
 
   const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
 
-  it('lists Text, Box, Ellipse and Image... (disabled until the image step lands)', () => {
+  it('lists Text, Box, Ellipse and Image...', () => {
     // Act
     const items = insertMenu(host, at({})).insert ?? [];
     // Assert
     expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Image…']);
     expect(shapes(items).every((i) => i.enabled)).toBe(true);
-    expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(false);
+    expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(true);
   });
 
   it('is the application menu\'s Insert, right after Edit', () => {

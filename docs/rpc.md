@@ -276,7 +276,7 @@ element without an id that the user drilled into (a card's title), its element a
 
 | `type` | Fields | App does |
 |---|---|---|
-| `select` | `{id: null}` or `{id, tag, left, top, width, height, fontSize, movable, editable, html, src, rect, text: {bold, italic, underline, color, align, family}}` | shows it in the inspector and the format bar |
+| `select` | `{id: null}` or `{id, tag, left, top, width, height, fontSize, movable, editable, html, src, alt, rect, text: {bold, italic, underline, color, align, family}}` | shows it in the inspector and the format bar |
 | `move` | `{id, left, top, position?}` (drag end, or arrow nudges after 300 ms of quiet; `position: 'relative'` when the object sat in the page flow) | `setStyle {left, top, position?}` |
 | `resize` | `{id, left, top, width, height, position?}` | `setStyle {left, top, width, height, position?}` |
 | `text` | `{id, html, rebind?}` (in-place edit committed and changed; inline `<b>/<i>/<u>` and `<span style="color:…">` from the format bar included; text a word-by-word reveal animates comes back as one `<span class="w">` per word, and `rebind: true` says the edit replaced parts the film animates) | `setText`; with `rebind` the film reloads after the rebuild |
