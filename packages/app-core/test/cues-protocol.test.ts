@@ -1,0 +1,48 @@
+// tests/rpc/motion/*.json, the same files packages/sidecar/test/motion-protocol.test.ts checks:
+// each payload must round-trip through its typed schema.
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import * as C from '../src/cues-protocol.ts';
+import { decodeMessage } from '../src/rpc.ts';
+import { SidecarClient } from '../src/sidecar-client.ts';
+import { FakeTransport } from './support/fake-transport.ts';
+import { fixtureText, rpcDir } from './support/fixtures.ts';
+
+const dir = join(rpcDir, 'motion');
+const message = (name: string) => decodeMessage(fixtureText(name, dir));
+const fixtureResult = () => message('talk.cues.response.json').result as { cues: Record<string, unknown>[] };
+
+describe('cues protocol', () => {
+  it('decodes the motion response fixture', () => {
+    const result = fixtureResult();
+    const decoded = C.cuesResultSchema.parse(result);
+    expect(decoded).toStrictEqual(result);
+    expect(decoded.cues.length).toBeGreaterThan(0);
+    expect(decoded.digests['beats/tools.js']).toMatch(/^[0-9a-f]{64}$/);
+    const params = message('talk.cues.request.json').params;
+    expect(C.cuesParamsSchema.parse(params)).toStrictEqual(params);
+  });
+
+  it('rejects a malformed cue', () => {
+    const result = fixtureResult();
+    const withCue = (cue: Record<string, unknown>) => ({ ...result, cues: [cue] });
+    const first = result.cues[0]!;
+    expect(() => C.cuesResultSchema.parse(withCue({ ...first, origin: 'css' }))).toThrow();
+    expect(() => C.cuesResultSchema.parse(withCue({ ...first, lock: 'sometimes' }))).toThrow();
+    expect(() => C.cuesResultSchema.parse(withCue({ ...first, range: [5] }))).toThrow();
+    const { targets: _targets, ...noTargets } = first;
+    expect(() => C.cuesResultSchema.parse(withCue(noTargets))).toThrow();
+    expect(() => C.cuesResultSchema.parse({ ...result, digests: { 'beats/tools.js': 'nope' } })).toThrow();
+  });
+
+  it('sends talk.cues through a fake client and decodes the rows', async () => {
+    const f = new FakeTransport();
+    f.onRequest = (req) => [{ ...message('talk.cues.response.json'), id: req.id! }];
+    const client = new SidecarClient({ transport: () => f });
+    client.start();
+    const result = await C.cues(client, { ref: 'tools.rr' });
+    expect(f.sent.at(-1)?.method).toBe(C.Method.cues);
+    expect(f.sent.at(-1)?.params).toStrictEqual({ ref: 'tools.rr' });
+    expect(result.cues.every((c) => c.beat === 'tools.rr')).toBe(true);
+  });
+});
