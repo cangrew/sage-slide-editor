@@ -255,6 +255,26 @@ describe('insertCue creating a registration', () => {
     }
   });
 
+  it('leaves one blank line after a last registration with no final newline', () => {
+    expect(insertNew(reg('a').trimEnd(), 'c.b')).toBe(`${reg('a')}\n${created('b')}`);
+  });
+
+  it('refuses a slot that a comment or template literal opened after the previous beat', () => {
+    const show = { method: 'show', sel: '#p', t: 1 };
+    for (const tail of [' /* x\n y */\n', ' const s = `\nz`;\n']) {
+      const src = spineSources(talkWith(reg('a').trimEnd() + tail));
+      expect(codeOf(() => insertCue(src, 'c.b', show))).toBe('cue-no-slot');
+    }
+  });
+
+  it('refuses a beat whose registration the static scan cannot resolve', () => {
+    const body = "(B) => {\n  B.in('#h', 0.5);\n}";
+    for (const motion of [`Talk.beat(\`c.b\`, ${body});\n`, `(() => { Talk.beat('c.b', ${body}); })();\n`, `const id = 'c.b';\nTalk.beat(id, ${body});\n`]) {
+      const src = spineSources(talkWith(motion));
+      expect(codeOf(() => insertCue(src, 'c.b', { method: 'show', sel: '#p', t: 1 }))).toBe('cue-no-slot');
+    }
+  });
+
   it('refuses a chapter with no motion file with no-motion-file', () => {
     const src = spineSources(talkWith(null));
     expect(codeOf(() => insertCue(src, 'c.b', { method: 'show', sel: '#p', t: 1 }))).toBe('no-motion-file');
