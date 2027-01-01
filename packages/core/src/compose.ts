@@ -73,16 +73,49 @@ export function insertLifetimeOps(spine: unknown, ref: string, id: string): Buil
   ];
 }
 
-const selParts = (sel: string) => sel.split(',').map((p) => p.trim());
-
-/** Whether one selector of a list targets #id itself or a descendant of it (not a sibling). */
-function partTargets(part: string, id: string): boolean {
-  const head = `#${id}`;
-  if (!part.startsWith(head)) return false;
-  const rest = part.slice(head.length);
-  return rest === '' || /^\s*>/.test(rest) || /^\s+[^\s+~]/.test(rest);
+/** The index of the first char at or after from, outside parens, brackets and quotes, that stop accepts. */
+function scanTop(s: string, from: number, stop: (ch: string) => boolean): number {
+  let depth = 0;
+  let quote = '';
+  for (let i = from; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === '\\') i++;
+    else if (quote) quote = ch === quote ? '' : quote;
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && stop(ch)) return i;
+  }
+  return s.length;
 }
 
+/** A selector list split on its top-level commas only. */
+function selParts(sel: string): string[] {
+  const parts: string[] = [];
+  for (let start = 0; start <= sel.length;) {
+    const end = scanTop(sel, start, (ch) => ch === ',');
+    parts.push(sel.slice(start, end).trim());
+    start = end + 1;
+  }
+  return parts;
+}
+
+/**
+ * Where one selector of a list names #id in a top-level compound that targets the element itself
+ * or a descendant of it (not a sibling), or -1.
+ */
+function idAt(part: string, id: string): number {
+  const head = `#${id}`;
+  for (let i = scanTop(part, 0, (ch) => ch === '#'); i < part.length; i = scanTop(part, i + 1, (ch) => ch === '#')) {
+    const after = i + head.length;
+    if (!part.startsWith(head, i) || /[\w-]/.test(part[after] ?? '')) continue;
+    const compoundEnd = scanTop(part, after, (ch) => /[\s>+~]/.test(ch));
+    if (!/^\s*[+~]/.test(part.slice(compoundEnd))) return i;
+  }
+  return -1;
+}
+
+const partTargets = (part: string, id: string) => idAt(part, id) >= 0;
 const targetsAny = (part: string, ids: readonly string[]) => ids.some((id) => partTargets(part, id));
 const selOf = (step: unknown) => (isObj(step) && typeof step.sel === 'string' ? step.sel : null);
 
@@ -126,7 +159,9 @@ export function copyStepsOps(spine: unknown, idMap: Readonly<Record<string, stri
   return rewriteBuilds(spine, (step, parts) => {
     const copied = parts.flatMap((p) => {
       const old = olds.find((o) => partTargets(p, o));
-      return old === undefined ? [] : [`#${idMap[old]}${p.slice(old.length + 1)}`];
+      if (old === undefined) return [];
+      const i = idAt(p, old);
+      return [`${p.slice(0, i)}#${idMap[old]}${p.slice(i + old.length + 1)}`];
     });
     return copied.length ? [step, { ...step, sel: copied.join(', ') }] : null;
   });

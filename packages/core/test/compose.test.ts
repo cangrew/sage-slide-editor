@@ -81,9 +81,20 @@ const steps = {
   three: [{ sel: '#other', t: 0, effect: 'in' }],
 };
 
+const tricky = {
+  one: [
+    { sel: '#box :is(.a, .b)', t: 0, effect: 'in' },
+    { sel: '#box.on, #x:not(#box)', t: 1, effect: 'in' },
+    { sel: '#box:hover', t: 2, effect: 'in' },
+    { sel: '.stage #box[data-k="a,b"]', t: 3, effect: 'in' },
+    { sel: '#box.on ~ p, #box-label', t: 4, effect: 'in' },
+  ],
+};
+
 describe('findSteps', () => {
   it('finds the steps that target an element or its descendants', () => {
     expect(findSteps(withBuilds(steps), ['box']).map((s) => [s.ref, s.index])).toEqual([['ch.one', 0], ['ch.one', 1], ['ch.two', 0]]);
+    expect(findSteps(withBuilds(tricky), ['box']).map((s) => s.index)).toEqual([0, 1, 2, 3]);
   });
 });
 
@@ -102,6 +113,12 @@ describe('removeStepsOps', () => {
     ]);
   });
 
+  it('splits only top-level commas and matches compounds on the element itself', () => {
+    expect(removeStepsOps(withBuilds(tricky), ['box'])).toEqual([
+      { op: 'setBuilds', args: { ref: 'ch.one', builds: [{ sel: '#x:not(#box)', t: 1, effect: 'in' }, tricky.one[4]] } },
+    ]);
+  });
+
   it('never removes the entrance of an ancestor when a descendant goes', () => {
     expect(removeStepsOps(withBuilds(steps), ['label'])).toEqual([]);
   });
@@ -116,6 +133,18 @@ describe('copyStepsOps', () => {
         steps.one[2], steps.one[3],
       ] } },
       { op: 'setBuilds', args: { ref: 'ch.two', builds: [steps.two[0], { sel: '#conn>span', t: 0, effect: 'hide' }, 'junk'] } },
+    ]);
+  });
+
+  it('copies compound and nested selectors whole', () => {
+    expect(copyStepsOps(withBuilds(tricky), { box: 'conn' })).toEqual([
+      { op: 'setBuilds', args: { ref: 'ch.one', builds: [
+        tricky.one[0], { sel: '#conn :is(.a, .b)', t: 0, effect: 'in' },
+        tricky.one[1], { sel: '#conn.on', t: 1, effect: 'in' },
+        tricky.one[2], { sel: '#conn:hover', t: 2, effect: 'in' },
+        tricky.one[3], { sel: '.stage #conn[data-k="a,b"]', t: 3, effect: 'in' },
+        tricky.one[4],
+      ] } },
     ]);
   });
 
