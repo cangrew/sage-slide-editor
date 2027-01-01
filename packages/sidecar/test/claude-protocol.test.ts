@@ -82,8 +82,14 @@ describe('app.state selected objects', () => {
     const check = appRequestResultCheckers['app.state'];
     expect(check(withFirst({ box: { x: 0, y: 0, w: -1, h: 2 } }))).toEqual(['result.selected[0].box.w: expected a non-negative number']);
     expect(check(withFirst({ box: { x: 0, y: 0, w: 1 } }))).toEqual(["result.selected[0].box: missing 'h'", 'result.selected[0].box.h: expected a non-negative number']);
-    expect(check(withFirst({ made: 'human' }))).toEqual(['result.selected[0].made: bad value']);
+    expect(check(withFirst({ made: null }))).toEqual(['result.selected[0].made: expected a string']);
+    expect(check(withFirst({ text: 'x'.repeat(201) }))).toEqual(['result.selected[0].text: expected at most 200 chars']);
     expect(check(withFirst({ builds: [{ beat: 'tools.rr', index: -1 }] }))).toEqual(['result.selected[0].builds[0].index: expected a non-negative integer']);
     expect(check({ ...sel, selectedHold: 0 })).toEqual(['result.selectedHold: expected a positive integer']);
+  });
+
+  it('accepts an unknown data-made value from a hand-written talk', () => {
+    expect(appRequestResultCheckers['app.state'](withFirst({ made: 'human' }))).toEqual([]);
+    expect(appRequestResultCheckers['app.state'](withFirst({ made: '', text: 'x'.repeat(200) }))).toEqual([]);
   });
 });

@@ -96,14 +96,17 @@ const resultParams = z.object({
   }).exactOptional(),
 }) satisfies z.ZodType<ResultParams>;
 
+/** Mirrors protocol.ts SELECTED_TEXT_MAX. */
+const SELECTED_TEXT_MAX = 200;
+
 const selectedObject = z.object({
   id: str,
   tag: str,
   scene: str,
   root: str,
   box: z.object({ x: num, y: num, w: num.nonnegative(), h: num.nonnegative() }),
-  text: str.exactOptional(),
-  made: z.enum(['app', 'claude']).exactOptional(),
+  text: str.max(SELECTED_TEXT_MAX).exactOptional(),
+  made: str.exactOptional(),
   builds: z.array(z.object({ beat: str, index: int.nonnegative() })).exactOptional(),
 }) satisfies z.ZodType<SelectedObject>;
 

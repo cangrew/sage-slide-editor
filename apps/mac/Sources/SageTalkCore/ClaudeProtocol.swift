@@ -154,8 +154,6 @@ public enum ClaudeProtocol {
         public init(decision: AskDecision) { self.decision = decision }
     }
 
-    public enum Made: String, Codable, Sendable { case app, claude }
-
     public struct SelectedBox: Codable, Equatable, Sendable {
         public var x: Double
         public var y: Double
@@ -178,9 +176,10 @@ public enum ClaudeProtocol {
         public var root: String
         public var box: SelectedBox
         public var text: String?
-        public var made: Made?
+        /// The raw data-made value, usually "app" or "claude".
+        public var made: String?
         public var builds: [SelectedBuildRef]?
-        public init(id: String, tag: String, scene: String, root: String, box: SelectedBox, text: String? = nil, made: Made? = nil, builds: [SelectedBuildRef]? = nil) {
+        public init(id: String, tag: String, scene: String, root: String, box: SelectedBox, text: String? = nil, made: String? = nil, builds: [SelectedBuildRef]? = nil) {
             self.id = id; self.tag = tag; self.scene = scene; self.root = root; self.box = box; self.text = text; self.made = made; self.builds = builds
         }
     }

@@ -99,6 +99,14 @@ describe('claude fixtures', () => {
     expect(state.selected?.[0]?.builds).toStrictEqual([{ beat: 'tools.rr', index: 0 }]);
     expect(() => C.stateResult.parse({ ...(message.result as object), selected: [{ id: 'x' }] })).toThrow();
   });
+
+  it('keeps an unknown made, rejects made null and over-long text', () => {
+    const result = decodeMessage(fixtureText('app.state.response.selection.json', dir)).result as { selected: object[] };
+    const withFirst = (patch: object) => ({ ...result, selected: [{ ...result.selected[0], ...patch }] });
+    expect(C.stateResult.parse(withFirst({ made: 'human' })).selected?.[0]?.made).toBe('human');
+    expect(() => C.stateResult.parse(withFirst({ made: null }))).toThrow();
+    expect(() => C.stateResult.parse(withFirst({ text: 'x'.repeat(201) }))).toThrow();
+  });
 });
 
 describe('models and efforts', () => {

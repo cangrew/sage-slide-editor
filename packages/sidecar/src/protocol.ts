@@ -709,6 +709,8 @@ export interface AskResult { decision: AskDecision }
 export interface SelectedBox { x: number; y: number; w: number; h: number }
 /** A beat build step that targets the object (index into the beat's builds). */
 export interface SelectedBuildRef { beat: string; index: number }
+/** The most chars SelectedObject.text may carry (the producer caps it). */
+export const SELECTED_TEXT_MAX = 200;
 /** One selected object as talk_state reports it. */
 export interface SelectedObject {
   id: string;
@@ -719,10 +721,10 @@ export interface SelectedObject {
   /** Id of the .scene root the object sits under. */
   root: string;
   box: SelectedBox;
-  /** Plain text, tags stripped and capped. */
+  /** Plain text, tags stripped, at most SELECTED_TEXT_MAX chars. */
   text?: string;
-  /** The data-made value, when there is one. */
-  made?: 'app' | 'claude';
+  /** The raw data-made value (usually 'app' or 'claude', but talk files are hand-editable). Omitted, never null, when absent. */
+  made?: string;
   builds?: SelectedBuildRef[];
 }
 
@@ -736,9 +738,9 @@ export interface AppStateResult {
   label?: string;
   /** Selected object ids on the canvas (Phase 3). */
   selection: string[];
-  /** The selected objects in detail, in selection order. */
+  /** The selected objects in detail, in selection order (producers send one per id; not checked here). */
   selected?: SelectedObject[];
-  /** The hold (1-based) the inspector shows, when it differs from the hold at t. */
+  /** The 1-based hold the inspector shows, whenever it shows one (it may differ from hold). */
   selectedHold?: number;
   /** True when the user pinned the canvas (it does not follow Claude). */
   pinned: boolean;
@@ -836,7 +838,8 @@ const checkBuildRef = (r: unknown, at: string) => shape(r, at, ['beat', 'index']
 ]);
 const checkSelectedObject = (o: unknown, at: string) => shape(o, at, ['id', 'tag', 'scene', 'root', 'box'], ['text', 'made', 'builds'], (v) => [
   ...strs(v, ['id', 'tag', 'scene', 'root'], at), ...checkSelectedBox(v.box, `${at}.box`), ...optStrAt(v, 'text', at),
-  ...(v.made === undefined ? [] : oneOf(v.made, ['app', 'claude'], `${at}.made`)),
+  ...want(typeof v.text !== 'string' || v.text.length <= SELECTED_TEXT_MAX, `${at}.text: expected at most ${SELECTED_TEXT_MAX} chars`),
+  ...optStrAt(v, 'made', at),
   ...(v.builds === undefined ? [] : checkList(v.builds, `${at}.builds`, checkBuildRef)),
 ]);
 
