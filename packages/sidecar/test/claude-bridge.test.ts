@@ -332,6 +332,12 @@ describe('contextPreamble', () => {
     expect(many).not.toMatch(/(^|[^\\])(\\\\)*\\\n/); // no escape cut in half at a line end
   });
 
+  it('caps a field before escaping it, so escapes can double its length', () => {
+    const out = contextPreamble({ selection: [], label: '['.repeat(500) });
+    const label = out.split('\n').find((l) => l.startsWith('label: '))!;
+    expect(label).toBe(`label: ${'\\['.repeat(MAX_CONTEXT_FIELD - 1)}…`);
+  });
+
   it('never leaves half of an escape where the block cap cuts', () => {
     const halfEscape = /(^|[^\\])(\\\\)*\\$/;
     const odd = capBody(`${'a'.repeat(8)}\\[b`, 10);
