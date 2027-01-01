@@ -1,32 +1,80 @@
-// The Animation pane's edits (Direct Building B6.2): anim.add, anim.remove, anim.move and anim.set
-// run the app-core edit transforms on the beat's builds, then apply one titled setBuilds edit
-// through app.editing, so each is one undo step. Refused while the film plays or presenting.
+// The Animation pane's edits (Direct Building B6.2, B6.3): anim.add, anim.remove, anim.move, anim.set
+// and anim.moveToBeat run the app-core edit transforms on the beats' builds, then apply one titled
+// batch through app.editing, so each is one undo step. Adding a library preset copies it into
+// talk.json first, in the same batch. Refused while the film plays or presenting.
 import {
   addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+import { describeEditError } from '@sage/app-core/fonts';
+import { presetService, type Preset } from '@sage/app-core/preset-protocol';
 import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
 
 type SetCommand = CommandOf<'anim.set'>;
 
-/** A computed change: the beat's new builds, the undo title and the step whose element to reselect. */
-interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
+interface BeatWrite { ref: string; builds: unknown[] }
+interface PresetWrite { id: string; preset: Record<string, unknown> }
+/** A computed change: the beats' new builds, talk presets to write first, the undo title and the step whose element to reselect. */
+interface BuildsEdit { title: string; writes: readonly BeatWrite[]; presets?: readonly PresetWrite[]; sel: unknown }
+type Change = (read: (ref: string) => Builds) => BuildsEdit | Promise<BuildsEdit>;
+/** A change to one beat's builds. */
+interface BeatEdit { title: string; builds: unknown[]; sel: unknown }
 
 class RefusedError extends Error {}
 
 export function installAnimationEdits(app: App): void {
   const run = serialized();
   const status = refusalStatus(app);
-  const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
+  const edit = (change: Change) => run(() => editBuilds(app, status, change));
+  const onBeat = (ref: string, change: (builds: Builds) => BeatEdit) => edit((read) => {
+    const { builds, ...rest } = change(read(ref));
+    return { ...rest, writes: [{ ref, builds }] };
+  });
   app.commands
-    .on('anim.add', (m) => edit(m.ref, (b) => {
-      const { ref: _r, type: _t, index, ...step } = m;
-      return { title: 'Add Animation', builds: addStep(b, step, index), sel: m.sel };
+    .on('anim.add', (m) => edit(async (read) => {
+      const { ref, type: _t, index, scope, ...step } = m;
+      const copy = scope === 'library' && m.preset !== undefined ? await libraryCopy(app, m.preset) : undefined;
+      const added = copy ? { ...step, preset: copy.id } : step;
+      const builds = addStep(read(ref), added, index);
+      return { title: 'Add Animation', presets: copy?.write ? [copy.write] : [], writes: [{ ref, builds }], sel: m.sel };
     }))
-    .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
-    .on('anim.move', (m) => edit(m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
-    .on('anim.set', (m) => edit(m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })));
+    .on('anim.remove', (m) => onBeat(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
+    .on('anim.move', (m) => onBeat(m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
+    .on('anim.set', (m) => onBeat(m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })))
+    .on('anim.moveToBeat', (m) => edit((read) => {
+      if (m.to === m.ref) throw new RefusedError(`The step is already on ${m.ref}.`);
+      const from = read(m.ref);
+      const rest = removeStep(from, m.index);
+      // The target beat picks its own start for the step, as for a new one.
+      const { start: _s, ...step } = from[m.index] as Record<string, unknown>;
+      const writes = [{ ref: m.ref, builds: rest }, { ref: m.to, builds: addStep(read(m.to), step, m.toIndex) }];
+      return { title: 'Move Animation to Beat', writes, sel: step.sel };
+    }));
+}
+
+/**
+ * The talk copy of library preset id: under id when free, else id-2, id-3 and on. An id a
+ * built-in has is not free (the copy would shadow it); a talk preset equal to the copy is reused.
+ */
+async function libraryCopy(app: App, id: string): Promise<{ id: string; write?: PresetWrite }> {
+  const client = app.sidecar.current?.client;
+  if (!client) throw new RefusedError('The sidecar is not running.');
+  let doc: Preset;
+  try {
+    ({ doc } = await presetService(client).getPreset({ id, scope: 'library' }));
+  } catch (e) {
+    throw new RefusedError(`Could not read the library preset ${id}: ${describeEditError(e)}`);
+  }
+  const talk = app.editing.currentSpine?.presets ?? {};
+  const builtins = new Set(app.store.state.animations.catalog.filter((p) => p.scope === 'builtin').map((p) => p.id));
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? id : `${id}-${n}`;
+    const copy = { ...doc, id: candidate };
+    const held = talk[candidate];
+    if (held !== undefined && JSON.stringify(held) === JSON.stringify(copy)) return { id: candidate };
+    if (held === undefined && !builtins.has(candidate)) return { id: candidate, write: { id: candidate, preset: copy } };
+  }
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
@@ -77,22 +125,26 @@ function refusalStatus(app: App): RefusalStatus {
   };
 }
 
-async function editBuilds(app: App, status: RefusalStatus, ref: string, change: (builds: Builds) => BuildsEdit): Promise<void> {
-  let current: Builds;
+async function editBuilds(app: App, status: RefusalStatus, change: Change): Promise<void> {
   let next: BuildsEdit;
+  let writes: BeatWrite[];
   try {
     checkEditable(app);
-    current = beatBuilds(app, ref);
-    next = change(current);
+    next = await change((ref) => beatBuilds(app, ref));
+    writes = next.writes.filter((w) => JSON.stringify(w.builds) !== JSON.stringify(beatBuilds(app, w.ref)));
   } catch (e) {
     if (!(e instanceof RefusedError || e instanceof RangeError)) throw e;
     status.refuse(e.message);
     return;
   }
   status.accepted();
-  if (JSON.stringify(next.builds) === JSON.stringify(current)) return; // nothing changes: no empty undo step
-  const builds = next.builds.length > 0 ? next.builds : null;
-  const op = { op: 'batch', args: { title: next.title, ops: [{ op: 'setBuilds', args: { ref, builds } }] } } as EditOp;
+  const presets = next.presets ?? [];
+  if (writes.length === 0 && presets.length === 0) return; // nothing changes: no empty undo step
+  const ops = [
+    ...presets.map((args) => ({ op: 'setPreset', args })),
+    ...writes.map((w) => ({ op: 'setBuilds', args: { ref: w.ref, builds: w.builds.length > 0 ? w.builds : null } })),
+  ];
+  const op = { op: 'batch', args: { title: next.title, ops } } as EditOp;
   // The edit reloads the canvas, maybe before apply resolves: the reload selects the step's element.
   const id = elementId(next.sel);
   if (id) app.editing.selectOnReload(id);

@@ -20,25 +20,35 @@ const listed = {
   problems: [], notes: [],
 };
 
-function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | undefined) {
+/** Beat c.b holds builds; spine adds other beats and the talk's presets. */
+interface FakeSpine { beats?: Record<string, unknown[]>; presets?: Record<string, unknown> }
+
+function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | undefined, spine: FakeSpine = {}) {
+  const beats: Record<string, unknown[] | undefined> = { ...spine.beats, 'c.b': builds };
   return {
     suspended: false,
     get editable() { return !store.state.playback.playing && !this.suspended; },
-    currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
+    currentSpine: {
+      presets: spine.presets ?? {},
+      locate: (ref: string) => (Object.hasOwn(beats, ref) && beats[ref] ? { beat: { builds: beats[ref] } } : undefined),
+    },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
     selectOnReload: vi.fn((_id: string | undefined) => {}),
   };
 }
 
-function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
+function fakeApp(reply: (method: string, params: unknown) => Promise<unknown>, builds?: unknown[], spine?: FakeSpine) {
   const hooks: TalkHooks[] = [];
   const calls: string[] = [];
   const client = {
-    call: async (method: string, schema: { parse(v: unknown): unknown }) => { calls.push(method); return schema.parse(await reply()); },
+    call: async (method: string, schema: { parse(v: unknown): unknown }, params?: unknown) => {
+      calls.push(method);
+      return schema.parse(await reply(method, params));
+    },
   };
   const store = new Store(initialState);
   const app = {
-    store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds),
+    store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds, spine),
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
   } as unknown as App;
@@ -254,6 +264,88 @@ describe('animations controller edits', () => {
     expect(ok({ type: 'anim.move', ref: 'c.b', from: -1, to: 0 })).toBe(false);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, dur: null, params: { from: 'left', n: null } })).toBe(true);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, start: 'soon' })).toBe(false);
+    expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in', scope: 'library' })).toBe(false);
+    expect(ok({ type: 'anim.moveToBeat', ref: 'c.b', index: 0, to: 'c.d', toIndex: 1 })).toBe(true);
+  });
+});
+
+describe('animations controller library copy-in and moveToBeat', () => {
+  const fade = { sel: '#box', preset: 'fade-in', start: 'beat', t: 0 };
+  const swoosh = {
+    format: 'sage-preset/1', id: 'swoosh', name: 'Swoosh', category: 'entrance', dur: 0.5, params: {},
+    calls: [{ fn: 'anim', at: 0, dur: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }] }],
+  };
+  const library = { id: 'swoosh', scope: 'library', name: 'Swoosh', category: 'entrance', dur: 0.5, path: '/lib/swoosh.sagepreset' };
+  const reply = async (method: string) => method === 'presets.get'
+    ? { id: 'swoosh', scope: 'library', doc: swoosh, path: '/lib/swoosh.sagepreset' }
+    : { ...listed, presets: [...listed.presets, library] };
+  const applied = (e: { apply: { mock: { calls: unknown[][] } } }) => e.apply.mock.calls.map((c) => c[0]);
+  const add = { type: 'anim.add', ref: 'c.b', sel: '#box', preset: 'swoosh', scope: 'library' } as const;
+  const addStepFor = (preset: string) => ({ op: 'setBuilds', args: { ref: 'c.b', builds: [fade, { sel: '#box', preset, start: 'after', t: 0 }] } });
+
+  it('copies a library preset into talk.json before the step, in one batch', async () => {
+    const { app, editing, calls } = fakeApp(reply, [fade]);
+    await app.commands.dispatch(add);
+    expect(calls).toEqual(['presets.get']);
+    expect(applied(editing)).toEqual([{ op: 'batch', args: { title: 'Add Animation', ops: [
+      { op: 'setPreset', args: { id: 'swoosh', preset: swoosh } },
+      addStepFor('swoosh'),
+    ] } }]);
+  });
+
+  it('renames the copy to id-2 when the talk already has a different preset with that id', async () => {
+    const { app, editing } = fakeApp(reply, [fade], { presets: { swoosh: { ...swoosh, name: 'Old' }, 'swoosh-2': swoosh } });
+    const clash = fakeApp(reply, [fade], { presets: { swoosh: { ...swoosh, name: 'Old' } } });
+    await clash.app.commands.dispatch(add);
+    expect(applied(clash.editing)).toEqual([{ op: 'batch', args: { title: 'Add Animation', ops: [
+      { op: 'setPreset', args: { id: 'swoosh-2', preset: { ...swoosh, id: 'swoosh-2' } } },
+      addStepFor('swoosh-2'),
+    ] } }]);
+    // swoosh-2 is taken too, but by another preset: the copy goes to swoosh-3.
+    (editing.currentSpine.presets as Record<string, unknown>)['swoosh-2'] = { ...swoosh, id: 'swoosh-2', name: 'Other' };
+    await app.commands.dispatch(add);
+    expect((applied(editing)[0] as { args: { ops: { args: { id?: string } }[] } }).args.ops[0]!.args.id).toBe('swoosh-3');
+  });
+
+  it('renames the copy when a built-in has its id', async () => {
+    const { app, editing } = fakeApp(async (m) => m === 'presets.get'
+      ? { id: 'fade-in', scope: 'library', doc: { ...swoosh, id: 'fade-in' } } : listed, [fade]);
+    app.store.patch('animations', { catalog: [{ id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null }] });
+    await app.commands.dispatch({ ...add, preset: 'fade-in' });
+    expect((applied(editing)[0] as { args: { ops: { args: { id?: string } }[] } }).args.ops[0]!.args.id).toBe('fade-in-2');
+  });
+
+  it('reuses an identical copy the talk already holds', async () => {
+    const { app, editing } = fakeApp(reply, [fade], { presets: { swoosh } });
+    await app.commands.dispatch(add);
+    expect(applied(editing)).toEqual([{ op: 'batch', args: { title: 'Add Animation', ops: [addStepFor('swoosh')] } }]);
+  });
+
+  it('puts a failed library read in status without editing', async () => {
+    const { app, editing } = fakeApp(async () => { throw new Error('no such preset'); }, [fade]);
+    await app.commands.dispatch(add);
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toContain('no such preset');
+  });
+
+  it('moves a step to another beat as one batch of two setBuilds', async () => {
+    const pop = { sel: '#title', preset: 'pop', start: 'beat', t: 0 };
+    const { app, editing } = fakeApp(reply, [fade], { beats: { 'c.d': [pop] } });
+    await app.commands.dispatch({ type: 'anim.moveToBeat', ref: 'c.b', index: 0, to: 'c.d' });
+    expect(applied(editing)).toEqual([{ op: 'batch', args: { title: 'Move Animation to Beat', ops: [
+      { op: 'setBuilds', args: { ref: 'c.b', builds: null } },
+      { op: 'setBuilds', args: { ref: 'c.d', builds: [pop, { ...fade, start: 'after' }] } },
+    ] } }]);
+    expect(editing.selectOnReload).toHaveBeenCalledWith('box');
+  });
+
+  it('refuses a move to the same beat or a missing one', async () => {
+    const { app, editing } = fakeApp(reply, [fade]);
+    await app.commands.dispatch({ type: 'anim.moveToBeat', ref: 'c.b', index: 0, to: 'c.b' });
+    expect(app.store.state.animations.status).toBe('The step is already on c.b.');
+    await app.commands.dispatch({ type: 'anim.moveToBeat', ref: 'c.b', index: 0, to: 'x.y' });
+    expect(app.store.state.animations.status).toBe('There is no beat x.y.');
+    expect(editing.apply).not.toHaveBeenCalled();
   });
 });
 
