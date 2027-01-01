@@ -43,6 +43,8 @@ export interface ClaudeControllerOptions {
   spine?: () => SpineSnapshot | undefined;
 }
 
+/** The Ask Claude topics about one element, which default their id to the selection. */
+const ELEMENT_TOPICS: ReadonlySet<string> = new Set(['element', 'turn', 'motion', 'cue']);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const realOrSelf = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 
@@ -138,21 +140,26 @@ export class ClaudeController implements TalkHooks {
   setEffort(effort: Effort): void { this.chat.setEffort(effort); }
 
   /** Ask Claude about something: pins its context, prefills the draft and asks for the composer.
-   *  The id and beat default to the cue's beat, then to what the selection's chip names. */
+   *  An element-scoped ask defaults its id to the selection; the beat defaults to the cue's beat,
+   *  then to the chip's beat and hold. A beat without an id or topic asks about the beat. */
   askAbout(p: AskAbout): void {
     const chip = contextFor(this.opts.store.state);
-    const id = p.id ?? chip?.selection[0];
-    const beat = p.beat ?? p.cue?.beat ?? chip?.beat;
-    const topic = p.topic ?? (id ? 'element' : 'beat');
-    const h = beat !== undefined ? holdOfBeat(this.opts.store.state.document.holds, beat) : undefined;
+    const passedBeat = p.beat ?? p.cue?.beat;
+    const topic = p.topic ?? (p.id === undefined && passedBeat !== undefined ? 'beat' : undefined);
+    const id = p.id ?? (topic === undefined || ELEMENT_TOPICS.has(topic) ? chip?.selection[0] : undefined);
+    const beat = passedBeat ?? chip?.beat;
+    const h = passedBeat !== undefined ? holdOfBeat(this.opts.store.state.document.holds, passedBeat) : undefined;
+    const held = h ? { hold: h.index, label: h.label } : passedBeat === undefined ? chip : undefined;
+    const hold = held?.hold !== undefined ? { hold: held.hold, label: held.label } : {};
+    const subject = { ...p, id, beat, topic: topic ?? (id ? 'element' : 'beat') } as const;
     this.focusRequest += 1;
     this.chat.pinContext({
       selection: id ? [id] : [],
       ...(beat !== undefined ? { beat } : {}),
-      ...(h ? { hold: h.index, label: h.label } : {}),
-      topic,
+      ...hold,
+      topic: subject.topic,
     });
-    this.chat.setDraft(askDraft({ ...p, id, beat, topic }));
+    this.chat.setDraft(askDraft(subject));
   }
 
   /** Moves the canvas to the hold of a beat Claude edited (the rebuild then reloads it there). */

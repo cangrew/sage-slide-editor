@@ -1,11 +1,14 @@
 // The Claude pane and the Materials tab (Phase 6).
 // This feature's commands (validated by the main process before they run).
 import { z } from 'zod';
-import { cmd, path } from './common.ts';
+import { CONTEXT_ID_RE } from '@sage/app-core/claude-protocol';
+import { cmd, id, path } from './common.ts';
 
 const MAX_PROMPT = 100_000;
 const MAX_ATTACH = 64;
-const name = z.string().min(1).max(512);
+const name = id;
+/** An element id as the context keeps it (no whitespace or '>'), without a selector's '#'. */
+const elementId = id.regex(CONTEXT_ID_RE).refine((s) => !s.startsWith('#'), 'Pass the element id without its #.');
 
 /** The topics Ask Claude opens on (each has its own default draft). */
 export const ASK_TOPICS = ['element', 'beat', 'cue', 'turn', 'preset', 'motion'] as const;
@@ -14,11 +17,11 @@ export const ASK_TOPICS = ['element', 'beat', 'cue', 'turn', 'preset', 'motion']
 const askCue = z.object({
   beat: name.optional(), method: name, sel: name, reason: z.string().min(1).max(1000).optional(),
   file: path.optional(), line: z.number().int().positive().optional(),
-}).strict();
+}).strict().refine((c) => c.line === undefined || c.file !== undefined, 'A cue line needs its file.');
 
 /** claude.askAbout's parameters (the single Ask Claude entry point). */
 export const askAboutShape = {
-  id: name.optional(),
+  id: elementId.optional(),
   beat: name.optional(),
   topic: z.enum(ASK_TOPICS).optional(),
   cue: askCue.optional(),
