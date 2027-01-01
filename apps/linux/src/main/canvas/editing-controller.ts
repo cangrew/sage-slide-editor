@@ -30,6 +30,8 @@ export interface EditingOptions {
 }
 
 const COLOR_DEBOUNCE_MS = 250;
+/** The sidecar's refusal code for an arrow whose markup was edited by hand. */
+const ARROW_EDITED = 'arrow-edited';
 
 export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
@@ -182,6 +184,10 @@ export class EditingController implements CanvasListener, TalkHooks {
         // the delete is one undo step, the same trust as those.
         if (s.selection?.id === msg.id) this.deleteListener?.(msg.id);
         return;
+      case 'arrow':
+        // Like delete, only an endpoint drag of the object selected here is believed.
+        if (s.selection?.id === msg.id) void this.editArrow(msg);
+        return;
       case 'rebind':
         this.opts.canvas.reload();
         return;
@@ -196,6 +202,21 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   // --- applying edits ----------------------------------------------------------------
+
+  /** An endpoint drag ended: one setArrow edit, whose rebuild reloads the canvas with the arrow still selected. */
+  private async editArrow(msg: Extract<CanvasMessage, { type: 'arrow' }>): Promise<void> {
+    const cancel = this.selectAfterReload(msg.id, false);
+    await this.saveCanvasText();
+    const r = await this.edits.perform({ op: 'setArrow', args: { id: msg.id, from: msg.from, to: msg.to } });
+    if (r?.changed.length) return;
+    cancel(); // nothing changed (no rebuild, so no reload uses it) or the edit failed
+    if (r) return;
+    // A refusal (a hand-edited arrow) is a reason for the status line, any other failure an
+    // error, as for other edits; the reload drops the preview.
+    const e = this.edits.lastError ?? 'The arrow could not be edited.';
+    this.opts.store.set(this.edits.lastErrorCode === ARROW_EDITED ? 'status' : 'error', e);
+    this.opts.canvas.reload();
+  }
 
   /** An edit from the inspector or a menu; the canvas reloads when the rebuild arrives. */
   apply(op: EditOp): Promise<EditResult | undefined> {
