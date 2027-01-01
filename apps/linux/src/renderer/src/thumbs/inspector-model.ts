@@ -105,12 +105,19 @@ export function fillBorderStyle(change: Partial<FillBorder>): FillBorderStyleArg
   return Object.fromEntries(FIELDS.filter((f) => change[f] !== undefined).map((f) => [STYLE_KEY[f], change[f]])) as FillBorderStyleArgs;
 }
 
-/** The fields setStyle args set (other style keys are ignored). */
-export function fillBorderFromStyle(style: Readonly<Record<string, unknown>>): Partial<FillBorder> {
-  return Object.fromEntries(FIELDS.filter((f) => style[STYLE_KEY[f]] !== undefined).map((f) => [f, style[STYLE_KEY[f]]])) as Partial<FillBorder>;
-}
+const isBorderStyle = (v: unknown): v is BorderStyle => (BORDER_STYLES as readonly unknown[]).includes(v);
 
-const isBorderStyle = (v: string): v is BorderStyle => (BORDER_STYLES as readonly string[]).includes(v);
+/** Whether a setStyle value fits the field's type (null clears it). */
+const FITS: Record<keyof FillBorder, (v: unknown) => boolean> = {
+  fill: (v) => typeof v === 'string', borderColor: (v) => typeof v === 'string', borderStyle: isBorderStyle,
+  borderWidth: (v) => typeof v === 'number', radius: (v) => typeof v === 'number', opacity: (v) => typeof v === 'number',
+};
+
+/** The fields setStyle args set; other style keys, and values of the wrong type, are ignored. */
+export function fillBorderFromStyle(style: Readonly<Record<string, unknown>>): Partial<FillBorder> {
+  const fits = (f: keyof FillBorder): boolean => style[STYLE_KEY[f]] === null || FITS[f](style[STYLE_KEY[f]]);
+  return Object.fromEntries(FIELDS.filter(fits).map((f) => [f, style[STYLE_KEY[f]]])) as Partial<FillBorder>;
+}
 
 /** The section's values from the canvas's computed paint; a style it cannot offer reads as none. */
 export function fillBorderFromPaint(paint: CanvasPaint): FillBorder {
@@ -118,6 +125,16 @@ export function fillBorderFromPaint(paint: CanvasPaint): FillBorder {
     fill: paint.fill, borderWidth: paint.borderWidth, borderStyle: isBorderStyle(paint.borderStyle) ? paint.borderStyle : 'none',
     borderColor: paint.borderColor, radius: paint.radius, opacity: paint.opacity,
   };
+}
+
+/**
+ * Whether the element's own open tag carries data-a, in any case as HTML attribute names are.
+ * The tag ends at the first '>' outside a quoted value, and quoted values are blanked so text
+ * inside them is not read as an attribute.
+ */
+function hasDataA(html: string): boolean {
+  const openTag = /^<(?:[^>"']|"[^"]*"|'[^']*')*/.exec(html)?.[0] ?? '';
+  return /\sdata-a(?=[\s=/]|$)/i.test(openTag.replace(/"[^"]*"|'[^']*'/g, '""'));
 }
 
 /** The build effects that reveal the element they name (packages/core record.ts: 'entrance'). */
@@ -129,8 +146,7 @@ const ENTRANCES = new Set(['in', 'show', 'words']);
  * element before its entrance, so it needs a build step that brings the element itself in.
  */
 export function opacityAllowed(info: { id: string; html: string }, builds: readonly ElementBuild[]): boolean {
-  const openTag = /^<[^>]*/.exec(info.html)?.[0] ?? '';
-  if (!/\sdata-a(?=[\s=/]|$)/.test(openTag)) return true;
+  if (!hasDataA(info.html)) return true;
   const own = `#${info.id}`;
   return builds.some((b) => ENTRANCES.has(String(b.step.effect)) && b.step.sel.split(',').some((s) => s.trim() === own));
 }

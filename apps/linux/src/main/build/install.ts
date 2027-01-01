@@ -2,6 +2,7 @@
 // commands yet; the menus, keys and toolbar that do arrive with the later build steps.
 import type { App } from '../app.ts';
 import { element } from '@sage/app-core/build-protocol';
+import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
 
 const features = new WeakMap<App, BuildController>();
@@ -19,8 +20,9 @@ export function installBuild(app: App): void {
     editable: () => app.editing.editable,
     element: (id) => {
       const client = app.sidecar.current?.client;
-      return client ? element(client, id) : Promise.reject(new Error('no sidecar'));
+      return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
     },
+    log: app.opts.log,
   });
   features.set(app, build);
   build.watchSelection();

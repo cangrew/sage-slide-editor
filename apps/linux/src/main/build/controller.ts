@@ -4,6 +4,8 @@
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { ElementResult } from '@sage/app-core/build-protocol';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 import type { Store } from '../state/store.ts';
 
 export interface BuildControllerOptions {
@@ -12,7 +14,14 @@ export interface BuildControllerOptions {
   editable: () => boolean;
   /** talk.element on the open talk's sidecar (rejects when there is none). */
   element?: (id: string) => Promise<ElementResult>;
+  /** Where an unexpected talk.element failure is reported. */
+  log?: (text: string) => void;
 }
+
+/** The answers that only mean there is no element to read: no sidecar, no talk, not editable. */
+const NO_ELEMENT_CODES: ReadonlySet<number> = new Set([ErrorCode.editFailed, ErrorCode.noTalkOpen, ErrorCode.notATalk, ErrorCode.unsupportedForKind]);
+const isNoElement = (e: unknown): boolean =>
+  e instanceof SidecarError && (e.detail.kind === 'notRunning' || NO_ELEMENT_CODES.has(e.rpcError?.code ?? 0));
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
 export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, editable talk.';
@@ -48,11 +57,15 @@ export class BuildController {
     const fetch = ++this.fetches;
     if (!refresh) this.setElement(null);
     if (id === null || !this.opts.element) return;
-    let result: ElementResult | null;
-    // An element the sidecar cannot read (an address without an id, no talk open) has no
-    // element info: the sections that need it stay hidden, so the error is not reported.
-    try { result = await this.opts.element(id); } catch { result = null; }
+    let result: ElementResult | null = null;
+    let failure: unknown;
+    try { result = await this.opts.element(id); } catch (e) { failure = e; }
     if (fetch !== this.fetches || this.opts.store.state.editing.selection?.id !== id) return;
+    // An element the sidecar cannot read (an address without an id, no talk open) has no
+    // element info: the sections that need it stay hidden. Only other failures are logged.
+    if (failure !== undefined && !isNoElement(failure)) {
+      this.opts.log?.(`build: talk.element ${id} failed: ${failure instanceof Error ? failure.message : String(failure)}`);
+    }
     this.setElement(result);
   }
 
