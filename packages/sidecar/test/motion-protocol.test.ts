@@ -20,8 +20,10 @@ const DIR = path.join(RPC_FIXTURES, 'motion');
 const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).sort();
 const load = (f: string): unknown => JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
 
-// The core's rows are the wire's cues.
+// The core's rows are the wire's cues: assignable, and with the same keys both ways.
 const asCue = (c: TalkCue): Cue => c;
+type SameKeys<A, B> = [Exclude<keyof A, keyof B>, Exclude<keyof B, keyof A>] extends [never, never] ? true : false;
+const sameKeys: SameKeys<TalkCue, Cue> = true;
 
 describe('tests/rpc/motion fixtures', () => {
   it.each(files)('%s', (f) => {
@@ -43,6 +45,7 @@ describe('tests/rpc/motion fixtures', () => {
       expect(seen, `${m} response`).toContainEqual({ method: m, kind: 'response' });
     }
     expect(asCue).toBeTypeOf('function');
+    expect(sameKeys).toBe(true);
   });
 });
 
@@ -72,6 +75,19 @@ describe('talk.cues checkers', () => {
       'result.cues[0].lock: bad value',
       'result.cues[1]: JS rows need key, file and range',
       "result.digests['beats/tools.js']: expected a sha256 hex digest",
+    ]);
+  });
+
+  it('rejects a JS row whose file has no digest', () => {
+    expect(motionResultCheckers['talk.cues']({ cues: [eye], digests: {} }))
+      .toEqual(["result.cues[0].file: no digest for 'beats/tools.js'"]);
+  });
+
+  it('rejects rows carrying the other origin\'s fields', () => {
+    const build = JSON.parse(JSON.stringify({ ...eye, origin: 'build', build: 0 })) as unknown;
+    expect(motionResultCheckers['talk.cues']({ ...result, cues: [{ ...eye, build: 3 }, build] })).toEqual([
+      'result.cues[0].build: only build rows carry a step index',
+      'result.cues[1]: build rows carry no key, file or range',
     ]);
   });
 

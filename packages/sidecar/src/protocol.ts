@@ -1052,7 +1052,7 @@ export interface Cue {
 }
 export interface CuesResult {
   cues: Cue[];
-  /** sha256 (hex) of each motion file the rows' ranges point into, by talk-relative path. */
+  /** sha256 (hex) of the talk's motion files by talk-relative path; covers every file a row's range points into. */
   digests: Record<string, string>;
 }
 export interface MotionMethods {
@@ -1062,6 +1062,9 @@ export interface MotionMethods {
 export type MotionMethodName = keyof MotionMethods;
 export const MOTION_METHOD_NAMES: readonly MotionMethodName[] = ['talk.cues'];
 export const CUE_LOCKS = ['loop', 'conditional', 'helper', 'absolute', 'computed', 'unparsed'] as const satisfies readonly CueLock[];
+/** Fails to compile when core adds a lock kind CUE_LOCKS does not list. */
+const locksCovered: Exclude<CueLock, (typeof CUE_LOCKS)[number]> extends never ? true : never = true;
+void locksCovered;
 
 const numOrNull = nullable(isNum);
 const checkLoc = (v: unknown, at: string) => (v === undefined ? [] : shape(v, at, ['file', 'line', 'col'], [], (l) => [
@@ -1081,6 +1084,8 @@ function checkCueRow(c: Record<string, unknown>, at: string): Problems {
     ...oneOf(c.origin, ['js', 'build'], `${at}.origin`),
     ...want(!js || (c.key !== undefined && c.file !== undefined && c.range !== undefined), `${at}: JS rows need key, file and range`),
     ...want(js || (isInt(c.build) && c.build >= 0), `${at}.build: expected a step index`),
+    ...want(!js || c.build === undefined, `${at}.build: only build rows carry a step index`),
+    ...want(js || (c.key === undefined && c.file === undefined && c.range === undefined), `${at}: build rows carry no key, file or range`),
     ...(c.key === undefined ? [] : checkCueKey(c.key, `${at}.key`)),
     ...want(c.file === undefined || relPath(c.file), `${at}.file: expected a talk-relative path`),
     ...want(c.range === undefined || isRange(c.range), `${at}.range: expected [start, end] offsets`),
@@ -1109,12 +1114,17 @@ export const motionParamCheckers: { [M in MotionMethodName]: (p: unknown) => Pro
   ])),
 };
 
+/** Every file a row's range points into needs a digest, so a later edit can tell the row is stale. */
+const missingDigests = (cues: unknown[], digests: Record<string, unknown>): Problems => cues.flatMap((c, i) =>
+  (isObj(c) && isStr(c.file) && !Object.hasOwn(digests, c.file) ? [`result.cues[${i}].file: no digest for '${c.file}'`] : []));
+
 export const motionResultCheckers: { [M in MotionMethodName]: (r: unknown) => Problems } = {
   'talk.cues': (r) => shape(r, 'result', ['cues', 'digests'], [], (v) => [
     ...checkList(v.cues, 'result.cues', checkCue),
     ...(isObj(v.digests)
       ? Object.entries(v.digests).flatMap(([f, d]) => want(relPath(f) && isStr(d) && /^[0-9a-f]{64}$/.test(d), `result.digests['${f}']: expected a sha256 hex digest`))
       : ['result.digests: expected an object']),
+    ...(isObj(v.digests) && Array.isArray(v.cues) ? missingDigests(v.cues, v.digests) : []),
   ]),
 };
 

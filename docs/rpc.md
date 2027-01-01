@@ -415,7 +415,7 @@ All four methods run in the request queue, one at a time with builds and edits.
 
 The single feed of JS and build motion rows for the Animation pane, Timing locks and Claude. Its
 own section of `protocol.ts` (`MotionMethods`, `Cue`, `CuesResult`); fixtures in
-`tests/rpc/motion/`, checked by `motion-protocol.test.ts` (and by app-core). There is no Swift
+`tests/rpc/motion/`, checked by `motion-protocol.test.ts`. There is no Swift
 client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it.
 
 | Method | Params | Result | Errors |
@@ -428,8 +428,9 @@ client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it
   the step's index. `start` and `end` are beat-relative, null when the row never ran. `lock` is
   null or one of loop, conditional, helper, absolute, computed, unparsed.
 - `ref` keeps one beat's rows, `target` the rows that animate that element key.
-- `digests` holds the sha256 of each motion file a row's `range` points into, by talk-relative
-  path, so a later edit can tell the rows are stale. Nothing is written.
+- `digests` holds the sha256 of the talk's motion files by talk-relative path, and must cover
+  every file a row's `range` points into, so a later edit can tell the rows are stale. Nothing
+  is written.
 
 ## Themes and fonts
 
