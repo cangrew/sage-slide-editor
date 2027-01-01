@@ -9,9 +9,29 @@ import {
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController } from '../src/main/build/controller.ts';
+import { BuildController, type BuildControllerOptions } from '../src/main/build/controller.ts';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { ErrorCode } from '@sage/app-core/sidecar-protocol';
+
+/**
+ * The hooks the element fetch never calls, as refusing stubs: later building steps add them to
+ * BuildControllerOptions as required, and a spread is not checked for extra properties here.
+ */
+const unusedHooks = {
+  compose: () => Promise.reject(new Error('unused')),
+  composeInsert: () => Promise.reject(new Error('unused')),
+  composeDuplicate: () => Promise.reject(new Error('unused')),
+  clipboard: undefined as never,
+  activeRoot: async () => null,
+  saveText: async () => {},
+  selectAfterReload: () => () => {},
+  apply: async () => undefined,
+};
+
+/** A controller for the element fetch tests, with only the options they use. */
+function fetchController(o: Pick<BuildControllerOptions, 'store' | 'editable' | 'element' | 'log'>): BuildController {
+  return new BuildController({ ...unusedHooks, ...o });
+}
 
 const build = (sel: string, effect = 'in'): ElementBuild => ({ beat: 'ch.b', index: 0, step: { sel, effect } });
 
@@ -229,7 +249,7 @@ describe('BuildController element fetch', () => {
     const store = new Store<AppState>(initialState);
     const pending = new Map<string, (r: ElementResult) => void>();
     const element = (id: string) => new Promise<ElementResult>((resolve) => { pending.set(id, resolve); });
-    const ctl = new BuildController({ store, editable: () => true, element });
+    const ctl = fetchController({ store, editable: () => true, element });
     return { store, pending, ctl };
   }
 
@@ -270,7 +290,7 @@ describe('BuildController element fetch', () => {
       drift: new Error('result.ids: expected an array'),
     };
     const element = (id: string) => Promise.reject(failures[id]!);
-    const ctl = new BuildController({ store, editable: () => true, element, log: (t) => logged.push(t) });
+    const ctl = fetchController({ store, editable: () => true, element, log: (t) => logged.push(t) });
     // Act
     store.patch('editing', { selection: selected('gone') });
     await ctl.loadElement('gone');
@@ -300,7 +320,7 @@ describe('BuildController element fetch', () => {
     const store = new Store<AppState>(initialState);
     const asked: string[] = [];
     const element = async (id: string) => { asked.push(id); return result(id); };
-    const ctl = new BuildController({ store, editable: () => true, element });
+    const ctl = fetchController({ store, editable: () => true, element });
     const stop = ctl.watchSelection();
     store.patch('editing', { selection: selected('a') });
     store.flush();

@@ -3,7 +3,8 @@
 // for now each one only answers whether it would have run.
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
-import type { ElementResult } from '@sage/app-core/build-protocol';
+// A namespace import, so it sits beside a named ElementResult import of the same module.
+import type * as BuildProtocol from '@sage/app-core/build-protocol';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 import type { Store } from '../state/store.ts';
@@ -13,7 +14,7 @@ export interface BuildControllerOptions {
   /** The canvas takes edits now (an editable talk, paused, not suspended). */
   editable: () => boolean;
   /** talk.element on the open talk's sidecar (rejects when there is none). */
-  element?: (id: string) => Promise<ElementResult>;
+  element?: (id: string) => Promise<BuildProtocol.ElementResult>;
   /** Where an unexpected talk.element failure is reported. */
   log?: (text: string) => void;
 }
@@ -57,7 +58,7 @@ export class BuildController {
     const fetch = ++this.fetches;
     if (!refresh) this.setElement(null);
     if (id === null || !this.opts.element) return;
-    let result: ElementResult | null = null;
+    let result: BuildProtocol.ElementResult | null = null;
     let failure: unknown;
     try { result = await this.opts.element(id); } catch (e) { failure = e; }
     if (fetch !== this.fetches || this.opts.store.state.editing.selection?.id !== id) return;
@@ -69,7 +70,7 @@ export class BuildController {
     this.setElement(result);
   }
 
-  private setElement(element: ElementResult | null): void {
+  private setElement(element: BuildProtocol.ElementResult | null): void {
     if (this.opts.store.state.editing.element !== element) this.opts.store.patch('editing', { element });
   }
 
