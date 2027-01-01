@@ -78,7 +78,9 @@ const NumOrExpr = z.union([Seconds, SafeCss]);
 /** Descendant or child class steps only, so a call can never escape its target. */
 const SubSelector = z.string().max(64)
   .regex(/^(?:\s*>?\s*\.[a-z0-9-]+)+$/, 'sub is a descendant class suffix like " .w"');
-const Slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'ids are lowercase slugs like "fly-in"');
+/** A preset or param id: a lowercase slug. Also the sidecar's guard against path traversal through an id. */
+export const PRESET_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const Slug = z.string().regex(PRESET_ID, 'ids are lowercase slugs like "fly-in"');
 const Ident = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'field names are identifiers like "x"');
 const Label = z.string().max(MAX_LABEL).optional();
 
