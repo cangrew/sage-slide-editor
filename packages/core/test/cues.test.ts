@@ -78,8 +78,16 @@ describe('staticCues editable fields and literal opts', () => {
     expect(c!.opts).toEqual({ from: 5 });
   });
 
-  it('gives show no options slot', () => {
-    const [c] = cuesOf("{ B.show('#a', 1.5); }");
+  it('gives show an options slot with op', () => {
+    const [bare, faded] = cuesOf("{ B.show('#a', 1.5); B.show('#b', 2, { op: 0.5 }); }");
+    expect(bare!.editable).toEqual(['t', 'method', 'op']);
+    expect(bare!.opts).toEqual({});
+    expect(bare!.dur).toBeNull();
+    expect([faded!.lock, faded!.editable, faded!.opts]).toEqual([null, ['t', 'method', 'op'], { op: 0.5 }]);
+  });
+
+  it('gives hide no options slot', () => {
+    const [c] = cuesOf("{ B.hide('#a', 1.5); }");
     expect(c!.editable).toEqual(['t', 'method']);
     expect(c!.opts).toEqual({});
     expect(c!.dur).toBeNull();
@@ -111,7 +119,7 @@ describe('staticCues on issta26 tools.rr', () => {
     expect(eye.key).toEqual({ method: 'in', sel: '#c5-eye', nth: 0, text: "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })" });
     expect(eye.lock).toBeNull();
     expect([eye.t, eye.dur, eye.opts]).toEqual([0.4, 0.8, { dur: 0.8, y: 14 }]);
-    expect(eye.editable).toEqual(['t', 'method', 'dur', 'y', 'x', 'scale', 'blur', 'stagger', 'ease']);
+    expect(eye.editable).toEqual(['t', 'method', 'dur', 'y', 'x', 'scale', 'blur', 'stagger', 'ease', 'op']);
     expect(text.slice(eye.start, eye.end)).toBe(eye.key.text);
     const tool = cues.at(-1)!;
     expect([tool.lock, tool.editable]).toEqual(['helper', []]);
