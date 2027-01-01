@@ -34,27 +34,47 @@ function tooDeep(v: unknown, max: number): boolean {
 
 const inside = (dir: string, file: string) => path.dirname(file) === dir;
 
-function parseFile(file: string, id: string): FileRead {
-  const name = path.basename(file);
-  let raw: unknown;
-  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { note: `${name}: skipped, ${(e as Error).message}` }; }
-  if (tooDeep(raw, MAX_PRESET_DEPTH)) return { note: `${name}: skipped, nested deeper than ${MAX_PRESET_DEPTH}` };
-  const { preset, problems } = parsePreset(raw);
-  if (!preset) return { note: `${name}: skipped, ${problems.slice(0, 3).join('; ')}` };
-  if (preset.id !== id) return { note: `${name}: skipped, id "${preset.id}" does not match the file name` };
-  return { entry: { id, scope: 'library', doc: preset, path: file } };
+const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+const message = (e: unknown) => (e as Error).message;
+
+/** The file's text, read through one fd so the checks and the read see the same file. */
+function readBounded(file: string): { text: string } | { why: string } {
+  const fd = fs.openSync(file, OPEN_FLAGS);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { why: 'not a regular file' };
+    if (st.size > MAX_PRESET_BYTES) return { why: 'larger than 64 KB' };
+    const buf = Buffer.alloc(MAX_PRESET_BYTES + 1);
+    let n = 0;
+    for (let got = 1; got > 0 && n < buf.length; n += got) got = fs.readSync(fd, buf, n, buf.length - n, n);
+    return n > MAX_PRESET_BYTES ? { why: 'larger than 64 KB' } : { text: buf.toString('utf8', 0, n) };
+  } finally { fs.closeSync(fd); }
 }
 
-/** One library file, checked before it is read. dir is the folder's realpath. */
+function parseText(text: string, file: string, id: string): string | PresetEntry {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch (e) { return message(e); }
+  if (tooDeep(raw, MAX_PRESET_DEPTH)) return `nested deeper than ${MAX_PRESET_DEPTH}`;
+  const { preset, problems } = parsePreset(raw);
+  if (!preset) return problems.slice(0, 3).join('; ');
+  if (preset.id !== id) return `id "${preset.id}" does not match the file name`;
+  return { id, scope: 'library', doc: preset, path: file };
+}
+
+/** One library file: lstat for clear notes, then the fd checks in readBounded are authoritative. */
 function readLibraryFile(dir: string, name: string): FileRead {
   const file = path.join(dir, name);
-  let st: fs.Stats;
-  try { st = fs.lstatSync(file); } catch (e) { return { note: `${name}: skipped, ${(e as Error).message}` }; }
-  if (st.isSymbolicLink()) return { note: `${name}: skipped, a symlink` };
-  if (!st.isFile()) return { note: `${name}: skipped, not a regular file` };
-  if (st.size > MAX_PRESET_BYTES) return { note: `${name}: skipped, larger than 64 KB` };
-  if (!inside(dir, fs.realpathSync(file))) return { note: `${name}: skipped, outside the library folder` };
-  return parseFile(file, name.slice(0, -PRESET_EXT.length));
+  const skip = (why: string): FileRead => ({ note: `${name}: skipped, ${why}` });
+  try {
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink()) return skip('a symlink');
+    if (!st.isFile()) return skip('not a regular file');
+    if (!inside(dir, fs.realpathSync(file))) return skip('outside the library folder');
+    const read = readBounded(file);
+    if ('why' in read) return skip(read.why);
+    const r = parseText(read.text, file, name.slice(0, -PRESET_EXT.length));
+    return typeof r === 'string' ? skip(r) : { entry: r };
+  } catch (e) { return skip(message(e)); }
 }
 
 export class PresetLibrary {
@@ -72,13 +92,17 @@ export class PresetLibrary {
     try { st = fs.lstatSync(this.library); } catch { return { dir: null, notes: [] }; }
     if (st.isSymbolicLink()) return { dir: null, notes: [`${this.library}: the preset library folder is a symlink, refused`] };
     if (!st.isDirectory()) return { dir: null, notes: [`${this.library}: the preset library is not a folder, refused`] };
-    return { dir: fs.realpathSync(this.library), notes: [] };
+    try { return { dir: fs.realpathSync(this.library), notes: [] }; } catch (e) { return { dir: null, notes: [this.unreadable(e)] }; }
   }
+
+  private unreadable(e: unknown): string { return `${this.library}: the preset library folder could not be read, ${message(e)}`; }
 
   private libraryEntries(): { entries: PresetEntry[]; notes: string[] } {
     const { dir, notes } = this.folder();
     if (!dir) return { entries: [], notes };
-    const reads = fs.readdirSync(dir).filter((n) => n.endsWith(PRESET_EXT)).sort().map((n) => readLibraryFile(dir, n));
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch (e) { return { entries: [], notes: [this.unreadable(e)] }; }
+    const reads = names.filter((n) => n.endsWith(PRESET_EXT)).sort().map((n) => readLibraryFile(dir, n));
     return { entries: reads.flatMap((r) => (r.entry ? [r.entry] : [])), notes: reads.flatMap((r) => (r.note ? [r.note] : [])) };
   }
 

@@ -93,6 +93,15 @@ describe('PresetLibrary reads', () => {
     expect(library(link).get('zoom', 'library')).toBeNull();
   });
 
+  it.skipIf(process.getuid?.() === 0)('an unreadable library folder is a note and keeps the other presets', () => {
+    fs.chmodSync(lib, 0o000);
+    try {
+      const r = library().list({ pop: doc('pop') });
+      expect(r.entries.map((e) => `${e.scope}:${e.id}`)).toEqual(['builtin:fly-in', 'builtin:fade', 'talk:pop']);
+      expect(r.notes.join('\n')).toMatch(/could not be read/);
+    } finally { fs.chmodSync(lib, 0o755); }
+  });
+
   it('never reads outside the folder through an id', () => {
     write(root, 'secret.sagepreset', JSON.stringify(doc('secret')));
     const l = library();
