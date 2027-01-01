@@ -21,9 +21,10 @@ import { checkSetup, installBrowser } from './setup.ts';
 import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './protocol.ts';
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
-import { buildParamCheckers, type BuildMethodName, type ElementParams } from './protocol.ts';
+import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams, type ElementParams } from './protocol.ts';
 import { loadTalk } from '@sage/core';
 import { elementInfo } from './build/elements.ts';
+import { composeAt } from './build/compose.ts';
 
 const VERSION = '0.0.0';
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
@@ -84,6 +85,22 @@ method('talk.watch', (p: WatchParams) => ({ watching: session.setWatching(p.enab
 // Editing (Phase 3)
 method('talk.edit', (p: EditParams) => session.edit(p));
 method('talk.revert', (p: Inverse) => session.revert(p));
+
+// --- Build (docs/rpc.md "Build") ----------------------------------------------------------------
+function buildMethod<M extends BuildMethodName>(name: M, fn: (params: never) => unknown) {
+  peer.handle(name, (params) => {
+    if (shuttingDown) throw new RpcError(ErrorCode.ShuttingDown, 'sidecar is shutting down');
+    const problems = buildParamCheckers[name](params);
+    if (problems.length) throw new RpcError(ErrorCode.InvalidParams, problems.join('; '), { problems });
+    return fn(params as never);
+  });
+}
+buildMethod('talk.compose', ({ made: _made, ...intent }: ComposeParams) => {
+  const root = session.root;
+  if (!root) throw new RpcError(ErrorCode.NoTalkOpen, 'no talk is open');
+  if (session.kind !== 'beatFormat') throw new RpcError(ErrorCode.UnsupportedForKind, 'talk.compose works on sage-talk/1 talks', { kind: session.kind });
+  return composeAt(root, intent as ComposeIntent);
+});
 
 // --- Themes and fonts ------------------------------------------------------------------------
 // theme.apply, theme.extract, fonts.add and fonts.list are queued like edits; the others need no
@@ -178,14 +195,6 @@ function buildRoot(method: BuildMethodName): string {
   if (!root) throw new RpcError(ErrorCode.NoTalkOpen, 'no talk is open');
   if (session.kind !== 'beatFormat') throw new RpcError(ErrorCode.UnsupportedForKind, `${method} is not available for ${session.kind} talks`, { kind: session.kind });
   return root;
-}
-function buildMethod<M extends BuildMethodName>(name: M, fn: (params: never) => unknown) {
-  peer.handle(name, (params) => {
-    if (shuttingDown) throw new RpcError(ErrorCode.ShuttingDown, 'sidecar is shutting down');
-    const problems = buildParamCheckers[name](params);
-    if (problems.length) throw new RpcError(ErrorCode.InvalidParams, problems.join('; '), { problems });
-    return fn(params as never);
-  });
 }
 buildMethod('talk.element', (p: ElementParams) => elementInfo(loadTalk(buildRoot('talk.element')), p.id));
 

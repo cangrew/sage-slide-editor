@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import { MADE_BY, PRIMITIVE_KINDS, checkBuildStep, parseTheme, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -302,6 +302,14 @@ export interface Inverse { patches: WirePatch[]; digests: Record<string, string>
  * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
  * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
  */
+export interface ArrowPoint { x: number; y: number }
+export type ArrowHead = 'end' | 'both' | 'none';
+export const ARROW_HEADS: readonly ArrowHead[] = ['end', 'both', 'none'];
+export const MIN_ARROW_WIDTH = 1;
+export const MAX_ARROW_WIDTH = 24;
+/** An insertElement arrow: endpoints in stage px, head (default end) and width (default 2). */
+export interface InsertArrow { from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number }
+
 export interface StyleArgs {
   left?: number | string | null; top?: number | string | null; width?: number | string | null; height?: number | string | null; fontSize?: number | string | null;
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
@@ -314,22 +322,42 @@ export interface StyleArgs {
  * `id` may be an element address (`g1>div.t`: an element without an id under #g1; see core
  * edit-html.ts): the edit gives it an id first, returned as `assigned`.
  */
-export interface EditOps {
+export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  /** Moves the endpoints of the x-arrow #id (stage px); head and width change only when given. */
+  setArrow: { id: string; from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
   moveBeat: { ref: string; chapter: string; index: number };
   setHold: { ref: string; hold: number | null };
   setNotes: { ref: string; notes: string | null };
+  /** Replaces the beat's builds array (each step `{sel, t?, effect | preset, ...}`); null removes it. */
+  setBuilds: { ref: string; builds: BuildStepArgs[] | null };
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /**
+   * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
+   * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
+   */
+  insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
+}
+/** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
+export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
+export type LeafOpName = keyof LeafEditOps;
+export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
+export const MAX_BATCH_OPS = 200;
+
+/** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
+export interface EditOps extends LeafEditOps {
+  batch: { title: string; ops: LeafEditParams[] };
 }
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const EDIT_OPS: readonly EditOpName[] = [...LEAF_OPS, 'batch'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -366,6 +394,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const optStr = (v: unknown) => v === undefined || isStr(v);
 const nullable = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
 const isBool = (v: unknown) => typeof v === 'boolean';
+const isId = (v: unknown) => isStr(v) && /^[^\s>]+$/.test(v);
+const isOneOf = (values: readonly string[]) => (v: unknown) => isStr(v) && values.includes(v);
 
 function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: boolean, ok: (v: unknown) => boolean, what: string]>): Problems {
   if (!isObj(a)) return [`${at}: expected an object`];
@@ -377,6 +407,13 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
 const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
+const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
+const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
+const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
+const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'], ['head', 'width']).length === 0 &&
+  isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
+const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
+const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
 const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
@@ -384,10 +421,25 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
-const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
+const isFiniteJson = (v: unknown): boolean =>
+  typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every(isFiniteJson)
+    : isObj(v) ? Object.values(v).every(isFiniteJson)
+    : true;
+// t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
+const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
+  && isFiniteJson(v) && checkBuildStep(v).errors.length === 0;
+
+const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  setArrow: {
+    id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
+    head: [false, isHead, 'end, both or none'],
+    width: [false, isArrowWidth, `a number from ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`], scene: [false, isStr, 'a string'],
+  },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],
@@ -397,9 +449,16 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
   moveBeat: { ref: [true, isStr, 'a string'], chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'] },
   setHold: { ref: [true, isStr, 'a string'], hold: [true, nullable((v) => isNum(v) && v >= 0), 'a non-negative number or null'] },
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
+  setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  insertElement: {
+    kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
+    arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
+    box: [false, isBox, '{x, y, w, h} as finite numbers'],
+    text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {
@@ -444,13 +503,37 @@ export function checkEditResult(r: unknown): Problems {
   ];
 }
 
+/** Checks `{op, args}` at `at`; a batch's steps (`inBatch`) are leaf ops only. */
+function checkEditOp(p: unknown, at: string, inBatch = false): Problems {
+  if (!isObj(p)) return [`${at}: expected an object`];
+  const problems = keys(p, at, ['op', 'args']);
+  if (p.op === 'batch') return [...problems, ...(inBatch ? [`${at}.op: a batch cannot contain a batch`] : checkBatchArgs(p.args, `${at}.args`))];
+  if (!LEAF_OPS.includes(p.op as LeafOpName)) return [...problems, `${at}.op: expected one of ${(inBatch ? LEAF_OPS : EDIT_OPS).join(', ')}`];
+  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName]), ...(p.op === 'insertElement' ? checkInsertGeometry(p.args, `${at}.args`) : [])];
+}
+
+/** insertElement: kind arrow takes `arrow` and no box, every other kind `box` and no arrow. */
+function checkInsertGeometry(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [];
+  return a.kind === 'arrow'
+    ? want('arrow' in a && !('box' in a), `${at}: an arrow takes arrow {from, to} and no box`)
+    : want('box' in a && !('arrow' in a), `${at}: a ${String(a.kind)} takes a box and no arrow`);
+}
+
+function checkBatchArgs(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [`${at}: expected an object`];
+  const ops = a.ops;
+  return [
+    ...keys(a, at, ['title', 'ops']),
+    ...('title' in a ? want(isStr(a.title) && a.title.trim().length > 0, `${at}.title: expected a non-empty string`) : []),
+    ...(!('ops' in a) ? [] : Array.isArray(ops) && ops.length >= 1 && ops.length <= MAX_BATCH_OPS
+      ? ops.flatMap((o, i) => checkEditOp(o, `${at}.ops[${i}]`, true))
+      : [`${at}.ops: expected 1 to ${MAX_BATCH_OPS} ops`]),
+  ];
+}
+
 export const editParamCheckers: { [M in keyof EditMethods]: (p: unknown) => Problems } = {
-  'talk.edit': (p) => {
-    if (!isObj(p)) return ['params: expected an object'];
-    const problems = keys(p, 'params', ['op', 'args']);
-    if (!EDIT_OPS.includes(p.op as EditOpName)) return [...problems, `params.op: expected one of ${EDIT_OPS.join(', ')}`];
-    return [...problems, ...checkArgsShape(p.args, 'params.args', EDIT_ARGS[p.op as EditOpName])];
-  },
+  'talk.edit': (p) => checkEditOp(p, 'params'),
   'talk.revert': (p) => checkInverse(p, 'params'),
 };
 
@@ -1345,7 +1428,7 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
 
 // =======================================================================================
 // Build (docs/rpc.md "Build"): reading one element of the open talk, and adding image bytes
-// to its assets/. talk.compose joins this section later. Fixtures: tests/rpc/build/, checked
+// to its assets/, and talk.compose turning an intent into exact EditParams. Fixtures: tests/rpc/build/, checked
 // by build-protocol.test.ts. These are not in METHOD_NAMES; their failures are EditFailed
 // with a data.code (no-element, unsupported-image, unsafe-svg, unsafe-asset-dir).
 // =======================================================================================
@@ -1392,12 +1475,30 @@ export interface AssetsAddResult {
   existed: boolean;
 }
 
+/** A new element, entering at `beat` and leaving at the first beat of the next chapter in its cut. */
+export interface ComposeInsertIntent {
+  intent: 'insert'; kind: PrimitiveKind | 'arrow';
+  /** `chapter.beat`; root defaults to the only .scene root of that chapter's scene. */
+  beat: string; root?: string; box?: PrimitiveBox;
+  /** Arrow only: both endpoints or neither. `at` centres a default box or arrow; `natural` fits an image. */
+  from?: ArrowPoint; to?: ArrowPoint; head?: ArrowHead; at?: ArrowPoint; natural?: { w: number; h: number };
+  text?: string; src?: string; alt?: string;
+}
+/** A fresh id for a new element of `kind` under `root`, unused in every scene. */
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent;
+/** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
+export type ComposeParams = ComposeIntent & { made?: 'app' };
+/** op (insert only) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
+
 export interface BuildMethods {
   'talk.element': { params: ElementParams; result: ElementResult };
   'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
+  'talk.compose': { params: ComposeParams; result: ComposeResult };
 }
 export type BuildMethodName = keyof BuildMethods;
-export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add'];
+export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add', 'talk.compose'];
 
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 // Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
@@ -1417,7 +1518,36 @@ const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'ind
   ...(isObj(b.step) ? want(typeof b.step.sel === 'string', `${at}.step.sel: expected a string`) : [`${at}.step: expected an object`]),
 ]);
 
+const isSize = (v: unknown) => isObj(v) && keys(v, 'size', ['w', 'h']).length === 0 && posNum(v.w) && posNum(v.h);
+type ArgSpec = Record<string, [boolean, (v: unknown) => boolean, string]>;
+const COMPOSE_COMMON: ArgSpec = {
+  intent: [true, isStr, 'insert or id'], kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')],
+  made: [false, (v) => v === 'app', "'app' (only in-process callers pass 'claude')"],
+};
+const COMPOSE_INSERT: ArgSpec = {
+  ...COMPOSE_COMMON, beat: [true, isStr, 'a beat ref'], root: [false, isElementId, 'an element id'], box: [false, isBox, '{x, y, w, h} as finite numbers'],
+  from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
+  text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
+};
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, isElementId, 'an element id'] };
+
+const checkComposeInsert = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_INSERT),
+  ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
+  ...want(v.kind !== 'arrow' || !['box', 'natural'].some((k) => k in v), 'params: an arrow takes no box or natural'),
+  ...want(v.kind === 'image' || !['src', 'alt'].some((k) => k in v), 'params: only an image takes src and alt'),
+  ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
+  ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
+];
+/** The composed op exactly as talk.edit checks it, and a batch. */
+const checkComposedBatch = (v: unknown): Problems => [
+  ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
+];
+
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
+  'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
+    : p.intent === 'insert' ? checkComposeInsert(p)
+      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID) : ['params.intent: expected insert or id'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(isElementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
@@ -1426,6 +1556,10 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
 };
 
 export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
+  'talk.compose': (r) => shape(r, 'result', ['ids'], ['op'], (v) => [
+    ...checkList(v.ids, 'result.ids', (x, at) => want(isElementId(x), `${at}: expected an element id`)),
+    ...(v.op === undefined ? [] : checkComposedBatch(v.op)),
+  ]),
   'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
     ...strs(v, ['scene', 'root', 'html'], 'result'),
     ...checkList(v.ids, 'result.ids', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a non-empty id`)),

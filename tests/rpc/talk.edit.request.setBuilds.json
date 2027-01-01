@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": 64,
+  "method": "talk.edit",
+  "params": {
+    "op": "setBuilds",
+    "args": {
+      "ref": "tools.d4c",
+      "builds": [
+        { "sel": "#c5-patch", "effect": "in", "t": 0.5, "dur": 0.4, "y": 20 },
+        { "sel": "#c5-verdict", "preset": "rise", "t": 1.5, "params": { "dy": 40 } }
+      ]
+    }
+  }
+}
