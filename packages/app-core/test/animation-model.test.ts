@@ -130,6 +130,25 @@ describe('timelineFor', () => {
     expect(bars(s, cuesOf(), false)).toStrictEqual([[0, 0, 1, false, false], [3, 1, 2, false, false]]);
   });
 
+  it('drops a step checkBuildStep rejects, as the recorder does', () => {
+    const s = spine({}, { x: [
+      { sel: '#p', effect: 'in' }, { sel: '#q', effect: 'in', start: 'after', t: 0 },
+      { sel: '#r', effect: 'in', t: -5, dur: 999 }, { sel: '#s', effect: 'in', preset: 'glow', t: 0 },
+      { sel: '#u', effect: 'in', start: 'later', t: 0 }, { sel: '#v', effect: 'in', t: 0, ease: 'wobbly' },
+      { sel: '#w', effect: 'in', t: 0, repeat: 1.5 }, { sel: '#y', effect: 'in', t: 0, x: 'far' },
+    ] });
+    const timeline = timelineFor('a.x', rowsForBeat(s, cuesOf(), 'a.x', new Map([['glow', 'emphasis']])));
+    expect(timeline.bars.map((b) => [b.row.origin === 'build' && b.row.index, b.start, b.end])).toStrictEqual([[1, 0, 1]]);
+    expect(timeline.end).toBe(1);
+  });
+
+  it('extends a staggered step by its recorded target count before chaining after it', () => {
+    const s = spine({}, { x: [{ sel: '.item', effect: 'in', t: 0, stagger: 0.2 }, { sel: '#q', effect: 'in', start: 'after', t: 0 }] });
+    const targets = ['#a', '#b', '#c', '#d', '#e'];
+    const cues = cuesOf({ ...buildCue(0, 0, 1.8), sel: '.item', targets });
+    expect(bars(s, cues, false)).toStrictEqual([[0, 0, 1.8, false, false], [1, 1.8, 2.8, false, false]]);
+  });
+
   it('anchors a first after step at the end of the JS rows', () => {
     const s = spine({}, { x: [{ sel: '#p', effect: 'in', start: 'after', t: 0 }] });
     expect(bars(s, cuesOf(jsCue({ start: 0, end: 2 })), false)).toStrictEqual([['in', 0, 2, true, true], [0, 2, 3, false, false]]);

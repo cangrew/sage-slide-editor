@@ -143,22 +143,29 @@ type Span = { start: number; end: number };
 const recordedSpan = (cue: Cue | null | undefined): Span | null =>
   cue && cue.start != null && cue.end != null ? { start: cue.start, end: cue.end } : null;
 
-/** The step's dur when its effect reads one (show and hide do not), else the effect default. */
-function approxDur(fields: Record<string, unknown>): number {
-  const { effect, dur } = fields;
-  const known = typeof effect === 'string' && Object.hasOwn(EFFECT_KEYS, effect) ? (effect as keyof typeof EFFECT_KEYS) : null;
-  const readsDur = !known || (EFFECT_KEYS[known] as readonly string[]).includes('dur');
-  if (readsDur && typeof dur === 'number') return dur;
-  return known ? EFFECT_DURS[known] : DEFAULT_DUR;
+/** Whether the step's effect reads key (show and hide read none); a preset step counts as reading it. */
+function reads(fields: Record<string, unknown>, key: string): boolean {
+  const { effect } = fields;
+  if (typeof effect !== 'string' || !Object.hasOwn(EFFECT_KEYS, effect)) return true;
+  return (EFFECT_KEYS[effect as keyof typeof EFFECT_KEYS] as readonly string[]).includes(key);
+}
+
+/** The step's dur (else the effect default) plus stagger x (n minus 1) when the cue gives n targets. */
+function approxDur(fields: Record<string, unknown>, targets: number): number {
+  const { effect, dur, stagger } = fields;
+  const fallback = typeof effect === 'string' && Object.hasOwn(EFFECT_DURS, effect) ? EFFECT_DURS[effect as keyof typeof EFFECT_DURS] : DEFAULT_DUR;
+  const base = reads(fields, 'dur') && typeof dur === 'number' ? dur : fallback;
+  const spread = reads(fields, 'stagger') && typeof stagger === 'number' ? stagger * Math.max(targets - 1, 0) : 0;
+  return base + spread;
 }
 
 /** Resolves a step's beat, with or after anchor against the previous step's span. */
-function approxSpan(step: unknown, prev: Span): Span {
-  const fields = isRecord(step) ? step : {};
+function approxSpan(row: BuildRow, prev: Span): Span {
+  const fields = isRecord(row.step) ? row.step : {};
   const t = typeof fields.t === 'number' ? fields.t : 0;
   const anchor = fields.start === 'with' ? prev.start : fields.start === 'after' ? prev.end : 0;
   const start = anchor + t;
-  return { start, end: start + approxDur(fields) };
+  return { start, end: start + approxDur(fields, row.cue?.targets.length ?? 1) };
 }
 
 function jsBar(row: JsRow): TimelineBar | null {
@@ -166,8 +173,33 @@ function jsBar(row: JsRow): TimelineBar | null {
   return span && { row, ...span, exact: true, locked: true, lock: row.lock };
 }
 
+const STARTS: readonly unknown[] = [undefined, 'beat', 'with', 'after'];
+const EASE_NAMES: readonly string[] = ['out', 'inOut', 'in', 'spring', 'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end'];
+const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+const EASE_FUNCTIONS = [
+  new RegExp(`^cubic-bezier\\(\\s*${NUM}(?:\\s*,\\s*${NUM}){3}\\s*\\)$`),
+  /^steps\(\s*\d+\s*(?:,\s*(?:jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/,
+];
+/** Mirrors core's MAX_SECONDS (presets/schema.ts). */
+const MAX_SECONDS = 60;
+const isSeconds = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SECONDS);
+const isEase = (v: unknown): boolean => v === undefined || (typeof v === 'string' && (EASE_NAMES.includes(v) || EASE_FUNCTIONS.some((re) => re.test(v))));
+const isRepeat = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 1);
+const isOption = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v));
+
+/** Mirrors core's checkBuildStep value rules: a step with an error is one lowerStep rejects. */
+function passesStepCheck(step: Record<string, unknown>): boolean {
+  const isBeatStart = step.start === undefined || step.start === 'beat';
+  const options = step.effect !== undefined ? [step.x, step.y, step.scale, step.blur] : [];
+  return STARTS.includes(step.start) && !(isBeatStart && step.t === undefined)
+    && !(step.effect !== undefined && step.preset !== undefined)
+    && [step.t, step.dur, step.stagger].every(isSeconds) && options.every(isOption)
+    && isEase(step.ease) && isRepeat(step.repeat);
+}
+
 /** Core's recorder drops a step lowerStep rejects, so it neither plays nor anchors the next step. */
-const isPlayable = (row: BuildRow): boolean => !row.invalid && !row.unknownPreset && row.sel !== null;
+const isPlayable = (row: BuildRow): boolean =>
+  !row.invalid && !row.unknownPreset && row.sel !== null && isRecord(row.step) && passesStepCheck(row.step);
 
 /** Build bars in builds-array order, each anchored to the bar before it (the first after at jsEnd). */
 function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, jsEnd: number): TimelineBar[] {
@@ -175,7 +207,7 @@ function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, 
   return ordered.reduce<{ bars: TimelineBar[]; prev: Span }>(({ bars, prev }, row) => {
     const cue = cues?.find((c) => c.origin === 'build' && c.beat === row.beat && c.build === row.index);
     const recorded = recordedSpan(cue);
-    const span = recorded ?? approxSpan(row.step, prev);
+    const span = recorded ?? approxSpan(row, prev);
     const bar: TimelineBar = { row, ...span, exact: recorded !== null, locked: false, lock: null };
     return { bars: [...bars, bar], prev: span };
   }, { bars: [], prev: { start: 0, end: jsEnd } }).bars;
@@ -184,7 +216,7 @@ function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, 
 /**
  * The bars of one beat: exact from talk.cues when cues are given (build cues and JS rows), else
  * approximated from the step anchors with each effect's dur. JS rows are always locked, and one that
- * did not run has no bar, nor does a build step core would drop (invalid, unknown preset or no sel). Bars are in start order; end is the latest bar end.
+ * did not run has no bar, nor does a build step core would drop (any checkBuildStep error, unknown preset or no sel). Bars are in start order; end is the latest bar end.
  */
 export function timelineFor(beat: string, rows: readonly AnimationRow[], cues?: CuesResult): Timeline {
   const own = rows.filter((r) => r.beat === beat);
