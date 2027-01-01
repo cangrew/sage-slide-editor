@@ -1,10 +1,18 @@
 // turn.ts: records the before-text of every talk file Claude writes during one turn, so the
 // turn can later be attributed and inverted. Inert until the session wires it (F4.3).
+// It also folds each finished turn into the per-file Claude write log (F7.2).
+import { createHash } from 'node:crypto';
+import { makeEdit, type Patch } from '@sage/core';
 
 /** Per-file cap on before or after text, in bytes. */
 export const FILE_CAP = 2 * 1024 * 1024;
 /** Cap on all before and after text kept for one turn, in bytes. */
 export const TURN_CAP = 16 * 1024 * 1024;
+
+/** Most steps the write log keeps per file. */
+export const LOG_STEPS = 50;
+/** Most patch text (UTF-8 bytes) the write log keeps per file. */
+export const LOG_BYTES = 4 * 1024 * 1024;
 
 export type OtherWriter = 'app' | 'external';
 export type ExcludeReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external';
@@ -122,4 +130,43 @@ export class ClaudeTurnRecorder {
     this.others = new Map();
     this.captured = 0;
   }
+}
+
+/** The sha256 of a file's bytes (a text hashes as its UTF-8 bytes, so both forms agree). */
+export const textDigest = (content: string | Buffer): string => createHash('sha256').update(content).digest('hex');
+
+/** One Claude write to a file: the minimized patch that takes the `from` digest to the `to` digest. */
+export interface LogStep { from: string; to: string; patch: Patch }
+/** Per file, Claude's writes oldest first; consecutive steps chain (each `from` is the previous `to`). */
+export type WriteLog = ReadonlyMap<string, readonly LogStep[]>;
+
+/** Drops the oldest steps until the list fits LOG_STEPS and LOG_BYTES. */
+function capSteps(steps: readonly LogStep[]): readonly LogStep[] {
+  let kept = steps.slice(-LOG_STEPS);
+  let bytes = kept.reduce((n, s) => n + Buffer.byteLength(s.patch.newText), 0);
+  while (kept.length && bytes > LOG_BYTES) {
+    bytes -= Buffer.byteLength(kept[0]!.patch.newText);
+    kept = kept.slice(1);
+  }
+  return kept;
+}
+
+/**
+ * Returns `log` with one step per file the turn changed (both before and after present). A step
+ * whose `from` is not the last logged `to` means someone else wrote the file in between: the
+ * chain is broken, so the older steps (which can never chain to the file again) are dropped.
+ */
+export function logTurn(log: WriteLog, record: TurnRecord): WriteLog {
+  const next = new Map(log);
+  for (const { rel, before, after } of record.files) {
+    if (before === null || after === null || before === after) continue;
+    // makeEdit minimizes the whole-file patch (core minimize, patch.ts:16) to the bytes that change.
+    const [patch] = makeEdit({ [rel]: before }, [{ file: rel, range: [0, before.length], newText: after }]).patches;
+    if (!patch) continue;
+    const step: LogStep = { from: textDigest(before), to: textDigest(after), patch };
+    const prev = next.get(rel) ?? [];
+    const chained = prev.at(-1)?.to === step.from ? prev : [];
+    next.set(rel, capSteps([...chained, step]));
+  }
+  return next;
 }

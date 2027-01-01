@@ -1,6 +1,13 @@
 // ClaudeTurnRecorder: pre-images of the files Claude writes during one turn, with exclusions.
+import fs from 'node:fs';
+import path from 'node:path';
+import { applyPatches } from '@sage/core';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeTurnRecorder, FILE_CAP, TURN_CAP } from '../src/claude/turn.ts';
+import {
+  ClaudeTurnRecorder, FILE_CAP, LOG_BYTES, LOG_STEPS, TURN_CAP, logTurn, textDigest, type TurnRecord, type WriteLog,
+} from '../src/claude/turn.ts';
+import { Session } from '../src/session.ts';
+import { tempTalk } from './helpers.ts';
 
 let disk: Map<string, Buffer>, rec: ClaudeTurnRecorder;
 const read = (rel: string): Buffer | null => disk.get(rel) ?? null;
@@ -137,4 +144,79 @@ describe('ClaudeTurnRecorder', () => {
     rec.begin('t2');
     expect(rec.finish(read)).toEqual({ turn: 't2', files: [], excluded: [] });
   });
+});
+
+describe('Claude write log', () => {
+  const turn = (rel: string, before: string | null, after: string | null): TurnRecord => ({ turn: '1', files: [{ rel, before, after }], excluded: [] });
+  const run = (texts: string[], rel = 'a.js'): WriteLog => texts.slice(1).reduce((log, after, i) => logTurn(log, turn(rel, texts[i]!, after)), new Map() as WriteLog);
+
+  it('chains two Claude writes by digest, each step a minimized patch', () => {
+    const log = run(['abc', 'aXc', 'aXcY']);
+    const steps = log.get('a.js')!;
+    expect(steps.map((s) => [s.from, s.to])).toEqual([
+      [textDigest('abc'), textDigest('aXc')],
+      [textDigest('aXc'), textDigest('aXcY')],
+    ]);
+    expect(steps[0]!.patch).toEqual({ file: 'a.js', range: [1, 2], newText: 'X' });
+    expect(applyPatches('aXc', [steps[1]!.patch])).toBe('aXcY');
+  });
+
+  it('skips unchanged, created and deleted files, and leaves the input log untouched', () => {
+    const empty: WriteLog = new Map();
+    const record: TurnRecord = { turn: '1', files: [
+      { rel: 'same.js', before: 'x', after: 'x' }, { rel: 'new.js', before: null, after: 'n' }, { rel: 'gone.js', before: 'g', after: null },
+    ], excluded: [] };
+    expect(logTurn(empty, record).size).toBe(0);
+    logTurn(empty, turn('a.js', 'a', 'b'));
+    expect(empty.size).toBe(0);
+  });
+
+  it('an external write between Claude writes breaks the chain', () => {
+    const first = run(['v0', 'v1']);
+    const log = logTurn(first, turn('a.js', 'v1 edited elsewhere', 'v2'));
+    expect(log.get('a.js')!.map((s) => s.from)).toEqual([textDigest('v1 edited elsewhere')]);
+    expect(log.get('a.js')!.some((s) => s.from === textDigest('v0'))).toBe(false);
+  });
+
+  it('keeps at most LOG_STEPS steps per file, dropping the oldest', () => {
+    const texts = Array.from({ length: LOG_STEPS + 6 }, (_, i) => `v${i}`);
+    const steps = run(texts).get('a.js')!;
+    expect(steps).toHaveLength(LOG_STEPS);
+    expect(steps[0]!.from).toBe(textDigest('v5'));
+    expect(steps.at(-1)!.to).toBe(textDigest(texts.at(-1)!));
+  });
+
+  it('keeps at most LOG_BYTES of patch text per file, dropping the oldest', () => {
+    const chunk = Math.floor(FILE_CAP / 2);
+    const texts = Array.from({ length: 6 }, (_, i) => String(i).repeat(chunk));
+    const steps = run(texts).get('a.js')!;
+    const bytes = steps.reduce((n, s) => n + Buffer.byteLength(s.patch.newText), 0);
+    expect(bytes).toBeLessThanOrEqual(LOG_BYTES);
+    expect(steps.length).toBe(Math.floor(LOG_BYTES / chunk));
+    expect(steps.at(-1)!.to).toBe(textDigest(texts.at(-1)!));
+  });
+
+  it('the session logs each Claude turn and clears the log on close', async () => {
+    const t = tempTalk();
+    const session = new Session({ changed: () => {}, built: () => {} }, undefined, () => {}, 30);
+    try {
+      await session.open({ path: t.root, watch: false });
+      const file = path.join(t.root, 'beats/line.js');
+      const v0 = fs.readFileSync(file, 'utf8');
+      for (const [i, after] of [`${v0}// 1`, `${v0}// 2`].entries()) {
+        session.turnBegin(i + 1);
+        session.claudeWillWrite('beats/line.js');
+        fs.writeFileSync(file, after);
+        await session.turnEnd();
+      }
+      const steps = session.writeLog('beats/line.js');
+      expect(steps.map((s) => s.to)).toEqual([textDigest(`${v0}// 1`), textDigest(`${v0}// 2`)]);
+      expect(steps[1]!.from).toBe(steps[0]!.to);
+      await session.close();
+      expect(session.writeLog('beats/line.js')).toEqual([]);
+    } finally {
+      await session.close();
+      t.cleanup();
+    }
+  }, 60_000);
 });
