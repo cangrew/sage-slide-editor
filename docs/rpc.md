@@ -420,7 +420,7 @@ client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
-| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, UnsupportedForKind, InvalidParams |
+| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, NotATalk, UnsupportedForKind, InvalidParams |
 
 - A `Cue` is core's `TalkCue`: `{beat, origin: 'js'|'build', build?, method, sel, key?, file?,
   range?, count, calls, start, end, targets, loc?, beatLoc?, lock, editable, opts, t, dur,
