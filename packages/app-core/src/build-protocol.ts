@@ -72,7 +72,14 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
   z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({
+    intent: z.literal('duplicate'), ids: z.array(elementId).min(1).max(200).exactOptional(), html: str.exactOptional(), root: elementId.exactOptional(),
+    dx: z.number().exactOptional(), dy: z.number().exactOptional(), steps: z.boolean().exactOptional(), made,
+  }),
 ]).superRefine((p, ctx) => {
+  if (p.intent === 'duplicate' && (p.ids ? p.html !== undefined : p.html === undefined || p.root === undefined)) {
+    ctx.addIssue({ code: 'custom', message: 'a duplicate takes ids or html with a root' });
+  }
   if (p.intent !== 'insert') return;
   for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
   if (p.kind === 'image' && p.src === undefined) ctx.addIssue({ code: 'custom', path: ['src'], message: 'an image needs a src' });
@@ -98,7 +105,7 @@ export function addAsset(client: BuildClient, p: AssetsAddParams): Promise<Asset
   return client.call(Method.addAsset, assetsAddResultSchema, p);
 }
 
-/** Turns an insert or id intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
+/** Turns an insert, id or duplicate intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
 export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult> {
   return client.call(Method.compose, composeResultSchema, p);
 }

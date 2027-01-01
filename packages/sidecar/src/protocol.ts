@@ -1498,10 +1498,16 @@ export interface ComposeInsertIntent {
 }
 /** A fresh id for a new element of `kind` under `root`, unused in every scene. */
 export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
-export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent;
+/**
+ * Copies pasted into a .scene root, moved by dx, dy (default PASTE_OFFSET each): the elements `ids`
+ * (root defaults to each one's own), or one `html` fragment into `root`. steps (default true) also
+ * copies the talk.json steps naming the source ids, remapped to the new ids.
+ */
+export interface ComposeDuplicateIntent { intent: 'duplicate'; ids?: string[]; html?: string; root?: string; dx?: number; dy?: number; steps?: boolean }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDuplicateIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
-/** op (insert only) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+/** op (insert and duplicate) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 
 export interface BuildMethods {
@@ -1542,6 +1548,16 @@ const COMPOSE_INSERT: ArgSpec = {
   text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
 };
 const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+const COMPOSE_DUPLICATE: ArgSpec = {
+  intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, root: [false, elementId, 'an element id'],
+  ids: [false, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_BATCH_OPS && v.every(elementId), `1 to ${MAX_BATCH_OPS} element ids`],
+  html: [false, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+  dx: [false, isNum, 'a finite number'], dy: [false, isNum, 'a finite number'], steps: [false, isBool, 'a boolean'],
+};
+const checkComposeDuplicate = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DUPLICATE),
+  ...want('ids' in v ? !('html' in v) : 'html' in v && 'root' in v, 'params: a duplicate takes ids or html with a root'),
+];
 
 const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
@@ -1551,15 +1567,22 @@ const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
   ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
 ];
-/** The composed op exactly as talk.edit checks it, and a batch. */
-const checkComposedBatch = (v: unknown): Problems => [
+/** The ids of the elements a composed batch creates, in order. */
+const createdIds = (op: unknown): unknown[] => {
+  const ops = isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops : [];
+  return ops.filter((o) => isObj(o) && (o.op === 'insertElement' || o.op === 'pasteElement') && isObj(o.args)).map((o) => (o.args as { id: unknown }).id);
+};
+/** The composed op exactly as talk.edit checks it, a batch, and `ids` naming the elements it creates. */
+const checkComposedBatch = (v: unknown, ids: unknown): Problems => [
   ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
+  ...want(JSON.stringify(createdIds(v)) === JSON.stringify(ids), 'result.ids: expected the ids of the new elements'),
 ];
 
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
   'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
     : p.intent === 'insert' ? checkComposeInsert(p)
-      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID) : ['params.intent: expected insert or id'],
+      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
+        : p.intent === 'duplicate' ? checkComposeDuplicate(p) : ['params.intent: expected insert, id or duplicate'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
@@ -1570,7 +1593,7 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
 export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
   'talk.compose': (r) => shape(r, 'result', ['ids'], ['op'], (v) => [
     ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
-    ...(v.op === undefined ? [] : checkComposedBatch(v.op)),
+    ...(v.op === undefined ? [] : checkComposedBatch(v.op, v.ids)),
   ]),
   'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
     ...strs(v, ['scene', 'root', 'html'], 'result'),

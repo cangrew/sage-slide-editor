@@ -517,7 +517,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
-`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`.
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `unsafe-html`, `duplicate-id`.
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
@@ -525,6 +525,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
@@ -545,8 +546,17 @@ Direct building: reading one element of the open talk, adding image bytes to its
   else the kind's default size; a default box or arrow is centred on `at` (default: the stage
   centre). Only an arrow takes `from`, `to` (both or neither) and `head`; only an image `src`
   (required) and `alt`; only a text `text`. The id intent returns a
-  fresh id only. Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
-  process with `'claude'`.
+  fresh id only. A duplicate gives `batch[pasteElement..., setBuilds...]`, titled `Duplicate` for
+  `ids` and `Paste` for `html`: one `pasteElement` per element of `ids` (into its own `.scene`
+  root unless `root` is given; `no-element` when no chapter scene has it) or for the one `html`
+  fragment (into `root`), each moved by `dx`, `dy` (default 24) under a fresh id named for the
+  source's `x-<kind>` class (`box` for other markup), so an arrow's copy stays an arrow. `ids` in
+  the result are the new ids in order, and the result checker holds them to the batch's
+  `insertElement` and `pasteElement` ids. Unless `steps` is false, every talk.json step naming a
+  source id or a descendant is copied right after itself with the new ids. The fragments are
+  checked as `pasteElement` checks them (`unsafe-html` first), no new id may already be in a
+  scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
+  call the same compose in process with `'claude'`.
 
 ## Setup (Phase 6)
 
