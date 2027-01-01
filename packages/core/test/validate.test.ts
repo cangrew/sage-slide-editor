@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lineCol, type Diagnostic } from '../src/diagnostics.ts';
 import { loadTalk, type LoadedTalk } from '../src/load.ts';
 import { validateTalk } from '../src/validate.ts';
@@ -80,30 +80,43 @@ describe('validate: one positive and one negative per code', () => {
 describe('validate: connector reference checks (issta26)', () => {
   const CONNECTOR_CODES = ['connector-target-missing', 'connector-anchor-invalid', 'connector-head-orphan', 'connector-id-missing'];
   const DFB = 'scenes/dfb.html';
+  const END = 'scenes/end.html';
   const WIRES = `<svg id="dfb-x-wires" class="x-wires" style="position:absolute;left:0;top:0;overflow:visible">
     <path id="w-ok" data-from="mp" data-to="mrep" data-from-anchor="bottom" data-to-anchor="0.5,0" d="M0 0L1 1"/>
     <path id="w-ok-head" data-head-of="w-ok" d="M0 0L1 1"/>
     <path id="w-lost" data-from="mp" data-to="nope" d="M0 0L1 1"/>
     <path data-from="mp" data-to="mrep" data-to-anchor="1.5,0" d="M0 0L1 1"/>
     <path id="h-orphan" data-head-of="gone" d="M0 0L1 1"/>
+    <path data-head-of="w-ok" d="M0 0L2 2"/>
+    <path id="w-mid" data-from="mp" data-to="mrep" data-from-anchor="middle" d="M0 0L1 1"/>
+    <path data-to="mp" data-from="mrep" d="M0 0L3 3"/>
   </svg>
 `;
-  const copyWithWires = () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'validate-wires-'));
-    fs.cpSync(ISSTA, dir, { recursive: true, filter: (s) => !s.startsWith(path.join(ISSTA, 'build')) });
-    const file = path.join(dir, DFB);
+  // a head in another scene names dfb's connector: deleting w-ok in one edit of dfb.html would leave it behind
+  const FAR_HEAD = '<svg><path id="end-far-head" data-head-of="w-ok" d="M0 0L1 1"/></svg>\n';
+  const inject = (dir: string, rel: string, snippet: string) => {
+    const file = path.join(dir, rel);
     const src = fs.readFileSync(file, 'utf8');
     const cut = src.lastIndexOf('  </div>');
-    const text = src.slice(0, cut) + WIRES + src.slice(cut);
+    const text = src.slice(0, cut) + snippet + src.slice(cut);
     fs.writeFileSync(file, text);
-    return { dir, text };
+    return text;
   };
+  const buildDir = path.join(ISSTA, 'build');
   const isConnector = (d: Diagnostic) => CONNECTOR_CODES.includes(d.code);
-  const base = validateTalk(loadTalk(ISSTA));
-  const { dir, text } = copyWithWires();
-  const ds = validateTalk(loadTalk(dir));
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const at = (needle: string) => ({ file: DFB, severity: 'warning', ...lineCol(text, text.indexOf(needle)) });
+  let dir = '';
+  let texts: Record<string, string> = {};
+  let base: Diagnostic[] = [];
+  let ds: Diagnostic[] = [];
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'validate-wires-'));
+    fs.cpSync(ISSTA, dir, { recursive: true, filter: (s) => s !== buildDir && !s.startsWith(buildDir + path.sep) });
+    texts = { [DFB]: inject(dir, DFB, WIRES), [END]: inject(dir, END, FAR_HEAD) };
+    base = validateTalk(loadTalk(ISSTA));
+    ds = validateTalk(loadTalk(dir));
+  });
+  afterAll(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+  const at = (file: string, needle: string) => ({ file, severity: 'warning', ...lineCol(texts[file]!, texts[file]!.indexOf(needle)) });
 
   it('issta26 itself has no connector diagnostics', () => {
     expect(base.filter(isConnector)).toEqual([]);
@@ -113,17 +126,22 @@ describe('validate: connector reference checks (issta26)', () => {
     expect(ds.filter((d) => !isConnector(d))).toEqual(base);
   });
 
-  it('each connector warning fires once at its attribute', () => {
-    const expected: [string, string][] = [
-      ['connector-target-missing', 'data-to="nope"'],
-      ['connector-anchor-invalid', 'data-to-anchor="1.5,0"'],
-      ['connector-head-orphan', 'data-head-of="gone"'],
-      ['connector-id-missing', 'data-from="mp" data-to="mrep" data-to-anchor="1.5,0"'],
+  it('each connector warning fires once per fault at its attribute', () => {
+    const expected: [string, [string, string][]][] = [
+      ['connector-target-missing', [[DFB, 'data-to="nope"']]],
+      ['connector-anchor-invalid', [[DFB, 'data-to-anchor="1.5,0"'], [DFB, 'data-from-anchor="middle"']]],
+      ['connector-head-orphan', [[DFB, 'data-head-of="gone"'], [END, 'data-head-of="w-ok"']]],
+      ['connector-id-missing', [
+        [DFB, 'data-from="mp" data-to="mrep" data-to-anchor="1.5,0"'],
+        [DFB, 'data-head-of="w-ok" d="M0 0L2 2"'],
+        // the first attribute in the source, not in the fixed data-from, data-to order
+        [DFB, 'data-to="mp" data-from="mrep"'],
+      ]],
     ];
-    for (const [code, needle] of expected) {
+    for (const [code, spots] of expected) {
       const hits = find(ds, code);
-      expect(hits, code).toHaveLength(1);
-      expect(hits[0], code).toMatchObject(at(needle));
+      expect(hits, code).toHaveLength(spots.length);
+      expect(hits, code).toEqual(expect.arrayContaining(spots.map(([file, needle]) => expect.objectContaining(at(file, needle)))));
     }
   });
 });

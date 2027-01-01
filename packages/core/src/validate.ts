@@ -96,8 +96,9 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
   const addHtml = (f: SourceFile | null) => { if (f && !htmlFiles.some((h) => h.path === f.path)) htmlFiles.push(f); };
   addHtml(talk.layers); talk.chapters.forEach((c) => addHtml(c.scene)); addHtml(talk.publicChapter?.scene ?? null);
   const ids = new Map<string, string>();
-  for (const f of htmlFiles) {
-    for (const el of sceneElements(f.text)) {
+  const parsed = htmlFiles.map((f) => ({ f, els: sceneElements(f.text) }));
+  for (const { f, els } of parsed) {
+    for (const el of els) {
       if (!el.id) continue;
       const first = ids.get(el.id);
       if (first !== undefined) D.push(diag('duplicate-element-id', 'error', `id "${el.id}" is already used in ${first}`, { file: f.path, text: f.text, offset: el.loc.attrs?.id?.startOffset ?? el.loc.startOffset }));
@@ -105,7 +106,7 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
     }
     for (const r of assetRefs(f.text)) checkAsset(talk, r.ref, { file: f.path, text: f.text, offset: r.offset }, D);
   }
-  checkConnectors(htmlFiles, ids, D);
+  checkConnectors(parsed, ids, D);
   if (talk.theme) for (const u of cssUrls(talk.theme.text)) checkAsset(talk, u, { file: talk.theme.path, text: talk.theme.text, offset: talk.theme.text.indexOf(u) }, D);
 
   // ---- spine content (notes are stripped from the public cut, so not required there) ----
@@ -169,31 +170,39 @@ const isConnectorPath = (el: SceneElement) => el.tag === 'path' && CONNECTOR_END
 const isHeadPath = (el: SceneElement) => el.tag === 'path' && el.attrs.has(HEAD_OF);
 const isValidAnchor = (v: string): boolean => NAMED_ANCHORS.has(v.trim()) || FRACTIONAL_ANCHOR.test(v.trim());
 
-/** Connector reference checks over every scene file, once the element id map is complete. */
-function checkConnectors(files: readonly SourceFile[], ids: ReadonlyMap<string, string>, D: Diagnostic[]) {
-  const parsed = files.map((f) => ({ f, els: sceneElements(f.text) }));
-  const connectorIds = new Set(parsed.flatMap(({ els }) => els.filter((el) => isConnectorPath(el) && el.id).map((el) => el.id!)));
-  for (const { f, els } of parsed) for (const el of els) {
-    const at = (name: string) => ({ file: f.path, text: f.text, offset: el.loc.attrs?.[name]?.startOffset ?? el.loc.startOffset });
-    const connector = isConnectorPath(el), head = isHeadPath(el);
-    if (connector) {
-      for (const a of CONNECTOR_ENDS) {
-        const v = el.attrs.get(a);
-        if (v !== undefined && !ids.has(v)) D.push(diag('connector-target-missing', 'warning', `${a}="${v}" names no element id`, at(a)));
-      }
-      for (const a of CONNECTOR_ANCHORS) {
-        const v = el.attrs.get(a);
-        if (v !== undefined && !isValidAnchor(v)) D.push(diag('connector-anchor-invalid', 'warning', `${a}="${v}" is not a named anchor or an x,y fraction`, at(a)));
-      }
+const firstInSource = (el: SceneElement, names: readonly string[]): string =>
+  names.filter((a) => el.attrs.has(a)).reduce((best, a) => ((el.loc.attrs?.[a]?.startOffset ?? Infinity) < (el.loc.attrs?.[best]?.startOffset ?? Infinity) ? a : best));
+
+/**
+ * Connector reference checks over every scene file, once the element id map is complete.
+ * Heads must sit in the same file as their connector, so one edit can delete both.
+ */
+function checkConnectors(parsed: readonly { f: SourceFile; els: readonly SceneElement[] }[], ids: ReadonlyMap<string, string>, D: Diagnostic[]) {
+  for (const { f, els } of parsed) {
+    const connectorIds = new Set(els.filter((el) => isConnectorPath(el) && el.id).map((el) => el.id!));
+    for (const el of els) checkConnectorElement(f, el, ids, connectorIds, D);
+  }
+}
+
+function checkConnectorElement(f: SourceFile, el: SceneElement, ids: ReadonlyMap<string, string>, connectorIds: ReadonlySet<string>, D: Diagnostic[]) {
+  const at = (name: string) => ({ file: f.path, text: f.text, offset: el.loc.attrs?.[name]?.startOffset ?? el.loc.startOffset });
+  const connector = isConnectorPath(el), head = isHeadPath(el);
+  if (connector) {
+    for (const a of CONNECTOR_ENDS) {
+      const v = el.attrs.get(a);
+      if (v !== undefined && !ids.has(v)) D.push(diag('connector-target-missing', 'warning', `${a}="${v}" names no element id`, at(a)));
     }
-    if (head) {
-      const v = el.attrs.get(HEAD_OF)!;
-      if (!connectorIds.has(v)) D.push(diag('connector-head-orphan', 'warning', `${HEAD_OF}="${v}" names no connector path`, at(HEAD_OF)));
+    for (const a of CONNECTOR_ANCHORS) {
+      const v = el.attrs.get(a);
+      if (v !== undefined && !isValidAnchor(v)) D.push(diag('connector-anchor-invalid', 'warning', `${a}="${v}" is not a named anchor or an x,y fraction`, at(a)));
     }
-    if ((connector || head) && !el.id) {
-      const first = [...CONNECTOR_ENDS, HEAD_OF].find((a) => el.attrs.has(a))!;
-      D.push(diag('connector-id-missing', 'warning', `a ${connector ? 'connector' : 'head'} path has no id, so the app cannot reroute or delete it in one step`, at(first)));
-    }
+  }
+  if (head) {
+    const v = el.attrs.get(HEAD_OF)!;
+    if (!connectorIds.has(v)) D.push(diag('connector-head-orphan', 'warning', `${HEAD_OF}="${v}" names no connector path in this file`, at(HEAD_OF)));
+  }
+  if ((connector || head) && !el.id) {
+    D.push(diag('connector-id-missing', 'warning', `a ${connector ? 'connector' : 'head'} path has no id, so the app cannot reroute or delete it in one step`, at(firstInSource(el, [...CONNECTOR_ENDS, HEAD_OF]))));
   }
 }
 
