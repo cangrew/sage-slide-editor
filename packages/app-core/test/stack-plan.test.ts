@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { editOpSchema } from '../src/edit-protocol.ts';
+import { stackPlan, type StackSibling } from '../src/stack-plan.ts';
+
+const auto = (id: string, positioned = true): StackSibling => ({ id, z: 'auto', positioned });
+const at = (id: string, z: number): StackSibling => ({ id, z, positioned: true });
+const SCENE = 'scenes/dfb.html';
+
+/** The first children of #c4 in fixtures/issta26/scenes/dfb.html, in source order. */
+const C4: readonly StackSibling[] = [
+  auto('c4-eye'), auto('c4-h'), at('bugchip', 1), at('needlines', 0),
+  auto('need1'), auto('need2'), auto('need3'), auto('need4'), auto('need5'),
+];
+
+const reorder = (id: string, index: number) => ({ op: 'reorderElement', args: { id, to: { index }, scene: SCENE } });
+const z = (id: string, zIndex: number) => ({ op: 'setStyle', args: { id, style: { zIndex }, scene: SCENE } });
+const batch = (...ops: object[]) => ({ op: 'batch', args: { title: 'Arrange', ops } });
+
+describe('stackPlan', () => {
+  it('plans a plain DOM move when every sibling is auto', () => {
+    const sibs = [auto('a'), auto('b'), auto('c', false)];
+    expect(stackPlan(sibs, 'a', 'front')).toStrictEqual({ ok: true, op: { op: 'reorderElement', args: { id: 'a', to: 'front' } } });
+    expect(stackPlan(sibs, 'c', 'backward')).toStrictEqual({ ok: true, op: { op: 'reorderElement', args: { id: 'c', to: 'backward' } } });
+    expect(stackPlan(sibs, 'b', { index: 0 })).toStrictEqual({ ok: true, op: { op: 'reorderElement', args: { id: 'b', to: { index: 0 } } } });
+    expect(stackPlan(sibs, 'c', 'front').ok).toBe(false);
+  });
+
+  it('restacks #bugchip in four directions and by index', () => {
+    const plan = (to: Parameters<typeof stackPlan>[2]) => stackPlan(C4, 'bugchip', to, SCENE);
+    expect(plan('front')).toMatchObject({ ok: false });
+    expect(plan('forward')).toMatchObject({ ok: false });
+    expect(plan('backward')).toStrictEqual({ ok: true, op: batch(z('bugchip', 0), reorder('bugchip', 7)) });
+    expect(plan('back')).toStrictEqual({ ok: true, op: batch(z('bugchip', 0), reorder('bugchip', 0)) });
+    expect(plan({ index: 3 })).toStrictEqual({ ok: true, op: batch(z('bugchip', 0), reorder('bugchip', 3)) });
+    const backward = plan('backward');
+    if (backward.ok) expect(() => editOpSchema.parse(backward.op)).not.toThrow();
+  });
+
+  it('restacks #needlines past #bugchip with a zIndex alone, and past an auto with a move alone', () => {
+    expect(stackPlan(C4, 'needlines', 'front', SCENE)).toStrictEqual({ ok: true, op: z('needlines', 1) });
+    expect(stackPlan(C4, 'needlines', 'forward', SCENE)).toStrictEqual({ ok: true, op: reorder('needlines', 4) });
+    expect(stackPlan(C4, 'needlines', 'backward', SCENE)).toStrictEqual({ ok: true, op: reorder('needlines', 1) });
+    expect(stackPlan(C4, 'needlines', { index: 8 }, SCENE)).toStrictEqual({ ok: true, op: z('needlines', 1) });
+  });
+
+  it('breaks ties by source order', () => {
+    const sibs = [at('a', 2), at('b', 2), at('c', 2), at('d', 5)];
+    expect(stackPlan(sibs, 'a', 'forward')).toStrictEqual({ ok: true, op: { op: 'reorderElement', args: { id: 'a', to: { index: 1 } } } });
+    expect(stackPlan(sibs, 'c', 'back')).toStrictEqual({ ok: true, op: { op: 'reorderElement', args: { id: 'c', to: { index: 0 } } } });
+    expect(stackPlan(sibs, 'b', 'front')).toStrictEqual({ ok: true, op: { op: 'batch', args: { title: 'Arrange', ops: [
+      { op: 'setStyle', args: { id: 'b', style: { zIndex: 5 } } },
+      { op: 'reorderElement', args: { id: 'b', to: { index: 3 } } },
+    ] } } });
+  });
+
+  it('never plans a negative z-index', () => {
+    const sibs = [at('under', -1), at('a', 3)];
+    expect(stackPlan(sibs, 'a', 'back')).toMatchObject({ ok: false });
+    expect(stackPlan([at('under', -1), at('a', 0), at('b', 3)], 'b', 'backward'))
+      .toStrictEqual({ ok: true, op: { op: 'batch', args: { title: 'Arrange', ops: [
+        { op: 'setStyle', args: { id: 'b', style: { zIndex: 0 } } },
+        { op: 'reorderElement', args: { id: 'b', to: { index: 1 } } },
+      ] } } });
+  });
+
+  it('refuses a static target among z-indexed siblings', () => {
+    const sibs = [auto('text', false), at('chip', 2)];
+    expect(stackPlan(sibs, 'text', 'front')).toMatchObject({ ok: false, reason: expect.stringContaining('static') });
+  });
+
+  it('refuses an unknown id or an index out of range', () => {
+    expect(stackPlan(C4, 'nope', 'front')).toMatchObject({ ok: false });
+    expect(stackPlan(C4, 'bugchip', { index: 9 })).toMatchObject({ ok: false });
+    expect(stackPlan(C4, 'bugchip', { index: -1 })).toMatchObject({ ok: false });
+  });
+});

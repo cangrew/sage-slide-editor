@@ -8,6 +8,7 @@ export * from './css-color.ts';
 export * from './display-assignment.ts';
 export * from './edit-protocol.ts';
 export * from './edit-session.ts';
+export * from './stack-plan.ts';
 export * from './fonts.ts';
 export * from './inspector-canvas.ts';
 export * from './inspector.ts';
