@@ -44,6 +44,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((id: string) => void) | undefined;
   private dropListener: ((raw: Record<string, unknown>) => void) | undefined;
+  private menuListener: ((msg: Extract<CanvasMessage, { type: 'menu' }>) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
   private pendingSelection: { id: string; text: boolean } | undefined;
 
@@ -81,6 +82,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears the overlay's image drops as they came, since the page runs talk JS (the build feature checks them). */
   onDrop(listener: (raw: Record<string, unknown>) => void): void {
     this.dropListener = listener;
+  }
+
+  /** Hears the overlay's right-click (the build feature checks it and shows its context menu). */
+  onMenu(listener: (msg: Extract<CanvasMessage, { type: 'menu' }>) => void): void {
+    this.menuListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -188,6 +194,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         // dropped. Talk JS can still post a select first, as it can post moves and text edits:
         // the delete is one undo step, the same trust as those.
         if (s.selection?.id === msg.id) this.deleteListener?.(msg.id);
+        return;
+      case 'menu':
+        this.menuListener?.(msg);
         return;
       case 'rebind':
         this.opts.canvas.reload();

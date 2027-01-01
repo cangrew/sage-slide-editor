@@ -22,6 +22,8 @@ import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import { ObjectClipboard } from '../src/main/build/clipboard.ts';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
+import { arrangeMenu } from '../src/main/build/menu.ts';
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
@@ -35,7 +37,7 @@ const BACKUP = { index: 30, at: 200, label: 'b1', backup: true, chapter: 'backup
 
 function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refuse?: string) {
   const store = new Store<AppState>(initialState);
-  const gate = { editable, applyOk: true, root: 'c5' as string | null, onCompose: () => {} };
+  const gate = { editable, applyOk: true, root: 'c5' as string | null, onCompose: () => {}, stack: null as CanvasStackEntry[] | null };
   const calls: string[] = [];
   const composed: ComposeParams[] = [];
   const applied: EditOp[] = [];
@@ -56,6 +58,7 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
     store, editable: () => gate.editable, compose, composeInsert, apply, clipboard: new ObjectClipboard(),
     composeDuplicate: async () => { throw new Error('no duplicate here'); }, element: async () => { throw new Error('no element here'); },
     activeRoot: async () => gate.root, chooseImage: async () => undefined, addAsset: async () => { throw new Error('no assets here'); }, systemImage: async () => undefined,
+    stack: async (id) => { calls.push(`stack ${id}`); return gate.stack; },
     selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
   });
@@ -307,6 +310,120 @@ describe('BuildController.insert', () => {
     expect(done).toBe(false);
     expect(calls).toEqual([]);
     expect(store.state.status).toBe(NO_BEAT_STATUS);
+  });
+});
+
+describe('BuildController.arrange', () => {
+  const abs = (id: string | null, z: number | 'auto' = 'auto') => ({ id, z, position: 'absolute' });
+  const arranging = (stack: CanvasStackEntry[] | null) => {
+    const t = setup(true);
+    t.gate.stack = stack;
+    t.store.patch('editing', { selection: { ...SELECTED, id: 'bugchip' } });
+    return t;
+  };
+
+  it('applies a DOM-only plan as one reorderElement and reselects the element', async () => {
+    // Arrange: no sibling has a z-index, so the source order alone decides painting.
+    const { ctl, calls, applied, pending } = arranging([abs('bugchip'), abs(null), abs('c2')]);
+    // Act
+    const done = await ctl.arrange('front');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['stack bugchip', 'select', 'apply']);
+    expect(applied).toEqual([{ op: 'reorderElement', args: { id: 'bugchip', to: 'front' } }]);
+    expect(pending).toEqual([['bugchip', false]]);
+  });
+
+  it('applies a z-index plan (a sibling carries a z-index) as one Arrange batch', async () => {
+    // Arrange: #bugchip paints above #c2 by its z-index of 1; sending it back joins #c2's layer.
+    const { ctl, applied } = arranging([abs('c2'), abs('bugchip', 1)]);
+    // Act
+    const done = await ctl.arrange('back');
+    // Assert
+    expect(done).toBe(true);
+    expect(applied).toEqual([{ op: 'batch', args: { title: 'Arrange', ops: [
+      { op: 'setStyle', args: { id: 'bugchip', style: { zIndex: 0 } } },
+      { op: 'reorderElement', args: { id: 'bugchip', to: { index: 0 } } },
+    ] } }]);
+  });
+
+  it('refuses a move that changes nothing, says why and applies nothing', async () => {
+    // Arrange
+    const { store, ctl, calls, applied } = arranging([abs('c2'), abs('bugchip')]);
+    // Act
+    const done = await ctl.arrange('forward');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual(['stack bugchip']);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe('Could not arrange #bugchip: #bugchip is already there');
+  });
+
+  it('applies a move of an address selection without reselecting the stale address', async () => {
+    // Arrange: after the move the address names another element, so nothing is reselected.
+    const addr = 'c5>div:nth-child(2)';
+    const { store, ctl, calls, applied, pending } = arranging([abs('c2'), abs(addr)]);
+    store.patch('editing', { selection: { ...SELECTED, id: addr } });
+    // Act
+    const done = await ctl.arrange('back');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).not.toContain('select');
+    expect(pending).toEqual([]);
+    expect(applied).toEqual([{ op: 'reorderElement', args: { id: addr, to: 'back' } }]);
+  });
+
+  it('refuses while text is being edited, as the menu does', async () => {
+    // Arrange
+    const { store, ctl, calls, applied } = arranging([abs('bugchip'), abs('c2')]);
+    store.patch('editing', { textEditing: 'c4-h' });
+    // Act
+    const done = await ctl.arrange('front');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe(TEXT_EDITING_STATUS);
+  });
+
+  it('refuses when the canvas cannot report the siblings', async () => {
+    // Arrange
+    const { store, ctl, applied } = arranging(null);
+    // Act
+    const done = await ctl.arrange('front');
+    // Assert
+    expect(done).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe('Could not arrange #bugchip: the canvas did not report its siblings');
+  });
+});
+
+describe('the Arrange submenu', () => {
+  const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
+  const at = (selected: boolean): AppState => ({
+    ...initialState,
+    editing: { ...initialState.editing, canEdit: true, selection: selected ? SELECTED : null },
+  });
+
+  it('binds Ctrl+] and Ctrl+[ with Shift for front and back, enabled for a selection', () => {
+    // Act
+    const items = arrangeMenu(host, at(true));
+    // Assert
+    expect(items.map((i) => [i.label, i.accelerator, i.enabled])).toEqual([
+      ['Bring to Front', 'CmdOrCtrl+Shift+]', true], ['Bring Forward', 'CmdOrCtrl+]', true],
+      ['Send Backward', 'CmdOrCtrl+[', true], ['Send to Back', 'CmdOrCtrl+Shift+[', true],
+    ]);
+    expect(arrangeMenu(host, at(false)).every((i) => !i.enabled)).toBe(true);
+  });
+
+  it('is a Format menu submenu', () => {
+    // Act
+    const format = menuTemplate(host, at(true)).find((m) => m.label === 'F&ormat');
+    // Assert
+    const items = format?.submenu as MenuItemConstructorOptions[];
+    const arrange = items.findIndex((i) => i.label === 'Arrange');
+    expect(arrange).toBeGreaterThan(0);
+    expect(items[arrange - 1]?.type).toBe('separator');
   });
 });
 

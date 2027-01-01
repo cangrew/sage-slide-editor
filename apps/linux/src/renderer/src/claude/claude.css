@@ -24,7 +24,7 @@
 .claude-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; user-select: text; }
 .claude-empty { padding: 20px 0; display: flex; flex-direction: column; gap: 6px; }
 .claude-empty .muted { font-size: 11px; }
-.chat-user { display: flex; justify-content: flex-end; }
+.chat-user { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .chat-user .bubble { max-width: 90%; padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 22%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-notice { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
 .chat-notice.error { color: var(--danger); }
@@ -71,6 +71,10 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .chip-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .chip .icon-button { padding: 0 2px; font-size: 11px; }
+.context-chip { align-self: flex-end; max-width: 100%; color: var(--text); }
+.context-chip .chip-name { max-width: 240px; }
+.claude-footer .context-row { display: flex; padding-top: 2px; }
+.claude-footer .context-chip { align-self: auto; }
 
 .claude-prompt { display: flex; align-items: flex-end; gap: 6px; margin: 8px; padding: 8px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
 .claude-prompt textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit;

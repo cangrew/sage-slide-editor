@@ -11,6 +11,13 @@ import { primaryFamily } from './inspector-model.ts';
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
 const HEX = /^#[0-9a-f]{6}$/i;
+/** The Stack row: label, tooltip (with its shortcut) and direction, front to back, as in Format > Arrange. */
+const STACK_BUTTONS: readonly [string, string, CommandOf<'build.arrange'>['to']][] = [
+  ['Front', 'Bring to Front (Ctrl+Shift+])', 'front'],
+  ['Forward', 'Bring Forward (Ctrl+])', 'forward'],
+  ['Backward', 'Send Backward (Ctrl+[)', 'backward'],
+  ['Back', 'Send to Back (Ctrl+Shift+[)', 'back'],
+];
 
 export function ObjectInspector() {
   const s = useAppState();
@@ -37,6 +44,14 @@ export function ObjectInspector() {
         <Row label="Size" disabled={!o.movable}>
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />
+        </Row>
+        <Row label="Stack" disabled={s.playback.playing || s.editing.textEditing !== null}>
+          <span className="insp-segmented" role="group" aria-label="Stacking order">
+            {STACK_BUTTONS.map(([label, title, to]) => (
+              <button key={to} type="button" title={title}
+                onClick={() => send({ type: 'build.arrange', to })}>{label}</button>
+            ))}
+          </span>
         </Row>
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>

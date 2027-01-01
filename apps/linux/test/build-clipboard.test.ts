@@ -143,6 +143,7 @@ function objects(root: string | null = 'c5', element = async (_id: string): Prom
     composeInsert: async () => { throw new Error('no insert here'); },
     composeDuplicate: async (p) => { calls.push('duplicate'); composed.push(p); return { op: copyOp('c5-x-box-0000'), ids: ['c5-x-box-0000'] }; },
     activeRoot: async () => root,
+    stack: async () => null,
     saveText: async () => {},
     selectAfterReload: (id) => { selected.push(id); return () => {}; },
     apply: async (op) => { calls.push('apply'); applied.push(op); return { ok: true } as never; },
