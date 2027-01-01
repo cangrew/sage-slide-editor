@@ -499,6 +499,9 @@ Source: `packages/sidecar/src/presets/`.
 | `presets.list` | none | `{presets: PresetSummary[], problems: string[], notes: string[]}` | |
 | `presets.get` | `{id, scope}` | `{id, scope, doc, path?}` | InvalidParams, PresetInvalid |
 | `presets.expand` | `{id, scope}` or `{doc}`, plus `{params?, dur?}` | `{calls: LoweredCall[] \| null, problems: string[]}` | InvalidParams, PresetInvalid |
+| `presets.save` | `{doc, replace: boolean}` | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.import` | `{text}` (at most 64 KB) | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.export` | `{id, scope}` | `{text, filename}` | InvalidParams, PresetInvalid |
 
 ```ts
 interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; name: string;
@@ -521,10 +524,17 @@ interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; nam
   `calls: null` with the reason in `problems`. It skips the request queue (the preview expands on
   every debounced change), so a talk id may be one edit stale; `presets.list` and `presets.get`
   are queued with edits.
+- **Writes.** `presets.save`, `presets.import` and `presets.export` are queued and write only
+  `<id>.sagepreset` files in the library folder (created when missing, atomically). `save` with
+  `replace: false` refuses an id already in the library or built in. `import` takes the file's
+  text, never a path: the main process reads the file the user picked. A taken id becomes
+  `id-2`, `id-3` and so on. `export` gives the canonical text and a `filename` for the main
+  process to write where the user chose. An id over 128 characters is refused, and so is an
+  import whose renamed id would be.
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32040 | PresetInvalid | No preset has that id in that scope, or the `doc` is not valid sage-preset/1. `data.problems`: `field: message` |
+| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder or a failed file write), or an export would pass 64 KB. `data.problems`: `field: message` |
 
 ## Setup (Phase 6)
 

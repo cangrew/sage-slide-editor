@@ -1390,6 +1390,10 @@ export interface PresetsExpandParams {
   params?: Record<string, unknown>;
   dur?: number;
 }
+export interface PresetsSaveParams { doc: unknown; replace: boolean }
+export interface PresetsImportParams { text: string }
+export interface PresetsWriteResult { id: string; scope: 'library'; doc: Preset; path: string }
+export interface PresetsExportResult { text: string; filename: string }
 export interface PresetsExpandResult {
   /** null when any call fails to evaluate (problems say why). */
   calls: LoweredCall[] | null;
@@ -1403,9 +1407,17 @@ export interface PresetMethods {
   'presets.get': { params: PresetsGetParams; result: PresetsGetResult };
   /** PresetInvalid (data.problems) for an unknown id or a doc that does not parse. */
   'presets.expand': { params: PresetsExpandParams; result: PresetsExpandResult };
+  /** Writes doc into the library. PresetInvalid for an invalid doc, or a taken id with replace false. */
+  'presets.save': { params: PresetsSaveParams; result: PresetsWriteResult };
+  /** Preset text (never a path) into the library; a taken id becomes id-2, id-3 and so on. */
+  'presets.import': { params: PresetsImportParams; result: PresetsWriteResult };
+  /** The canonical text of a preset, for the main process to write where the user chose. */
+  'presets.export': { params: PresetsGetParams; result: PresetsExportResult };
 }
 export type PresetMethodName = keyof PresetMethods;
-export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = ['presets.list', 'presets.get', 'presets.expand'];
+export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = [
+  'presets.list', 'presets.get', 'presets.expand', 'presets.save', 'presets.import', 'presets.export',
+];
 /** The preview expands on every debounced change, so it must not wait behind a build. list and get
  *  are queued so they see the talk's presets after an earlier edit. expand by id with scope 'talk'
  *  may therefore run against the talk as it was before an edit still in the queue: it can be one
@@ -1419,6 +1431,10 @@ export const PresetErrorCode = {
 
 /** Keeps <id>.sagepreset well under the 255 byte filename limit. */
 export const MAX_PRESET_ID = 128;
+/** The largest preset text import takes and export gives, as for a library file. */
+export const MAX_PRESET_TEXT = 64 * 1024;
+const presetText = (v: unknown, at: string) => (!isStr(v) ? [`${at}: expected a string`]
+  : want(Buffer.byteLength(v, 'utf8') <= MAX_PRESET_TEXT, `${at}: expected at most 64 KB of text`));
 const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
 const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
 const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
@@ -1431,6 +1447,13 @@ const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
 const checkResultPath = (v: Record<string, unknown>, at: string) => v.scope === 'library'
   ? want(v.path !== undefined, `${at}.path: required for library presets`)
   : want(v.path === undefined, `${at}.path: only for library presets`);
+const checkGetResult = (v: Record<string, unknown>) => [
+  ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+  ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
+];
+const checkWriteResult = (r: unknown) => shape(r, 'result', ['id', 'scope', 'doc', 'path'], [], (v) => [
+  ...want(v.scope === 'library', 'result.scope: expected library'), ...(v.scope === 'library' ? checkGetResult(v) : []),
+]);
 const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
   ...checkScopeAndPath(s, at), ...checkResultPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
   ...oneOf(s.category, CATEGORIES, `${at}.category`),
@@ -1475,6 +1498,12 @@ export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Pro
       ...want(v.dur === undefined || (isNum(v.dur) && v.dur > 0 && v.dur <= MAX_SECONDS), `params.dur: expected seconds in (0, ${MAX_SECONDS}]`),
     ];
   }),
+  'presets.save': (p) => shape(p, 'params', ['doc', 'replace'], [], (v) => [
+    ...want(isObj(v.doc), 'params.doc: expected an object'),
+    ...want(typeof v.replace === 'boolean', 'params.replace: expected a boolean'),
+  ]),
+  'presets.import': (p) => shape(p, 'params', ['text'], [], (v) => presetText(v.text, 'params.text')),
+  'presets.export': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
 };
 
 export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Problems } = {
@@ -1482,12 +1511,15 @@ export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Pr
     ...checkList(v.presets, 'result.presets', checkSummary),
     ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
   ]),
-  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], (v) => [
-    ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
-    ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
-  ]),
+  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], checkGetResult),
   'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
     ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
     ...strList(v.problems, 'result.problems'),
+  ]),
+  'presets.save': checkWriteResult,
+  'presets.import': checkWriteResult,
+  'presets.export': (r) => shape(r, 'result', ['text', 'filename'], [], (v) => [
+    ...presetText(v.text, 'result.text'),
+    ...want(isStr(v.filename) && v.filename.endsWith('.sagepreset') && presetId(v.filename.slice(0, -'.sagepreset'.length)), 'result.filename: expected <id>.sagepreset'),
   ]),
 };
