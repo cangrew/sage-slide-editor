@@ -1,9 +1,10 @@
 // Direct building: wires the feature into the app (its command handlers, and the overlay's
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
-import { compose, element } from '@sage/app-core/build-protocol';
+import { addAsset, compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
 import { BuildController } from './controller.ts';
+import { chooseImage, electronImageFiles } from './images.ts';
 
 const features = new WeakMap<App, BuildController>();
 
@@ -20,6 +21,7 @@ export function installBuild(app: App): void {
     if (!client) throw new Error('the sidecar is not running');
     return client;
   };
+  const files = electronImageFiles(() => app.window);
   const build = new BuildController({
     store: app.store,
     editable: () => app.editing.editable,
@@ -33,6 +35,7 @@ export function installBuild(app: App): void {
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
+    chooseImage: (title) => chooseImage(files, (p) => addAsset(sidecar(), p), title),
   });
   features.set(app, build);
   app.editing.onDelete((id) => { void build.delete(id); });

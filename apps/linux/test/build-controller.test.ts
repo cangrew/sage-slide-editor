@@ -67,7 +67,7 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
   const ctl = new BuildController({
     store, editable: () => gate.editable, compose, composeInsert, apply, clipboard: new ObjectClipboard(),
     composeDuplicate: async () => { throw new Error('no duplicate here'); }, element: async () => { throw new Error('no element here'); },
-    activeRoot: async () => gate.root,
+    activeRoot: async () => gate.root, chooseImage: async () => undefined,
     stack: async (id) => { calls.push(`stack ${id}`); return gate.stack; },
     selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
@@ -464,7 +464,7 @@ describe('the Insert menu', () => {
 
   const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
 
-  it('lists Text, Box, Ellipse, Arrow, Line and Image... (disabled until the image step lands)', async () => {
+  it('lists Text, Box, Ellipse, Arrow, Line and Image...', async () => {
     // Arrange
     const sent: Command[] = [];
     const h = { ...host, dispatch: async (c: Command) => { sent.push(c); } } as MenuHost;
@@ -476,7 +476,7 @@ describe('the Insert menu', () => {
     expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Arrow', 'Line', 'Image…']);
     expect(sent).toEqual<Command[]>([{ type: 'build.insert', kind: 'arrow' }, { type: 'build.insert', kind: 'line' }]);
     expect(shapes(items).every((i) => i.enabled)).toBe(true);
-    expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(false);
+    expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(true);
   });
 
   it('is the application menu\'s Insert, right after Edit', () => {

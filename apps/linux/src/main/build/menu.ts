@@ -40,8 +40,7 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
     { label: 'Arrow', enabled, click: run(host, { type: 'build.insert', kind: 'arrow' }) },
     { label: 'Line', enabled, click: run(host, { type: 'build.insert', kind: 'line' }) },
     { type: 'separator' },
-    // Disabled until the image insert step lands (its handler does nothing yet).
-    { label: 'Image…', enabled: false, click: run(host, { type: 'build.insertImage' }) },
+    { label: 'Image…', enabled, click: run(host, { type: 'build.insertImage' }) },
   ];
   const edit: MenuItemConstructorOptions[] = [
     { label: 'Duplicate', accelerator: 'CmdOrCtrl+D', enabled: canDuplicate(s), click: run(host, { type: 'build.duplicate' }) },
