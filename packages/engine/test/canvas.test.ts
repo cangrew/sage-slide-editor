@@ -812,3 +812,49 @@ describe('keyboard-only operation', () => {
     await p.close();
   });
 });
+
+describe('layers snapshot probe', () => {
+  it('reads each [id] element at each time without painting, restores T.t and posts nothing (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    await p.evaluate(() => {
+      (window as any).SageCanvas.select('c4-h');
+      document.getElementById('src1')!.setAttribute('data-made', 'claude');
+      document.getElementById('src1')!.setAttribute('data-locked', '');
+      document.getElementById('src1')!.setAttribute('data-name', 'First source');
+    });
+    await p.waitForTimeout(50);
+    await allMsgs(p);
+    let renders = 0;
+    await p.exposeFunction('__countRender', () => { renders++; });
+    const snap = await p.evaluate(() => {
+      const T = (window as any).T, prev = T.onRender;
+      T.onRender = (t: number) => { (window as any).__countRender(); prev?.(t); };
+      const r = (window as any).SageCanvas.layers([5, 13.5]);
+      T.onRender = prev;
+      return { r, t: T.t };
+    });
+    await p.waitForTimeout(50);
+    expect(await allMsgs(p)).toEqual([]);
+    expect(renders).toBe(0); // the host's render hook does not see the probe
+    expect(snap.t).toBe(20.5);
+    const { r } = snap;
+    expect(r.times).toEqual([5, 13.5]);
+    const row = (id: string) => r.rows.find((x: any) => x.id === id);
+    expect(row('c1-eye').bits).toBe('01'); // its entrance comes between the two holds
+    expect(row('t-g').bits).toBe('10');
+    expect(row('src1')).toMatchObject({ parent: 'stations', root: 'c4', tag: 'div', made: 'claude', locked: true, name: 'First source' });
+    expect(row('stations')).toMatchObject({ parent: 'c4', root: 'c4', made: null, locked: false, name: null });
+    expect(row('c4')).toMatchObject({ parent: null, root: 'c4' });
+    expect(row('dfb')).toMatchObject({ parent: null, root: 'dfb' });
+    expect(row('wsvg')).toMatchObject({ parent: null, root: 'wsvg' }); // a world layer is a root too
+    expect(row('bugchip').z).toBe(1);
+    expect(r.rows.some((x: any) => x.id === 'slideno')).toBe(false);
+    expect(Math.max(...r.rows.map((x: any) => x.snippet.length))).toBe(80);
+    expect(row('c4').snippet.length).toBe(80);
+    expect(row('c4-eye').snippet).toBe('Building DroidFixBench');
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r); // plain JSON
+    expect(await p.evaluate(() => (window as any).SageCanvas.layers('nope'))).toBeNull();
+    await p.close();
+  });
+});

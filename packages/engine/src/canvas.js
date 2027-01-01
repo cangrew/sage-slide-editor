@@ -68,6 +68,9 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
+  const SNIPPET_MAX = 80; // chars of an element's text in a layers row
+  const PROBE_TIMES_MAX = 500; // times one layers probe renders
+  const MADE = new Set(['app', 'claude']);
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -197,6 +200,7 @@
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
     rendered() {
+      if (this._probing) return;
       this.update();
       if (this.suspended || window.T?.playing) return;
       clearTimeout(this._rv);
@@ -478,6 +482,72 @@
     },
 
     selection() { return this.sel; },
+
+    // --- layers ----------------------------------------------------------------------------
+
+    /**
+     * A snapshot for the Layers panel: every [id] element under the stage's roots (the .scene
+     * roots and the world and rig layers beside them), in document order, with whether it
+     * shows at each of `times` ('1' or '0' per time in bits). The film is rendered at each time
+     * with the render hooks silenced and then put back at T.t, so nothing paints and nothing is
+     * posted. Plain JSON the host must validate, since it comes from the page. Null when the
+     * film is missing or playing, or `times` is not a list of numbers.
+     */
+    layers(times) {
+      const T = window.T, stage = this.stage || document.querySelector('.stage');
+      if (!T || typeof T.render !== 'function' || T.playing || !stage) return null;
+      if (!Array.isArray(times) || times.length > PROBE_TIMES_MAX || !times.every(Number.isFinite)) return null;
+      const roots = [...stage.children].filter((r) => r.id && r.id !== 'slideno' && !r.classList.contains('sage-canvas-overlay'));
+      const els = roots.flatMap((r) => [r, ...r.querySelectorAll('[id]')]);
+      const rows = els.map((el) => this.layerRow(el, stage));
+      const bits = this.probe(T, times, els);
+      return { times: [...times], rows: rows.map((row, i) => ({ ...row, bits: bits[i] })) };
+    },
+
+    /** Renders each time with the hooks off and reads visible() per element; restores T.t. */
+    probe(T, times, els) {
+      const t0 = T.t, onRender = T.onRender;
+      const seen = els.map(() => []);
+      this._probing = true;
+      T.onRender = null;
+      try {
+        for (const t of times) {
+          T.render(t);
+          els.forEach((el, i) => seen[i].push(this.visible(el) ? '1' : '0'));
+        }
+      } finally {
+        T.render(t0);
+        T.onRender = onRender;
+        this._probing = false;
+      }
+      return seen.map((b) => b.join(''));
+    },
+
+    /** One element's layers row, without the bits. */
+    layerRow(el, stage) {
+      const up = el.parentElement?.closest('[id]');
+      let root = el;
+      while (root.parentElement && root.parentElement !== stage) root = root.parentElement;
+      const made = el.getAttribute('data-made');
+      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      return {
+        id: el.id, parent: up && stage.contains(up) && up !== stage ? up.id : null,
+        tag: el.tagName.toLowerCase(), kind: this.kindOf(el),
+        name: el.getAttribute('data-name'),
+        snippet: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, SNIPPET_MAX),
+        made: MADE.has(made) ? made : null, locked: el.hasAttribute('data-locked'),
+        z: Number.isFinite(z) ? z : null, root: root.id,
+      };
+    },
+
+    /** The element's x-<kind> class (x-box, x-arrow, x-group), or what it is drawn as. */
+    kindOf(el) {
+      const x = [...el.classList].find((c) => c.startsWith('x-'));
+      if (x) return x.slice(2);
+      if (el instanceof SVGElement) return 'drawing';
+      if (el.tagName === 'IMG') return 'image';
+      return [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) ? 'text' : 'box';
+    },
 
     /**
      * The host's edit gave an addressed element an id (talk.edit's `assigned`): the element
