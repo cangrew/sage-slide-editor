@@ -45,9 +45,11 @@ describe('the bundle', () => {
     expect(entrances).toEqual(['appear', 'fade', 'rise', 'fly-in', 'zoom-in', 'blur-in', 'wipe', 'pop', 'drop', 'words-rise', 'typewriter', 'draw-line']);
   });
 
-  it('main.mjs carries the built-in preset catalog (through compile and filmSpine)', () => {
-    const main = fs.readFileSync(path.join(side, 'dist/main.mjs'), 'utf8');
-    for (const id of ['fly-in', 'fade-out', 'path-arc']) expect(main).toContain(`"${id}"`);
+  it('main.mjs answers presets.list with the built-in catalog (fly-in) as a bundled sidecar', async () => {
+    const { out } = await askBundled(['{"jsonrpc":"2.0","id":1,"method":"presets.list"}'], 1);
+    const res = JSON.parse(out.trim()) as { result: { presets: { id: string; scope: string }[] } };
+    const builtins = res.result.presets.filter((p) => p.scope === 'builtin').map((p) => p.id);
+    expect(builtins).toEqual(expect.arrayContaining(['fly-in', 'fade-out', 'path-arc']));
   });
 
   it('has only the Agent SDK and playwright-core as external packages', () => {
@@ -75,18 +77,25 @@ describe('the bundle', () => {
   });
 
   it('main.mjs answers app.ping and setup.check as a bundled sidecar', async () => {
-    const proc = spawn(process.execPath, [path.join(side, 'dist/main.mjs')], { cwd: base, env: { HOME: os.homedir(), PATH: '/usr/bin:/bin' } });
-    try {
-      let out = '', err = '';
-      proc.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
-      proc.stderr.on('data', (c: Buffer) => { err += c.toString('utf8'); });
-      proc.stdin.write('{"jsonrpc":"2.0","id":1,"method":"app.ping"}\n{"jsonrpc":"2.0","id":2,"method":"setup.check"}\n');
-      await eventually(() => out.split('\n').length > 2, 15_000, 'two responses');
-      const [ping, check] = out.trim().split('\n').map((l) => JSON.parse(l) as { result: Record<string, unknown> });
-      expect(ping!.result.pong).toBe(true);
-      expect(check!.result).toMatchObject({ mode: 'bundled', version: 'test', problems: [`talkc is missing from ${side}/bin`] });
-      expect(err).toContain('bundled test');
-      expect(err).not.toContain('usage: talkc');
-    } finally { proc.kill('SIGKILL'); }
+    const lines = ['{"jsonrpc":"2.0","id":1,"method":"app.ping"}', '{"jsonrpc":"2.0","id":2,"method":"setup.check"}'];
+    const { out, err } = await askBundled(lines, 2);
+    const [ping, check] = out.trim().split('\n').map((l) => JSON.parse(l) as { result: Record<string, unknown> });
+    expect(ping!.result.pong).toBe(true);
+    expect(check!.result).toMatchObject({ mode: 'bundled', version: 'test', problems: [`talkc is missing from ${side}/bin`] });
+    expect(err).toContain('bundled test');
+    expect(err).not.toContain('usage: talkc');
   });
 });
+
+/** Spawns the bundled main.mjs, sends the request lines and waits for `count` responses. */
+async function askBundled(lines: string[], count: number): Promise<{ out: string; err: string }> {
+  const proc = spawn(process.execPath, [path.join(side, 'dist/main.mjs')], { cwd: base, env: { HOME: os.homedir(), PATH: '/usr/bin:/bin' } });
+  try {
+    let out = '', err = '';
+    proc.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+    proc.stderr.on('data', (c: Buffer) => { err += c.toString('utf8'); });
+    proc.stdin.write(lines.map((l) => `${l}\n`).join(''));
+    await eventually(() => out.split('\n').length > count, 15_000, `${count} responses`);
+    return { out, err };
+  } finally { proc.kill('SIGKILL'); }
+}
