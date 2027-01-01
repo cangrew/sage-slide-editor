@@ -26,6 +26,15 @@ describe('nextChapterStart', () => {
     expect(nextChapterStart(cuts, 'b')).toBe('d.d1');
   });
 
+  it('skips beats of another cut and counts private chapters in the main cut', () => {
+    const spine = spineOf([
+      { id: 'a', beats: [{ id: 'a1' }] },
+      { id: 'p', private: true, beats: [{ id: 'bk', backup: true }, { id: 'p1' }] },
+    ]);
+    expect(nextChapterStart(spine, 'a')).toBe('p.p1');
+    expect(insertLifetimeOps(spine, 'p.bk', 'x').map((e) => e.args.ref)).toEqual(['p.bk']);
+  });
+
   it('gives null for the last chapter of a cut and refuses an unknown chapter', () => {
     expect(nextChapterStart(issta, 'omt')).toBeNull();
     expect(nextChapterStart(cuts, 'd')).toBeNull();
@@ -44,6 +53,8 @@ describe('insertLifetimeOps', () => {
   it('clamps the entrance to an explicit hold', () => {
     const [entrance] = insertLifetimeOps(cuts, 'a.a1', 'x');
     expect(entrance!.args.builds).toEqual([{ sel: '#x', t: 0, preset: 'fade', dur: 0.25 }]);
+    expect(insertLifetimeOps(cuts, 'a.a2', 'x')[1]!.args).toEqual({ ref: 'c.c1', builds: [{ sel: '#x', t: 0, preset: 'fade-out', dur: 0 }] });
+    expect(insertLifetimeOps(spineOf([{ id: 'n', beats: [{ id: 'n1', hold: -1 }] }]), 'n.n1', 'x')[0]!.args.builds).toEqual([{ sel: '#x', t: 0, preset: 'fade', dur: 0 }]);
   });
 
   it('gives the last chapter no exit', () => {
@@ -77,7 +88,7 @@ const steps = {
     { sel: '#box-label', t: 2, effect: 'in' },
     { sel: '#box + p', t: 3, effect: 'show' },
   ],
-  two: [{ sel: '#other, #box>span', t: 0, effect: 'hide' }, 'junk'],
+  two: [{ sel: '#other, #box>span', t: 0, effect: 'hide' }, { sel: '#box\\.x', t: 1, effect: 'in' }],
   three: [{ sel: '#other', t: 0, effect: 'in' }],
 };
 
@@ -102,13 +113,13 @@ describe('removeStepsOps', () => {
   it('removes the steps of an element and its descendants, keeping the rest', () => {
     expect(removeStepsOps(withBuilds(steps), ['box'])).toEqual([
       { op: 'setBuilds', args: { ref: 'ch.one', builds: [steps.one[2], steps.one[3]] } },
-      { op: 'setBuilds', args: { ref: 'ch.two', builds: [{ sel: '#other', t: 0, effect: 'hide' }, 'junk'] } },
+      { op: 'setBuilds', args: { ref: 'ch.two', builds: [{ sel: '#other', t: 0, effect: 'hide' }, steps.two[1]] } },
     ]);
   });
 
   it('removes the builds key when no step is left', () => {
     expect(removeStepsOps(withBuilds(steps), ['other'])).toEqual([
-      { op: 'setBuilds', args: { ref: 'ch.two', builds: [{ sel: '#box>span', t: 0, effect: 'hide' }, 'junk'] } },
+      { op: 'setBuilds', args: { ref: 'ch.two', builds: [{ sel: '#box>span', t: 0, effect: 'hide' }, steps.two[1]] } },
       { op: 'setBuilds', args: { ref: 'ch.three', builds: null } },
     ]);
   });
@@ -117,6 +128,17 @@ describe('removeStepsOps', () => {
     expect(removeStepsOps(withBuilds(tricky), ['box'])).toEqual([
       { op: 'setBuilds', args: { ref: 'ch.one', builds: [{ sel: '#x:not(#box)', t: 1, effect: 'in' }, tricky.one[4]] } },
     ]);
+  });
+
+  it('edits only the beat setBuilds reaches when a chapter id repeats', () => {
+    const spine = spineOf([{ id: 'ch', beats: [{ id: 'one', builds: [{ sel: '#box' }] }] }, { id: 'ch', beats: [{ id: 'one', builds: [{ sel: '#keep' }, { sel: '#box' }] }] }] as never);
+    expect(removeStepsOps(spine, ['box'])).toEqual([{ op: 'setBuilds', args: { ref: 'ch.one', builds: null } }]);
+    expect(findSteps(spine, ['box'])).toHaveLength(1);
+  });
+
+  it('refuses to rewrite a beat holding a step that is not an object', () => {
+    expect(() => removeStepsOps(withBuilds({ one: [{ sel: '#box' }, 'junk'] }), ['box'])).toThrow(/beat "ch.one".*plain JSON object/);
+    expect(removeStepsOps(withBuilds({ one: [{ sel: '#box' }], two: ['junk'] }), ['box'])).toHaveLength(1);
   });
 
   it('never removes the entrance of an ancestor when a descendant goes', () => {
@@ -132,8 +154,15 @@ describe('copyStepsOps', () => {
         steps.one[1], { sel: '#conn .label', t: 1, effect: 'in' },
         steps.one[2], steps.one[3],
       ] } },
-      { op: 'setBuilds', args: { ref: 'ch.two', builds: [steps.two[0], { sel: '#conn>span', t: 0, effect: 'hide' }, 'junk'] } },
+      { op: 'setBuilds', args: { ref: 'ch.two', builds: [steps.two[0], { sel: '#conn>span', t: 0, effect: 'hide' }, steps.two[1]] } },
     ]);
+  });
+
+  it('maps every copied id in one selector, whatever the key order', () => {
+    const spine = withBuilds({ one: [{ sel: '#g #c', t: 0, effect: 'in' }] });
+    const copy = [{ sel: '#g #c', t: 0, effect: 'in' }, { sel: '#g2 #c2', t: 0, effect: 'in' }];
+    expect(copyStepsOps(spine, { g: 'g2', c: 'c2' })[0]!.args.builds).toEqual(copy);
+    expect(copyStepsOps(spine, { c: 'c2', g: 'g2' })[0]!.args.builds).toEqual(copy);
   });
 
   it('copies compound and nested selectors whole', () => {
