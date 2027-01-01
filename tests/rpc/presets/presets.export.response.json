@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 35,
+  "result": {
+    "text": "{\n  \"format\": \"sage-preset/1\",\n  \"id\": \"fly-in\",\n  \"name\": \"Fly In\",\n  \"category\": \"entrance\",\n  \"description\": \"Flies in from one side.\",\n  \"dur\": 0.6,\n  \"params\": {\n    \"direction\": {\n      \"type\": \"enum\",\n      \"label\": \"From\",\n      \"default\": \"left\",\n      \"values\": {\n        \"left\": {\n          \"x\": -1,\n          \"y\": 0\n        },\n        \"right\": {\n          \"x\": 1,\n          \"y\": 0\n        },\n        \"up\": {\n          \"x\": 0,\n          \"y\": -1\n        },\n        \"down\": {\n          \"x\": 0,\n          \"y\": 1\n        }\n      }\n    },\n    \"distance\": {\n      \"type\": \"number\",\n      \"label\": \"Distance (px)\",\n      \"default\": 200,\n      \"min\": 0,\n      \"max\": 2000,\n      \"step\": 10\n    }\n  },\n  \"calls\": [\n    {\n      \"fn\": \"anim\",\n      \"at\": 0,\n      \"dur\": \"dur\",\n      \"ease\": \"out\",\n      \"kf\": [\n        {\n          \"opacity\": 0,\n          \"translate\": \"{direction.x * distance}px {direction.y * distance}px\"\n        },\n        {\n          \"opacity\": 1,\n          \"translate\": \"0px 0px\"\n        }\n      ]\n    }\n  ]\n}\n",
+    "filename": "fly-in.sagepreset"
+  }
+}

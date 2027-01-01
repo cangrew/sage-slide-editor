@@ -549,6 +549,59 @@ Direct building: reading one element of the open talk, adding image bytes to its
   fresh id only. Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
   process with `'claude'`.
 
+## Presets
+
+A preset (`sage-preset/1`) is a named, parameterised animation the Timing picker offers. The
+schema is `PresetSchema` in `packages/core/src/presets/schema.ts`. Presets come from three
+scopes: `builtin` (shipped in `@sage/core`), `talk` (the open talk's `presets` member of
+talk.json) and `library` (`<id>.sagepreset` files in the personal preset folder, next to the
+theme library; `SAGE_PRESET_LIBRARY` for the sidecar). Its own section of `protocol.ts`
+(`PresetMethods`, `PresetErrorCode`); fixtures in `tests/rpc/presets/` (a subfolder: the Mac app
+has no preset UI), checked by `presets-protocol.test.ts` and app-core's `preset-protocol.ts`.
+Source: `packages/sidecar/src/presets/`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `presets.list` | none | `{presets: PresetSummary[], problems: string[], notes: string[]}` | |
+| `presets.get` | `{id, scope}` | `{id, scope, doc, path?}` | InvalidParams, PresetInvalid |
+| `presets.expand` | `{id, scope}` or `{doc}`, plus `{params?, dur?}` | `{calls: LoweredCall[] \| null, problems: string[]}` | InvalidParams, PresetInvalid |
+| `presets.save` | `{doc, replace: boolean}` | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.import` | `{text}` (at most 64 KB) | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.export` | `{id, scope}` | `{text, filename}` | InvalidParams, PresetInvalid |
+
+```ts
+interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; name: string;
+  category: 'entrance' | 'emphasis' | 'exit' | 'path'; dur: number; description?: string;
+  made?: 'app' | 'claude'; path?: string /* library only: the absolute .sagepreset file */ }
+```
+
+- **No talk needed.** With no talk open (or a legacy deck) the `talk` scope is empty, so
+  `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
+  PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
+  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the talk
+  presets that shadow a built-in and the library files skipped, and why (a symlink, over 64 KB,
+  invalid, a mismatched id). An id over 128 characters is left out the same way, so every listed
+  id passes the `presets.get` params check. A talk.json that
+  cannot be read (mid-save, say) leaves the `talk` scope empty, with a `talk.json: reason`
+  problem, so the built-in and library presets still list.
+- **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,
+  with `params` overrides and `dur`. A bad override falls back to its default with a problem
+  (`params.distance: 5000 is clamped to 2000`); a call that fails to evaluate gives
+  `calls: null` with the reason in `problems`. It skips the request queue (the preview expands on
+  every debounced change), so a talk id may be one edit stale; `presets.list` and `presets.get`
+  are queued with edits.
+- **Writes.** `presets.save`, `presets.import` and `presets.export` are queued and write only
+  `<id>.sagepreset` files in the library folder (created when missing, atomically). `save` with
+  `replace: false` refuses an id already in the library or built in. `import` takes the file's
+  text, never a path: the main process reads the file the user picked. A taken id becomes
+  `id-2`, `id-3` and so on. `export` gives the canonical text and a `filename` for the main
+  process to write where the user chose. An id over 128 characters is refused, and so is an
+  import whose renamed id would be.
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder or a failed file write), or an export would pass 64 KB. `data.problems`: `field: message` |
+
 ## Setup (Phase 6)
 
 The onboarding sheet's checks and the render browser download (docs/packaging.md). Source:
