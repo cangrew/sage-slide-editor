@@ -41,7 +41,9 @@ describe('animations menu', () => {
 
 describe('installAnimations', () => {
   function fakeApp(state: AppState): App {
-    return { store: new Store(state), commands: new CommandRegistry(), window: null } as unknown as App;
+    return {
+      store: new Store(state), commands: new CommandRegistry(), window: null, talk: { addHooks: () => undefined },
+    } as unknown as App;
   }
 
   it('animations.show without a talk leaves shown alone', async () => {
