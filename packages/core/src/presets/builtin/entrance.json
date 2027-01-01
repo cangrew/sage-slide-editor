@@ -125,7 +125,7 @@
     "dur": 1.2,
     "calls": [
       { "fn": "anim", "dur": 0.01, "ease": "linear", "kf": [{ "opacity": 0 }, { "opacity": 1 }] },
-      { "fn": "type", "dur": "dur", "ease": "linear", "kf": [{ "type": 0 }, { "type": 1 }] }
+      { "fn": "type", "dur": "dur", "kf": [{ "type": 0 }, { "type": 1 }] }
     ]
   },
   {
