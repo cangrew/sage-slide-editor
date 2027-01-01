@@ -1,4 +1,4 @@
-// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, setArrow, insertElement, pasteElement. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement, pasteElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
@@ -6,11 +6,17 @@ import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patc
 import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 import { checkFragment } from './safe-html.ts';
 
-function byId(scene: SourceFile, id: string): SceneElement {
-  const found = sceneElements(scene.text).filter((e) => e.id === id);
+/** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
+function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
+  const found = els.flatMap((e, i) => (e.id === id ? [i] : []));
   if (!found.length) throw new EditError('no-element', `no element #${id} in ${scene.path}`);
   if (found.length > 1) throw new EditError('duplicate-element', `#${id} occurs ${found.length} times in ${scene.path}`);
   return found[0]!;
+}
+
+function byId(scene: SourceFile, id: string): SceneElement {
+  const els = sceneElements(scene.text);
+  return els[indexById(scene, els, id)]!;
 }
 
 const edit = (scene: SourceFile, range: [number, number], newText: string): Edit =>
@@ -22,6 +28,59 @@ export function setText(scene: SourceFile, id: string, html: string): Edit {
   const st = el.loc.startTag, et = el.loc.endTag;
   if (!st || !et) throw new EditError('no-end-tag', `#${id} has no explicit end tag`);
   return edit(scene, [st.endOffset, et.startOffset], html);
+}
+
+/** True for a chapter's scene root (`<div class="scene" ...>`), which deleteElement refuses. */
+export const isSceneRoot = (el: SceneElement) => (el.attrs.get('class') ?? '').split(/\s+/).includes('scene');
+
+/**
+ * The source range that removes `el` (void and self-closing tags included): its own range,
+ * widened to its whole line (and that line's break) when nothing else is on the line.
+ */
+export function elementRemovalRange(text: string, el: SceneElement): [number, number] {
+  const start = el.loc.startOffset, end = el.loc.endOffset;
+  let ls = start, le = end;
+  while (ls > 0 && (text[ls - 1] === ' ' || text[ls - 1] === '\t')) ls--;
+  while (le < text.length && (text[le] === ' ' || text[le] === '\t')) le++;
+  const ownLine = (ls === 0 || text[ls - 1] === '\n') && (le === text.length || text[le] === '\n' || text[le] === '\r');
+  if (!ownLine) return [start, end];
+  if (text.startsWith('\r\n', le)) return [ls, le + 2];
+  if (text[le] === '\n' || text[le] === '\r') return [ls, le + 1];
+  return [ls, le];
+}
+
+/** True when element `i` of `els` sits inside element `anc` (parent chain). */
+function isDescendant(els: readonly SceneElement[], i: number, anc: number): boolean {
+  for (let p = els[i]!.parent; p >= 0; p = els[p]!.parent) if (p === anc) return true;
+  return false;
+}
+
+/**
+ * True when element `i`'s source range fits the tree around `target`: disjoint from it,
+ * enclosing it, or a descendant inside it. Misnested markup (`<b><i>q</b>z</i>`) breaks this:
+ * the parser reopens `<i>` after `</b>`, so the target's source range no longer matches its subtree.
+ */
+function nestsCleanly(els: readonly SceneElement[], i: number, target: number): boolean {
+  const o = els[i]!.loc, t = els[target]!.loc;
+  if (o.endOffset <= t.startOffset || o.startOffset >= t.endOffset) return true;
+  if (o.startOffset <= t.startOffset && o.endOffset >= t.endOffset) return !isDescendant(els, i, target);
+  return o.startOffset >= t.startOffset && o.endOffset <= t.endOffset && isDescendant(els, i, target);
+}
+
+/**
+ * Remove #id and everything inside it. Refuses a scene root or an element that contains one
+ * ('scene-root'), and an element whose source range is misnested with its neighbours ('misnested').
+ */
+export function deleteElement(scene: SourceFile, id: string): Edit {
+  const els = sceneElements(scene.text);
+  const at = indexById(scene, els, id);
+  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
+  if (rootAt === at) throw new EditError('scene-root', `#${id} is the scene root of ${scene.path}; it cannot be deleted`);
+  if (rootAt >= 0) throw new EditError('scene-root', `#${id} contains a scene root of ${scene.path}; it cannot be deleted`);
+  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
+    throw new EditError('misnested', `#${id} is misnested with its neighbours in ${scene.path}; fix the source first`);
+  }
+  return edit(scene, elementRemovalRange(scene.text, els[at]!), '');
 }
 
 const escAttr = (v: string, quote: string) =>
@@ -609,4 +668,101 @@ function checkPasted(scene: SourceFile, patch: Patch, frag: string, id: string, 
   if (!isExact || up?.loc.startOffset !== parent.loc.startOffset) {
     throw new EditError('unsafe-html', `the pasted element does not parse as one child of #${parent.id} in place`);
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Restacking: an element moves among its element siblings (later siblings paint on top).
+
+/** Where reorderElement moves an element: an end, one step, or a final sibling index. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+
+/** An element's block: from its line start when only indentation precedes it, to its end. */
+function block(text: string, el: SceneElement): [number, number] {
+  let s = el.loc.startOffset;
+  while (s > 0 && (text[s - 1] === ' ' || text[s - 1] === '\t')) s--;
+  return [s === 0 || text[s - 1] === '\n' ? s : el.loc.startOffset, el.loc.endOffset];
+}
+
+const STEPS = ['front', 'back', 'forward', 'backward'] as const;
+
+/** The sibling index `to` names for the element at `at` of `count` siblings. */
+function stackTarget(to: StackTo, at: number, count: number): number {
+  if (typeof to === 'object' && to !== null) {
+    if (!Number.isInteger(to.index) || to.index < 0 || to.index >= count) {
+      throw new EditError('bad-index', `index ${String(to.index)} is not a sibling index in 0..${count - 1}`);
+    }
+    return to.index;
+  }
+  if (typeof to !== 'string' || !(STEPS as readonly string[]).includes(to)) {
+    throw new EditError('bad-order', `"${String(to)}" is not front, back, forward, backward or {index}`);
+  }
+  switch (to as (typeof STEPS)[number]) {
+    case 'front': return count - 1;
+    case 'back': return 0;
+    case 'forward': return Math.min(at + 1, count - 1);
+    case 'backward': return Math.max(at - 1, 0);
+  }
+}
+
+/**
+ * Siblings can be moved by source ranges only when their source order is their DOM order and
+ * their ranges are disjoint. Foster-parented content (a <p> written inside <table>) breaks both.
+ */
+function checkReorderable(sibs: readonly SceneElement[], id: string): void {
+  for (let i = 1; i < sibs.length; i++) {
+    if (sibs[i - 1]!.loc.endOffset > sibs[i]!.loc.startOffset) {
+      throw new EditError('not-reorderable', `the siblings of #${id} do not appear in source order (malformed markup such as content inside <table>); fix the source first`);
+    }
+  }
+}
+
+/** Whitespace from `at` onward, up to and including its first newline. */
+function wsAfter(text: string, at: number, limit: number): number {
+  let i = at;
+  while (i < limit && /\s/.test(text[i]!)) {
+    i++;
+    if (text[i - 1] === '\n') break;
+  }
+  return i;
+}
+
+/** Whitespace before `at`, back to and including its last newline. */
+function wsBefore(text: string, at: number, limit: number): number {
+  let i = at;
+  while (i > limit && /\s/.test(text[i - 1]!)) {
+    i--;
+    if (text[i] === '\n') break;
+  }
+  return i;
+}
+
+/**
+ * Move #id among its element siblings to `to`. The element's block (with its indentation)
+ * moves together with the whitespace that separated it from its neighbour, in two
+ * non-overlapping patches. Text, comments and stray tags between siblings stay in place, so
+ * only the element order changes. An element already there gives an empty edit.
+ */
+export function reorderElement(scene: SourceFile, id: string, to: StackTo): Edit {
+  const el = byId(scene, id), text = scene.text;
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const sibs = els.filter((e) => e.parent === els[me]!.parent);
+  const at = sibs.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const t = stackTarget(to, at, sibs.length);
+  if (t === at) return makeEdit({ [scene.path]: text }, []);
+  checkReorderable(sibs, id);
+  const [s, e] = block(text, el), body = text.slice(s, e);
+  const [ys, ye] = block(text, sibs[t]!);
+  if (t > at) {
+    const cut = wsAfter(text, e, block(text, sibs[at + 1]!)[0]), sep = text.slice(e, cut);
+    return makeEdit({ [scene.path]: text }, [
+      { file: scene.path, range: [s, cut], newText: '' },
+      { file: scene.path, range: [ye, ye], newText: sep + body },
+    ]);
+  }
+  const cut = wsBefore(text, s, block(text, sibs[at - 1]!)[1]), sep = text.slice(cut, s);
+  return makeEdit({ [scene.path]: text }, [
+    { file: scene.path, range: [cut, e], newText: '' },
+    { file: scene.path, range: [ys, ys], newText: body + sep },
+  ]);
 }
