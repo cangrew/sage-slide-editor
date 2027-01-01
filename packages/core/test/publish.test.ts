@@ -19,6 +19,7 @@ const tmps: string[] = [];
 const tmpDir = (p = 'talkc-pub-') => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); tmps.push(d); return d; };
 afterAll(() => { for (const d of tmps) fs.rmSync(d, { recursive: true, force: true }); });
 
+const MB = 1024 * 1024;
 const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 /** A small talk on disk: a public chapter, a private one with its own helper lib, an end card. */
@@ -145,6 +146,25 @@ describe('renderPublic', () => {
       ['publish-private-text', 'warning', 'lib/side.js', 1], ['publish-private-text', 'warning', 'lib/side.js', 1]]);
   });
 
+  it('warns on a single inlined asset over 5 MB, naming it', () => {
+    const dir = talkOnDisk({ files: { 'scenes/end.html': '<div class="scene" id="end"><img src="assets/big.png"></div>' } });
+    fs.writeFileSync(path.join(dir, 'assets/big.png'), Buffer.alloc(6 * MB));
+    const r = renderPublic(loadTalk(dir));
+    expect(r.html).not.toBeNull();
+    expect(r.diagnostics.map((d) => [d.code, d.severity])).toEqual([['publish-asset-large', 'warning']]);
+    expect(r.diagnostics[0]!.message).toContain('assets/big.png');
+  });
+
+  it('warns when the inlined assets together pass 25 MB, naming them', () => {
+    const names = ['b0', 'b1', 'b2', 'b3', 'b4', 'b5'];
+    const dir = talkOnDisk({ files: { 'scenes/end.html': `<div class="scene" id="end">${names.map((n) => `<img src="assets/${n}.png">`).join('')}</div>` } });
+    for (const n of names) fs.writeFileSync(path.join(dir, `assets/${n}.png`), Buffer.alloc(4.5 * MB));
+    const r = renderPublic(loadTalk(dir));
+    expect(r.html).not.toBeNull();
+    expect(r.diagnostics.map((d) => [d.code, d.severity])).toEqual([['publish-size-large', 'warning']]);
+    for (const n of names) expect(r.diagnostics[0]!.message).toContain(`assets/${n}.png`);
+  });
+
   it('privateNeedles: multi-word private labels and the opening of every note', () => {
     expect(privateNeedles(loadTalk(talkOnDisk())).map((n) => n.text)).toEqual(['Say the first thing to the audience, slo', 'Hidden passage', 'Secret beat label', 'Never published, these notes are private']);
   });
@@ -178,7 +198,7 @@ let alone = '', html = '', renderer: Renderer, ours: Film, orig: Film, publicLay
 describe('ISSTA public build', () => {
   beforeAll(async () => {
     const r = publishTalk(ISSTA, { slug: 'ui-repair-issta26', outDir: tmpDir() });
-    expect(r.diagnostics).toEqual([]);
+    expect(r.diagnostics).toEqual([]); // no asset size warnings either
     expect(r.cut!.droppedLibs).toEqual(['lib/agents.js', 'lib/heatmap.js', 'lib/term.js']);
     html = fs.readFileSync(r.outFile!, 'utf8');
     publicLayout = { holds: r.holds, duration: r.duration };

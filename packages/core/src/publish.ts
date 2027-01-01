@@ -287,6 +287,23 @@ export function privateNeedles(talk: LoadedTalk): { what: string; text: string }
   return [...out].map(([text, what]) => ({ what, text }));
 }
 
+const MB = 1024 * 1024;
+/** One inlined asset over this draws publish-asset-large; the inlined total over the next draws publish-size-large. */
+export const ASSET_WARN_BYTES = 5 * MB;
+export const INLINE_TOTAL_WARN_BYTES = 25 * MB;
+
+/** Warnings for inlined assets that make the single-file page heavy, each naming the files. */
+function assetSizeWarnings(sizes: ReadonlyMap<string, number>): Diagnostic[] {
+  const mb = (n: number) => `${(n / MB).toFixed(1)} MB`;
+  const all = [...sizes];
+  const big = all.filter(([, n]) => n > ASSET_WARN_BYTES)
+    .map(([ref, n]) => diag('publish-asset-large', 'warning', `${ref} is ${mb(n)}, inlined into the page (over ${mb(ASSET_WARN_BYTES)})`, {}));
+  const total = all.reduce((t, [, n]) => t + n, 0);
+  if (total <= INLINE_TOTAL_WARN_BYTES) return big;
+  const names = all.map(([ref, n]) => `${ref} (${mb(n)})`).join(', ');
+  return [...big, diag('publish-size-large', 'warning', `inlined assets total ${mb(total)} (over ${mb(INLINE_TOTAL_WARN_BYTES)}): ${names}`, {})];
+}
+
 /** Render the public page (no writes). */
 export function renderPublic(talk: LoadedTalk, opts: PublishOptions = {}): { html: string | null; diagnostics: Diagnostic[]; cut: PublishCut | null; layout?: { holds: number; duration: number } } {
   const D: Diagnostic[] = talk.diagnostics.filter((d) => d.severity === 'error');
@@ -303,13 +320,18 @@ export function renderPublic(talk: LoadedTalk, opts: PublishOptions = {}): { htm
 
   // ---- data URIs ----
   const uriCache = new Map<string, string | null>();
+  const sizes = new Map<string, number>();
   const dataUri = (ref: string, from: string): string | null => {
     const rel = path.posix.normalize(decodeURI(ref.split(/[?#]/)[0]!));
     if (uriCache.has(rel)) return uriCache.get(rel)!;
     const cands = talk.dir ? [path.join(talk.dir, rel), path.join(engine, rel), path.join(engine, path.basename(rel))] : [];
     const file = cands.find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
     let uri: string | null = null;
-    if (file) uri = `data:${MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream'};base64,${fs.readFileSync(file).toString('base64')}`;
+    if (file) {
+      const bytes = fs.readFileSync(file);
+      sizes.set(rel, bytes.length);
+      uri = `data:${MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream'};base64,${bytes.toString('base64')}`;
+    }
     else D.push(diag('asset-missing', 'error', `missing asset: ${ref} (referenced from ${from})`, { file: from }));
     uriCache.set(rel, uri);
     return uri;
@@ -384,6 +406,7 @@ ${PUBLIC_TOUCH_JS}
     const at = f.text.indexOf(needle.text);
     if (at >= 0) D.push(diag('publish-private-text', 'warning', `${needle.what} "${needle.text}" appears in a file the public build ships`, { file: f.path, text: f.text, offset: at }));
   }
+  D.push(...assetSizeWarnings(sizes));
   // Anything still pointing into assets/ would break a file opened on its own.
   const left = D.some((d) => d.severity === 'error') ? null : /(?:\b(?:src|href|poster)=["']|url\(["']?|["'`])assets\//.exec(html);
   if (left) D.push(diag('publish-unresolved-asset', 'error', `an assets/ reference could not be inlined: …${html.slice(left.index, left.index + 80)}…`, {}));
