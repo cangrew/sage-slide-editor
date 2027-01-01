@@ -378,7 +378,9 @@ All four methods run in the request queue, one at a time with builds and edits.
   end card in). `warnings` are the core's non-fatal diagnostics, among them
   `publish-private-text` (a private chapter or beat label, or the opening of a speaker note, in
   a file the public build ships) and `publish-private-leak` (the same, found only in the
-  finished page; text the engine itself carries is not counted). A failed cut is PublishFailed
+  finished page; text the engine itself carries is not counted), and `publish-asset-large` /
+  `publish-size-large` (one inlined asset over 5 MB, or inlined assets over 25 MB in total,
+  counted as base64 per reference, each naming the files). A failed cut is PublishFailed
   with `data.diagnostics`.
 - `talk.export` rebuilds first (PublishFailed if the build fails), then renders
   `build/index.html` (backups included) in headless Chromium through `@sage/render`. `holds` are
