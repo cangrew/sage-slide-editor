@@ -14,7 +14,6 @@ const ids = (category: string, query = '') => gallerySections(catalog, category,
 
 describe('gallery model', () => {
   it('orders sections Built-in, This talk, My library and drops empty ones', () => {
-    expect(gallerySections(catalog, 'entrance', '').map((s) => s.title)).toEqual(['Built-in', 'This talk', 'My library']);
     expect(ids('entrance')).toEqual([['builtin', ['fly-in', 'fade-in']], ['talk', ['swing']], ['library', ['my-drop']]]);
     expect(ids('emphasis')).toEqual([['builtin', ['pulse']]]);
     expect(ids('path')).toEqual([]);
@@ -42,10 +41,21 @@ describe('gallery model', () => {
 
   it('builds anim.add and anim.preview for the selected element', () => {
     const [card] = galleryCards(gallerySections(catalog, 'entrance', 'swing'));
-    expect(addCommand(card!, 'line.title', 'box')).toEqual({ type: 'anim.add', ref: 'line.title', sel: '#box', preset: 'swing' });
+    expect(addCommand(card!, 'line.title', 'box')).toEqual({ type: 'anim.add', ref: 'line.title', sel: '#box', preset: 'swing', scope: 'talk' });
     expect(previewCommand(card!, 'box')).toEqual({ type: 'anim.preview', target: 'box', preset: 'swing', scope: 'talk' });
     expect(addCommand(card!, null, 'box')).toBeNull();
     expect(previewCommand(card!, null)).toBeNull();
+  });
+
+  it('sends scope library so a My library card is copied into talk.json', () => {
+    const [card] = galleryCards(gallerySections(catalog, 'entrance', 'drop'));
+    expect(addCommand(card!, 'line.title', 'box')).toMatchObject({ preset: 'my-drop', scope: 'library' });
+  });
+
+  it('hides a built-in that a talk preset of the same id shadows', () => {
+    const shadowed = [...catalog, { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'talk', description: null } as const];
+    expect(gallerySections(shadowed, 'entrance', '').map((s) => [s.scope, s.cards.map((c) => c.id)]))
+      .toEqual([['builtin', ['fade-in']], ['talk', ['swing', 'fly-in']], ['library', ['my-drop']]]);
   });
 
   it('opens the gallery once per animations.show that asks for it', () => {

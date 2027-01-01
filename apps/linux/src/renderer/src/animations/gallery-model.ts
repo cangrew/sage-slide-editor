@@ -31,10 +31,17 @@ const toCard = (p: PresetCardView): GalleryCard => ({
 const matches = (p: PresetCardView, q: string): boolean =>
   !q || [p.name, p.id, p.description ?? ''].some((t) => t.toLowerCase().includes(q));
 
+/** A built-in that a talk preset of the same id shadows: plain preset: id plays the talk one. */
+const shadowedBy = (catalog: readonly PresetCardView[]) => {
+  const talk = new Set(catalog.filter((p) => p.scope === 'talk').map((p) => p.id));
+  return (p: PresetCardView): boolean => p.scope === 'builtin' && talk.has(p.id);
+};
+
 /** The category's presets matching query, by section in gallery order; empty sections are left out. */
 export function gallerySections(catalog: readonly PresetCardView[], category: string, query: string): GallerySection[] {
   const q = query.trim().toLowerCase();
-  const shown = catalog.filter((p) => p.category === category && matches(p, q));
+  const shadowed = shadowedBy(catalog);
+  const shown = catalog.filter((p) => p.category === category && !shadowed(p) && matches(p, q));
   return SECTIONS
     .map(([scope, title]) => ({ scope, title, cards: shown.filter((p) => p.scope === scope).map(toCard) }))
     .filter((s) => s.cards.length > 0);
@@ -50,9 +57,9 @@ export function wrapFocus(index: number, delta: number, count: number): number {
   return (((from + delta) % count) + count) % count;
 }
 
-/** Adds the card's preset for the element on beat ref, or null without both. */
+/** Adds the card's preset for the element on beat ref (a library preset is copied in), or null without both. */
 export function addCommand(card: GalleryCard, ref: string | null, elementId: string | null): CommandOf<'anim.add'> | null {
-  return ref && elementId ? { type: 'anim.add', ref, sel: `#${elementId}`, preset: card.id } : null;
+  return ref && elementId ? { type: 'anim.add', ref, sel: `#${elementId}`, preset: card.id, scope: card.scope } : null;
 }
 
 /** Previews the card's preset on the element (B7.3), or null without one. */
