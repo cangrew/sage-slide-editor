@@ -1,0 +1,37 @@
+// The Animation pane and the preset catalog the Timing picker reads (Direct Building B6).
+// This feature's slice of AppState (AppState['animations']). Plain data only: the main process
+// fills the catalog from presets.list.
+
+/** Where a preset comes from; a talk preset shadows a library or built-in one with its id. */
+export type PresetScope = 'builtin' | 'library' | 'talk';
+
+/** One preset card in the gallery and the Timing picker. */
+export interface PresetCardView {
+  id: string;
+  name: string;
+  /** entrance, emphasis, exit or motion, as the preset document declares it. */
+  category: string;
+  scope: PresetScope;
+  description: string | null;
+}
+
+/** The step the canvas is previewing now. */
+export interface AnimationPreviewView {
+  /** The element the preview plays on. */
+  target: string;
+  presetId: string;
+}
+
+export interface AnimationsState {
+  catalog: readonly PresetCardView[];
+  selectedId: string | null;
+  /** presets.list is in flight. */
+  loading: boolean;
+  /** Why the last load or action failed, or what it did. */
+  status: string | null;
+  previewing: AnimationPreviewView | null;
+}
+
+export const initialAnimations: AnimationsState = {
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null,
+};
