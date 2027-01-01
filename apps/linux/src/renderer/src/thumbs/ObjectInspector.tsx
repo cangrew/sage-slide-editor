@@ -31,8 +31,8 @@ export function ObjectInspector() {
       </EmptyHint>
     );
   }
-  const { opacity: opacityLocked, ask } = lockFor(o.id, s.motion);
-  const askMotion = opacityLocked && ask ? () => send({ type: 'claude.askAbout', ...ask }) : undefined;
+  const ask = lockFor(o.id, s.motion).ask.opacity;
+  const askMotion = ask ? () => send({ type: 'claude.askAbout', ...ask }) : undefined;
   return (
     <div className="insp-stack">
       <div className="insp-object">

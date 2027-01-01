@@ -269,20 +269,25 @@ export interface MotionLock {
   opacity: boolean;
   /** A JS call brings the element in or takes it out, so its Timing is read-only. */
   timing: boolean;
-  /** The Ask Claude request about the first locking call, or null when nothing locks. */
-  ask: MotionAsk | null;
+  /** The Ask Claude request about the call behind each lock, or null when that lock is off. */
+  ask: { timing: MotionAsk | null; opacity: MotionAsk | null };
 }
 
-/** The JS calls that show or hide what they name (core's in, show, out and hide). */
-const JS_ENTRANCE_EXIT: ReadonlySet<string> = new Set(['in', 'show', 'out', 'hide']);
+/** The JS calls that bring in or take out what they name (core's in, show, words, out and hide). */
+const JS_ENTRANCE_EXIT: ReadonlySet<string> = new Set(['in', 'show', 'words', 'out', 'hide']);
+/** claude.askAbout's cap on a cue's method and selector. */
+const ASK_TEXT_MAX = 512;
 
-/** A JS entrance or exit: a show or hide call, or any call (a helper, an anim) that fades opacity. */
-const isJsEntranceExit = (c: Cue): boolean => JS_ENTRANCE_EXIT.has(c.method) || c.opacity;
+/** A JS entrance or exit: a show or hide call (relative or absolute 'T.'), or a helper that fades opacity. */
+const isJsEntranceExit = (c: Cue): boolean =>
+  JS_ENTRANCE_EXIT.has(c.method.replace(/^T\./, '')) || (c.lock === 'helper' && c.opacity);
 
+/** The ask names the element itself: a row's selector may list a whole group, past the schema's cap. */
 function askAboutCue(id: string, c: Cue): MotionAsk {
   const at = c.loc ? { file: c.loc.file, line: c.loc.line } : c.file ? { file: c.file } : {};
   const reason = c.lock ? { reason: c.lock } : {};
-  return { id, topic: 'motion', beat: c.beat, cue: { beat: c.beat, method: c.method, sel: c.sel ?? `#${id}`, ...reason, ...at } };
+  const cue = { beat: c.beat, method: c.method.slice(0, ASK_TEXT_MAX), sel: `#${id}`, ...reason, ...at };
+  return { id, topic: 'motion', beat: c.beat, cue };
 }
 
 /**
@@ -293,8 +298,8 @@ function askAboutCue(id: string, c: Cue): MotionAsk {
 export function lockFor(id: string, motion: Pick<MotionState, 'cues'>): MotionLock {
   const sel = `#${id}`;
   const rows = motion.cues.filter((c) => c.origin === 'js' && (c.sel === sel || c.targets.includes(sel)));
-  const opacity = rows.some((c) => c.opacity);
-  const timing = rows.some(isJsEntranceExit);
-  const first = rows.find(isJsEntranceExit);
-  return { opacity, timing, ask: first ? askAboutCue(id, first) : null };
+  const inOut = rows.find(isJsEntranceExit);
+  const fades = rows.find((c) => c.opacity);
+  const ask = (c: Cue | undefined) => (c ? askAboutCue(id, c) : null);
+  return { opacity: fades !== undefined, timing: inOut !== undefined, ask: { timing: ask(inOut), opacity: ask(fades) } };
 }

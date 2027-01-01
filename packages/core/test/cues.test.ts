@@ -213,6 +213,11 @@ describe('talkCues on small talks', () => {
     expect(rows.map((r) => [r.method, r.lock, r.count, r.calls])).toEqual([['pop', 'loop', 3, 6], ['pop', 'helper', 2, 4]]);
   });
 
+  it('flags a B.set that writes opacity as animating it, and one that does not as not', () => {
+    const t = oneChapter([['x', `  B.set('#h', 0, { style: { opacity: 0 } });\n  B.set('#n', 1, { text: 'x' });`]], SCENE);
+    expect(talkCues(t, recordTalk(t)).map((r) => [r.method, r.sel, r.opacity])).toEqual([['set', '#h', true], ['set', '#n', false]]);
+  });
+
   it('turns effect build steps into build rows with their step index', () => {
     const spine = spineOf([{ id: 'c', scene: 'scenes/c.html', motion: 'beats/c.js', beats: [{ id: 'y', hold: 5, builds: [
       { sel: '#h', effect: 'in', t: 0.2 }, { sel: '.row', effect: 'out', start: 'after' },

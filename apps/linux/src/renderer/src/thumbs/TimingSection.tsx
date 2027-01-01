@@ -21,7 +21,7 @@ export function TimingSection({ id }: { id: string }) {
   const appears = (change: SideChange) => timing({ appears: change });
   const leaves = (change: SideChange) => timing({ leaves: change });
   const motion = lockFor(id, s.motion);
-  const ask = motion.ask;
+  const ask = motion.ask.timing;
   // build.timing refuses an element with a step of unknown kind, so nothing is offered until it loads;
   // a JS entrance or exit owns the element's timing, so Claude changes it instead.
   const locked = m.unknown || motion.timing;

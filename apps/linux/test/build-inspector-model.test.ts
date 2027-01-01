@@ -18,6 +18,8 @@ import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 import { cuesResultSchema, type Cue } from '@sage/app-core/cues-protocol';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { z } from 'zod';
+import { askAboutShape } from '../src/shared/commands/claude.ts';
 
 /**
  * The hooks the element fetch never calls, as refusing stubs: later building steps add them to
@@ -439,20 +441,49 @@ describe('lockFor', () => {
   it('locks the opacity and Timing of #c5-eye and asks Claude about its motion', () => {
     const lock = lockFor('c5-eye', motion);
     expect([lock.opacity, lock.timing]).toStrictEqual([true, true]);
-    expect(lock.ask).toMatchObject({ id: 'c5-eye', topic: 'motion', beat: eye.beat, cue: { beat: eye.beat, method: 'in', sel: '#c5-eye' } });
+    expect(lock.ask.timing).toMatchObject({ id: 'c5-eye', topic: 'motion', beat: eye.beat, cue: { beat: eye.beat, method: 'in', sel: '#c5-eye' } });
   });
 
   it('leaves an app-made box unlocked', () => {
-    expect(lockFor('n1', motion)).toStrictEqual({ opacity: false, timing: false, ask: null });
+    expect(lockFor('n1', motion)).toStrictEqual({ opacity: false, timing: false, ask: { timing: null, opacity: null } });
   });
 
   it('leaves a claude-made box with build steps only unlocked', () => {
-    expect(lockFor('n2', { cues: [...cues, buildCue('#n2')] })).toStrictEqual({ opacity: false, timing: false, ask: null });
+    expect(lockFor('n2', { cues: [...cues, buildCue('#n2')] })).toStrictEqual({ opacity: false, timing: false, ask: { timing: null, opacity: null } });
   });
 
   it('still locks an element a helper row targets', () => {
     const lock = lockFor('tc-rr', motion);
     expect([lock.opacity, lock.timing]).toStrictEqual([true, true]);
-    expect(lock.ask?.cue).toMatchObject({ method: 'B.lib.tools.tool', sel: '#tc-rr', reason: 'helper' });
+    expect(lock.ask.timing?.cue).toMatchObject({ method: 'B.lib.tools.tool', sel: '#tc-rr', reason: 'helper' });
+  });
+
+  it('locks the opacity of a JS anim that only dims it, but not its Timing', () => {
+    const lock = lockFor('gl', motion);
+    expect([lock.opacity, lock.timing, lock.ask.timing]).toStrictEqual([true, false, null]);
+    expect(lock.ask.opacity?.cue).toMatchObject({ method: 'anim', sel: '#gl' });
+  });
+
+  it('locks Timing for the absolute T. calls and words', () => {
+    const rows = ['T.in', 'T.hide', 'words'].map((method) => ({ ...eye, method, opacity: false, sel: '#w', targets: ['#w'] }));
+    expect(rows.map((c) => lockFor('w', { cues: [c] }).timing)).toStrictEqual([true, true, true]);
+  });
+
+  it('asks about the call that owns each lock', () => {
+    const out = { ...eye, method: 'out', opacity: false, sel: '#x', targets: ['#x'] };
+    const dim = { ...eye, method: 'anim', opacity: true, sel: '#x', targets: ['#x'] };
+    const lock = lockFor('x', { cues: [out, dim] });
+    expect([lock.ask.timing?.cue?.method, lock.ask.opacity?.cue?.method]).toStrictEqual(['out', 'anim']);
+  });
+
+  it('sends an ask the claude.askAbout schema accepts, whatever the row selector', () => {
+    const ids = Array.from({ length: 70 }, (_, i) => `#item-${i}`);
+    const group = { ...eye, sel: ids.join(', '), targets: ids, method: 'B.lib.' + 'x'.repeat(600), lock: 'helper' as const };
+    const schema = z.object(askAboutShape);
+    const asks = [lockFor('item-3', { cues: [group] }), ...cues.flatMap((c) => c.targets).map((t) => lockFor(t.slice(1), motion))]
+      .flatMap((l) => [l.ask.timing, l.ask.opacity]).filter((a) => a !== null);
+    expect(asks.length).toBeGreaterThan(1);
+    for (const a of asks) expect(schema.safeParse(a).success).toBe(true);
+    expect(lockFor('item-3', { cues: [group] }).ask.timing?.cue?.sel).toBe('#item-3');
   });
 });
