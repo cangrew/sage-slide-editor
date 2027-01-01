@@ -159,6 +159,9 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
         return;
+      case 'preview':
+        if (msg.state === 'stopped') this.opts.store.patch('animations', { previewing: null });
+        return;
       case 'rebind':
         this.opts.canvas.reload();
         return;

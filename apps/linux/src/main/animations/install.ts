@@ -5,7 +5,7 @@ import { describeEditError } from '@sage/app-core/fonts';
 import { presetService, type PresetSummary } from '@sage/app-core/preset-protocol';
 import type { App } from '../app.ts';
 import type { PresetCardView } from '../../shared/state/animations.ts';
-import { installAnimationEdits } from './animations-controller.ts';
+import { installAnimationEdits, installAnimationPreview } from './animations-controller.ts';
 
 export function installAnimations(app: App): void {
   const { store } = app;
@@ -24,6 +24,7 @@ export function installAnimations(app: App): void {
     .on('animations.reload', () => catalog.load())
     .on('animations.select', (m) => store.patch('animations', { selectedId: m.id }));
   installAnimationEdits(app);
+  installAnimationPreview(app);
 }
 
 const card = (p: PresetSummary): PresetCardView => ({

@@ -30,4 +30,10 @@ export const animationsCommands = [
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
     params: params.optional(), preset: id.optional(),
   }),
+  // Previews a preset on element target (a canvas key); the gallery sends one per hover.
+  cmd('anim.preview', {
+    target: id, preset: id, scope: z.enum(['builtin', 'library', 'talk']).optional(),
+    params: newParams.optional(), dur: seconds.optional(), loop: z.boolean().optional(),
+  }),
+  cmd('anim.previewStop'),
 ] as const;
