@@ -9,7 +9,7 @@ import type { AssetsAddParams, AssetsAddResult, ComposeDeleteResult, ComposePara
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
 import { stackPlan, type StackSibling } from '@sage/app-core/stack-plan';
-import type { AppState } from '../../shared/state.ts';
+import { selectedBeat, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
 import { addedImage, checkDrop, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage } from './images.ts';
@@ -79,11 +79,6 @@ type InsertShape = Pick<InsertParams, 'kind' | 'head' | 'text' | 'src' | 'natura
 function insertShape(kind: InsertKind): InsertShape {
   if (kind === 'line') return { kind: 'arrow', head: 'none' };
   return kind === 'text' ? { kind, text: NEW_TEXT } : { kind };
-}
-
-/** The beat of the selected hold, where an insert lands (undefined when no hold with a beat is selected). */
-export function selectedBeat(s: AppState): string | undefined {
-  return s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
 }
 
 /** The refs named in the status line; the rest are counted. */

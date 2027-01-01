@@ -56,6 +56,7 @@ function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED
       addAsset: async (p: AssetsAddParams) => { calls.push('add'); added.push(p); return { path: ADDED.src, width: 800, height: 200, existed: false }; },
     } : {}),
     composeDuplicate: async () => { throw new Error('unused'); }, element: async () => { throw new Error('unused'); },
+    stack: async () => null,
   });
   return { store, ctl, composed, applied, calls, added };
 }

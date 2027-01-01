@@ -2,28 +2,38 @@
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { composeAt } from '@sage/sidecar/src/build/compose.ts';
 import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
 import { menuTemplate } from '../src/main/menu.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
-import { initialState, type AppState } from '../src/shared/state.ts';
+import { canBuild, canInsert, initialState, type AppState } from '../src/shared/state.ts';
+import { BUILD_TOOLS, BuildToolbar, buildToolTestId } from '../src/renderer/src/canvas/BuildToolbar.tsx';
+import type { Command } from '../src/shared/commands.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
 import { buildFeature, installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
-import { canInsert, insertMenu } from '../src/main/build/menu.ts';
+import { insertMenu } from '../src/main/build/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import { ObjectClipboard } from '../src/main/build/clipboard.ts';
-import type { EditOp } from '@sage/app-core/edit-protocol';
+import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
 import { arrangeMenu } from '../src/main/build/menu.ts';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
+
+// The toolbar's renderer store: a state the tests set, and the commands it sends.
+const toolbar = vi.hoisted(() => ({ state: undefined as unknown, sent: [] as unknown[] }));
+vi.mock('../src/renderer/src/store.ts', () => ({ useAppState: () => toolbar.state, send: (c: unknown) => { toolbar.sent.push(c); } }));
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
@@ -301,6 +311,21 @@ describe('BuildController.insert', () => {
     expect(store.state.status).toBe(PLAYING_STATUS);
   });
 
+  it.each([
+    ['arrow', { kind: 'arrow' }, 'c5-arrow'],
+    ['line', { kind: 'arrow', head: 'none' }, 'c5-arrow'],
+  ] as const)('composes Insert %s as an arrow at the beat and selects it after the reload', async (kind, shape, id) => {
+    // Arrange
+    const { store, ctl, composed, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert(kind);
+    // Assert
+    expect(done).toBe(true);
+    expect(composed).toEqual([{ intent: 'insert', ...shape, beat: 'tools.d4c', root: 'c5' }]);
+    expect(pending).toEqual([[id, false]]);
+  });
+
   it('asks for a hold when none with a beat is selected', async () => {
     // Arrange
     const { store, ctl, calls } = setup(true);
@@ -429,20 +454,27 @@ describe('the Arrange submenu', () => {
 
 describe('the Insert menu', () => {
   const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
-  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null }): AppState => ({
+  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null; presenting?: boolean }): AppState => ({
     ...initialState,
     document: { ...initialState.document, holds: [D4C] },
     editing: { ...initialState.editing, canEdit: p.canEdit ?? true },
     playback: { ...initialState.playback, playing: p.playing ?? false, selectedHold: p.hold === undefined ? 7 : p.hold },
+    present: { ...initialState.present, running: p.presenting ?? false },
   });
 
   const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
 
-  it('lists Text, Box, Ellipse and Image...', () => {
+  it('lists Text, Box, Ellipse, Arrow, Line and Image...', async () => {
+    // Arrange
+    const sent: Command[] = [];
+    const h = { ...host, dispatch: async (c: Command) => { sent.push(c); } } as MenuHost;
     // Act
-    const items = insertMenu(host, at({})).insert ?? [];
+    const items = insertMenu(h, at({})).insert ?? [];
+    for (const i of items.filter((x) => x.label === 'Arrow' || x.label === 'Line')) (i.click as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
     // Assert
-    expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Image…']);
+    expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Arrow', 'Line', 'Image…']);
+    expect(sent).toEqual<Command[]>([{ type: 'build.insert', kind: 'arrow' }, { type: 'build.insert', kind: 'line' }]);
     expect(shapes(items).every((i) => i.enabled)).toBe(true);
     expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(true);
   });
@@ -459,6 +491,7 @@ describe('the Insert menu', () => {
     [{ canEdit: false }, false],
     [{ playing: true }, false],
     [{ hold: null }, false],
+    [{ presenting: true }, false],
   ])('enablement at %j is %s', (p, enabled) => {
     // Act
     const items = insertMenu(host, at(p)).insert ?? [];
@@ -536,6 +569,94 @@ describe('the canvas delete message', () => {
     ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
     // Assert
     expect(asked).toEqual(['c5-eye']);
+  });
+});
+
+describe('the canvas arrow message', () => {
+  const ARR = { ...SELECTED, id: 'arr', tag: 'svg' };
+  const MSG = { kind: 'canvas', type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  function arrowEditing(refuse?: string, edit?: () => Promise<EditResult>) {
+    const e = editing();
+    const sent: EditOp[] = [];
+    e.ctl.edits.service = {
+      edit: async (op) => {
+        sent.push(op);
+        if (edit) return edit();
+        if (refuse) throw new SidecarError({ kind: 'remote', error: { code: ErrorCode.editFailed, message: refuse, data: { code: 'arrow-edited' } } });
+        return { ok: true, diagnostics: [], changed: ['s.html'], inverse: { patches: [{ file: 's.html', range: [0, 1], newText: 'a' }], digests: {} } }; },
+      revert: async () => { throw new Error('unused'); },
+    };
+    e.store.patch('editing', { canEdit: true, selection: ARR });
+    const calls: unknown[] = [];
+    const bridge = { enable: async (_s: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...ARR, id } : null; } } as unknown as CanvasBridge;
+    return { ...e, sent, calls, bridge };
+  }
+
+  it('gives one setArrow edit for the selected arrow, then reselects it after the reload', async () => {
+    // Arrange
+    const { store, ctl, sent, calls, bridge } = arrowEditing();
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    store.patch('editing', { selection: null }); // the reload's own messages may clear it
+    ctl.booted(bridge);
+    await settle();
+    // Assert
+    expect(sent).toEqual<EditOp[]>([{ op: 'setArrow', args: { id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } } }]);
+    expect(ctl.edits.undoStack.map((u) => u.title)).toEqual(['Edit Arrow']);
+    expect(calls).toEqual([['enable', 'arr']]);
+    expect(store.state.editing.selection?.id).toBe('arr');
+  });
+
+  it('is ignored for an id that is not selected', async () => {
+    // Arrange
+    const { ctl, sent } = arrowEditing();
+    // Act
+    ctl.canvasMessage({ ...MSG, id: 'other' });
+    await settle();
+    // Assert
+    expect(sent).toEqual([]);
+  });
+
+  it('shows a refused setArrow\'s reason in the status line', async () => {
+    // Arrange
+    const { store, ctl, sent } = arrowEditing('#arr was edited by hand; edit its markup instead');
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    // Assert
+    expect(sent).toHaveLength(1);
+    expect(store.state.status).toBe('Cannot edit: #arr was edited by hand; edit its markup instead');
+    expect(store.state.error).toBeNull();
+    expect(ctl.edits.undoStack).toEqual([]);
+  });
+
+  it('keeps no pending selection after a setArrow that changed nothing (no reload follows)', async () => {
+    // Arrange
+    const unchanged = async (): Promise<EditResult> => ({ ok: true, diagnostics: [], changed: [], inverse: { patches: [], digests: {} } });
+    const { store, ctl, calls, bridge } = arrowEditing(undefined, unchanged);
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    store.patch('editing', { selection: { ...SELECTED, id: 'b' } }); // then box #b is clicked
+    ctl.booted(bridge); // a later edit's reload
+    await settle();
+    // Assert
+    expect(ctl.edits.undoStack).toEqual([]);
+    expect(calls).toEqual([['enable', 'b']]);
+  });
+
+  it('puts a setArrow failure that is not a refusal in the error field', async () => {
+    // Arrange
+    const died = async (): Promise<EditResult> => { throw new Error('the sidecar exited'); };
+    const { store, ctl } = arrowEditing(undefined, died);
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    // Assert
+    expect(store.state.error).toBe('the sidecar exited');
+    expect(store.state.status).not.toBe('the sidecar exited');
   });
 });
 
@@ -716,5 +837,101 @@ describe('canvas keys', () => {
     // Assert
     expect(offered).toEqual(['Escape', 'Delete']);
     expect(moved).toEqual([]);
+  });
+});
+
+/** The state with the three parts of the build flag set. */
+function buildState(canEdit: boolean, playing: boolean, presenting: boolean, hold: number | null = 7): AppState {
+  return {
+    ...initialState,
+    document: { ...initialState.document, holds: [D4C] },
+    editing: { ...initialState.editing, canEdit },
+    playback: { ...initialState.playback, playing, selectedHold: hold },
+    present: { ...initialState.present, running: presenting },
+  };
+}
+
+describe('canBuild', () => {
+  it.each([
+    [true, false, false, true],
+    [false, false, false, false],
+    [true, true, false, false],
+    [true, false, true, false],
+  ])('canEdit %s, playing %s, presenting %s gives %s', (canEdit, playing, presenting, expected) => {
+    // Act, Assert
+    expect(canBuild(buildState(canEdit, playing, presenting))).toBe(expected);
+  });
+
+  it('is wider than canInsert only by the selected beat', () => {
+    // Arrange
+    const noBeat = buildState(true, false, false, null);
+    // Act, Assert
+    expect(canBuild(noBeat)).toBe(true);
+    expect(canInsert(noBeat)).toBe(false);
+    expect(canInsert(buildState(true, false, false))).toBe(true);
+  });
+});
+
+/** The buttons in a rendered toolbar, by test id (the toolbar function is called with the store mocked). */
+function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>> {
+  const found = new Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>>();
+  const walk = (n: ReactNode): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(n)) return;
+    const id = n.props['data-testid'];
+    if (n.type === 'button' && id) found.set(id, n as never);
+    walk(n.props.children);
+  };
+  walk(tree);
+  return found;
+}
+
+describe('the BuildToolbar selftest hook', () => {
+  it('names each tool by a stable test id and sends its command', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, false);
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    for (const t of BUILD_TOOLS) buttons.get(buildToolTestId(t.id))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow']);
+    expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow', 'build.tool.image']);
+    expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
+    expect(toolbar.sent).toEqual<Command[]>([
+      { type: 'build.insert', kind: 'text' }, { type: 'build.insert', kind: 'box' },
+      { type: 'build.insert', kind: 'ellipse' }, { type: 'build.insert', kind: 'arrow' }, { type: 'build.insertImage' },
+    ]);
+    for (const t of BUILD_TOOLS) expect(commandSchema.safeParse(t.command).success).toBe(true);
+  });
+
+  it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, false, null);
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+  });
+
+  it('disables every tool while presenting', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, true);
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+  });
+
+  it('disables every tool while the flag is off and shows the extra tools', () => {
+    // Arrange
+    toolbar.state = buildState(true, true, false);
+    // Act
+    const html = renderToStaticMarkup(createElement(BuildToolbar, { extraTools: createElement('button', { 'data-testid': 'build.tool.extra' }) }));
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+    expect(html).toContain('data-testid="build.toolbar"');
+    expect(html).toContain('data-testid="build.tool.extra"');
   });
 });

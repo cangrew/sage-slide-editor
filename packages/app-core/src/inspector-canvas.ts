@@ -14,6 +14,12 @@ export interface CanvasRect {
   h: number;
 }
 
+/** A point in stage px. */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
 /** An element's computed text formatting, as the canvas reports it. */
 export interface CanvasTextInfo {
   bold: boolean;
@@ -135,9 +141,12 @@ export type CanvasMessage =
   | { type: 'menu'; id?: string; x: number; y: number }
   /** Building: an image file dropped at stage point (x, y); data is base64, at most MAX_DROP_BYTES. */
   | { type: 'drop'; name: string; mime: string; data: string; x: number; y: number }
+  /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
+  | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
+const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
@@ -245,6 +254,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       if (name === undefined || mime === undefined || data === undefined || x === undefined || y === undefined) return undefined;
       if (!isDropName(name) || !DROP_MIME.test(mime) || data.length > MAX_DROP_BASE64 || !BASE64.test(data)) return undefined;
       return { type: 'drop', name, mime, data, x, y };
+    }
+    case 'arrow': {
+      const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
+      return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
     }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;

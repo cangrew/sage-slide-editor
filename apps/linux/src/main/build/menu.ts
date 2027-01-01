@@ -1,10 +1,11 @@
 // Direct building's menu items, merged into the application menu (main/menu.ts): the Insert menu
-// and Edit > Duplicate, and Format > Arrange. Arrow and Line join Insert with the arrow endpoint edits.
+// and Edit > Duplicate, and Format > Arrange. A line is an arrow without heads (the controller asks
+// talk.compose for head none).
 import type { MenuItemConstructorOptions } from 'electron';
-import type { AppState } from '../../shared/state.ts';
+import { canInsert, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection } from '../../shared/commands/build.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
-import { isElementId, selectedBeat } from './controller.ts';
+import { isElementId } from './controller.ts';
 
 const ARRANGE_ITEMS: readonly [string, string, ArrangeDirection][] = [
   ['Bring to Front', 'CmdOrCtrl+Shift+]', 'front'],
@@ -24,11 +25,6 @@ export function arrangeMenu(host: MenuHost, s: AppState): MenuItemConstructorOpt
   return ARRANGE_ITEMS.map(([label, accelerator, to]) => ({ label, accelerator, enabled, click: run(host, { type: 'build.arrange', to }) }));
 }
 
-/** An insert can run now: an editable, paused canvas at a hold with a beat. */
-export function canInsert(s: AppState): boolean {
-  return s.editing.canEdit && !s.playback.playing && !!selectedBeat(s);
-}
-
 /** A duplicate can run now: an editable, paused canvas with an object that has an id selected, no text being edited. */
 export function canDuplicate(s: AppState): boolean {
   const id = s.editing.selection?.id;
@@ -41,6 +37,8 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
     { label: 'Text', enabled, click: run(host, { type: 'build.insert', kind: 'text' }) },
     { label: 'Box', enabled, click: run(host, { type: 'build.insert', kind: 'box' }) },
     { label: 'Ellipse', enabled, click: run(host, { type: 'build.insert', kind: 'ellipse' }) },
+    { label: 'Arrow', enabled, click: run(host, { type: 'build.insert', kind: 'arrow' }) },
+    { label: 'Line', enabled, click: run(host, { type: 'build.insert', kind: 'line' }) },
     { type: 'separator' },
     { label: 'Image…', enabled, click: run(host, { type: 'build.insertImage' }) },
   ];
