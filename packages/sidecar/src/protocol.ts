@@ -12,7 +12,8 @@
 // tests/rpc/*.json.
 
 import {
-  CATEGORIES, MAX_SECONDS, PRESET_ID, RELATIVE_PROPS, parsePreset, parseTheme,
+  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MAX_SECONDS, MAX_SUB, PRESET_ID, RELATIVE_PROPS, SUB_SELECTOR,
+  cssProblem, parsePreset, parseTheme,
   type LoweredCall, type Preset, type PresetScope, type Theme,
 } from '@sage/core';
 
@@ -1353,7 +1354,8 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
 // presets-protocol.test.ts and app-core's preset-protocol.ts. Implementation: src/presets/.
 // =======================================================================================
 
-/** Where a preset lives: built into the app, the open talk's presets member, or the personal library. */
+/** Where a preset lives: built into the app, the open talk's presets member, or the personal library.
+ *  The single definition: presets/library.ts aliases it as LibraryScope. */
 export type PresetWireScope = PresetScope | 'library';
 export const PRESET_SCOPES: readonly PresetWireScope[] = ['builtin', 'talk', 'library'];
 
@@ -1405,7 +1407,9 @@ export interface PresetMethods {
 export type PresetMethodName = keyof PresetMethods;
 export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = ['presets.list', 'presets.get', 'presets.expand'];
 /** The preview expands on every debounced change, so it must not wait behind a build. list and get
- *  are queued so they see the talk's presets after an earlier edit. */
+ *  are queued so they see the talk's presets after an earlier edit. expand by id with scope 'talk'
+ *  may therefore run against the talk as it was before an edit still in the queue: it can be one
+ *  edit stale, and the preview re-expands on its next debounce. The doc form has no such dependency. */
 export const PRESET_CONCURRENT: readonly PresetMethodName[] = ['presets.expand'];
 
 export const PresetErrorCode = {
@@ -1413,7 +1417,9 @@ export const PresetErrorCode = {
   PresetInvalid: -32040,
 } as const;
 
-const presetId = (v: unknown) => typeof v === 'string' && PRESET_ID.test(v);
+/** Keeps <id>.sagepreset well under the 255 byte filename limit. */
+const MAX_PRESET_ID = 128;
+const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
 const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
 const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
 const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
@@ -1421,21 +1427,38 @@ const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
   ...oneOf(v.scope, PRESET_SCOPES, `${at}.scope`),
   ...want(v.path === undefined || presetPath(v.path), `${at}.path: expected an absolute .sagepreset path`),
 ];
+/** Results carry path exactly for library presets. */
+const checkResultPath = (v: Record<string, unknown>, at: string) => v.scope === 'library'
+  ? want(v.path !== undefined, `${at}.path: required for library presets`)
+  : want(v.path === undefined, `${at}.path: only for library presets`);
 const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
-  ...checkScopeAndPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
+  ...checkScopeAndPath(s, at), ...checkResultPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
   ...oneOf(s.category, CATEGORIES, `${at}.category`),
   ...want(isNum(s.dur) && s.dur > 0, `${at}.dur: expected positive seconds`),
   ...want(s.made === undefined || s.made === 'app' || s.made === 'claude', `${at}.made: bad value`),
 ]);
-const kfValues = (k: unknown) => isObj(k) && Object.values(k).every((x) => isNum(x) || isStr(x));
+/** A CSS-bound string must pass the same cssProblem guard the expander applies. */
+const safeCss = (v: unknown, at: string): Problems => {
+  if (!isStr(v)) return [`${at}: expected a string`];
+  const problem = cssProblem(v);
+  return problem === null ? [] : [`${at}: ${problem}`];
+};
+const checkKfValue = (x: unknown, at: string) => (isNum(x) ? [] : isStr(x) ? safeCss(x, at) : [`${at}: expected numbers and strings`]);
+const checkKeyframe = (k: unknown, at: string) => shape(k, at, [], [...KEYFRAME_PROPS], (f) =>
+  Object.entries(f).flatMap(([prop, x]) => checkKfValue(x, `${at}.${prop}`)));
+const isSub = (v: unknown) => isStr(v) && v.length <= MAX_SUB && SUB_SELECTOR.test(v);
 const checkLoweredCall = (x: unknown, at: string) => shape(x, at, ['fn', 'at', 'dur', 'kf', 'kind', 'rel'], ['sub', 'ease', 'stagger'], (c) => [
-  ...oneOf(c.fn, ['anim', 'draw', 'type', 'in', 'out', 'show', 'hide', 'set'], `${at}.fn`),
-  ...want(isNum(c.at) && isNum(c.dur), `${at}.at/dur: expected numbers`),
-  ...checkList(c.kf, `${at}.kf`, (k, a) => want(kfValues(k), `${a}: expected numbers and strings`)),
+  ...oneOf(c.fn, LOWERED_FNS, `${at}.fn`),
+  ...want(isNum(c.at) && c.at >= 0, `${at}.at: expected seconds >= 0`),
+  ...want(isNum(c.dur) && c.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(!Array.isArray(c.kf) || c.kf.length > 0, `${at}.kf: expected at least one keyframe`),
+  ...checkList(c.kf, `${at}.kf`, checkKeyframe),
   ...oneOf(c.kind, CATEGORIES, `${at}.kind`),
   ...checkList(c.rel, `${at}.rel`, (r, a) => oneOf(r, RELATIVE_PROPS, a)),
-  ...optStrAt(c, 'sub', at), ...optStrAt(c, 'ease', at),
-  ...want(c.stagger === undefined || isNum(c.stagger), `${at}.stagger: expected a number`),
+  ...want(!Array.isArray(c.rel) || new Set(c.rel).size === c.rel.length, `${at}.rel: duplicate entries`),
+  ...want(c.sub === undefined || isSub(c.sub), `${at}.sub: expected a class suffix like " .w"`),
+  ...(c.ease === undefined ? [] : safeCss(c.ease, `${at}.ease`)),
+  ...want(c.stagger === undefined || (isNum(c.stagger) && c.stagger >= 0), `${at}.stagger: expected seconds >= 0`),
 ]);
 
 export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Problems } = {
@@ -1460,7 +1483,8 @@ export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Pr
     ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
   ]),
   'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], (v) => [
-    ...checkScopeAndPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+    ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+    ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
   ]),
   'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
     ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),

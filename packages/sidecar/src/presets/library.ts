@@ -5,14 +5,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILTIN_PRESETS, PRESET_ID, parsePreset, presetCatalog, type Preset, type PresetScope } from '@sage/core';
+import { BUILTIN_PRESETS, PRESET_ID, parsePreset, presetCatalog, type Preset } from '@sage/core';
 import { platformDirs } from '../platform-dirs.ts';
+import type { PresetWireScope } from '../protocol.ts';
 
 export const PRESET_EXT = '.sagepreset';
 export const MAX_PRESET_BYTES = 64 * 1024;
 export const MAX_PRESET_DEPTH = 16;
 
-export type LibraryScope = PresetScope | 'library';
+export type LibraryScope = PresetWireScope;
 export interface PresetEntry { id: string; scope: LibraryScope; doc: Preset; path?: string }
 export interface PresetListing { entries: PresetEntry[]; problems: string[]; notes: string[] }
 export interface PresetLibraryOptions { library?: string; builtins?: readonly Preset[] }
