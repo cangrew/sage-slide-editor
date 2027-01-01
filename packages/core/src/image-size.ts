@@ -1,0 +1,92 @@
+// Natural size and type sniffing for the image formats assets.add accepts. Pure byte reads,
+// no decoding: PNG IHDR, JPEG SOF0-2, GIF screen size, WebP VP8/VP8L/VP8X and SVG attributes.
+
+export type ImageKind = 'png' | 'jpeg' | 'gif' | 'webp' | 'svg';
+export interface ImageSize { width: number; height: number }
+
+const EXT_KIND: Readonly<Record<string, ImageKind>> = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', svg: 'svg' };
+const SVG_HEAD_BYTES = 4096;
+const SVG_START = /^﻿?\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>/]/i;
+
+const ascii = (buf: Uint8Array, at: number, len: number) => String.fromCharCode(...buf.subarray(at, at + len));
+const be16 = (buf: Uint8Array, at: number) => (buf[at]! << 8) | buf[at + 1]!;
+const be32 = (buf: Uint8Array, at: number) => ((buf[at]! << 24) | (buf[at + 1]! << 16) | (buf[at + 2]! << 8) | buf[at + 3]!) >>> 0;
+const le16 = (buf: Uint8Array, at: number) => buf[at]! | (buf[at + 1]! << 8);
+const le24 = (buf: Uint8Array, at: number) => buf[at]! | (buf[at + 1]! << 8) | (buf[at + 2]! << 16);
+const sized = (width: number, height: number): ImageSize | null =>
+  Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? { width, height } : null;
+
+/** The image type the magic bytes say, or null for anything unsupported. */
+export function sniff(buf: Uint8Array): ImageKind | null {
+  if (buf.length >= 8 && buf[0] === 0x89 && ascii(buf, 1, 7) === 'PNG\r\n\x1a\n') return 'png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpeg';
+  if (buf.length >= 6 && /^GIF8[79]a$/.test(ascii(buf, 0, 6))) return 'gif';
+  if (buf.length >= 12 && ascii(buf, 0, 4) === 'RIFF' && ascii(buf, 8, 4) === 'WEBP') return 'webp';
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(buf.subarray(0, SVG_HEAD_BYTES));
+  return SVG_START.test(head) ? 'svg' : null;
+}
+
+function pngSize(buf: Uint8Array): ImageSize | null {
+  if (buf.length < 24 || ascii(buf, 12, 4) !== 'IHDR') return null;
+  return sized(be32(buf, 16), be32(buf, 20));
+}
+
+/** Walks the marker segments to the first baseline, extended or progressive frame header. */
+function jpegSize(buf: Uint8Array): ImageSize | null {
+  let at = 2;
+  while (at + 4 <= buf.length) {
+    if (buf[at] !== 0xff) return null;
+    const marker = buf[at + 1]!;
+    if (marker === 0xff) { at += 1; continue; }
+    if (marker === 0xd9 || marker === 0xda) return null;
+    const len = be16(buf, at + 2);
+    if (marker >= 0xc0 && marker <= 0xc2) return at + 9 <= buf.length ? sized(be16(buf, at + 7), be16(buf, at + 5)) : null;
+    at += 2 + len;
+  }
+  return null;
+}
+
+function gifSize(buf: Uint8Array): ImageSize | null {
+  return buf.length < 10 ? null : sized(le16(buf, 6), le16(buf, 8));
+}
+
+function webpSize(buf: Uint8Array): ImageSize | null {
+  const chunk = ascii(buf, 12, 4);
+  if (buf.length < (chunk === 'VP8L' ? 25 : 30)) return null;
+  if (chunk === 'VP8X') return sized(le24(buf, 24) + 1, le24(buf, 27) + 1);
+  if (chunk === 'VP8L') {
+    if (buf[20] !== 0x2f) return null;
+    const bits = (buf[21]! | (buf[22]! << 8) | (buf[23]! << 16) | (buf[24]! << 24)) >>> 0;
+    return sized((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+  }
+  if (chunk === 'VP8 ') {
+    if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return null;
+    return sized(le16(buf, 26) & 0x3fff, le16(buf, 28) & 0x3fff);
+  }
+  return null;
+}
+
+/** A plain number or px length; percentages and other units give NaN. */
+const svgLength = (v: string | undefined) => (v && /^\s*[\d.]+\s*(px)?\s*$/.test(v) ? Number.parseFloat(v) : Number.NaN);
+
+function svgSize(buf: Uint8Array): ImageSize | null {
+  const text = new TextDecoder().decode(buf);
+  const tag = /<svg\b([^>]*)>/i.exec(text)?.[1];
+  if (tag === undefined) return null;
+  const attr = (name: string) => new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(tag)?.[2];
+  const direct = sized(svgLength(attr('width')), svgLength(attr('height')));
+  if (direct) return direct;
+  const box = (attr('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+  return box.length === 4 ? sized(box[2]!, box[3]!) : null;
+}
+
+const READERS: Readonly<Record<ImageKind, (buf: Uint8Array) => ImageSize | null>> = {
+  png: pngSize, jpeg: jpegSize, gif: gifSize, webp: webpSize, svg: svgSize,
+};
+
+/** The natural size of an image, or null when the bytes are not the type `ext` names or cannot be read. */
+export function imageSize(buf: Uint8Array, ext: string): ImageSize | null {
+  const kind = EXT_KIND[ext.toLowerCase().replace(/^\./, '')];
+  if (!kind || sniff(buf) !== kind) return null;
+  return READERS[kind](buf);
+}
