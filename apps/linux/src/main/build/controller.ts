@@ -118,13 +118,7 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
   };
   // Searching skips malformed beats, so one bad beat only refuses the edits that write to it.
   const readable = (): string[] => spine.refs.filter((ref) => out.has(ref) || spine.locate(ref)?.beat?.malformedBuilds === undefined);
-  const find = (of: Finder): At | undefined => {
-    for (const ref of readable()) {
-      const index = of(builds(ref), sel, known);
-      if (index >= 0) return { ref, index };
-    }
-    return undefined;
-  };
+  const find = (of: Finder): At | undefined => firstOf(readable(), builds, of, sel, known);
   const place = (side: TimingSide, of: Finder, kind: Side): At => {
     const at = find(of);
     if (!at) {
@@ -141,6 +135,7 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
   };
   const edit = (side: TimingSide, of: Finder, kind: Side): void => {
     // A preset of another kind (or none known) would leave a step that entranceOf and exitOf cannot find again.
+    if (side.params && !side.preset) throw new Error(`Choose a preset to set the ${kind} params.`);
     if (side.preset && known.get(side.preset) !== kind) throw new Error(`${side.preset} is not a known ${kind} preset.`);
     const at = place(side, of, kind);
     if (side.preset) out.set(at.ref, replacePreset(builds(at.ref), at.index, side.preset, side.params));
@@ -154,14 +149,14 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     if (bad) throw new Error(`The builds of beat ${bad} are not a list; fix talk.json first.`);
     for (const ref of readable()) if (exitOf(builds(ref), sel, known) >= 0) out.set(ref, removeExit(builds(ref), sel, known));
   } else if (args.leaves) edit(args.leaves, exitOf, 'exit');
-  // Beats are in play order; inside one beat, steps compare by their start in seconds when both
-  // resolve, else by index. An exit before the entrance hides the element early.
-  const [inAt, outAt] = [find(entranceOf), find(exitOf)];
-  if (inAt && outAt && leavesFirst(spine.refs, builds, inAt, outAt)) {
+  // Refuse only an inversion this edit creates, so a talk that already hides #x first stays editable.
+  const original = (ref: string): Builds => spine.locate(ref)?.beat?.builds ?? [];
+  if (leavesFirst(spine.refs, builds, readable(), sel, known) && !leavesFirst(spine.refs, original, readable(), sel, known)) {
     const fix = args.leaves && args.leaves !== 'never' ? 'a later beat or time for Leaves' : 'an earlier beat or time for Appears';
     throw new Error(`${sel} would leave before it appears; choose ${fix}.`);
   }
-  return out;
+  // A beat whose builds come out the same is not written, so an unchanged plan makes no undo step.
+  return new Map([...out].filter(([ref, next]) => JSON.stringify(next) !== JSON.stringify(original(ref))));
 }
 
 /** The beat-relative start of step index: t for a beat step, the previous start plus t for with; after is unknown. */
@@ -174,11 +169,24 @@ function stepStart(builds: Builds, index: number): number | undefined {
   return prev === undefined ? undefined : prev + t;
 }
 
-/** Whether the exit at outAt plays before the entrance at inAt. */
-function leavesFirst(refs: readonly string[], builds: (ref: string) => Builds, inAt: At, outAt: At): boolean {
+const firstOf = (refs: readonly string[], builds: (ref: string) => Builds, of: Finder, sel: string, known: KnownPresets): At | undefined => {
+  for (const ref of refs) {
+    const index = of(builds(ref), sel, known);
+    if (index >= 0) return { ref, index };
+  }
+  return undefined;
+};
+
+/**
+ * Whether sel's first exit plays before its first entrance. Beats are in play order; inside one
+ * beat, steps compare by their start in seconds, and an unknown start (after) is never refused.
+ */
+function leavesFirst(refs: readonly string[], builds: (ref: string) => Builds, readable: readonly string[], sel: string, known: KnownPresets): boolean {
+  const [inAt, outAt] = [firstOf(readable, builds, entranceOf, sel, known), firstOf(readable, builds, exitOf, sel, known)];
+  if (!inAt || !outAt) return false;
   const beats = refs.indexOf(outAt.ref) - refs.indexOf(inAt.ref);
   if (beats !== 0) return beats < 0;
   const [inT, outT] = [stepStart(builds(inAt.ref), inAt.index), stepStart(builds(outAt.ref), outAt.index)];
-  if (inT !== undefined && outT !== undefined && inT !== outT) return outT < inT;
-  return outAt.index < inAt.index;
+  if (inT === undefined || outT === undefined) return false;
+  return inT !== outT ? outT < inT : outAt.index < inAt.index;
 }

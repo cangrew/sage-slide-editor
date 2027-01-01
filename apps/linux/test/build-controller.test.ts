@@ -5,7 +5,7 @@ import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { EditOp } from '@sage/app-core/edit-protocol';
-import { BuildController, LOCKED_TIMING_STATUS, PLAYING_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, LOCKED_TIMING_STATUS, PLAYING_STATUS, planTiming } from '../src/main/build/controller.ts';
 
 function spineWith(a: unknown, b: unknown = []): SpineSnapshot {
   const beats = [{ id: 'a', label: 'A', builds: a }, { id: 'b', label: 'B', builds: b }];
@@ -323,3 +323,44 @@ describe('BuildController.timing (second review)', () => {
     expect(commandSchema.safeParse({ type: 'build.timing', id, leaves: 'never' }).success).toBe(false);
   });
 });
+
+describe('BuildController.timing (third review)', () => {
+  it('moves the entrance into a beat whose exit starts after another step', async () => {
+    // Arrange: the exit starts after #y ends, so the moved entrance at 0.5 s still plays first.
+    const exit = { sel: '#x', effect: 'out', start: 'after' };
+    const { ctl, applied } = setup(true, spineWith([{ sel: '#x', effect: 'in', t: 0.5 }], [{ sel: '#y', effect: 'in', t: 0 }, exit]));
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    // Assert
+    expect(ok).toBe(true);
+    expect(applied).toHaveLength(1);
+  });
+
+  it('rejects params without a preset', () => {
+    const parsed = commandSchema.safeParse({ type: 'build.timing', id: 'x', appears: { params: { from: 'right' } } });
+    expect(parsed.success).toBe(false);
+    expect(planTimingThrows({ appears: { params: { from: 'right' } } })).toMatch(/Choose a preset to set the entrance params/);
+  });
+
+  it('edits the timing of an element that already hides before it shows', async () => {
+    // Arrange: a hide at beat a, then a show at beat b; a t change does not create the inversion.
+    const { ctl, applied } = setup(true, spineWith([{ sel: '#x', effect: 'hide', t: 0 }], [{ sel: '#x', effect: 'show', t: 0 }]));
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { t: 1 } });
+    // Assert
+    expect(ok).toBe(true);
+    expect(applied).toEqual([{ op: 'setBuilds', args: { ref: 'c1.b', builds: [{ sel: '#x', effect: 'show', t: 1 }] } }]);
+  });
+
+  it('applies nothing when the builds come out unchanged', async () => {
+    const { ctl, applied } = setup(true, spineWith([{ sel: '#x', effect: 'in', t: 0.5 }]));
+    expect(await ctl.timing({ id: 'x', appears: { t: 0.5 } })).toBe(true);
+    expect(applied).toEqual([]);
+  });
+});
+
+function planTimingThrows(args: Omit<Parameters<typeof planTiming>[1], 'id'>): string {
+  const spine = spineWith([{ sel: '#x', preset: 'fly-in', t: 0, params: { from: 'left' } }]);
+  try { planTiming(spine, { id: 'x', ...args }, KNOWN); } catch (e) { return (e as Error).message; }
+  return 'no error';
+}
