@@ -144,6 +144,15 @@ describe('edit transforms', () => {
     expect(setParams(builds(), 1, { n: null })[1]).not.toHaveProperty('params.n');
   });
 
+  it('rejects non-finite numbers, invalid rows and a preset dur of 0, and keeps key order and empty params out', () => {
+    expect(() => setTiming(builds(), 0, { t: NaN })).toThrow(RangeError);
+    expect(() => setParams(builds(), 1, { n: Infinity })).toThrow(RangeError);
+    expect(() => setTiming(['junk'], 0, { t: 1 })).toThrow(RangeError);
+    expect(setTiming(builds(), 1, { dur: 0 })[1]).not.toHaveProperty('dur');
+    expect(Object.keys(setTiming(frozen([{ sel: '#p', effect: 'in', dur: 2, x: 40, t: 0.5 }]), 0, { t: 1 })[0] as object)).toStrictEqual(['sel', 'effect', 'dur', 'x', 't']);
+    expect(setParams(frozen([{ sel: '#p', preset: 'x', t: 0 }]), 0, { n: null })).toStrictEqual([{ sel: '#p', preset: 'x', t: 0 }]);
+  });
+
   it('resets a with step that becomes the first row to the beat', () => {
     expect(removeStep(removeStep(builds(), 0), 0)).toStrictEqual([{ sel: '#p', preset: 'fade-out', start: 'beat', t: 1 }]);
     expect(moveStep(builds(), 2, 0)[0]).toMatchObject({ preset: 'fade-out', start: 'beat', t: 1 });

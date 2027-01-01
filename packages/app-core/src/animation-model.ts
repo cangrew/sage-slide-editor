@@ -132,7 +132,11 @@ const EFFECT_OPTION_KEYS = ['x', 'y', 'scale', 'blur'] as const;
 const ENTRANCE_EFFECTS: readonly unknown[] = ['in', 'show'];
 const EXIT_EFFECTS: readonly unknown[] = ['out', 'hide'];
 
-const clampSeconds = (v: number): number => Math.min(MAX_SECONDS, Math.max(0, v));
+function checkFinite(v: number): number {
+  if (!Number.isFinite(v)) throw new RangeError(`${v} is not a finite number`);
+  return v;
+}
+const clampSeconds = (v: number): number => Math.min(MAX_SECONDS, Math.max(0, checkFinite(v)));
 const asStep = (v: unknown): Step => (isRecord(v) ? v : {});
 
 function checkIndex(builds: Builds, index: number, end = builds.length - 1): void {
@@ -148,7 +152,9 @@ function resetFirst(builds: readonly unknown[]): unknown[] {
 
 function updateStep(builds: Builds, index: number, update: (step: Step) => Step): unknown[] {
   checkIndex(builds, index);
-  return resetFirst(builds.map((s, i) => (i === index ? update(asStep(s)) : s)));
+  const target = builds[index];
+  if (!isRecord(target)) throw new RangeError(`build step ${index} is not an object and can only be moved or removed`);
+  return resetFirst(builds.map((s, i) => (i === index ? update(target) : s)));
 }
 
 /** Inserts step at index (default: the end). A step without start starts at the beat when first, else after the previous. */
@@ -176,17 +182,21 @@ export function setStart(builds: Builds, index: number, start: StepStart): unkno
   return updateStep(builds, index, (s) => ({ ...s, start, ...(start === 'beat' && typeof s.t !== 'number' ? { t: 0 } : {}) }));
 }
 
-/** Sets t and dur, clamped to 0..MAX_SECONDS; a null dur falls back to the effect's default. */
+/** Sets t and dur in place, clamped to 0..MAX_SECONDS; a null dur, or 0 on a preset step (core rejects it), uses the default. */
 export function setTiming(builds: Builds, index: number, timing: { t?: number; dur?: number | null }): unknown[] {
-  return updateStep(builds, index, ({ dur: oldDur, ...s }) => {
-    const dur = timing.dur === undefined ? oldDur : timing.dur === null ? undefined : clampSeconds(timing.dur);
-    return { ...s, ...(timing.t === undefined ? {} : { t: clampSeconds(timing.t) }), ...(dur === undefined ? {} : { dur }) };
+  return updateStep(builds, index, (s) => {
+    const next = timing.t === undefined ? s : { ...s, t: clampSeconds(timing.t) };
+    if (timing.dur === undefined) return next;
+    const dur = timing.dur === null ? 0 : clampSeconds(timing.dur);
+    if (dur > 0 || (timing.dur !== null && s.preset === undefined)) return { ...next, dur };
+    return Object.fromEntries(Object.entries(next).filter(([k]) => k !== 'dur'));
   });
 }
 
 function clampParam(value: unknown, def: Preset['params'][string] | undefined): unknown {
-  if (def?.type !== 'number' || typeof value !== 'number') return value;
-  return Math.min(def.max ?? Infinity, Math.max(def.min ?? -Infinity, value));
+  if (typeof value !== 'number') return value;
+  const v = checkFinite(value);
+  return def?.type === 'number' ? Math.min(def.max ?? Infinity, Math.max(def.min ?? -Infinity, v)) : v;
 }
 
 /** Merges params into the step's params; a null value removes one, and numbers are clamped to defs. */
@@ -194,7 +204,8 @@ export function setParams(builds: Builds, index: number, params: Record<string, 
   return updateStep(builds, index, (s) => {
     const merged = { ...(isRecord(s.params) ? s.params : {}), ...params };
     const kept = Object.entries(merged).filter(([, v]) => v !== null).map(([k, v]) => [k, clampParam(v, defs[k])]);
-    return { ...s, params: Object.fromEntries(kept) };
+    const { params: _old, ...rest } = s;
+    return kept.length > 0 ? { ...s, params: Object.fromEntries(kept) } : rest;
   });
 }
 
