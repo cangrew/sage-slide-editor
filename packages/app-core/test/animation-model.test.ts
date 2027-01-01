@@ -5,6 +5,7 @@ import {
   setParams, setStart, setTiming,
 } from '../src/animation-model.ts';
 import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
+import { BeatSchema } from '../../core/src/schema.ts';
 import { SpineSnapshot } from '../src/inspector.ts';
 import { fixtureJSON, rpcDir } from './support/fixtures.ts';
 
@@ -247,6 +248,15 @@ describe('copyAnimations', () => {
     for (const bad of ['r, #q', 'a.b', '']) {
       expect(() => copyAnimations(talk(), noCues, 'p', [bad])).toThrow(RangeError);
       expect(() => copyAnimations(talk(), noCues, bad, ['q'])).toThrow(RangeError);
+    }
+  });
+
+  it('accepts exactly the ids that core accepts', () => {
+    for (const id of ['r', 'a-b_9', 'Z', 'a.b', 'a b', '#r', 'é', '']) {
+      const coreOk = BeatSchema.safeParse({ id, label: id }).success;
+      const paints = () => copyAnimations(talk(), noCues, 'p', [id]);
+      if (coreOk) expect(paints).not.toThrow();
+      else expect(paints).toThrow(RangeError);
     }
   });
 });

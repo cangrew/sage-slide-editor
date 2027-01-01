@@ -255,10 +255,11 @@ export interface CopyAnimationsResult {
   edits: { beat: string; builds: unknown[] }[];
   /** The source's JS rows, not copied here (B6.12 converts the editable ones). */
   jsRows: JsRow[];
+  /** jsRows.length. Build steps that reach the source only through a non-exact sel are neither copied nor counted. */
   skipped: number;
 }
 
-/** Core's element Id pattern (packages/core/src/schema.ts), so '#id' selects exactly that element. */
+/** Core's element Id pattern (packages/core/src/schema.ts), so '#id' selects exactly that element; a test keeps them in step. */
 const ELEMENT_ID = /^[A-Za-z0-9_-]+$/;
 
 function idSelector(id: string): string {
