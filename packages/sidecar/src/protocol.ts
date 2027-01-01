@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import { MADE_BY, PRIMITIVE_KINDS, parseTheme, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -307,6 +307,8 @@ export type ArrowHead = 'end' | 'both' | 'none';
 export const ARROW_HEADS: readonly ArrowHead[] = ['end', 'both', 'none'];
 export const MIN_ARROW_WIDTH = 1;
 export const MAX_ARROW_WIDTH = 24;
+/** An insertElement arrow: endpoints in stage px, head (default end) and width (default 2). */
+export interface InsertArrow { from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number }
 
 export interface StyleArgs {
   left?: number | string | null; top?: number | string | null; width?: number | string | null; height?: number | string | null; fontSize?: number | string | null;
@@ -335,10 +337,15 @@ export interface LeafEditOps {
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /**
+   * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
+   * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
+   */
+  insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
 }
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -383,6 +390,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const optStr = (v: unknown) => v === undefined || isStr(v);
 const nullable = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
 const isBool = (v: unknown) => typeof v === 'boolean';
+const isId = (v: unknown) => isStr(v) && /^[^\s>]+$/.test(v);
+const isOneOf = (values: readonly string[]) => (v: unknown) => isStr(v) && values.includes(v);
 
 function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: boolean, ok: (v: unknown) => boolean, what: string]>): Problems {
   if (!isObj(a)) return [`${at}: expected an object`];
@@ -396,6 +405,10 @@ const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknow
 const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
 const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
 const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
+const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
+const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'], ['head', 'width']).length === 0 &&
+  isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
+const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
 const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
@@ -409,7 +422,7 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
   setArrow: {
     id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
-    head: [false, (v) => (ARROW_HEADS as readonly unknown[]).includes(v), 'end, both or none'],
+    head: [false, isHead, 'end, both or none'],
     width: [false, isArrowWidth, `a number from ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`], scene: [false, isStr, 'a string'],
   },
   insertBeat: {
@@ -424,6 +437,12 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  insertElement: {
+    kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
+    arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
+    box: [false, (v) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum), '{x, y, w, h} as finite numbers'],
+    text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {
@@ -474,7 +493,15 @@ function checkEditOp(p: unknown, at: string, inBatch = false): Problems {
   const problems = keys(p, at, ['op', 'args']);
   if (p.op === 'batch') return [...problems, ...(inBatch ? [`${at}.op: a batch cannot contain a batch`] : checkBatchArgs(p.args, `${at}.args`))];
   if (!LEAF_OPS.includes(p.op as LeafOpName)) return [...problems, `${at}.op: expected one of ${(inBatch ? LEAF_OPS : EDIT_OPS).join(', ')}`];
-  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName])];
+  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName]), ...(p.op === 'insertElement' ? checkInsertGeometry(p.args, `${at}.args`) : [])];
+}
+
+/** insertElement: kind arrow takes `arrow` and no box, every other kind `box` and no arrow. */
+function checkInsertGeometry(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [];
+  return a.kind === 'arrow'
+    ? want('arrow' in a && !('box' in a), `${at}: an arrow takes arrow {from, to} and no box`)
+    : want('box' in a && !('arrow' in a), `${at}: a ${String(a.kind)} takes a box and no arrow`);
 }
 
 function checkBatchArgs(a: unknown, at: string): Problems {

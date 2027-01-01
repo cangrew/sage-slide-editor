@@ -1,8 +1,8 @@
-// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, setArrow. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, setArrow, insertElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
-import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
+import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { arrowParts, readArrow, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec } from './primitives.ts';
+import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 function byId(scene: SourceFile, id: string): SceneElement {
@@ -33,6 +33,123 @@ function hasDuplicateAttr(text: string, el: SceneElement, name: string): boolean
   const tag = text.slice(st.startOffset, st.endOffset).replace(/"[^"]*"|'[^']*'/g, (m) => " ".repeat(m.length));
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return (tag.match(new RegExp(`\\s${esc}(?=[\\s=/>])`, "gi"))?.length ?? 0) > 1;
+}
+
+/** The whitespace that starts the line before `offset`, or null when other text precedes it there. */
+function lineIndent(text: string, offset: number): string | null {
+  const lead = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset);
+  return /^[ \t]*$/.test(lead) ? lead : null;
+}
+
+/** One indentation unit, a tab when the parent is tab-indented, else two spaces. */
+const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
+
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+
+/** True when the element is still open where its source range ends (an implied end tag, as in `<p>a</div>`). */
+function isImplicitlyClosed(text: string, el: SceneElement): boolean {
+  if (el.loc.endTag || VOID_TAGS.has(el.tag)) return false;
+  const st = el.loc.startTag;
+  return !st || !text.slice(st.startOffset, st.endOffset).endsWith('/>');
+}
+
+/**
+ * A patch that inserts `html` as the index-th element child of `parent` (default: last). It
+ * goes on its own line at the previous sibling's indentation (the next sibling's when it is
+ * first), inline when that sibling shares its line, and an empty parent gets the parent's
+ * indentation plus one unit.
+ */
+export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: string, index?: number): Patch {
+  const text = scene.text, st = parent.loc.startTag, et = parent.loc.endTag;
+  if (!st || !et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset && e.loc.endOffset === parent.loc.endOffset && e.tag === parent.tag);
+  if (me === -1) throw new EditError('stale-path', `the parent <${parent.tag}> is not in ${scene.path}`);
+  const kids = els.filter((e) => e.parent === me);
+  const at = index ?? kids.length;
+  if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const patch = (offset: number, newText: string): Patch => ({ file: scene.path, range: [offset, offset], newText });
+  const prev = kids[at - 1];
+  if (prev) {
+    if (isImplicitlyClosed(text, prev)) throw new EditError('no-end-tag', `the <${prev.tag}> before index ${at} has no explicit end tag`);
+    const ind = lineIndent(text, prev.loc.startOffset);
+    return patch(prev.loc.endOffset, ind === null ? html : eol + ind + html);
+  }
+  const next = kids[0];
+  if (next) {
+    const ind = lineIndent(text, next.loc.startOffset);
+    return patch(next.loc.startOffset, ind === null ? html : html + eol + ind);
+  }
+  const own = lineIndent(text, st.startOffset) ?? '';
+  const closeOnOwnLine = text.slice(st.endOffset, et.startOffset).includes('\n');
+  return patch(st.endOffset, eol + own + indentUnit(own) + html + (closeOnOwnLine ? '' : eol + own));
+}
+
+/** An arrow insert's endpoints (stage px), head (default end) and shaft width (default 2). */
+export interface InsertArrow {
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head?: ArrowHead;
+  width?: number;
+}
+
+export interface InsertElementArgs {
+  kind: PrimitiveKind | 'arrow';
+  /** The id of the .scene element the new element goes in. */
+  root: string;
+  id: string;
+  /** Every kind but arrow; an arrow takes `arrow` instead. */
+  box?: PrimitiveBox;
+  arrow?: InsertArrow;
+  text?: string;
+  src?: string;
+  alt?: string;
+  made?: MadeBy;
+  /** Position among the root's element children (default: last). */
+  index?: number;
+}
+
+/**
+ * True when a browser resolves src to a file under the talk root. URL parsing drops leading controls and
+ * spaces and any tab or newline (so ' java\tscript:' is still a script URL), and reads a backslash as a
+ * slash (so two leading backslashes make a network path). After that the ref must be local, not start at '/', and have
+ * no '..' segment, written plainly or percent-encoded.
+ */
+function isTalkFileRef(src: string): boolean {
+  const ref = src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, '').replace(/\\/g, '/');
+  if (!isLocalRef(ref) || ref.startsWith('/')) return false;
+  return !ref.split(/[?#]/)[0]!.split('/').some((seg) => /^(?:\.|%2e){2}$/i.test(seg));
+}
+
+/** The template() markup for an insert: an arrow takes `arrow` and no box, every other kind a box and no arrow. */
+function primitiveHtml({ kind, root: _root, index: _index, box, arrow, ...opts }: InsertElementArgs): string {
+  if (kind === 'arrow') {
+    if (!arrow || box) throw new Error('an arrow takes arrow {from, to} and no box');
+    return template('arrow', { id: opts.id, ...(opts.made ? { made: opts.made } : {}), ...arrow });
+  }
+  if (!box || arrow) throw new Error(`a ${kind} takes a box and no arrow`);
+  return template(kind, { ...opts, box });
+}
+
+/** Insert a primitive (template()) into the .scene element #root of this file. */
+export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
+  const { kind, root, index } = args;
+  const els = sceneElements(scene.text);
+  const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
+  if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
+  if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
+  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
+  if (kind === 'image' && args.src && !isTalkFileRef(args.src)) {
+    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${args.src}"`);
+  }
+  let html: string;
+  try {
+    html = primitiveHtml(args);
+  } catch (e) {
+    throw new EditError('bad-element', (e as Error).message);
+  }
+  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, roots[0]!, html, index)]);
 }
 
 /** Where a new attribute goes: just before `>` or `/>` of the start tag. */

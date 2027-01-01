@@ -155,6 +155,15 @@ enum RPCFixtures {
         #expect(EditOp.setArrow(id: "a", from: ArrowPoint(x: 0, y: 0), to: ArrowPoint(x: 9, y: 9)).title == "Edit Arrow")
     }
 
+    @Test func insertElementArrowDecodesTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.insertElement-arrow.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let arrow = InsertElementArgs.Arrow(from: ArrowPoint(x: 200, y: 300), to: ArrowPoint(x: 600, y: 300), head: "both", width: 4)
+        #expect(op == .insertElement(InsertElementArgs(kind: .arrow, root: "c5", id: "c5-arrow", arrow: arrow, made: .claude)))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""arrow":"#) && !json.contains(#""box""#))
+    }
+
     @Test func parseErrorKeepsNullId() throws {
         let message = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("error.parse-error.json"))
         #expect(message.id == nil)
