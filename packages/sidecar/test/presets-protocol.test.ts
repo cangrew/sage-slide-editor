@@ -190,4 +190,19 @@ describe('presets.* handlers', () => {
       expect(error?.data?.problems?.length).toBeGreaterThan(0);
     }
   });
+
+  it('still lists built-in and library presets while talk.json cannot be read', async () => {
+    const file = path.join(talk.root, 'talk.json');
+    const good = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, '{"format": "sage-talk/1", ');
+    try {
+      const r = await ok('presets.list');
+      expect(ids(r)).toContain('builtin:fly-in');
+      expect(ids(r).filter((x) => !x.startsWith('builtin:'))).toEqual(['library:wipe-out']);
+      expect((r as unknown as PresetsListResult).problems[0]).toMatch(/^talk\.json: /);
+      expect((await call('presets.get', { id: 'pulse', scope: 'talk' })).error?.code).toBe(PresetErrorCode.PresetInvalid);
+    } finally {
+      fs.writeFileSync(file, good);
+    }
+  });
 });

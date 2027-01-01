@@ -1,6 +1,7 @@
 // presets/rpc.ts: the presets.* read methods (docs/rpc.md "Presets") over PresetLibrary. The talk's
 // presets member comes from talkPresets, which gives undefined when no talk is open, so list and
-// the built-in and library scopes work without a talk.
+// the built-in and library scopes work without a talk. A talk.json that cannot be read (mid-save,
+// say) counts as no talk presets, with the reason in the list problems.
 import { expandPreset, parsePreset, type Preset } from '@sage/core';
 import {
   PresetErrorCode, RpcError,
@@ -9,7 +10,7 @@ import {
 } from '../protocol.ts';
 import type { PresetEntry, PresetLibrary } from './library.ts';
 
-/** The open talk's raw talk.json presets member, or undefined with no talk open. */
+/** The open talk's raw talk.json presets member, or undefined with no talk open. May throw. */
 export type TalkPresets = () => Promise<unknown>;
 
 const invalid = (field: string, message: string) => new RpcError(PresetErrorCode.PresetInvalid, message, { problems: [`${field}: ${message}`] });
@@ -23,12 +24,13 @@ export class PresetReader {
   constructor(private readonly library: PresetLibrary, private readonly talkPresets: TalkPresets) {}
 
   async list(): Promise<PresetsListResult> {
-    const r = this.library.list(await this.talkPresets());
-    return { presets: r.entries.map(summary), problems: r.problems, notes: r.notes };
+    const { raw, problem } = await this.talk();
+    const r = this.library.list(raw);
+    return { presets: r.entries.map(summary), problems: problem ? [problem, ...r.problems] : r.problems, notes: r.notes };
   }
 
   async get({ id, scope }: PresetsGetParams): Promise<PresetsGetResult> {
-    const e = this.library.get(id, scope, scope === 'talk' ? await this.talkPresets() : undefined);
+    const e = this.library.get(id, scope, scope === 'talk' ? (await this.talk()).raw : undefined);
     if (!e) throw invalid('id', `no ${scope} preset "${id}"`);
     return { id: e.id, scope: e.scope, doc: e.doc, ...(e.path ? { path: e.path } : {}) };
   }
@@ -36,6 +38,14 @@ export class PresetReader {
   async expand(p: PresetsExpandParams): Promise<PresetsExpandResult> {
     const doc = p.doc === undefined ? (await this.get({ id: p.id!, scope: p.scope as PresetWireScope })).doc : this.draft(p.doc);
     return expandPreset(doc, { ...(p.params ? { params: p.params } : {}), ...(p.dur === undefined ? {} : { dur: p.dur }) });
+  }
+
+  private async talk(): Promise<{ raw: unknown; problem?: string }> {
+    try {
+      return { raw: await this.talkPresets() };
+    } catch (e) {
+      return { raw: undefined, problem: `talk.json: ${(e as Error).message}` };
+    }
   }
 
   private draft(raw: unknown): Preset {

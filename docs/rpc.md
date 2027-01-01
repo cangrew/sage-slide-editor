@@ -510,7 +510,9 @@ interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; nam
   `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
   PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
   lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the library
-  files skipped, and why (a symlink, over 64 KB, invalid, a mismatched id).
+  files skipped, and why (a symlink, over 64 KB, invalid, a mismatched id). A talk.json that
+  cannot be read (mid-save, say) leaves the `talk` scope empty, with a `talk.json: reason`
+  problem, so the built-in and library presets still list.
 - **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,
   with `params` overrides and `dur`. A bad override falls back to its default with a problem
   (`params.distance: 5000 is clamped to 2000`); a call that fails to evaluate gives
