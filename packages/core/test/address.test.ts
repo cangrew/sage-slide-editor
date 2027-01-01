@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { assignId, isAddress, newIdFor, parseAddress, resolveAddress, setText } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
+import { parseHTML } from 'linkedom';
+import { elementKey } from '../src/record.ts';
 
 const CARD = `<div class="scene" id="c4">
   <div class="impl c3" id="g1" data-a style="left:120px"><div class="n">PDF</div><div class="t">PDF benchmark</div><div class="d">UW, <b>125</b> PDFs.</div><div class="mini"><div class="ico">detects</div></div></div>
@@ -79,6 +81,16 @@ describe('element addresses', () => {
     expect(resolveAddress(svg, 'fig>defs>lineargradient:1>stop').key).toBe('#fig/0/1/0');
     expect(resolveAddress(svg, 'fig>foreignobject').key).toBe('#fig/1');
     expect(resolveAddress(svg, 'fig>foreignobject>div.t').key).toBe('#fig/1/0');
+    // the same elements keyed by record.ts under linkedom, so the two key computations agree
+    const { document } = parseHTML(`<div class="stage">${svg.text}</div>`);
+    const stage = document.querySelector('.stage')!;
+    const recorded = (sel: string) => elementKey(document.querySelector(sel)!, stage);
+    expect(recorded('#need1 rect:nth-of-type(3)')).toBe(rect.key);
+    expect(recorded('#fig linearGradient:not([id])')).toBe(resolveAddress(svg, 'fig>defs>lineargradient:1').key);
+    expect(recorded('#lg stop')).toBe(resolveAddress(svg, 'lg>stop').key);
+    expect(recorded('#fig linearGradient:not([id]) stop')).toBe(resolveAddress(svg, 'fig>defs>lineargradient:1>stop').key);
+    expect(recorded('#fig foreignObject')).toBe(resolveAddress(svg, 'fig>foreignobject').key);
+    expect(recorded('#fig .t')).toBe(resolveAddress(svg, 'fig>foreignobject>div.t').key);
     // the step grammar stays lowercase, as canvas.js addressOf writes it
     expect(parseAddress('fig>foreignObject')).toBeNull();
     const r = assignId(svg, 'need1>svg>rect:2', new Set(['need1']));
