@@ -337,6 +337,17 @@ describe('animation preview', () => {
     expect(store.state.animations.previewing).toBeNull();
   });
 
+  it('clears previewing when a reloaded canvas boots', () => {
+    const store = new Store(initialState);
+    store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
+    const ctl = new EditingController({
+      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
+      script: () => 'canvas.js', nativeUndo: () => {},
+    });
+    ctl.booted({ enable: vi.fn(async () => null) } as never);
+    expect(store.state.animations.previewing).toBeNull();
+  });
+
   it('validates the preview commands', () => {
     const ok = (c: unknown) => commandSchema.safeParse(c).success;
     expect(ok(preview)).toBe(true);

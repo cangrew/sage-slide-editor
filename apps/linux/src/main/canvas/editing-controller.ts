@@ -120,6 +120,7 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   /** (Re-)enables the overlay after a load and restores the selection without reporting it. */
   booted(bridge: CanvasBridge): void {
+    this.opts.store.patch('animations', { previewing: null }); // a reload ends any preview without a 'stopped'
     void this.restore(bridge);
   }
 
