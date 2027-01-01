@@ -466,7 +466,7 @@ describe('insert through the real talk.compose on an issta26 copy', () => {
     editingCtl.apply = async (op) => { applied.push(op); return { ok: true } as never; };
     const commands = { on() { return commands; } };
     const canvas = { overlay: { activeRoot: async () => 'c5' } };
-    const app = { store, editing: editingCtl, canvas, sidecar: { current: { client } }, commands } as unknown as App;
+    const app = { opts: {}, store, editing: editingCtl, canvas, sidecar: { current: { client } }, commands } as unknown as App;
     installBuild(app);
     store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] } }));
     return { store, ctl: buildFeature(app), applied, cleanup: () => rmSync(base, { recursive: true, force: true }) };
