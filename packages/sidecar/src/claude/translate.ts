@@ -6,6 +6,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ClaudeErrorKind, ClaudeNotificationName, ClaudeNotifications, ClaudeResultParams, ClaudeToolParams, ClaudeUsage,
 } from '../protocol.ts';
+import { isElementId } from '../protocol.ts';
 import { absFrom, relInside, truncate } from './paths.ts';
 import { APP_TOOL_PREFIX, WRITE_TOOLS } from './policy.ts';
 
@@ -65,7 +66,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
     }
     case 'talk_set_notes': return { summary: s(input.beat) };
     case 'talk_element':
-    case 'talk_delete_element': return { summary: `#${s(input.id)}` };
+    case 'talk_delete_element': return { summary: elementLabel(s(input.id).trim().replace(/^#/, '')) };
     case 'talk_theme_create': {
       const t = (input.theme ?? {}) as Record<string, unknown>;
       return { summary: `"${truncate(s(t.name) || s(t.id), 40)}"${input.apply === false ? '' : ', applied'}` };
@@ -86,6 +87,8 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
  * ClaudeChat.editingTools: test/claude-tool-lists.test.ts.
  */
 export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_delete_element']);
+/** An element key as a row or report prints it: an id as a selector, an address bare. */
+export const elementLabel = (key: string) => (isElementId(key) ? `#${key}` : key);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
 const SPINE_HEAD = new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`);
 /** The element tools' 'at beat <chapter.beat>', ending at punctuation, a space or the line end. */

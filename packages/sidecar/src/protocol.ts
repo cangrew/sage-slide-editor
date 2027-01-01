@@ -1530,9 +1530,8 @@ export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
 const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
 const base64 = (v: unknown) =>
   typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
-/** The element id rule of talk.element (and of Claude's talk_element). */
+/** The element id rule of talk.element (and of Claude's talk_element): an id the wire carries, at most 128 chars. */
 export const isElementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
-/** An id the wire carries: at most 128 chars. */
 export const elementId = isElementId;
 const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
 const posNum = (v: unknown) => isNum(v) && v > 0;
