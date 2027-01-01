@@ -28,10 +28,15 @@ function beatScene(talk: LoadedTalk, beat: string): SourceFile {
   return c.scene;
 }
 
-function onlyRoot(scene: SourceFile): string {
-  const roots = sceneElements(scene.text).filter((e) => e.id && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
+/** The wanted .scene root of the beat's scene, checked, or its only one when none is named. */
+function sceneRoot(scene: SourceFile, wanted?: string): string {
+  const roots = sceneElements(scene.text).filter((e) => e.id && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene')).map((e) => e.id!);
+  if (wanted !== undefined) {
+    if (!roots.includes(wanted)) throw new EditError('no-root', `#${wanted} is not a .scene root of ${scene.path}`);
+    return wanted;
+  }
   if (roots.length !== 1) throw new EditError('no-root', `${scene.path} has ${roots.length} .scene roots; name the root`);
-  return roots[0]!.id!;
+  return roots[0]!;
 }
 
 const centreAt = (b: PrimitiveBox, at?: ArrowPoint): PrimitiveBox => (at ? { ...b, x: round(at.x - b.w / 2), y: round(at.y - b.h / 2) } : b);
@@ -52,7 +57,7 @@ function geometry(i: ComposeInsertIntent): Pick<InsertArgs, 'box' | 'arrow'> {
 
 function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: () => number): ComposeResult {
   const scene = beatScene(talk, i.beat);
-  const root = i.root ?? onlyRoot(scene);
+  const root = sceneRoot(scene, i.root);
   const id = placed(() => newElementId(root, i.kind, takenIds(talk), rand));
   const args: InsertArgs = { kind: i.kind, root, id, ...placed(() => geometry(i)), ...defined({ text: i.text, src: i.src, alt: i.alt }), made };
   const ops = [{ op: 'insertElement' as const, args }, ...insertLifetimeOps(talk.raw, i.beat, id)];

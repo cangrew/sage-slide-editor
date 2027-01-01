@@ -48,6 +48,8 @@ describe('compose insert', () => {
     expect(opsOf(r)[2]).toMatchObject({ op: 'setBuilds', args: { ref: 'tools.rr' } });
     // dfb.html has two .scene roots, so the root must be named there
     expect(() => compose(talk, { intent: 'insert', kind: 'box', beat: 'dfb.needs' })).toThrow(/root/);
+    // a root outside the beat's scene would split the element from its lifetime
+    expect(() => compose(talk, { intent: 'insert', kind: 'box', beat: 'tools.d4c', root: 'c4' })).toThrow(expect.objectContaining({ code: 'no-root' }));
   });
 
   it('an arrow takes its points, or a default one centred at `at`', () => {
