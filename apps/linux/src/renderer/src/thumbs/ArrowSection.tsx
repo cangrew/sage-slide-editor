@@ -1,9 +1,10 @@
 // The Object tab's Arrow section, for an x-arrow: its head, thickness and colour, each one edit
 // (setArrow for head and thickness, setStyle color for the colour). A hand-edited arrow is read-only.
+import { useEffect, useRef, useState } from 'react';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import { useAppState } from '../store.ts';
 import { applyEdit, Hint, NumberField, Row, Section } from './inspector-controls.tsx';
-import { ARROW_HEADS, THEME_TOKENS, arrowColorOp, arrowHeadOp, arrowValues, arrowWidthOp, tokenOf } from './inspector-model.ts';
+import { ARROW_HEADS, THEME_TOKENS, arrowColorCommit, arrowColorOp, arrowHeadOp, arrowValues, arrowWidthOp, tokenOf } from './inspector-model.ts';
 
 const HEAD_LABEL = { none: 'None', end: 'End', both: 'Both' } as const;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -35,10 +36,33 @@ export function ArrowSection({ o }: { o: CanvasObject }) {
               aria-pressed={token === t.name} onClick={() => applyEdit(arrowColorOp(o.id, t.value))}>{t.name.slice(2)}</button>
           ))}
         </span>
-        <input type="color" title="Arrow colour" aria-label="Arrow colour" value={v && HEX.test(v.color) ? v.color : '#ffffff'}
-          onChange={(e) => applyEdit(arrowColorOp(o.id, e.target.value))} />
+        <ColorPicker value={v && HEX.test(v.color) ? v.color : '#ffffff'} onCommit={(c) => {
+          const op = arrowColorCommit(o.id, v?.color ?? '', c);
+          if (op) applyEdit(op);
+        }} />
       </Row>
       {!v && <Hint>This arrow was edited by hand, so it is read-only here; edit its markup instead.</Hint>}
     </Section>
   );
+}
+
+/**
+ * A colour input that follows the drag in local state and commits once, on the native change
+ * event (React's onChange fires on every input event while the user drags).
+ */
+function ColorPicker({ value, onCommit }: { value: string; onCommit: (c: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const ref = useRef<HTMLInputElement>(null);
+  const commit = useRef(onCommit);
+  commit.current = onCommit;
+  useEffect(() => {
+    const input = ref.current;
+    if (!input) return undefined;
+    const onChange = (): void => commit.current(input.value);
+    input.addEventListener('change', onChange);
+    return () => input.removeEventListener('change', onChange);
+  }, []);
+  return <input ref={ref} type="color" title="Arrow colour" aria-label="Arrow colour" value={draft}
+    onChange={(e) => setDraft(e.target.value)} />;
 }

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import {
-  THEME_TOKENS, arrowColorOp, arrowHeadOp, arrowValues, arrowWidthOp, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, tokenOf,
+  THEME_TOKENS, arrowColorCommit, arrowColorOp, arrowHeadOp, arrowValues, arrowWidthOp, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, tokenOf,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -244,6 +244,13 @@ describe('arrow values', () => {
     expect(arrowWidthOp('a1', v, 40).args).toMatchObject({ width: 24 });
     expect(arrowWidthOp('a1', v, 0.2).args).toMatchObject({ width: 1 });
     expect(arrowColorOp('a1', 'var(--a1)')).toStrictEqual({ op: 'setStyle', args: { id: 'a1', style: { color: 'var(--a1)' } } });
+  });
+
+  it('commits one colour op per pick, and none for the colour it already has', () => {
+    // Act and Assert: the drag only moves the picker's draft; the commit sends the op.
+    expect(arrowColorCommit('a1', '#ffffff', '#708090')).toStrictEqual({ op: 'setStyle', args: { id: 'a1', style: { color: '#708090' } } });
+    expect(arrowColorCommit('a1', '#708090', '#708090')).toBeNull();
+    expect(arrowColorCommit('a1', '#ABCDEF', '#abcdef')).toBeNull();
   });
 
   it('reads a hand-edited arrow as null, so the section is read-only', () => {

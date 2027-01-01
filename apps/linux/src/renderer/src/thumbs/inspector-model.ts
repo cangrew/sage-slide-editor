@@ -219,3 +219,10 @@ export const arrowWidthOp = (id: string, v: ArrowValues, width: number): SetArro
 
 /** The arrow draws in currentColor, so its colour is the element's CSS color. */
 export const arrowColorOp = (id: string, color: string): SetStyleOp => ({ op: 'setStyle', args: { id, style: { color } } });
+
+/**
+ * The op for a colour the picker committed (its native change event, not each input while the
+ * user drags), or null when it is the arrow's colour already: one pick is one undo step.
+ */
+export const arrowColorCommit = (id: string, current: string, picked: string): SetStyleOp | null =>
+  (picked.toLowerCase() === current.toLowerCase() ? null : arrowColorOp(id, picked));
