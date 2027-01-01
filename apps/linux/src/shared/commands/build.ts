@@ -28,3 +28,8 @@ export const buildCommands = [
 export function altEdit(id: string, alt: string): EditOp {
   return { op: 'setAttr', args: { id, name: 'alt', value: alt } };
 }
+
+/** The Alt text field's commit: a changed text, or alt="" on an image that has no alt yet (decorative). */
+export function altCommit(id: string, current: string | undefined, text: string): EditOp | undefined {
+  return current === undefined || text !== current ? altEdit(id, text) : undefined;
+}

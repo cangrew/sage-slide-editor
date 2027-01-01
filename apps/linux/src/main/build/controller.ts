@@ -82,10 +82,10 @@ export class BuildController {
     if (!this.ready()) return false;
     // A save that reloads the canvas would otherwise use up the new object's pending selection.
     await this.opts.saveText();
-    return this.insertShape(insertShape(kind), kind);
+    return this.insertComposed(insertShape(kind), kind);
   }
 
-  private async insertShape(shape: InsertShape, label: string): Promise<boolean> {
+  private async insertComposed(shape: InsertShape, label: string): Promise<boolean> {
     const beat = selectedBeat(this.opts.store.state);
     if (!beat) return this.refuse(NO_BEAT_STATUS);
     const root = await this.opts.activeRoot();
@@ -129,15 +129,18 @@ export class BuildController {
     await this.opts.saveText();
     if (!selectedBeat(this.opts.store.state)) return this.refuse(NO_BEAT_STATUS);
     const image = await this.pick('Insert Image');
-    return image ? this.insertShape({ kind: 'image', src: image.src, natural: image.natural }, 'image') : false;
+    return image ? this.insertComposed({ kind: 'image', src: image.src, natural: image.natural }, 'image') : false;
   }
   /** Replaces the selected image's file, keeping its width, as one undo step. */
   async replaceImage(): Promise<boolean> {
     if (!this.ready()) return false;
-    const o = this.opts.store.state.editing.selection;
-    if (o?.tag !== 'img') return this.refuse(NO_IMAGE_STATUS);
+    const before = this.opts.store.state.editing.selection;
+    if (before?.tag !== 'img') return this.refuse(NO_IMAGE_STATUS);
     const image = await this.pick('Replace Image');
     if (!image || !this.ready()) return false;
+    // The dialog is modal but the canvas is not: the image may have been resized or removed meanwhile.
+    const o = this.opts.store.state.editing.selection;
+    if (o?.tag !== 'img' || o.id !== before.id) return this.refuse(NO_IMAGE_STATUS);
     return !!(await this.opts.apply(replaceEdit(o.id, o.width, image)));
   }
   async cut(): Promise<boolean> { return this.ready(); }

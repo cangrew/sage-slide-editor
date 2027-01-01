@@ -128,7 +128,6 @@ themeMethod('fonts.search', (p) => themer.searchFonts(p));
 themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
 
-
 // --- Claude bridge (Phase 4) ---------------------------------------------------------------
 // One bridge per open talk, created on the first claude.* call and closed with the talk.
 let bridge: ClaudeBridge | null = null;
