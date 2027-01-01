@@ -292,16 +292,27 @@ const MB = 1024 * 1024;
 export const ASSET_WARN_BYTES = 5 * MB;
 export const INLINE_TOTAL_WARN_BYTES = 25 * MB;
 
+/** One inlined asset: the data URI's length and how many times the page carries it. */
+interface Inlined { size: number; count: number }
+
 /** Warnings for inlined assets that make the single-file page heavy, each naming the files. */
-function assetSizeWarnings(sizes: ReadonlyMap<string, number>): Diagnostic[] {
-  const mb = (n: number) => `${(n / MB).toFixed(1)} MB`;
-  const all = [...sizes];
-  const big = all.filter(([, n]) => n > ASSET_WARN_BYTES)
-    .map(([ref, n]) => diag('publish-asset-large', 'warning', `${ref} is ${mb(n)}, inlined into the page (over ${mb(ASSET_WARN_BYTES)})`, {}));
-  const total = all.reduce((t, [, n]) => t + n, 0);
+function assetSizeWarnings(inlined: ReadonlyMap<string, Inlined>): Diagnostic[] {
+  const mb = (n: number) => `${(Math.ceil((n / MB) * 10) / 10).toFixed(1)} MB`;
+  const all = [...inlined];
+  const big = all.filter(([, a]) => a.size > ASSET_WARN_BYTES)
+    .map(([ref, a]) => diag('publish-asset-large', 'warning', `${ref} inlines as ${mb(a.size)} (over ${ASSET_WARN_BYTES / MB} MB)`, {}));
+  const total = all.reduce((t, [, a]) => t + a.size * a.count, 0);
   if (total <= INLINE_TOTAL_WARN_BYTES) return big;
-  const names = all.map(([ref, n]) => `${ref} (${mb(n)})`).join(', ');
-  return [...big, diag('publish-size-large', 'warning', `inlined assets total ${mb(total)} (over ${mb(INLINE_TOTAL_WARN_BYTES)}): ${names}`, {})];
+  const names = all.map(([ref, a]) => `${ref} (${mb(a.size)}${a.count > 1 ? ` x${a.count}` : ''})`).join(', ');
+  return [...big, diag('publish-size-large', 'warning', `inlined assets total ${mb(total)} (over ${INLINE_TOTAL_WARN_BYTES / MB} MB): ${names}`, {})];
+}
+
+/** The real path of `file` if it lies inside `root` (symlinks resolved), else null. */
+function within(root: string, file: string): string | null {
+  try {
+    const r = fs.realpathSync(root), f = fs.realpathSync(file);
+    return f.startsWith(r + path.sep) && fs.statSync(f).isFile() ? f : null;
+  } catch { return null; }
 }
 
 /** Render the public page (no writes). */
@@ -320,21 +331,26 @@ export function renderPublic(talk: LoadedTalk, opts: PublishOptions = {}): { htm
 
   // ---- data URIs ----
   const uriCache = new Map<string, string | null>();
-  const sizes = new Map<string, number>();
+  const inlined = new Map<string, Inlined>();
+  const count = (rel: string, uri: string | null) => {
+    if (uri) inlined.set(rel, { size: uri.length, count: (inlined.get(rel)?.count ?? 0) + 1 });
+    return uri;
+  };
   const dataUri = (ref: string, from: string): string | null => {
     const rel = path.posix.normalize(decodeURI(ref.split(/[?#]/)[0]!));
-    if (uriCache.has(rel)) return uriCache.get(rel)!;
-    const cands = talk.dir ? [path.join(talk.dir, rel), path.join(engine, rel), path.join(engine, path.basename(rel))] : [];
-    const file = cands.find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
-    let uri: string | null = null;
-    if (file) {
-      const bytes = fs.readFileSync(file);
-      sizes.set(rel, bytes.length);
-      uri = `data:${MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream'};base64,${bytes.toString('base64')}`;
+    if (uriCache.has(rel)) return count(rel, uriCache.get(rel)!);
+    if (!rel.startsWith('assets/')) {
+      D.push(diag('asset-outside', 'error', `asset outside assets/: ${ref} (referenced from ${from})`, { file: from }));
+      uriCache.set(rel, null);
+      return null;
     }
+    const cands: [string, string][] = talk.dir ? [[path.join(talk.dir, 'assets'), path.join(talk.dir, rel)], [engine, path.join(engine, rel)], [engine, path.join(engine, path.basename(rel))]] : [];
+    const file = cands.map(([root, c]) => within(root, c)).find((f) => f !== null);
+    let uri: string | null = null;
+    if (file) uri = `data:${MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream'};base64,${fs.readFileSync(file).toString('base64')}`;
     else D.push(diag('asset-missing', 'error', `missing asset: ${ref} (referenced from ${from})`, { file: from }));
     uriCache.set(rel, uri);
-    return uri;
+    return count(rel, uri);
   };
   const inlineHtml = (s: string, from: string) => s
     .replace(/\b(src|href|poster)=(["'])(assets\/[^"']+)\2/g, (m, attr: string, q: string, ref: string) => { const u = dataUri(ref, from); return u ? `${attr}=${q}${u}${q}` : m; })
@@ -406,7 +422,7 @@ ${PUBLIC_TOUCH_JS}
     const at = f.text.indexOf(needle.text);
     if (at >= 0) D.push(diag('publish-private-text', 'warning', `${needle.what} "${needle.text}" appears in a file the public build ships`, { file: f.path, text: f.text, offset: at }));
   }
-  D.push(...assetSizeWarnings(sizes));
+  D.push(...assetSizeWarnings(inlined));
   // Anything still pointing into assets/ would break a file opened on its own.
   const left = D.some((d) => d.severity === 'error') ? null : /(?:\b(?:src|href|poster)=["']|url\(["']?|["'`])assets\//.exec(html);
   if (left) D.push(diag('publish-unresolved-asset', 'error', `an assets/ reference could not be inlined: …${html.slice(left.index, left.index + 80)}…`, {}));
