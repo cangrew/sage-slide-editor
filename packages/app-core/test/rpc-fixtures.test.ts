@@ -119,9 +119,22 @@ describe('RPC fixtures', () => {
     expect(isTextFormat(style)).toBe(true);
     expect(isTextFormat(styleArgsPx({ left: 1 }))).toBe(false);
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { fontWeight: '700' } } })).toBe('Bold');
+    expect(editOpTitle({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 } } })).toBe('Edit Arrow');
+    expect(() => editOpSchema.parse({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 }, width: 0 } })).toThrow();
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+  });
+
+  it('batch ops carry their title and refuse nesting', () => {
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } } as const;
+    const batch = editOpSchema.parse({ op: 'batch', args: { title: 'Group', ops: [hold] } });
+    expect(editOpTitle(batch)).toBe('Group');
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Outer', ops: [batch] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Empty', ops: [] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
+    expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
   });
 
   it('parse error keeps a null id', () => {
