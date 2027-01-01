@@ -1,9 +1,7 @@
 // cueedit.ts: literal-cue rewrites of direct B.* calls in a beat's motion source.
 //
-// locateCue finds a cue by its CueKey (method, sel, nth) among staticCues of the beat's
-// registration and refuses it when the call text no longer matches the key's text guard.
-// setCue rewrites t, dur and the method (within one of EFFECT_FAMILIES). Every value goes
-// through literalSource, and the patched call is re-parsed by assertLiteralCall.
+// locateCue finds a cue by its CueKey among the beat's staticCues, guarded by its text (cue-stale).
+// setCue rewrites t, dur and the method within EFFECT_FAMILIES, writing only through literalSource.
 import { parseExpressionAt } from 'acorn';
 import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type StaticCue } from './cues.ts';
 import { assertLiteralCall, literalSource, methodAllowed } from './cuewrite.ts';
@@ -88,10 +86,17 @@ function methodPatch({ file, cue, call }: LocatedCue, method: string): Patch {
   }
   const spec = CUE_OPTIONS[method]!, args = call.arguments as N[];
   const extraArgs = args.length > spec.args.length;
-  const badKeys = Object.keys(cue.opts).filter((k) => !Object.hasOwn(spec.defaults, k));
+  const badKeys = optionKeys(call, from).filter((k) => k === null || !Object.hasOwn(spec.defaults, k));
   if (extraArgs || badKeys.length) throw new EditError('cue-bad-swap', `the arguments of this ${from} cue do not fit ${method}`);
   const prop = call.callee.property as N;
   return { file: file.path, range: [prop.start, prop.end], newText: method };
+}
+
+/** Every key the options object writes (computed values included); null for one with no static name. */
+function optionKeys(call: N, method: string): (string | null)[] {
+  const slot = CUE_OPTIONS[method]!.opts, o = slot !== undefined ? (call.arguments as N[])[slot] : undefined;
+  if (o?.type !== 'ObjectExpression') return o ? [null] : [];
+  return (o.properties as N[]).map((p) => (p.computed ? null : p.key?.name ?? p.key?.value ?? null));
 }
 
 /** Build the edit and re-parse the patched call and file (cue-broke-parse, cue-unsafe-value). */

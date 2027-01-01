@@ -74,6 +74,9 @@ describe('locateCue and setCue refusals', () => {
     expect(codeOf(() => setCue(src, 'c.x', k, { method: 'set' }))).toBe('cue-cross-family');
     const show = key('show', '#p', "B.show('#p', 2, { op: 0.5 })");
     expect(codeOf(() => setCue(src, 'c.x', show, { method: 'hide' }))).toBe('cue-bad-swap');
+    const s = spineSources(oneChapter([['x', "  B.in('#p', 1, { op: k });\n  B.in('#h', 1, { x: k });"]], SCENE));
+    expect(codeOf(() => setCue(s, 'c.x', key('in', '#p', "B.in('#p', 1, { op: k })"), { method: 'out' }))).toBe('cue-bad-swap');
+    expect(codeOf(() => setCue(s, 'c.x', key('in', '#h', "B.in('#h', 1, { x: k })"), { method: 'words' }))).toBe('cue-bad-swap');
   });
 
   it('refuses non-literal values and unknown fields', () => {
