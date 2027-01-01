@@ -1559,9 +1559,9 @@ const checkComposeDelete = (v: Record<string, unknown>): Problems => [
   ...(Array.isArray(v.ids) ? want(v.ids.length > 0, 'params.ids: expected at least one element id or address') : []),
   ...(Array.isArray(v.ids) ? checkList(v.ids, 'params.ids', (x, at) => want(isDeleteKey(x), `${at}: expected an element id or address`)) : []),
 ];
-const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
+const isJsRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
 const checkJsRef = (x: unknown, at: string) => shape(x, at, ['beat', 'file', 'range', 'method', 'sel'], [], (j) => [
-  ...strs(j, ['beat', 'file', 'method'], at), ...want(isRange(j.range), `${at}.range: expected [start, end]`),
+  ...strs(j, ['beat', 'file', 'method'], at), ...want(isJsRange(j.range), `${at}.range: expected [start, end]`),
   ...want(j.sel === null || isStr(j.sel), `${at}.sel: expected a string or null`),
 ]);
 const checkStepRef = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'sel'], [], (j) => [
