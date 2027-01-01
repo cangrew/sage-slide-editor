@@ -3,13 +3,26 @@ import { describe, expect, it } from 'vitest';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, PLAYING_STATUS } from '../src/main/build/controller.ts';
+import { SpineSnapshot } from '@sage/app-core/inspector';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import { BuildController, LOCKED_TIMING_STATUS, PLAYING_STATUS } from '../src/main/build/controller.ts';
 
-function setup(editable = true) {
+function spineWith(a: unknown, b: unknown = []): SpineSnapshot {
+  const beats = [{ id: 'a', label: 'A', builds: a }, { id: 'b', label: 'B', builds: b }];
+  return SpineSnapshot.parse(JSON.stringify({ chapters: [{ id: 'c1', label: 'One', beats }] }));
+}
+
+const KNOWN = new Map([['fly-in', 'entrance'], ['fly-out', 'exit']] as const);
+
+function setup(editable = true, spine = spineWith([])) {
   const store = new Store<AppState>(initialState);
-  const gate = { editable };
-  const ctl = new BuildController({ store, editable: () => gate.editable });
-  return { store, gate, ctl };
+  const gate = { editable, locked: false };
+  const applied: EditOp[] = [];
+  const ctl = new BuildController({
+    store, editable: () => gate.editable, spine: () => spine, timingLocked: () => gate.locked, known: () => KNOWN,
+    apply: async (op) => { applied.push(op); return {} as never; },
+  });
+  return { store, gate, ctl, applied };
 }
 
 describe('build commands', () => {
@@ -33,7 +46,15 @@ describe('build commands', () => {
   });
 
   it.each([
+    { type: 'build.timing', id: 'x', appears: { beat: 'c1.b', t: 0.5, preset: 'fly-in' }, leaves: 'never' },
+    { type: 'build.timing', id: 'x', leaves: { beat: 'c1.b', dur: null } },
+  ])('accepts timing %j', (cmd) => {
+    expect(commandSchema.safeParse(cmd).success).toBe(true);
+  });
+
+  it.each([
     { type: 'build.insert' },
+    { type: 'build.timing', id: 'x', appears: 'never' },
     { type: 'build.insert', kind: 'image' },
     { type: 'build.insert', kind: 'script' },
     { type: 'build.arrange', to: 'sideways' },
@@ -95,5 +116,192 @@ describe('BuildController', () => {
       expect(result).toBe(false);
       expect(store.state.status).toBe(PLAYING_STATUS);
     }
+  });
+});
+
+describe('BuildController.timing', () => {
+  const entrance = { sel: '#x', effect: 'in', t: 0.5 };
+  const exit = { sel: '#x', effect: 'out', t: 2 };
+
+  it('moves the entrance between beats as one batch', async () => {
+    // Arrange
+    const { ctl, applied } = setup(true, spineWith([entrance, { sel: '#y', effect: 'in', t: 0 }], []));
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    // Assert
+    expect(ok).toBe(true);
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [{ sel: '#y', effect: 'in', t: 0 }] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [entrance] } },
+      ] },
+    }]);
+  });
+
+  it('Leaves Never removes the exit but keeps the entrance', async () => {
+    // Arrange
+    const { ctl, applied } = setup(true, spineWith([entrance, exit]));
+    // Act
+    await ctl.timing({ id: 'x', leaves: 'never' });
+    // Assert
+    expect(applied).toEqual([{ op: 'setBuilds', args: { ref: 'c1.a', builds: [entrance] } }]);
+  });
+
+  it('keeps t when the preset is swapped', async () => {
+    // Arrange
+    const { ctl, applied } = setup(true, spineWith([{ ...entrance, t: 1.5, x: -40 }]));
+    // Act
+    await ctl.timing({ id: 'x', appears: { preset: 'fly-in', params: { from: 'left' } } });
+    // Assert
+    expect(applied).toEqual([{
+      op: 'setBuilds', args: { ref: 'c1.a', builds: [{ sel: '#x', t: 1.5, preset: 'fly-in', params: { from: 'left' } }] },
+    }]);
+  });
+
+  it('refuses a locked element and says why', async () => {
+    // Arrange
+    const { store, gate, ctl, applied } = setup(true, spineWith([entrance]));
+    gate.locked = true;
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { t: 1 } });
+    // Assert
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe(LOCKED_TIMING_STATUS);
+  });
+
+  it('finds a preset entrance again after the swap and moves it', async () => {
+    // Arrange: the entrance is already a Fly In preset step.
+    const flyIn = { sel: '#x', t: 1.5, preset: 'fly-in' };
+    const { ctl, applied } = setup(true, spineWith([flyIn]));
+    await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    // Assert: moved, not duplicated as a new effect step.
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [{ ...flyIn }] } },
+      ] },
+    }]);
+  });
+
+  it.each([
+    { leaves: { preset: 'fly-in' } },
+    { appears: { preset: 'fly-out' } },
+    { appears: { preset: 'mystery' } },
+  ])('refuses a preset of the wrong or unknown kind %j', async (side) => {
+    const { store, ctl, applied } = setup(true, spineWith([entrance, exit]));
+    const ok = await ctl.timing({ id: 'x', ...side });
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/is not a known (entrance|exit) preset/);
+  });
+
+  it('does not add a second entrance beside a preset step of unknown kind', async () => {
+    const { store, ctl, applied } = setup(true, spineWith([{ sel: '#x', t: 0, preset: 'mystery' }]));
+    const ok = await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/unknown kind/);
+  });
+
+  it('edits timing in valid beats when another beat is malformed', async () => {
+    // Arrange: beat b's builds are not a list.
+    const { ctl, applied } = setup(true, spineWith([entrance, exit], { bad: true }));
+    const moved = await ctl.timing({ id: 'x', appears: { t: 1 } });
+    const never = await ctl.timing({ id: 'x', leaves: 'never' });
+    expect([moved, never]).toEqual([true, true]);
+    expect(applied).toEqual([
+      { op: 'setBuilds', args: { ref: 'c1.a', builds: [{ ...entrance, t: 1 }, exit] } },
+      { op: 'setBuilds', args: { ref: 'c1.a', builds: [entrance] } },
+    ]);
+  });
+});
+
+describe('BuildController.timing (second review)', () => {
+  const entrance = { sel: '#x', effect: 'in', t: 0 };
+
+  it.each([
+    { name: 'an unknown preset exit', spine: () => spineWith([entrance, { sel: '#x', preset: 'mystery', t: 1 }]) },
+    { name: 'a step of #x in a malformed beat', spine: () => spineWith([entrance], { sel: '#x', effect: 'out' }) },
+  ])('refuses Leaves Never over $name and says why', async ({ spine }) => {
+    // Arrange
+    const { store, ctl, applied } = setup(true, spine());
+    // Act
+    const ok = await ctl.timing({ id: 'x', leaves: 'never' });
+    // Assert
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/unknown kind|not a list/);
+  });
+
+  it('plans the second of two overlapping calls after the first has applied', async () => {
+    // Arrange: the first apply stays pending until released; each apply swaps in the written spine.
+    const store = new Store<AppState>(initialState);
+    let spine = spineWith([{ ...entrance, t: 0.5 }], []);
+    const applied: EditOp[] = [];
+    let release = (): void => undefined;
+    const ctl = new BuildController({
+      store, editable: () => true, spine: () => spine, known: () => KNOWN,
+      apply: async (op) => {
+        applied.push(op);
+        if (applied.length === 1) await new Promise<void>((r) => { release = r; });
+        const writes = op.op === 'batch' ? op.args.ops : [op];
+        const builds = (ref: string) => {
+          const w = writes.find((x) => x.op === 'setBuilds' && x.args.ref === ref);
+          return w?.op === 'setBuilds' ? w.args.builds : spine.locate(ref)?.beat?.builds;
+        };
+        spine = spineWith(builds('c1.a'), builds('c1.b'));
+        return {} as never;
+      },
+    });
+    // Act
+    const first = ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    const second = ctl.timing({ id: 'x', appears: { t: 1 } });
+    await Promise.resolve();
+    release();
+    await Promise.all([first, second]);
+    // Assert: one entrance, in b, with the second call's t.
+    expect(spine.locate('c1.a')?.beat?.builds).toEqual([]);
+    expect(spine.locate('c1.b')?.beat?.builds).toEqual([{ ...entrance, t: 1 }]);
+  });
+
+  it('adds an in step at the named beat when there is no entrance', async () => {
+    const { ctl, applied } = setup(true, spineWith([], []));
+    expect(await ctl.timing({ id: 'x', appears: { beat: 'c1.b', t: 2 } })).toBe(true);
+    expect(applied).toEqual([{ op: 'setBuilds', args: { ref: 'c1.b', builds: [{ sel: '#x', effect: 'in', start: 'beat', t: 2 }] } }]);
+  });
+
+  it('refuses without a beat when there is no entrance, or with a missing beat', async () => {
+    const { store, ctl, applied } = setup(true, spineWith([], []));
+    expect(await ctl.timing({ id: 'x', appears: { t: 1 } })).toBe(false);
+    expect(store.state.status).toMatch(/has no entrance yet/);
+    expect(await ctl.timing({ id: 'x', appears: { beat: 'c1.z' } })).toBe(false);
+    expect(store.state.status).toMatch(/There is no beat c1.z/);
+    expect(applied).toEqual([]);
+  });
+
+  it('changes appears and leaves in one batch over two beats', async () => {
+    const { ctl, applied } = setup(true, spineWith([entrance], []));
+    await ctl.timing({ id: 'x', appears: { t: 1 }, leaves: { beat: 'c1.b' } });
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [{ ...entrance, t: 1 }] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [{ sel: '#x', effect: 'out', start: 'beat', t: 0 }] } },
+      ] },
+    }]);
+  });
+
+  it.each([
+    { name: 'exit in an earlier beat', a: [entrance], b: [{ sel: '#y', effect: 'in', t: 0 }], args: { appears: { beat: 'c1.b' }, leaves: { beat: 'c1.a' } } },
+    { name: 'entrance after the exit in one beat', a: [entrance], b: [{ sel: '#x', effect: 'out', t: 0 }], args: { appears: { beat: 'c1.b' } } },
+  ])('refuses a plan where #x leaves before it appears ($name)', async ({ a, b, args }) => {
+    const { store, ctl, applied } = setup(true, spineWith(a, b));
+    expect(await ctl.timing({ id: 'x', ...args })).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/leave before it appears/);
+  });
+
+  it.each(['x,#y', 'x y', '1x', ''])('rejects the element id %j', (id) => {
+    expect(commandSchema.safeParse({ type: 'build.timing', id, leaves: 'never' }).success).toBe(false);
   });
 });

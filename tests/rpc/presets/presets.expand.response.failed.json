@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 34,
+  "result": {
+    "calls": null,
+    "problems": [
+      "calls.0.dur: unknown identifier \"missing\""
+    ]
+  }
+}

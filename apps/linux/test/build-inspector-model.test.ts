@@ -1,12 +1,15 @@
-// The Fill & Border model (theme tokens, setStyle mapping, the opacity rule) and the
-// controller's talk.element fetch on selection.
+// The Fill & Border model (theme tokens, setStyle mapping, the opacity rule), the Timing rows
+// and preset picker, and the controller's talk.element fetch on selection.
 import { describe, expect, it, vi } from 'vitest';
 import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
+import type { SpineChapter } from '@sage/app-core/inspector';
 import {
   THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken, opacityAllowed,
-  commitQueue, numberToCommit, tokenOf, withVisibleBorder,
+  commitQueue, numberToCommit, timingModel, tokenOf, withVisibleBorder,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { isElementId } from '../src/shared/element-id.ts';
+import { knownPresets, presetChoices, type PresetCardView } from '../src/shared/state/animations.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, type BuildControllerOptions } from '../src/main/build/controller.ts';
@@ -26,6 +29,7 @@ const unusedHooks = {
   saveText: async () => {},
   selectAfterReload: () => () => {},
   apply: async () => undefined,
+  spine: () => undefined,
 };
 
 /** A controller for the element fetch tests, with only the options they use. */
@@ -334,5 +338,88 @@ describe('BuildController element fetch', () => {
     // Assert
     expect(asked).toStrictEqual(['a', 'a']);
     expect(store.state.editing.element?.ids).toStrictEqual(['a']);
+  });
+});
+
+const preset = (id: string, category: string, scope: PresetCardView['scope'] = 'builtin'): PresetCardView => ({
+  id, name: id.replace('-', ' '), category, scope, description: null,
+});
+const CATALOG: readonly PresetCardView[] = [
+  preset('fly-in', 'entrance'), preset('fade-out', 'exit'), preset('pulse', 'emphasis'),
+  preset('zoom-in', 'entrance', 'library'), preset('fly-in', 'entrance', 'talk'),
+];
+
+describe('preset picker', () => {
+  it('offers only the presets of one category, a talk preset shadowing its namesake', () => {
+    // Act
+    const entrances = presetChoices(CATALOG, 'entrance');
+    const exits = presetChoices(CATALOG, 'exit');
+    // Assert
+    expect(entrances.map((p) => [p.id, p.scope])).toStrictEqual([['fly-in', 'talk']]);
+    expect(exits.map((p) => p.id)).toStrictEqual(['fade-out']);
+  });
+
+  it('resolves the catalog by id, the talk scope winning', () => {
+    // Act
+    const known = knownPresets([preset('x', 'entrance', 'talk'), preset('x', 'exit', 'builtin')]);
+    // Assert
+    expect([...known]).toStrictEqual([['x', 'entrance']]);
+  });
+
+  it('leaves out a library preset, which core cannot play until it is copied into the talk', () => {
+    // Act
+    const known = knownPresets(CATALOG);
+    // Assert
+    expect(known.has('zoom-in')).toBe(false);
+    expect(presetChoices(CATALOG, 'entrance').some((p) => p.id === 'zoom-in')).toBe(false);
+  });
+
+  it('never lets a library preset shadow the built-in with its id', () => {
+    // Act
+    const known = knownPresets([preset('fly-in', 'entrance'), preset('fly-in', 'exit', 'library')]);
+    // Assert
+    expect(known.get('fly-in')).toBe('entrance');
+    expect(presetChoices([preset('fly-in', 'entrance'), preset('fly-in', 'exit', 'library')], 'exit')).toStrictEqual([]);
+  });
+});
+
+describe('timingModel', () => {
+  const chapters: SpineChapter[] = [{
+    id: 'ch', label: 'Ch', beats: [
+      { id: 'a', label: 'A', builds: [{ sel: '#p', preset: 'fly-in', t: 0.4 }, { sel: '#q', effect: 'in' }] },
+      { id: 'b', label: 'B', builds: [{ sel: '#p', effect: 'out' }, { sel: '#p', preset: 'pulse' }] },
+    ],
+  }];
+
+  it('reads where an element appears and leaves from the spine and catalog', () => {
+    // Act
+    const m = timingModel(chapters, 'p', knownPresets(CATALOG));
+    // Assert
+    expect(m.appears).toStrictEqual({ beat: 'ch.a', t: 0.4, preset: 'fly-in', label: 'fly-in' });
+    expect(m.leaves).toStrictEqual({ beat: 'ch.b', t: null, preset: null, label: 'Disappear' });
+    expect(m.count).toBe(3);
+    expect(m.unknown).toBe(false);
+    expect(m.beats).toStrictEqual([{ ref: 'ch.a', label: 'Ch: A' }, { ref: 'ch.b', label: 'Ch: B' }]);
+  });
+
+  it('finds no entrance in a preset step the catalog does not know', () => {
+    // Act
+    const m = timingModel(chapters, 'p', new Map());
+    // Assert
+    expect(m.appears).toBeNull();
+    expect(m.leaves?.beat).toBe('ch.b');
+    expect(m.unknown).toBe(true);
+  });
+
+  it('has no rows without a spine or for an element nothing builds', () => {
+    // Act and Assert
+    expect(timingModel(null, 'p', new Map())).toStrictEqual({ appears: null, leaves: null, count: 0, unknown: false, beats: [] });
+    expect(timingModel(chapters, 'r', new Map()).count).toBe(0);
+  });
+
+  it('shows Timing only for the element ids build.timing accepts', () => {
+    // Act and Assert
+    expect(['p', '_a-1'].map(isElementId)).toStrictEqual([true, true]);
+    expect(['1a', 'a b', '.c', ''].map(isElementId)).toStrictEqual([false, false, false, false]);
   });
 });

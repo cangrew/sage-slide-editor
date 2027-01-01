@@ -4,6 +4,7 @@ import type { App } from '../app.ts';
 import { element } from '@sage/app-core/build-protocol';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
+import { knownPresets } from '../../shared/state/animations.ts';
 
 const features = new WeakMap<App, BuildController>();
 
@@ -18,6 +19,9 @@ export function installBuild(app: App): void {
   const build = new BuildController({
     store: app.store,
     editable: () => app.editing.editable,
+    spine: () => app.editing.currentSpine,
+    apply: (op) => app.editing.apply(op),
+    known: () => knownPresets(app.store.state.animations.catalog),
     element: (id) => {
       const client = app.sidecar.current?.client;
       return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
@@ -34,6 +38,7 @@ export function installBuild(app: App): void {
     .on('build.arrange', async (m) => { await build.arrange(m.to); })
     .on('build.insertImage', async () => { await build.insertImage(); })
     .on('build.replaceImage', async () => { await build.replaceImage(); })
+    .on('build.timing', async ({ type: _type, ...args }) => { await build.timing(args); })
     .on('edit.cut', async () => { await build.cut(); })
     .on('edit.copy', async () => { await build.copy(); })
     .on('edit.paste', async () => { await build.paste(); });
