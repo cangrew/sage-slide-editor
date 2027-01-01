@@ -911,6 +911,15 @@ describe('build info (activeRoot, stack, paint)', () => {
     await p.close();
   });
 
+  it('keeps a shown scene on top that paints itself or is still empty', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="background:#fff"></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.background = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // an empty new slide
+    await p.close();
+  });
+
   it('stack reports the siblings with their inline z or auto', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, `document.getElementById('b').style.zIndex = '2'`);

@@ -1,15 +1,15 @@
 // Self-test: direct building on a temp copy. At tools.d4c insert each Insert kind (text, box,
 // ellipse, arrow, line): each is one undo step, shows at the hold and is gone at the next
-// chapter's (checked only once the film engine runs builds, A3.7 and A3.8; until then it logs a
-// skip). Drag the arrow's end handle (one Edit Arrow step), undo it; Ctrl+D the box (a fresh
-// id), undo it; each undo restores the files, checked by hash. Then undo the inserts: the files
-// hash as at the start.
+// chapter's (checked only once the film engine runs builds, A3.7 and A3.8: every inserted object
+// carries data-a, which talk.css hides until a build brings it in; until then it logs a skip). Drag the arrow's end handle (one Edit Arrow step), undo it; Ctrl+D the box through the
+// build.duplicate command (a fresh id), undo it; each undo restores the files, checked by hash.
+// Then undo the inserts one by one: each undo hashes as before its insert.
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { App } from '../app.ts';
 import { INSERT_KINDS, type InsertKind } from '../../shared/commands/build.ts';
-import { buildFeature } from '../build/install.ts';
+import { objectsHaveFocus } from '../build/clipboard.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
 import { BUILDS_PLAY_JS, KEY_JS, OVERLAY_ON_JS, POINTER_JS, SELECT_JS, VISIBLE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
@@ -17,6 +17,8 @@ import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-c
 const INSERT_BEAT = 'tools.d4c';
 /** Stage px the arrow's end handle is dragged right. */
 const END_DRAG_PX = 120;
+/** Ms a seek's renders get to settle before a selection is made. */
+const SETTLE_MS = 500;
 
 /** One hash over the talk's source files (path and bytes, in path order). */
 export function sourcesHash(root: string): string {
@@ -51,7 +53,12 @@ class Building {
     return ok && this.hash() === want;
   }
 
+  /**
+   * Selects #id once the seek's renders have settled: a paused render drops a selection that does
+   * not show (canvas.js revalidate), and an inserted object does not show until builds play.
+   */
   async select(id: string): Promise<boolean> {
+    await sleep(SETTLE_MS);
     await this.call(SELECT_JS, { id });
     return waitFor(5, () => this.sel === id);
   }
@@ -84,8 +91,9 @@ async function run(b: Building, ctx: SelfTestContext, log: string[]): Promise<vo
   if (!ctx.check(probe === 'yes' || probe === 'no', `build: read whether the film engine runs builds (${String(probe)})`)) return;
   const skip = 'shown at the hold and gone at the next chapter: skipped: builds do not play yet (no runBuilds in the film engine)';
   if (!buildsPlay) { ctx.log(`build: ${skip}`); log.push(skip); }
-  const ids = new Map<string, string>();
+  const ids = new Map<string, string>(), preInsert: string[] = [];
   for (const kind of INSERT_KINDS) {
+    preInsert.push(b.hash());
     const id = await insert(b, ctx, kind, at, next, buildsPlay);
     if (!id) return;
     ids.set(kind, id);
@@ -94,11 +102,13 @@ async function run(b: Building, ctx: SelfTestContext, log: string[]): Promise<vo
   if (!(await dragArrowEnd(b, ctx, ids.get('arrow')!, at, log))) return;
   if (!(await duplicate(b, ctx, ids.get('box')!, at, log))) return;
 
-  let undone = true;
-  for (let i = 0; i < ids.size && undone; i++) undone = await b.reloading(() => b.edits.undo());
+  // Undo i reverts the (n-1-i)th insert, so the files hash as just before that insert.
+  for (let i = preInsert.length - 1; i >= 0; i--) {
+    if (!ctx.check(await b.undoTo(preInsert[i]!), `build: one undo of Insert ${INSERT_KINDS[i]} restored the files as before it (by hash)`)) return;
+  }
   const end = b.hash();
   log.push(`end ${end}`);
-  ctx.check(undone && end === start && !b.edits.canUndo, `build: ${ids.size} undos restored every source file (hash ${end === start ? 'matches' : 'differs'})`);
+  ctx.check(end === start && !b.edits.canUndo, `build: ${ids.size} undos restored every source file (hash ${end === start ? 'matches' : 'differs'})`);
 }
 
 /**
@@ -140,16 +150,20 @@ async function dragArrowEnd(b: Building, ctx: SelfTestContext, id: string, at: H
   return ctx.check(undone, `build: one undo of the endpoint drag restored the files (by hash)`);
 }
 
-/** Ctrl+D on `id`: a copy with a fresh id, selected; one undo restores the files. */
+/**
+ * Ctrl+D on `id` through the build.duplicate command its accelerator runs (so the focus gate runs
+ * too): a copy with a fresh id, selected; one undo restores the files.
+ */
 async function duplicate(b: Building, ctx: SelfTestContext, id: string, at: Hold, log: string[]): Promise<boolean> {
   await goToHold(b.app, at.index);
   if (!ctx.check(await b.select(id), `build: selected #${id} to duplicate`)) return false;
+  if (!ctx.check(await objectsHaveFocus(), 'build: the canvas objects have the focus for Ctrl+D (no text field or other window has it)')) return false;
   const before = b.hash(), files = [...sources(b.copy).values()].map((d) => d.toString('utf8'));
-  const ok = await b.reloading(() => buildFeature(b.app).duplicate());
+  const ok = await b.reloading(() => b.app.dispatch({ type: 'build.duplicate' }));
   const copyId = (await waitFor(5, () => !!b.sel && b.sel !== id)) ? b.sel : undefined;
   const fresh = !!copyId && !files.some((f) => f.includes(`id="${copyId}"`));
   const onCanvas = (await b.call('return !!document.getElementById(id)', { id: copyId ?? '' })) === true;
-  ctx.check(ok && fresh && onCanvas, `build: Ctrl+D on #${id} made #${copyId ?? 'none'}, an id no source file had, on the canvas (${onCanvas})`);
+  ctx.check(ok && fresh && onCanvas, `build: Ctrl+D on #${id} made #${copyId ?? 'none'}, an id no source file had, on the canvas (${onCanvas}; error ${b.edits.lastError ?? b.s.error ?? 'none'}, status ${b.s.status ?? 'none'})`);
   const undone = await b.undoTo(before);
   log.push(`duplicate: #${id} -> #${copyId ?? 'none'}, undone ${undone}`);
   return ctx.check(undone, 'build: one undo of the duplicate restored the files (by hash)');

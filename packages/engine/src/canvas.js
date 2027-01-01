@@ -528,12 +528,14 @@
     },
 
     /**
-     * Id of the scene the stage shows (the topmost visible one whose content shows, else the topmost
-     * visible one), or null when none shows. Stacked scenes stay opaque once their content fades out.
+     * Id of the scene the stage shows (the topmost visible one that paints itself, is empty or has
+     * content that shows, else the topmost visible one), or null when none shows. Stacked scenes stay
+     * opaque once their content fades out.
      */
     activeRoot() {
       const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
-      const inked = shown.filter((s) => [...s.querySelectorAll('*')].some((el) => this.paints(el) && this.visible(el)));
+      const showsContent = (s) => [...s.querySelectorAll('*')].some((el) => this.paints(el) && this.visible(el));
+      const inked = shown.filter((s) => this.paints(s) || !s.firstElementChild || showsContent(s));
       return (inked.at(-1) ?? shown.at(-1))?.id ?? null;
     },
 
