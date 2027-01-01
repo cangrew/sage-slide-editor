@@ -50,12 +50,14 @@ const onEnter = (commit: () => void) => (e: KeyboardEvent<HTMLInputElement>) => 
 };
 
 /** A number field that commits on Enter or blur; text that is not a number reverts. */
-export function NumberField({ label, value, id, onCommit }: { label: string; value: number; id: string; onCommit: (v: number) => void }) {
+/** A number field that commits on Enter or blur, clamped to [min, max], and shows what it committed. */
+export function NumberField({ label, value, id, min = -Infinity, max = Infinity, onCommit }: { label: string; value: number; id: string; min?: number; max?: number; onCommit: (v: number) => void }) {
   const [text, setText] = useState(InspectorFormat.number(value));
   useEffect(() => setText(InspectorFormat.number(value)), [value]);
   const commit = () => {
-    const v = InspectorFormat.parse(text);
-    if (v === undefined) { setText(InspectorFormat.number(value)); return; }
+    const parsed = InspectorFormat.parse(text);
+    const v = parsed === undefined ? value : Math.min(max, Math.max(min, parsed));
+    setText(InspectorFormat.number(v));
     if (Math.abs(v - value) > 1e-9) onCommit(v);
   };
   return (

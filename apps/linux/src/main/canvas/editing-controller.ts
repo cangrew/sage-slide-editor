@@ -30,6 +30,8 @@ export interface EditingOptions {
 }
 
 const COLOR_DEBOUNCE_MS = 250;
+/** The sidecar's refusal code for an arrow whose markup was edited by hand. */
+const ARROW_EDITED = 'arrow-edited';
 
 export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
@@ -42,6 +44,9 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  private deleteListener: ((id: string) => void) | undefined;
+  /** The object an insert made, selected (with the caret for text) once the reload shows it. */
+  private pendingSelection: { id: string; text: boolean } | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -67,6 +72,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
     this.spineListener = listener;
     listener(this.spine);
+  }
+
+  /** Hears the overlay's Delete or Backspace on the selected object (the build feature deletes it). */
+  onDelete(listener: (id: string) => void): void {
+    this.deleteListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -105,6 +115,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   // --- canvas listener ---------------------------------------------------------------
 
   reset(): void {
+    this.pendingSelection = undefined;
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
@@ -120,14 +131,26 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
+  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean): () => void {
+    const pending = { id, text };
+    this.pendingSelection = pending;
+    return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
+  }
+
   private async restore(bridge: CanvasBridge): Promise<void> {
+    // The next boot uses up the pending selection even when it cannot select, so it never goes stale.
+    const pending = this.pendingSelection;
+    this.pendingSelection = undefined;
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.state.selection?.id ?? null;
+    const id = pending?.id ?? this.state.selection?.id ?? null;
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
-    if (id !== null && !this.suspended) this.patch({ selection: obj });
+    if (id === null || this.suspended) return;
+    this.patch({ selection: obj });
+    if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -155,6 +178,16 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
         return;
+      case 'delete':
+        // Only a delete of the object selected here is believed, so a stale or mismatched id is
+        // dropped. Talk JS can still post a select first, as it can post moves and text edits:
+        // the delete is one undo step, the same trust as those.
+        if (s.selection?.id === msg.id) this.deleteListener?.(msg.id);
+        return;
+      case 'arrow':
+        // Like delete, only an endpoint drag of the object selected here is believed.
+        if (s.selection?.id === msg.id) void this.editArrow(msg);
+        return;
       case 'rebind':
         this.opts.canvas.reload();
         return;
@@ -169,6 +202,21 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   // --- applying edits ----------------------------------------------------------------
+
+  /** An endpoint drag ended: one setArrow edit, whose rebuild reloads the canvas with the arrow still selected. */
+  private async editArrow(msg: Extract<CanvasMessage, { type: 'arrow' }>): Promise<void> {
+    const cancel = this.selectAfterReload(msg.id, false);
+    await this.saveCanvasText();
+    const r = await this.edits.perform({ op: 'setArrow', args: { id: msg.id, from: msg.from, to: msg.to } });
+    if (r?.changed.length) return;
+    cancel(); // nothing changed (no rebuild, so no reload uses it) or the edit failed
+    if (r) return;
+    // A refusal (a hand-edited arrow) is a reason for the status line, any other failure an
+    // error, as for other edits; the reload drops the preview.
+    const e = this.edits.lastError ?? 'The arrow could not be edited.';
+    this.opts.store.set(this.edits.lastErrorCode === ARROW_EDITED ? 'status' : 'error', e);
+    this.opts.canvas.reload();
+  }
 
   /** An edit from the inspector or a menu; the canvas reloads when the rebuild arrives. */
   apply(op: EditOp): Promise<EditResult | undefined> {

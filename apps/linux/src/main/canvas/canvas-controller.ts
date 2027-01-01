@@ -5,6 +5,7 @@ import { HoldTimeline } from '@sage/app-core/transport';
 import type { TalkFolder } from '@sage/app-core/talk-folder';
 import type { BuiltParams } from '@sage/app-core/sidecar-protocol';
 import type { AppState } from '../../shared/state.ts';
+import type { CanvasKey } from '../../shared/commands/canvas.ts';
 import type { Store } from '../state/store.ts';
 import type { FilmRoots } from '../films/film-roots.ts';
 import type { FilmContents } from '../films/film-host.ts';
@@ -176,14 +177,15 @@ export class CanvasController implements TalkHooks {
   /**
    * The window's →, ← and Return (outside text fields): with an object selected the overlay
    * nudges it or edits its text, with the caret in text it moves it; otherwise the film moves.
+   * Delete, Backspace and Escape go to the overlay only.
    */
-  async key(name: 'ArrowRight' | 'ArrowLeft' | 'Enter', shift = false): Promise<void> {
+  async key(name: CanvasKey, shift = false): Promise<void> {
     const s = this.opts.store.state;
     const editable = s.editing.canEdit && !s.playback.playing && !this.suspended;
     if (editable && this.bridge && (await this.bridge.key(name, shift))) return;
     if (name === 'ArrowRight') this.next();
     else if (name === 'ArrowLeft') this.prev();
-    else this.through();
+    else if (name === 'Enter') this.through();
   }
 
   private notifyFollowers(): void {

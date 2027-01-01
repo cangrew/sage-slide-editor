@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 73,
+  "method": "talk.compose",
+  "params": {
+    "intent": "delete",
+    "ids": [
+      "c5-eye"
+    ]
+  }
+}
