@@ -43,9 +43,6 @@ function insertShape(kind: InsertKind): Pick<InsertParams, 'kind' | 'head' | 'te
   return kind === 'text' ? { kind, text: NEW_TEXT } : { kind };
 }
 
-// Kept here for the existing importers; it lives in shared/state.ts beside canInsert.
-export { selectedBeat };
-
 /** The refs named in the status line; the rest are counted. */
 export const MAX_LISTED_JS_REFS = 3;
 

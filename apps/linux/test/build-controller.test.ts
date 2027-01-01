@@ -10,7 +10,7 @@ import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
 import { menuTemplate } from '../src/main/menu.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
-import { canBuild, initialState, type AppState } from '../src/shared/state.ts';
+import { canBuild, canInsert, initialState, type AppState } from '../src/shared/state.ts';
 import { BUILD_TOOLS, BuildToolbar, buildToolTestId } from '../src/renderer/src/canvas/BuildToolbar.tsx';
 import type { Command } from '../src/shared/commands.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -19,7 +19,7 @@ import { buildFeature, installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
-import { canInsert, insertMenu } from '../src/main/build/menu.ts';
+import { insertMenu } from '../src/main/build/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
@@ -638,6 +638,7 @@ describe('the BuildToolbar selftest hook', () => {
     const buttons = toolbarButtons(BuildToolbar({}));
     for (const t of BUILD_TOOLS) buttons.get(buildToolTestId(t.id))?.props.onClick?.();
     // Assert
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse']);
     expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.image']);
     expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
     expect(toolbar.sent).toEqual<Command[]>([
@@ -650,6 +651,15 @@ describe('the BuildToolbar selftest hook', () => {
   it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {
     // Arrange
     toolbar.state = buildState(true, false, false, null);
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+  });
+
+  it('disables every tool while presenting', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, true);
     // Act
     const buttons = toolbarButtons(BuildToolbar({}));
     // Assert

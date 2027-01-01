@@ -4,8 +4,6 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { canInsert, type AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 
-export { canInsert };
-
 export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
   const enabled = canInsert(s);
   const insert: MenuItemConstructorOptions[] = [
