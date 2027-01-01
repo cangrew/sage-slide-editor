@@ -31,6 +31,7 @@ export const AppRequest = {
 } as const;
 
 export type SendParams = W.ClaudeSendParams;
+export type SendContext = W.ClaudeSendContext;
 export type SendResult = W.ClaudeSendResult;
 export type InterruptResult = W.ClaudeInterruptResult;
 export type ClaudeState = W.ClaudeState;
@@ -101,6 +102,13 @@ export const schemas = {
     attachments: z.array(str).exactOptional(),
     effort: effort.exactOptional(),
     model: str.exactOptional(),
+    context: z.object({
+      selection: z.array(str),
+      beat: str.exactOptional(),
+      hold: int.exactOptional(),
+      label: str.exactOptional(),
+      topic: str.exactOptional(),
+    }).exactOptional(),
   }) satisfies z.ZodType<SendParams>,
   sendResult: z.object({ turn: int }) satisfies z.ZodType<SendResult>,
   interruptResult: z.object({ interrupted: z.boolean() }) satisfies z.ZodType<InterruptResult>,
