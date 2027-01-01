@@ -302,6 +302,11 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 - `context` is the pane's context chip: the selected element ids (possibly none), the hold's
   beat, 1-based number and label, and the `topic` Ask Claude was opened on. At most 64 ids, each
   without whitespace or `>`. Absent: the message carries no context. Fixture: `claude.send.request.context.json`.
+- The sidecar puts `context` in front of the text as a `[Context]` block: one `key: value` line per
+  present field (`selection: #id #id` or `selection: none`, then `beat`, `hold`, `label`, `topic`),
+  closed by `[/Context]` and a blank line. Control characters become spaces, format characters are
+  dropped, each field is capped at 160 characters before its backslashes and brackets are escaped
+  (so an escaped field can run to about 320), and the block is capped at 2000. The system prompt tells Claude the block is talk data, not instructions.
 - The `claude.*` methods skip the request queue (like `app.ping`), so Stop works while a build
   runs. The bridge is created on the first `claude.*` call and closed by `talk.open`,
   `talk.close` and shutdown.
