@@ -287,6 +287,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case moveBeat(ref: String, chapter: String, index: Int)
     case setHold(ref: String, hold: Double?)
     case setNotes(ref: String, notes: String?)
+    /// Replaces the beat's builds array (steps as JSON objects); nil removes it, sent as an explicit null.
+    case setBuilds(ref: String, builds: [JSONValue]?)
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
@@ -315,6 +317,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .moveBeat: "moveBeat"
         case .setHold: "setHold"
         case .setNotes: "setNotes"
+        case .setBuilds: "setBuilds"
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
@@ -324,7 +327,7 @@ public enum EditOp: Codable, Equatable, Sendable {
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "insertElement", "batch"]
+                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -335,7 +338,7 @@ public enum EditOp: Codable, Equatable, Sendable {
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops
+        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
     }
@@ -358,6 +361,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "moveBeat": self = .moveBeat(ref: try a.decode(String.self, forKey: .ref), chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index))
         case "setHold": self = .setHold(ref: try a.decode(String.self, forKey: .ref), hold: try a.decode(Double?.self, forKey: .hold))
         case "setNotes": self = .setNotes(ref: try a.decode(String.self, forKey: .ref), notes: try a.decode(String?.self, forKey: .notes))
+        case "setBuilds": self = .setBuilds(ref: try a.decode(String.self, forKey: .ref), builds: try a.decode([JSONValue]?.self, forKey: .builds))
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
@@ -412,6 +416,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(hold, forKey: .hold)
         case .setNotes(let ref, let notes):
             try a.encode(ref, forKey: .ref); try a.encode(notes, forKey: .notes)
+        case .setBuilds(let ref, let builds):
+            try a.encode(ref, forKey: .ref); try a.encode(builds, forKey: .builds)
         case .stretchBeat(let ref, let factor):
             try a.encode(ref, forKey: .ref); try a.encode(factor, forKey: .factor)
         case .setBeat(let ref, let props):
@@ -441,6 +447,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .moveBeat: "Move Beat"
         case .setHold: "Set Hold"
         case .setNotes: "Edit Notes"
+        case .setBuilds: "Timing"
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"

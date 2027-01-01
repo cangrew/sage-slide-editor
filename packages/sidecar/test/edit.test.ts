@@ -3,7 +3,7 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyPatches, applyToTexts, loadTalk, readArrow, recordTalk, sceneElements, template, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, parseSpine, readArrow, recordTalk, sceneElements, template, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, RpcError, editParamCheckers, editResultCheckers, paramCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
@@ -71,6 +71,8 @@ describe('talk.edit on a temp copy', () => {
       check: (r) => { expect(r.holds?.[0]?.at).toBe(10); if (r.inverse.patches.length && r.stretch) { expect(r.stretch.stretched).toBeGreaterThan(3); expect(r.stretch.skipped.length).toBeGreaterThan(0); } } },
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
+    { name: 'setBuilds', p: { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', effect: 'in', t: 0.5 }] } },
+      check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[4].beats[2].builds).toEqual([{ sel: '#c5', effect: 'in', t: 0.5 }]) },
     { name: 'setChapter', p: { op: 'setChapter', args: { chapter: 'line', props: { label: 'The line (renamed)', dark: true } } },
       check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },
   ];
@@ -398,6 +400,47 @@ describe('insertElement', () => {
     const before = { 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
     const after = applyToTexts(before, e.patches);
     expect(after['scenes/tools.html']).toContain('id="c5-new" data-a data-made="app" style="position:absolute;left:500px;top:20px');
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
+  });
+});
+
+describe('setBuilds', () => {
+  const talk = loadTalk(FIXTURE);
+  const check = (builds: unknown) => editParamCheckers['talk.edit']({ op: 'setBuilds', args: { ref: 'tools.d4c', builds } });
+
+  it('checks each step at the params checker, and null passes', () => {
+    expect(check(null)).toEqual([]);
+    expect(check([{ sel: '#a', preset: 'rise', t: 0, extra: 1 }])).toEqual([]);
+    expect(check([{ sel: '#a', effect: 'in', t: -1 }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', preset: 'rise', t: 0 }])).toHaveLength(1);
+    expect(check([{ sel: 3, effect: 'in', t: 0 }])).toHaveLength(1);
+    expect(check({ sel: '#a', effect: 'in', t: 0 })).toHaveLength(1);
+  });
+
+  it('accepts a with or after step without t, but a beat step still needs it', () => {
+    expect(check([{ sel: '#a', effect: 'in', t: 0 }, { sel: '#b', effect: 'in', start: 'with' }, { sel: '#c', preset: 'fly-in', start: 'after' }])).toEqual([]);
+    expect(check([{ sel: '#a', effect: 'in' }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', start: 'beat' }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', start: 'with', t: '1' }])).toHaveLength(1);
+  });
+
+  it('refuses a non-finite number anywhere in a step, which emit would write as null', () => {
+    const parsed = (json: string) => check(JSON.parse(json));
+    expect(parsed('[{"sel":"#a","effect":"in","t":0,"x":1e999}]')).toHaveLength(1);
+    expect(parsed('[{"sel":"#a","preset":"rise","t":0,"params":{"d":[1,-1e999]}}]')).toHaveLength(1);
+    expect(parsed('[{"sel":"#a","preset":"rise","t":0,"params":{"d":[1,2]}}]')).toEqual([]);
+  });
+
+  it('a batch inserts an element and builds it with a preset step; the talk reloads and one revert restores it', () => {
+    const before = { 'talk.json': talk.spineFile!.text, 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
+    const e = foldEdits(talk, [
+      { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-built', box: { x: 10, y: 20, w: 30, h: 40 } } },
+      { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5-built', preset: 'rise', t: 1 }] } },
+    ]);
+    const after = applyToTexts(before, e.patches);
+    expect(after['scenes/tools.html']).toContain('id="c5-built"');
+    const { spine } = parseSpine(JSON.parse(after['talk.json']!));
+    expect(spine?.chapters.find((c) => c.id === 'tools')?.beats.find((b) => b.id === 'd4c')?.builds).toEqual([{ sel: '#c5-built', preset: 'rise', t: 1 }]);
     expect(applyToTexts(after, e.inverse)).toEqual(before);
   });
 });
