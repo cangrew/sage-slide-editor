@@ -515,7 +515,7 @@ describe('installBuild', () => {
     Object.defineProperty(editingCtl, 'editable', { get: () => true });
     editingCtl.apply = async (op) => { applied.push(op); return { ok: true } as never; };
     const commands = { on() { return commands; } };
-    const app = { store, editing: editingCtl, sidecar: { current: running ? { client } : undefined }, commands } as unknown as App;
+    const app = { store, editing: editingCtl, sidecar: { current: running ? { client } : undefined }, commands, opts: {} } as unknown as App;
     installBuild(app);
     store.patch('editing', { selection: SELECTED });
     return { store, editingCtl, sent, applied };
