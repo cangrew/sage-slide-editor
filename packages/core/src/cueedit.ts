@@ -2,8 +2,9 @@
 //
 // locateCue finds a cue by its CueKey among the beat's staticCues, guarded by its text (cue-stale).
 // setCue rewrites t, dur and the method within EFFECT_FAMILIES, writing only through literalSource.
-import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type StaticCue } from './cues.ts';
-import { assertLiteralCall, literalSource, methodAllowed } from './cuewrite.ts';
+// insertCue appends a new direct call to an existing registration, built only from literals.
+import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type CueOptValue, type StaticCue } from './cues.ts';
+import { assertLiteralCall, isSafeKey, literalSource, methodAllowed } from './cuewrite.ts';
 import { locate, type SpineSources } from './edit-spine.ts';
 import type { SourceFile } from './load.ts';
 import { beatParam, callSites, numLit, type N } from './motionast.ts';
@@ -14,12 +15,7 @@ export interface LocatedCue { file: SourceFile; cue: StaticCue; call: N; bName: 
 
 /** The cue a key names in beat `ref`; refuses cue-stale when its call text changed. */
 export function locateCue(src: SpineSources, ref: string, key: CueKey): LocatedCue {
-  const { chId } = locate(src, ref);
-  const file = src.motion?.(chId);
-  if (!file) throw new EditError('no-motion-file', `chapter "${chId}" has no motion file`);
-  const reg = registrations(file.text).find((r) => r.id === ref);
-  const fn = reg?.fn as N | null | undefined;
-  const bName = fn ? beatParam(fn) : null;
+  const { file, reg, fn, bName } = beatOf(src, ref);
   const cue = reg && bName ? staticCues(file.text, reg).find((c) => sameKey(c.key, key)) : undefined;
   if (!cue || !bName) throw new EditError('cue-not-found', `no ${key.method} cue #${key.nth} for ${key.sel ?? 'no selector'} in ${ref}`);
   if (cue.key.text !== key.text) throw new EditError('cue-stale', `the ${key.method} cue in ${ref} changed since it was read`);
@@ -27,6 +23,16 @@ export function locateCue(src: SpineSources, ref: string, key: CueKey): LocatedC
   const call = callSites(fn!, bName).find((s) => s.call.start === cue.start && s.call.end === cue.end)?.call;
   if (!call) throw new EditError('cue-not-found', `the ${key.method} cue in ${ref} has no call node`);
   return { file, cue, call, bName };
+}
+
+/** The beat's motion file, its registration, beat function and B parameter name (when present). */
+function beatOf(src: SpineSources, ref: string) {
+  const { chId } = locate(src, ref);
+  const file = src.motion?.(chId);
+  if (!file) throw new EditError('no-motion-file', `chapter "${chId}" has no motion file`);
+  const reg = registrations(file.text).find((r) => r.id === ref);
+  const fn = reg?.fn as N | null | undefined;
+  return { file, reg, fn, bName: fn ? beatParam(fn) : null };
 }
 
 const sameKey = (a: CueKey, b: CueKey) => a.method === b.method && a.sel === b.sel && a.nth === b.nth;
@@ -114,4 +120,79 @@ function checked({ file, cue, bName }: LocatedCue, patches: Patch[], written: nu
     throw new EditError('cue-broke-parse', `the patched motion file no longer parses: ${(e as Error).message}`);
   }
   return edit;
+}
+
+/** A cue insertCue writes: dur goes to its positional slot or the options object. */
+export interface NewCue { method: string; sel: string | null; t: number; dur?: number; opts?: Record<string, CueOptValue> }
+
+/** The positional slots insertCue can fill; methods needing keyframes, a function or a target are refused. */
+const INSERT_ARGS = new Set(['sel', 't', 'dur', 'opts']);
+const INDENT = '  ';
+
+/** Append `B.<method>(...)` as the last statement of the beat's existing registration. */
+export function insertCue(src: SpineSources, ref: string, cue: NewCue): Edit {
+  const { file, fn, bName } = beatOf(src, ref);
+  if (!fn || !bName) throw new EditError('cue-not-found', `${ref} has no beat function with a B parameter`);
+  const callText = `${bName}.${callSource(cue)}`;
+  const patch = appendPatch(file, fn, `${callText};`);
+  const edit = makeEdit({ [file.path]: file.text }, [patch]);
+  const text = applyPatches(file.text, edit.patches, file.path);
+  // The unminimized patch's offsets hold in the new text: nothing before its range moved.
+  const start = patch.range[0] + patch.newText.lastIndexOf(callText);
+  assertLiteralCall(text, [start, start + callText.length], { bName });
+  try {
+    parseScript(text);
+  } catch (e) {
+    throw new EditError('cue-broke-parse', `the patched motion file no longer parses: ${(e as Error).message}`);
+  }
+  return edit;
+}
+
+/** `<method>(<literal args>)`, options written in CUE_OPTIONS order. */
+function callSource(cue: NewCue): string {
+  const { method } = cue;
+  const spec = typeof method === 'string' && methodAllowed(method) ? CUE_OPTIONS[method]! : undefined;
+  if (!spec || spec.args.some((a) => !INSERT_ARGS.has(a))) throw new EditError('cue-bad-method', `insertCue cannot write a ${String(method)} cue`);
+  const opts: Record<string, CueOptValue> = { ...cue.opts };
+  if (cue.dur !== undefined && !spec.args.includes('dur')) {
+    if (Object.hasOwn(opts, 'dur')) throw new EditError('cue-bad-key', 'dur is given twice');
+    opts.dur = cue.dur;
+  }
+  for (const k of Object.keys(opts)) if (!isSafeKey(method, k)) throw new EditError('cue-bad-key', `${method} has no option "${k}"`);
+  const optsText = Object.keys(spec.defaults).filter((k) => Object.hasOwn(opts, k)).map((k) => `${k}: ${literalSource(opts[k])}`);
+  const args = spec.args.map((a) => {
+    if (a === 'sel') return stringSource(cue.sel);
+    if (a === 't') return numberSource(cue.t);
+    if (a === 'dur') return numberSource(cue.dur);
+    return optsText.length ? `{ ${optsText.join(', ')} }` : null;
+  });
+  return `${method}(${args.filter((a) => a !== null).join(', ')})`;
+}
+
+function stringSource(v: unknown): string {
+  if (typeof v !== 'string') throw new EditError('cue-unsafe-value', `a selector must be a string, got ${typeof v}`);
+  return literalSource(v);
+}
+
+const lineStart = (text: string, at: number) => text.lastIndexOf('\n', at - 1) + 1;
+const indentAt = (text: string, at: number) => /^[ \t]*/.exec(text.slice(lineStart(text, at)))![0];
+
+/** The patch adding `stmt` after the body's last statement; an expression body becomes a block. */
+function appendPatch(file: SourceFile, fn: N, stmt: string): Patch {
+  const text = file.text, body = fn.body as N;
+  if (body.type !== 'BlockStatement') {
+    const base = indentAt(text, fn.start);
+    const block = `{\n${base}${INDENT}${text.slice(body.start, body.end)};\n${base}${INDENT}${stmt}\n${base}}`;
+    return { file: file.path, range: [body.start, body.end], newText: block };
+  }
+  const last = (body.body as N[]).at(-1);
+  if (!last) {
+    const base = indentAt(text, body.start);
+    return { file: file.path, range: [body.start + 1, body.end - 1], newText: `\n${base}${INDENT}${stmt}\n${base}` };
+  }
+  // After a same-line comment, so it stays with its statement; before a closing brace on that line.
+  const nl = text.indexOf('\n', last.end), eol = nl < 0 ? text.length : nl;
+  const rest = text.slice(last.end, eol).trim();
+  const at = !rest || rest.startsWith('//') ? eol : last.end;
+  return { file: file.path, range: [at, at], newText: `\n${indentAt(text, last.start)}${stmt}` };
 }
