@@ -246,6 +246,15 @@ describe('insertCue creating a registration', () => {
     expect(insertNew('', 'c.a')).toBe(created('a'));
   });
 
+  it('keeps CRLF line endings on every placement path', () => {
+    const crlf = (s: string) => s.replace(/\n/g, '\r\n');
+    expect(insertNew(crlf(`${reg('a')}\n${reg('c')}`), 'c.b')).toBe(crlf(`${reg('a')}\n${created('b')}\n${reg('c')}`));
+    expect(insertNew(crlf(`${reg('b')}\n${reg('c')}`), 'c.a')).toBe(crlf(`${created('a')}\n${reg('b')}\n${reg('c')}`));
+    for (const head of ['// c\n', '// c\n\n']) {
+      expect(insertNew(crlf(head), 'c.a')).toBe(crlf(`// c\n\n${created('a')}`));
+    }
+  });
+
   it('refuses a chapter with no motion file with no-motion-file', () => {
     const src = spineSources(talkWith(null));
     expect(codeOf(() => insertCue(src, 'c.b', { method: 'show', sel: '#p', t: 1 }))).toBe('no-motion-file');

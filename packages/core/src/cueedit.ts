@@ -9,7 +9,7 @@ import { assertLiteralCall, isSafeKey, literalSource, methodAllowed } from './cu
 import { beatIdOf, locate, type SpineSources } from './edit-spine.ts';
 import type { SourceFile } from './load.ts';
 import { beatParam, callSites, numLit, type N } from './motionast.ts';
-import { insertionAfter, parseScript, quoteId, registrations } from './motionsrc.ts';
+import { parseScript, quoteId, registrations } from './motionsrc.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 export interface LocatedCue { file: SourceFile; cue: StaticCue; call: N; bName: string }
@@ -150,16 +150,22 @@ function insertRegistration(src: SpineSources, file: SourceFile, ref: string, cu
 /** After the nearest earlier beat's registration, else before the nearest later one, else at the end. */
 function registrationSlot(src: SpineSources, text: string, ref: string, block: string): { at: number; newText: string } {
   const { ch, index, chId } = locate(src, ref), regs = registrations(text), items = ch.beats.items;
-  const regAt = (i: number) => regs.find((r) => r.id === `${chId}.${beatIdOf(items[i]!)}`);
+  const regAt = (i: number) => regs.find((r) => r.id === `${chId}.${beatIdOf(items[i]!)}`), nl = eolOf(text);
   for (let i = index - 1; i >= 0; i--) {
     const r = regAt(i);
-    if (r) return insertionAfter(text, r, block);
+    if (r) return { at: r.blockEnd, newText: `${nl}${block}` };
   }
   for (let i = index + 1; i < items.length; i++) {
     const r = regAt(i);
-    if (r) return { at: r.blockStart, newText: `${block}${eolOf(text)}` };
+    if (r) return { at: r.blockStart, newText: `${block}${nl}` };
   }
-  return insertionAfter(text, undefined, block);
+  return { at: text.length, newText: `${endLead(text, nl)}${block}` };
+}
+
+/** The separator that leaves one blank line between the file's last text and an appended block. */
+function endLead(text: string, nl: string): string {
+  if (!text || text.endsWith(nl + nl)) return '';
+  return text.endsWith(nl) ? nl : nl + nl;
 }
 
 /** Build the insert's edit and check the written call is literal and the file still parses. */
