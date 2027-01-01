@@ -295,7 +295,7 @@ export class Session {
     for (const f of b.external) this.noteExternal(t, f);
     if (b.external.length) this.events.changed({ paths: b.external, source: 'external' });
     if (b.app.length) this.events.changed({ paths: b.app, source: 'app' });
-    if (b.claude?.length) this.events.changed({ paths: b.claude, source: 'claude' });
+    if (b.claude?.length) this.events.changed(this.claudeChanged(t, b.claude));
     // App writes that talk.edit already rebuilt need no second build.
     const covered = !b.external.length && !b.claude?.length && b.app.every((f) => this.builtByEdit.has(f));
     for (const f of b.app) this.builtByEdit.delete(f);
@@ -304,6 +304,16 @@ export class Session {
       this.changeBuildQueued = true;
       void this.enqueueBuild('change').catch((e) => this.log('error', `rebuild failed: ${(e as Error).message}`));
     }
+  }
+
+  /**
+   * A Claude talk.changed, listing as rebasable the paths only Claude wrote this turn from existing
+   * text: logTurn chains their step from the turn's before-text, extending the old chain or starting
+   * a fresh one when another writer moved the file between turns.
+   */
+  private claudeChanged(t: OpenTalk, paths: string[]): ChangedParams {
+    const rebasable = paths.filter((f) => t.recorder.cleanBefore(f) !== null);
+    return rebasable.length ? { paths, source: 'claude', rebasable } : { paths, source: 'claude' };
   }
 
   /** Builds run one at a time; change-triggered builds coalesce while one is queued. */

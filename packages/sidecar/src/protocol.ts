@@ -169,6 +169,12 @@ export interface ChangedParams {
   paths: string[];
   /** 'app' or 'claude' when every path matches a write the sidecar announced for that author (expected writes); else 'external'. */
   source: ChangeSource;
+  /**
+   * With source 'claude': the paths only Claude wrote this turn from their before-text, so an undo
+   * entry for them may survive (talk.revert rebases across Claude's disjoint edits). A hint: the step
+   * is logged when the turn ends, and talk.revert still verifies the chain and may conflict. Absent when none.
+   */
+  rebasable?: string[];
 }
 
 /** 'edit': the build talk.edit / talk.revert ran after writing (see the editing section). */
@@ -271,6 +277,7 @@ export function checkHold(v: unknown, at: string): Problems {
   ];
 }
 
+const checkRelPath = (x: unknown, at: string): Problems => want(typeof x === 'string' && !x.startsWith('/'), `${at}: expected a relative path`);
 const checkList = (v: unknown, at: string, item: (x: unknown, at: string) => Problems): Problems =>
   Array.isArray(v) ? v.flatMap((x, i) => item(x, `${at}[${i}]`)) : [`${at}: expected an array`];
 
@@ -525,8 +532,9 @@ export const notificationCheckers: { [N in NotificationName]: (p: unknown) => Pr
   'talk.changed': (p) => {
     if (!isObj(p)) return ['params: expected an object'];
     return [
-      ...keys(p, 'params', ['paths', 'source']),
-      ...checkList(p.paths, 'params.paths', (x, at) => want(typeof x === 'string' && !x.startsWith('/'), `${at}: expected a relative path`)),
+      ...keys(p, 'params', ['paths', 'source'], ['rebasable']),
+      ...checkList(p.paths, 'params.paths', checkRelPath),
+      ...(p.rebasable === undefined ? [] : checkList(p.rebasable, 'params.rebasable', checkRelPath)),
       ...want(p.source === 'app' || p.source === 'external' || p.source === 'claude', 'params.source: bad value'),
     ];
   },

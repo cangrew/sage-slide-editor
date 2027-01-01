@@ -91,6 +91,12 @@ describe('validators reject drift', () => {
   it('a bad enum value', () => {
     expect(notificationCheckers['talk.changed']({ paths: [], source: 'robot' })).toEqual(['params.source: bad value']);
   });
+  it('a malformed rebasable list', () => {
+    const changed = notificationCheckers['talk.changed'];
+    expect(changed({ paths: ['a.js'], source: 'claude', rebasable: ['a.js'] })).toEqual([]);
+    expect(changed({ paths: ['a.js'], source: 'claude', rebasable: 'a.js' })).toEqual(['params.rebasable: expected an array']);
+    expect(changed({ paths: ['a.js'], source: 'claude', rebasable: ['/a.js'] })).toEqual(['params.rebasable[0]: expected a relative path']);
+  });
   it('a malformed hold', () => {
     const p = resultCheckers['talk.layout']({ holds: [{ index: 0, at: -1, label: 'x', backup: false, beat: 'a.b', chapter: 'a', auto: false }], duration: 1, diagnostics: [] });
     expect(p).toEqual(['result.holds[0].index: expected a positive integer', 'result.holds[0].at: expected a non-negative number']);

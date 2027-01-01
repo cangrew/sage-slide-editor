@@ -111,6 +111,7 @@ export const schemas = {
   changedParams: z.object({
     paths: z.array(z.string()),
     source: z.enum(['app', 'external', 'claude']),
+    rebasable: z.array(z.string()).exactOptional(),
   }) satisfies z.ZodType<ChangedParams>,
   builtParams: z.object({
     ok: z.boolean(),
