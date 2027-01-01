@@ -1,9 +1,12 @@
 // One positive and one negative case per diagnostic code (PLAN 12.2), with locations.
-import { describe, expect, it } from 'vitest';
-import type { Diagnostic } from '../src/diagnostics.ts';
-import type { LoadedTalk } from '../src/load.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { lineCol, type Diagnostic } from '../src/diagnostics.ts';
+import { loadTalk, type LoadedTalk } from '../src/load.ts';
 import { validateTalk } from '../src/validate.ts';
-import { mini, oneChapter, spineOf } from './helpers.ts';
+import { ISSTA, mini, oneChapter, spineOf } from './helpers.ts';
 
 const SCENE = `<div class="scene">
   <h1 id="h" data-a>Hi</h1>
@@ -71,5 +74,56 @@ describe('validate: one positive and one negative per code', () => {
     const ba = talk([['b', "B.anim('#p', 0, 0.5, [{ opacity: 0.5 }]);"], ['a', "B.in('#p', 0);"]]);
     expect(find(codes(ab), 'first-owner-opacity')).toEqual([]);
     expect(find(codes(ba), 'first-owner-opacity')).toHaveLength(1);
+  });
+});
+
+describe('validate: connector reference checks (issta26)', () => {
+  const CONNECTOR_CODES = ['connector-target-missing', 'connector-anchor-invalid', 'connector-head-orphan', 'connector-id-missing'];
+  const DFB = 'scenes/dfb.html';
+  const WIRES = `<svg id="dfb-x-wires" class="x-wires" style="position:absolute;left:0;top:0;overflow:visible">
+    <path id="w-ok" data-from="mp" data-to="mrep" data-from-anchor="bottom" data-to-anchor="0.5,0" d="M0 0L1 1"/>
+    <path id="w-ok-head" data-head-of="w-ok" d="M0 0L1 1"/>
+    <path id="w-lost" data-from="mp" data-to="nope" d="M0 0L1 1"/>
+    <path data-from="mp" data-to="mrep" data-to-anchor="1.5,0" d="M0 0L1 1"/>
+    <path id="h-orphan" data-head-of="gone" d="M0 0L1 1"/>
+  </svg>
+`;
+  const copyWithWires = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'validate-wires-'));
+    fs.cpSync(ISSTA, dir, { recursive: true, filter: (s) => !s.startsWith(path.join(ISSTA, 'build')) });
+    const file = path.join(dir, DFB);
+    const src = fs.readFileSync(file, 'utf8');
+    const cut = src.lastIndexOf('  </div>');
+    const text = src.slice(0, cut) + WIRES + src.slice(cut);
+    fs.writeFileSync(file, text);
+    return { dir, text };
+  };
+  const isConnector = (d: Diagnostic) => CONNECTOR_CODES.includes(d.code);
+  const base = validateTalk(loadTalk(ISSTA));
+  const { dir, text } = copyWithWires();
+  const ds = validateTalk(loadTalk(dir));
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const at = (needle: string) => ({ file: DFB, severity: 'warning', ...lineCol(text, text.indexOf(needle)) });
+
+  it('issta26 itself has no connector diagnostics', () => {
+    expect(base.filter(isConnector)).toEqual([]);
+  });
+
+  it('the modified copy adds only connector warnings', () => {
+    expect(ds.filter((d) => !isConnector(d))).toEqual(base);
+  });
+
+  it('each connector warning fires once at its attribute', () => {
+    const expected: [string, string][] = [
+      ['connector-target-missing', 'data-to="nope"'],
+      ['connector-anchor-invalid', 'data-to-anchor="1.5,0"'],
+      ['connector-head-orphan', 'data-head-of="gone"'],
+      ['connector-id-missing', 'data-from="mp" data-to="mrep" data-to-anchor="1.5,0"'],
+    ];
+    for (const [code, needle] of expected) {
+      const hits = find(ds, code);
+      expect(hits, code).toHaveLength(1);
+      expect(hits[0], code).toMatchObject(at(needle));
+    }
   });
 });
