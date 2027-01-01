@@ -1,7 +1,8 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
 import type { ChatState } from '@sage/app-core/claude-chat';
-import type { StateResult } from '@sage/app-core/claude-protocol';
+import type { SelectedObject, StateResult } from '@sage/app-core/claude-protocol';
+import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
 import type { AppState, Hold } from '../../shared/state.ts';
 import type { ClaudeState } from '../../shared/state/claude.ts';
@@ -29,17 +30,62 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
   };
 }
 
-/** What talk_state reports: where the canvas is and what is selected. */
-export function canvasStateResult(s: AppState, followsClaude: boolean): StateResult {
+/** What talk_state reports: where the canvas is, what is selected and the hold the inspector shows. */
+export function canvasStateResult(s: AppState, followsClaude: boolean, spine?: SpineSnapshot): StateResult {
   const t = s.playback.t;
   const h = new HoldTimeline(s.document.holds, s.document.duration).current(t);
+  const sel = s.editing.selection;
+  const scene = sceneOf(spine, h?.beat);
   return {
     t,
     playing: s.playback.playing,
     ...(h ? { hold: h.index, label: h.label } : {}),
     ...(h?.beat !== undefined ? { beat: h.beat } : {}),
-    selection: s.editing.selection ? [s.editing.selection.id] : [],
+    selection: sel ? [sel.id] : [],
+    ...(sel ? { selected: [selectedObject(sel, scene, spine)] } : {}),
+    ...(s.playback.selectedHold !== null ? { selectedHold: s.playback.selectedHold } : {}),
     pinned: !followsClaude,
+  };
+}
+
+/** Mirrors protocol.ts SELECTED_TEXT_MAX. */
+const SELECTED_TEXT_MAX = 200;
+const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+
+/** An object's html as plain text: tags dropped (line breaks and blocks become spaces), a few entities decoded, whitespace collapsed, capped. */
+export function plainText(html: string): string {
+  return html.replace(/<(?:br|\/?(?:p|div|li|h[1-6]))\b[^>]*>/gi, ' ').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e: string) => ENTITIES[e] ?? '')
+    .replace(/\s+/g, ' ').trim().slice(0, SELECTED_TEXT_MAX);
+}
+
+/** The scene file stem ("scenes/x.html" is "x") of the chapter that owns `beat`, or ''. */
+function sceneOf(spine: SpineSnapshot | undefined, beat: string | undefined): string {
+  const file = beat === undefined ? undefined : spine?.locate(beat)?.chapter.scene;
+  return file?.replace(/^.*\//, '').replace(/\.html?$/, '') ?? '';
+}
+
+/** Every beat build step whose sel is `#id`, as beat ref and index into that beat's builds. */
+function buildRefs(spine: SpineSnapshot | undefined, id: string): NonNullable<SelectedObject['builds']> {
+  return (spine?.chapters ?? []).flatMap((c) => c.beats.flatMap((b) => (b.builds ?? []).flatMap((step, index) =>
+    targets(step, id) ? [{ beat: `${c.id}.${b.id}`, index }] : [])));
+}
+
+const targets = (step: unknown, id: string): boolean =>
+  !!step && typeof step === 'object' && typeof (step as { sel?: unknown }).sel === 'string'
+  && (step as { sel: string }).sel.trim() === `#${id}`;
+
+function selectedObject(o: CanvasObject, scene: string, spine: SpineSnapshot | undefined): SelectedObject {
+  const text = o.html != null ? plainText(o.html) : '';
+  const builds = buildRefs(spine, o.id);
+  return {
+    id: o.id,
+    tag: o.tag.toLowerCase(),
+    scene,
+    root: o.root ?? '',
+    box: { x: o.left, y: o.top, w: Math.max(0, o.width), h: Math.max(0, o.height) },
+    ...(text ? { text } : {}),
+    ...(o.made !== undefined ? { made: o.made } : {}),
+    ...(builds.length > 0 ? { builds } : {}),
   };
 }
 
