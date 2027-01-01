@@ -217,6 +217,10 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
     expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
+    const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
+    expect(del).toStrictEqual({ type: 'delete', id: 'b' });
+    expect(canvasMessageEditOp(del)).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -259,6 +263,15 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'playing', playing: true })).toStrictEqual({ type: 'playing', playing: true });
     expect(parseCanvasMessage({ type: 'playing' })).toBeUndefined();
     expect(canvasMessageEditOp({ type: 'playing', playing: false })).toBeUndefined();
+  });
+
+  it('parses preview messages and drops malformed ones', () => {
+    expect(parseCanvasMessage({ kind: 'canvas', type: 'preview', state: 'playing' })).toStrictEqual({ type: 'preview', state: 'playing' });
+    expect(parseCanvasMessage({ type: 'preview', state: 'stopped', extra: 1 })).toStrictEqual({ type: 'preview', state: 'stopped' });
+    expect(parseCanvasMessage({ type: 'preview', state: 'paused' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'preview', state: true })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'preview' })).toBeUndefined();
+    expect(canvasMessageEditOp({ type: 'preview', state: 'stopped' })).toBeUndefined();
   });
 
   it('names the format commands', () => {

@@ -83,16 +83,16 @@ afterAll(async () => {
 });
 
 /** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-async function open(file: string, { width = 1920, height = 1080 } = {}): Promise<Page> {
+async function open(file: string, { width = 1920, height = 1080, build = false } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate(() => {
+  await page.evaluate((build) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50 });
-  });
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(build ? { build } : {}) });
+  }, build);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
@@ -810,5 +810,220 @@ describe('keyboard-only operation', () => {
     await p.evaluate(() => (window as any).SageCanvas.disable());
     expect(await p.evaluate(() => !!document.querySelector('.sage-canvas-overlay'))).toBe(false);
     await p.close();
+  });
+});
+
+describe('building (opts.build)', () => {
+  const H = [1050, 730] as const; // a point on #h's "Hello"
+  it('posts delete for the selection on Delete and Backspace', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Backspace'); // the selection went with the delete
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Control+Backspace'); // Ctrl keys stay the app's
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select(null));
+    await msgs(p);
+    await p.keyboard.press('Delete'); // nothing selected
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('posts a pending nudge before the delete, never after it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Delete');
+    await p.waitForTimeout(120); // past nudgeDelay
+    const m = await msgs(p);
+    expect(m.map((x) => x.type)).toEqual(['move', 'delete', 'select']);
+    expect(m[1]).toEqual({ type: 'delete', id: 'b' });
+    await p.close();
+  });
+
+  it('ignores Delete while dragging and on key repeat', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    const r = await p.evaluate(() => { const b = document.getElementById('b')!.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    await p.mouse.move(r.x + 40, r.y, { steps: 3 });
+    await p.keyboard.press('Delete');
+    await p.mouse.up();
+    expect((await msgs(p)).map((x) => x.type)).not.toContain('delete');
+    await p.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, cancelable: true })));
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('deletes a character while editing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.mouse.click(...Object.values(await at(p, ...H)) as [number, number]);
+    await p.keyboard.type('X');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'text', id: 'h', html: 'Hello <b>bold</b> worl' });
+    await p.close();
+  });
+
+  it('posts nothing without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('preview (opts.build)', () => {
+  const FADE = { fn: 'anim', at: 0, dur: 1, kf: [{ opacity: 0 }, { opacity: 1 }], ease: 'linear', kind: 'entrance', rel: ['opacity'] };
+  const SPIN = { fn: 'anim', at: 0, dur: 1, kf: [{ rotate: '0deg', scale: 1 }, { rotate: '360deg', scale: 1.5 }], ease: 'linear', kind: 'emphasis', rel: ['rotate', 'scale'] };
+  const preview = (p: Page, key: string, calls: unknown[], opts = {}) =>
+    p.evaluate(([k, c, o]) => (window as any).SageCanvas.preview(k, c, o), [key, calls, opts] as const);
+  /** Pauses the preview at `ms` and reads a computed property of the element. */
+  const sample = (p: Page, key: string, prop: string, ms: number) => p.evaluate(([k, prop, ms]) => {
+    const C = (window as any).SageCanvas;
+    for (const a of C.previewing.anims) { a.pause(); a.currentTime = ms; }
+    return (getComputedStyle(C.el(k)) as any)[prop];
+  }, [key, prop, ms] as const);
+  const stop = (p: Page) => p.evaluate(() => (window as any).SageCanvas.stopPreview());
+  const overlayShown = (p: Page) => p.evaluate(() => (document.querySelector('.sage-canvas-overlay') as HTMLElement).style.display !== 'none');
+
+  it('animates the opacity scaled by the inline opacity, hides the overlay, and restores the computed style on stop', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.opacity = '0.5'; });
+    expect(await preview(p, 'a', [FADE])).toBe(true);
+    expect(await msgs(p)).toEqual([{ type: 'preview', state: 'playing' }]);
+    expect(await overlayShown(p)).toBe(false);
+    expect(+await sample(p, 'a', 'opacity', 0)).toBeCloseTo(0);
+    expect(+await sample(p, 'a', 'opacity', 500)).toBeCloseTo(0.25);
+    expect(+await sample(p, 'a', 'opacity', 999)).toBeCloseTo(0.5, 2);
+    expect(await stop(p)).toBe(true);
+    expect(await msgs(p)).toEqual([{ type: 'preview', state: 'stopped' }]);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('a')!).opacity)).toBe('0.5');
+    expect(await overlayShown(p)).toBe(true);
+    await p.close();
+  });
+
+  it('spin on an element rotated 15deg starts at 15deg and ends there; scale multiplies the inline scale', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { const s = document.getElementById('b')!.style; s.rotate = '15deg'; s.scale = '2'; });
+    await preview(p, 'b', [SPIN]);
+    expect(await sample(p, 'b', 'rotate', 0)).toBe('15deg');
+    expect(parseFloat(await sample(p, 'b', 'rotate', 500))).toBeCloseTo(195);
+    expect(await sample(p, 'b', 'scale', 0)).toBe('2');
+    const last = await p.evaluate(() => { const k = (window as any).SageCanvas.previewing.anims[0].effect.getKeyframes().at(-1); return [k.rotate, k.scale]; });
+    expect(last).toEqual(['375deg', '3']);
+    await p.evaluate(() => { for (const a of (window as any).SageCanvas.previewing.anims) a.finish(); });
+    await p.waitForFunction(() => !(window as any).SageCanvas.previewing);
+    expect(await msgs(p)).toEqual([{ type: 'preview', state: 'playing' }, { type: 'preview', state: 'stopped' }]);
+    expect(await p.evaluate(() => [getComputedStyle(document.getElementById('b')!).rotate, getComputedStyle(document.getElementById('b')!).scale])).toEqual(['15deg', '2']);
+    await p.close();
+  });
+
+  it('spin on an element with no inline scale keeps the keyframe scale', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.scale = ''; });
+    await preview(p, 'b', [SPIN]);
+    expect(await sample(p, 'b', 'scale', 0)).toBe('1');
+    const last = await p.evaluate(() => (window as any).SageCanvas.previewing.anims[0].effect.getKeyframes().at(-1).scale);
+    expect(String(last)).toBe('1.5');
+    await stop(p);
+    await p.close();
+  });
+
+  it('a data-a element before its entrance previews to opacity 1, and the film time is unchanged (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    await p.evaluate(() => (window as any).T.seek(0));
+    const before = () => p.evaluate(() => [(window as any).T.t, (window as any).T.playing, getComputedStyle(document.getElementById('c1-eye')!).opacity]);
+    expect(await before()).toEqual([0, false, '0']);
+    await preview(p, 'c1-eye', [FADE]);
+    expect(+await sample(p, 'c1-eye', 'opacity', 500)).toBeCloseTo(0.5);
+    expect(+await sample(p, 'c1-eye', 'opacity', 999)).toBeCloseTo(1, 2);
+    await stop(p);
+    expect(await before()).toEqual([0, false, '0']);
+    await p.close();
+  });
+
+  it('a call that cannot animate (bad easing or sub) leaves nothing running and returns false', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const PULSE = { fn: 'anim', at: 0, dur: 5, kf: [{ scale: 1 }, { scale: 2 }], rel: ['scale'] };
+    for (const bad of [{ ...PULSE, ease: 'springy' }, { ...PULSE, ease: 'constructor' }, { ...PULSE, sub: ' >>> x' }]) {
+      expect(await preview(p, 'a', [FADE, bad])).toBe(false);
+      expect(await p.evaluate(() => [(window as any).SageCanvas.previewing, document.getElementById('a')!.getAnimations().length])).toEqual([null, 0]);
+    }
+    expect(await overlayShown(p)).toBe(true);
+    expect((await msgs(p)).filter((m) => m.type === 'preview')).toEqual([]);
+    await p.close();
+  });
+
+  it('rel keeps exact inline values and reads % opacity and turn, rad or z angles', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const first = (key: string, call: unknown) => p.evaluate(([k, c]) => {
+      const C = (window as any).SageCanvas;
+      C.preview(k, [c]);
+      const f = C.previewing.anims[0].effect.getKeyframes()[0];
+      C.stopPreview();
+      return f;
+    }, [key, call] as const);
+    const PULSE = { fn: 'anim', at: 0, dur: 1, kf: [{ scale: 1 }, { scale: 1.05 }, { scale: 1 }], rel: ['scale'] };
+    await p.evaluate(() => { document.getElementById('b')!.style.scale = '0.125'; });
+    expect(String((await first('b', PULSE)).scale)).toBe('0.125');
+    await p.evaluate(() => { document.getElementById('b')!.style.scale = '0.004'; });
+    expect(String((await first('b', PULSE)).scale)).toBe('0.004');
+    for (const [r, deg] of [['15.333deg', 15.333], ['0.25turn', 90], ['1rad', 180 / Math.PI], ['z 15deg', 15]] as const) {
+      await p.evaluate((r) => { document.getElementById('b')!.style.rotate = r; }, r);
+      expect(parseFloat((await first('b', SPIN)).rotate)).toBeCloseTo(deg, 3);
+    }
+    const st = { opacity: '50%', rotate: '', scale: '' };
+    expect(await p.evaluate((st) => (window as any).SageCanvas.relKeyframe({ opacity: 1 }, new Set(['opacity']), st).opacity, st)).toBeCloseTo(0.5);
+    await p.close();
+  });
+
+  it('keeps the selection while a fade-out preview runs and the film renders', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await preview(p, 'b', [{ ...FADE, kf: [{ opacity: 1 }, { opacity: 0 }] }]);
+    expect(+await sample(p, 'b', 'opacity', 999)).toBeLessThan(0.05);
+    await p.evaluate(() => (window as any).SageCanvas.rendered());
+    await p.waitForTimeout(50);
+    expect(await p.evaluate(() => (window as any).SageCanvas.sel)).toBe('b');
+    await stop(p);
+    await p.close();
+  });
+
+  it('a pointer press or a key stops it; loop restarts it; without opts.build it does nothing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await preview(p, 'a', [FADE]);
+    await p.keyboard.press('Shift');
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing)).toBeNull();
+    await preview(p, 'a', [FADE]);
+    const pt = await at(p, 50, 1000);
+    await p.mouse.move(pt.x, pt.y);
+    await p.mouse.down();
+    await p.mouse.up();
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing)).toBeNull();
+    expect((await msgs(p)).filter((m) => m.type === 'preview').map((m) => m.state)).toEqual(['playing', 'stopped', 'playing', 'stopped']);
+    await preview(p, 'a', [{ ...FADE, dur: 0.05 }], { loop: true });
+    await p.waitForTimeout(250);
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing?.anims[0].playState)).toBe('running');
+    await stop(p);
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    expect(await preview(q, 'a', [FADE])).toBe(false);
+    expect(await msgs(q)).toEqual([]);
+    await q.close();
   });
 });

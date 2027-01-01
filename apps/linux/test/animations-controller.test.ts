@@ -30,21 +30,33 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
   };
 }
 
-function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
+function fakeBridge() {
+  return {
+    preview: vi.fn(async (_key: string, _calls: unknown[], _loop: boolean) => true),
+    stopPreview: vi.fn(async () => true),
+  };
+}
+
+function fakeApp(reply: (method: string, params?: unknown) => Promise<unknown>, builds?: unknown[]) {
   const hooks: TalkHooks[] = [];
   const calls: string[] = [];
   const client = {
-    call: async (method: string, schema: { parse(v: unknown): unknown }) => { calls.push(method); return schema.parse(await reply()); },
+    call: async (method: string, schema: { parse(v: unknown): unknown }, params?: unknown) => {
+      calls.push(method);
+      return schema.parse(await reply(method, params));
+    },
   };
   const store = new Store(initialState);
   const app = {
     store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds),
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
+    canvas: { overlay: fakeBridge() },
   } as unknown as App;
   installAnimations(app);
   const emit = (fn: (h: TalkHooks) => void) => hooks.forEach(fn);
-  return { app, calls, emit, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
+  const bridge = (app.canvas as unknown as { overlay: ReturnType<typeof fakeBridge> }).overlay;
+  return { app, calls, emit, bridge, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -254,6 +266,135 @@ describe('animations controller edits', () => {
     expect(ok({ type: 'anim.move', ref: 'c.b', from: -1, to: 0 })).toBe(false);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, dur: null, params: { from: 'left', n: null } })).toBe(true);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, start: 'soon' })).toBe(false);
+  });
+});
+
+describe('animation preview', () => {
+  const lowered = { fn: 'anim', at: 0, dur: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] };
+  const expanded = async (method: string) => (method === 'presets.expand' ? { calls: [lowered], problems: [] } : listed);
+  const preview = { type: 'anim.preview', target: 'box', preset: 'fade-in', scope: 'builtin' } as const;
+
+  it('debounces hovers, then expands the last preset and plays it on the canvas', async () => {
+    vi.useFakeTimers();
+    try {
+      const params: unknown[] = [];
+      const { app, bridge } = fakeApp(async (method, p) => { params.push(p); return expanded(method); });
+      await app.commands.dispatch({ ...preview, preset: 'pop', scope: 'talk' });
+      await vi.advanceTimersByTimeAsync(100);
+      await app.commands.dispatch({ ...preview, params: { from: 'left' }, dur: 1 });
+      await vi.advanceTimersByTimeAsync(149);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(params).toEqual([{ id: 'fade-in', scope: 'builtin', params: { from: 'left' }, dur: 1 }]);
+      expect(bridge.preview).toHaveBeenCalledWith('box', [lowered], false);
+      expect(app.store.state.animations.previewing).toEqual({ target: 'box', presetId: 'fade-in' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts a failed expansion in status and plays nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      const failed = { calls: null, problems: ['calls.0.dur: unknown identifier "missing"'] };
+      const { app, bridge } = fakeApp(async (method) => (method === 'presets.expand' ? failed : listed));
+      await app.commands.dispatch(preview);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(app.store.state.animations.status).toBe('fade-in cannot be previewed: calls.0.dur: unknown identifier "missing"');
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops an expand superseded while in flight: no play, no status', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (v: unknown) => void = () => {};
+      const slow = new Promise((r) => { answer = r; });
+      const { app, bridge } = fakeApp(async (method) => (method === 'presets.expand' ? slow : listed));
+      await app.commands.dispatch({ ...preview, preset: 'pop', scope: 'talk' });
+      await vi.advanceTimersByTimeAsync(150);
+      await app.commands.dispatch({ type: 'anim.previewStop' });
+      answer({ calls: null, problems: ['late'] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(app.store.state.animations.status).toBeNull();
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the running preview when the next one cannot expand, and reports a failed call', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge } = fakeApp(async (method, p) => {
+        if (method !== 'presets.expand') return listed;
+        if ((p as { id: string }).id === 'broken') throw new Error('sidecar gone');
+        return { calls: [lowered], problems: [] };
+      });
+      await app.commands.dispatch({ ...preview, loop: true });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(app.store.state.animations.previewing).toEqual({ target: 'box', presetId: 'fade-in' });
+      await app.commands.dispatch({ ...preview, preset: 'broken' });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.preview).toHaveBeenCalledTimes(1);
+      expect(bridge.stopPreview).toHaveBeenCalled();
+      expect(app.store.state.animations.previewing).toBeNull();
+      expect(app.store.state.animations.status).toMatch(/^broken cannot be previewed: .*sidecar gone/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops: a pending hover never plays and the canvas preview ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge, calls } = fakeApp(expanded);
+      await app.commands.dispatch(preview);
+      await app.commands.dispatch({ type: 'anim.previewStop' });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls).toEqual([]);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(bridge.stopPreview).toHaveBeenCalled();
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears previewing when the canvas reports the preview stopped', () => {
+    const store = new Store(initialState);
+    store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
+    const ctl = new EditingController({
+      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
+      script: () => 'canvas.js', nativeUndo: () => {},
+    });
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'bogus' });
+    expect(store.state.animations.previewing).not.toBeNull();
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'stopped' });
+    expect(store.state.animations.previewing).toBeNull();
+  });
+
+  it('clears previewing when a reloaded canvas boots', () => {
+    const store = new Store(initialState);
+    store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
+    const ctl = new EditingController({
+      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
+      script: () => 'canvas.js', nativeUndo: () => {},
+    });
+    ctl.booted({ enable: vi.fn(async () => null) } as never);
+    expect(store.state.animations.previewing).toBeNull();
+  });
+
+  it('validates the preview commands', () => {
+    const ok = (c: unknown) => commandSchema.safeParse(c).success;
+    expect(ok(preview)).toBe(true);
+    expect(ok({ type: 'anim.previewStop' })).toBe(true);
+    expect(ok({ ...preview, scope: 'web' })).toBe(false);
+    expect(ok({ ...preview, target: '' })).toBe(false);
   });
 });
 

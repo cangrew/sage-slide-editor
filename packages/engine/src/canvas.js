@@ -32,6 +32,10 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
+//                                                               #id selected and no text being edited
+//                                                               (once per press; then selects nothing)
+//   {type: 'preview', state}                                    (opts.build) state 'playing' or 'stopped'
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -58,6 +62,10 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object, and preview(key, calls, {loop}) plays LoweredCall
+// anim calls on one element without touching the film (fill none: stopPreview, a press or a key
+// ends it, and the element shows its own style again).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -68,6 +76,39 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
+  const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
+  const ANGLE = /^(?:z\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
+  const DEG = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
+  /** A z rotation in deg (NaN when it is not a plain angle). */
+  const degrees = (v) => { const m = ANGLE.exec(String(v).trim()); return m ? m[1] * DEG[m[2]] : NaN; };
+  /** A scale value as numbers ([] when unset, none, or not plain numbers). */
+  const scales = (v) => {
+    const s = String(v).trim();
+    if (!s || s === 'none') return [];
+    const n = s.split(/\s+/).map(Number);
+    return n.every(Number.isFinite) ? n : [];
+  };
+  /**
+   * LoweredCall.rel, the runtime's rule (A3.8, A3.9): a keyframe value relative to the element's
+   * inline value. Opacity is scaled by the inline opacity (1 when unset: never the computed one,
+   * which a [data-a] element has at 0), rotate adds to the inline rotate, scale multiplies it.
+   */
+  const REL = {
+    opacity: (v, st) => {
+      const o = parseFloat(st.opacity) / (String(st.opacity).trim().endsWith('%') ? 100 : 1);
+      return +v * (Number.isFinite(o) ? o : 1);
+    },
+    rotate: (v, st) => {
+      const a = degrees(st.rotate), b = degrees(v);
+      return Number.isFinite(a) && Number.isFinite(b) ? `${a + b}deg` : v;
+    },
+    scale: (v, st) => {
+      const a = scales(st.scale), b = scales(v);
+      if (!a.length || !b.length) return v;
+      const at = (n, i) => (n.length === 1 && i < 2 ? n[0] : n[i] ?? 1);
+      return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => at(a, i) * at(b, i)).join(' ');
+    },
+  };
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -95,6 +136,8 @@
     nudge: null,
     prev: null,
     lastRect: '',
+    /** The running preview: {el, anims, loop}. */
+    previewing: null,
 
     // --- lifecycle ---------------------------------------------------------------------
 
@@ -104,8 +147,8 @@
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
-      // snapping (Command on the Mac; the Linux app passes 'ctrlKey').
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey' }, opts);
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). build: building is on.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', build: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -126,6 +169,7 @@
 
     disable() {
       if (!this.on) return;
+      this.stopPreview();
       this.flushNudge();
       if (this.editing) this.commitText();
       for (const [target, type, fn] of this.listeners()) target.removeEventListener(type, fn, true);
@@ -177,6 +221,7 @@
       if (playing === this.suspended) return;
       this.suspended = playing;
       if (playing) {
+        this.stopPreview();
         this.leaveText();
         this.drag = null;
         this.guides(null, null);
@@ -208,7 +253,7 @@
      * exists and shows, and report its state at the new time; otherwise clear it.
      */
     revalidate() {
-      if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (!this.on || this.suspended || this.previewing || !this.sel || this.editing || this.drag) return;
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
       const msg = this.info(this.sel);
@@ -538,7 +583,7 @@
     update() {
       const o = this.overlay;
       if (!o) return;
-      o.style.display = this.suspended ? 'none' : 'block';
+      o.style.display = this.suspended || this.previewing ? 'none' : 'block';
       o.style.transform = this.stage.style.transform;
       const k = this.geom().k;
       o.style.setProperty('--sc-px', `${1 / k}px`);
@@ -641,6 +686,7 @@
     },
 
     onDown(e) {
+      this.stopPreview();
       if (e.button !== 0 || this.suspended) return;
       const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h');
       if (this.editing) {
@@ -877,6 +923,7 @@
     // --- keyboard -------------------------------------------------------------------------
 
     onKey(e) {
+      this.stopPreview();
       if (this.suspended) return;
       if (e.metaKey || e.ctrlKey) {
         // Cmd-B/I/U format the text (the selected range while editing, else the whole object).
@@ -884,6 +931,7 @@
         if (cmd && this.sel && this.editable(this.el(this.sel))) { e.preventDefault(); e.stopImmediatePropagation(); this.format(cmd); }
         return; // other app shortcuts
       }
+      if (e.repeat && this.opts.build && !this.editing && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return; } // one delete per press
       if (this.key(e.key, { shift: e.shiftKey, alt: e.altKey })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
@@ -900,6 +948,7 @@
 
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
+      this.stopPreview(); // a key forwarded by the host stops a preview too
       if (!this.on || this.suspended) return false;
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
@@ -921,12 +970,23 @@
         return true;
       }
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
+      return true;
+    },
+
+    /** Posts delete for the selection (after any pending move) and clears it; ignored mid-drag. */
+    deleteSelection() {
+      if (this.drag) return true;
+      const id = this.sel;
+      this.flushNudge();
+      this.post({ type: 'delete', id });
+      this.select(null); // a second Delete needs a new selection, not a stale address
       return true;
     },
 
@@ -954,6 +1014,75 @@
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
         this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
       }
+    },
+
+    // --- preview ----------------------------------------------------------------------------
+
+    /**
+     * Plays LoweredCall anim calls on the element `key` names (opts.build only, while paused):
+     * el.animate with fill none, so the film's time and the element's style are untouched.
+     * A call's sub picks descendants, staggered. loop replays the whole set. True when started.
+     */
+    preview(key, calls, { loop = false } = {}) {
+      if (!this.on || !this.opts.build || this.suspended) return false;
+      this.stopPreview();
+      const el = this.el(key);
+      if (!el || !Array.isArray(calls)) return false;
+      this.leaveText();
+      const anims = [];
+      try {
+        for (const c of calls) if (c?.fn === 'anim' && Array.isArray(c.kf)) anims.push(...this.previewCall(el, c));
+      } catch { // a bad sub or easing: nothing of this preview may keep running
+        for (const a of anims) a.cancel();
+        return false;
+      }
+      if (!anims.length) return false;
+      const p = { el, anims, loop: !!loop };
+      this.previewing = p;
+      this.drag = null;
+      this.setHover(null);
+      this.update();
+      this.post({ type: 'preview', state: 'playing' });
+      this.whenDone(p);
+      return true;
+    },
+
+    /** One call's animations: its targets, with rel applied against each target's inline style. */
+    previewCall(el, call) {
+      const targets = call.sub ? [...el.querySelectorAll(':scope' + call.sub)] : [el];
+      const rel = new Set(call.rel ?? []);
+      return targets.map((t, i) => t.animate(call.kf.map((k) => this.relKeyframe(k, rel, t.style)), {
+        duration: Math.max(1, (+call.dur || 0) * 1000),
+        delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
+        fill: 'none',
+        easing: Object.hasOwn(EASE, call.ease ?? 'out') ? EASE[call.ease ?? 'out'] : call.ease,
+      }));
+    },
+
+    relKeyframe(k, rel, st) {
+      return Object.fromEntries(Object.entries(k).map(([p, v]) => [p, rel.has(p) && REL[p] ? REL[p](v, st) : v]));
+    },
+
+    /** When every animation of preview p has finished: replay it (loop) or stop. */
+    whenDone(p) {
+      Promise.all(p.anims.map((a) => a.finished)).then(() => {
+        if (this.previewing !== p) return;
+        if (!p.loop) { this.stopPreview(); return; }
+        for (const a of p.anims) { a.currentTime = 0; a.play(); }
+        this.whenDone(p);
+      }, () => { /* cancelled by stopPreview */ });
+    },
+
+    /** Ends the preview: the element shows its own style again. True when one was running. */
+    stopPreview() {
+      const p = this.previewing;
+      if (!p) return false;
+      this.previewing = null;
+      for (const a of p.anims) a.cancel();
+      this.update();
+      this.revalidate();
+      this.post({ type: 'preview', state: 'stopped' });
+      return true;
     },
 
     // --- text -------------------------------------------------------------------------------

@@ -1586,7 +1586,7 @@ export const PresetErrorCode = {
 } as const;
 
 /** Keeps <id>.sagepreset well under the 255 byte filename limit. */
-const MAX_PRESET_ID = 128;
+export const MAX_PRESET_ID = 128;
 const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
 const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
 const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);

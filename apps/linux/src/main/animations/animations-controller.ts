@@ -5,10 +5,16 @@ import {
   addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+import { describeEditError } from '@sage/app-core/fonts';
+import { presetService, type LoweredCall } from '@sage/app-core/preset-protocol';
 import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
 
 type SetCommand = CommandOf<'anim.set'>;
+type PreviewCommand = CommandOf<'anim.preview'>;
+
+/** A hover waits this long before it expands and plays, so sweeping the gallery plays only the last card. */
+export const PREVIEW_DEBOUNCE_MS = 150;
 
 /** A computed change: the beat's new builds, the undo title and the step whose element to reselect. */
 interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
@@ -27,6 +33,61 @@ export function installAnimationEdits(app: App): void {
     .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
     .on('anim.move', (m) => edit(m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
     .on('anim.set', (m) => edit(m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })));
+}
+
+/**
+ * anim.preview (B7.3): after the debounce, presets.expand, then the canvas plays the calls.
+ * Each preview or stop supersedes the one before, even while its expand is in flight: a
+ * superseded expand writes nothing, and a preview that cannot play ends the one still running.
+ */
+export function installAnimationPreview(app: App): void {
+  const status = refusalStatus(app);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  const cancel = (): number => { clearTimeout(timer); timer = undefined; return ++generation; };
+  app.commands
+    .on('anim.preview', (m) => {
+      const gen = cancel();
+      timer = setTimeout(() => { void playPreview(app, status, m, () => gen === generation); }, PREVIEW_DEBOUNCE_MS);
+    })
+    .on('anim.previewStop', async () => {
+      cancel();
+      await endPreview(app);
+    });
+}
+
+async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, isCurrent: () => boolean): Promise<void> {
+  const bridge = app.canvas.overlay;
+  const client = app.sidecar.current?.client;
+  if (!bridge || !client) return;
+  if (!app.editing.editable) return endPreview(app); // a hover while playing or presenting plays nothing
+  const result = await expandForPreview(client, m);
+  if (!isCurrent()) return;
+  if (typeof result === 'string') {
+    status.refuse(result);
+    return endPreview(app);
+  }
+  status.accepted();
+  const started = await bridge.preview(m.target, result, m.loop ?? false);
+  if (isCurrent()) app.store.patch('animations', { previewing: started ? { target: m.target, presetId: m.preset } : null });
+}
+
+async function endPreview(app: App): Promise<void> {
+  app.store.patch('animations', { previewing: null });
+  await app.canvas.overlay?.stopPreview();
+}
+
+/** The preset's lowered calls, or the reason it cannot be previewed. */
+async function expandForPreview(
+  client: Parameters<typeof presetService>[0], m: PreviewCommand,
+): Promise<readonly LoweredCall[] | string> {
+  const { preset: id, scope, params, dur } = m;
+  try {
+    const r = await presetService(client).expandPreset({ id, scope, params, dur });
+    return r.calls ?? `${id} cannot be previewed: ${r.problems.join('; ')}`;
+  } catch (e) {
+    return `${id} cannot be previewed: ${describeEditError(e)}`;
+  }
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
