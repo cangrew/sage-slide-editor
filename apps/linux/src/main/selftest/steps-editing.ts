@@ -265,10 +265,12 @@ async function claudeKeepsUndo(e: Editing, ctx: SelfTestContext, copy: string, l
 }
 
 /**
- * 9. Set a hold on line.title, then Claude writes another beat of talk.json, reported rebasable:
- * the hold's entry stays on the undo stack. This write did not come through a logged bridge turn,
- * so the sidecar has no chain to rebase over and refuses the undo; the refusal prunes the entry
- * and Claude's bytes stay on disk.
+ * 9. Set a hold on line.title, then Claude writes the notes of beat twotests in talk.json,
+ * reported rebasable: the hold's entry stays on the undo stack. This write did not come through
+ * a logged bridge turn (the app cannot drive one), so the sidecar has no chain to rebase over
+ * and refuses the undo with EditConflict, which prunes the entry; Claude's bytes stay on disk.
+ * The undo goes at once, before the watcher's own report of the write (no rebasable) can
+ * prune the entry, and the checks require the conflict's message and count.
  */
 async function rebasableKept(e: Editing, ctx: SelfTestContext, copy: string, log: string[]): Promise<void> {
   const spine = join(copy, 'talk.json');
@@ -276,17 +278,29 @@ async function rebasableKept(e: Editing, ctx: SelfTestContext, copy: string, log
   void e.app.editing.apply({ op: 'setHold', args: { ref: 'line.title', hold: 6.5 } });
   const held = await e.waitForEdit(applied + 1, ready);
   if (!ctx.check(held && e.edits.undoTitle === 'Undo Set Hold', 'edit: setHold line.title before Claude\'s rebasable write')) return;
-  const text = readFileSync(spine, 'utf8'), at = text.lastIndexOf('"notes": "') + '"notes": "'.length;
-  const claudes = Buffer.from(`${text.slice(0, at)}Claude: ${text.slice(at)}`);
-  await claudeWrite(e.app, copy, 'talk.json', claudes, true);
+  const claudes = notesWrittenByClaude(readFileSync(spine, 'utf8'));
+  if (!ctx.check(!!claudes, 'edit: talk.json has notes on beat twotests for Claude to write')) return;
+  const readyBefore = e.film.readyCount;
+  await claudeWrite(e.app, copy, 'talk.json', claudes!, true);
   const kept = e.edits.undoStack.length === 1 && e.edits.undoTitle === 'Undo Set Hold';
-  ctx.check(kept && (e.s.status ?? '').startsWith('Claude changed: talk.json. Undo history kept.'),
-    `edit: Claude's rebasable write to talk.json kept the Set Hold entry (${e.edits.undoStack.length} entries, status '${e.s.status ?? ''}')`);
+  const status = e.s.status ?? '';
   const r = await e.edits.undo();
-  await waitFor(30, () => !e.edits.state.busy);
-  const claudeKept = readFileSync(spine).equals(claudes);
-  ctx.check(!r && !e.edits.canUndo && claudeKept,
-    `edit: the unlogged write's undo was refused and pruned (undo ${r ? 'applied' : 'refused'}, ${e.edits.undoStack.length} entries left, '${e.edits.lastError ?? ''}') and talk.json kept Claude's bytes (${claudeKept})`);
-  await waitFor(10, () => e.film.readyCount > ready && !e.edits.state.busy); // let the change rebuild land before the copy goes
-  log.push(`rebasable: kept ${kept}, undo ${r ? 'applied' : 'refused'}, claude's bytes ${claudeKept}`);
+  const error = e.edits.lastError ?? '', pruned = e.edits.state.lastPruned;
+  ctx.check(kept && status.startsWith('Claude changed: talk.json. Undo history kept.'),
+    `edit: Claude's rebasable write to talk.json kept the Set Hold entry (kept ${kept}, status '${status}')`);
+  const claudeKept = readFileSync(spine).equals(claudes!);
+  const conflicted = !r && error.includes('cannot be undone') && pruned === 1 && !e.edits.canUndo;
+  ctx.check(conflicted && claudeKept,
+    `edit: the unlogged write's undo was refused by a conflict and pruned (undo ${r ? 'applied' : 'refused'}, pruned ${pruned}, ${e.edits.undoStack.length} entries left, '${error}') and talk.json kept Claude's bytes (${claudeKept})`);
+  const rebuilt = await waitFor(10, () => e.film.readyCount > readyBefore && !e.edits.state.busy); // the watcher's change rebuild lands before the copy goes
+  log.push(`rebasable: kept ${kept}, undo ${r ? 'applied' : 'refused'}, conflict ${conflicted}, claude's bytes ${claudeKept}, rebuilt ${rebuilt}`);
+}
+
+/** talk.json with 'Claude: ' put at the start of beat twotests' notes, or undefined without them. */
+function notesWrittenByClaude(text: string): Buffer | undefined {
+  const beat = text.indexOf('"id": "twotests"');
+  const key = '"notes": "', found = beat < 0 ? -1 : text.indexOf(key, beat);
+  if (found < 0) return undefined;
+  const at = found + key.length;
+  return Buffer.from(`${text.slice(0, at)}Claude: ${text.slice(at)}`);
 }

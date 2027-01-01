@@ -178,6 +178,18 @@ describe('EditSession', () => {
     expect(s.canUndo).toBe(false);
   });
 
+  it('keeps only the topmost entry per stack for a rebasable path: the log rebases one step', async () => {
+    const s = new EditSession(new FakeEditService());
+    await s.perform(setHold(1));
+    await s.perform(setNotes('x'));
+    await s.perform(setHold(2));
+    await s.undo();
+    expect(await s.externalChange(['talk.json'], ['talk.json'])).toBe(1);
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Notes']);
+    expect(titles(s.redoStack)).toStrictEqual(['Set Hold']);
+    expect(s.state.lastPruned).toBe(1);
+  });
+
   it('a kept rebasable entry that later conflicts is pruned', async () => {
     const fake = new FakeEditService();
     fake.textFiles = { eye: 'scenes/c5.html' };

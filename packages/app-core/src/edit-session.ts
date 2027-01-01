@@ -3,8 +3,10 @@
 // app owns. Undo sends the inverse back (talk.revert), whose own inverse becomes the redo. The
 // stack holds only the human's edits. An external change (a terminal, Claude) to some files
 // drops only the entries it invalidates, transitively (pruneStacks); one with no paths clears
-// both stacks. The sidecar refuses an inverse whose files changed anyway (EditConflict), which
-// prunes the files in its data.files (or clears both stacks when the data is missing).
+// both stacks. A file Claude changed in a logged turn (rebasable) keeps its topmost entry per
+// stack, which relies on talk.revert's rebase and may still conflict. The sidecar refuses an
+// inverse whose files changed anyway (EditConflict), which prunes the files in its data.files
+// (or clears both stacks when the data is missing).
 //
 // State is an immutable snapshot replaced on every change; stacks are never mutated in place.
 
@@ -124,22 +126,28 @@ export class EditSession {
 
   /**
    * Someone else changed `paths` (all files when omitted): drops the entries that change
-   * invalidates, after any queued or in-flight edit lands. Paths in `rebasable` do not prune:
-   * the sidecar can rebase an inverse over them, and refuses it (EditConflict) when it cannot,
-   * which prunes then. Resolves with how many were dropped.
+   * invalidates, after any queued or in-flight edit lands. A path in `rebasable` keeps the
+   * topmost entry per stack that touches it (the sidecar can rebase that inverse over the
+   * change, and refuses it with EditConflict when it cannot, which prunes then) and prunes the
+   * entries below it. Resolves with how many were dropped.
    */
   externalChange(paths?: readonly string[], rebasable: readonly string[] = []): Promise<number> {
     const pruning = paths?.filter((p) => !rebasable.includes(p));
-    return this.serially(async () => this.prune(pruning));
+    const rebasing = rebasable.filter((p) => paths?.includes(p));
+    return this.serially(async () => this.prune(pruning, undefined, rebasing));
   }
 
   /**
    * Prunes both stacks by `paths` (clears them when undefined) and records the dropped count,
    * merging `also(dropped)` into the same update so subscribers never see a half-done prune.
    */
-  private prune(paths: readonly string[] | undefined, also: (dropped: number) => Partial<EditSessionState> = () => ({})): number {
+  private prune(
+    paths: readonly string[] | undefined,
+    also: (dropped: number) => Partial<EditSessionState> = () => ({}),
+    rebasable: readonly string[] = [],
+  ): number {
     const { undoStack, redoStack } = this.snapshot;
-    const p = paths ? pruneStacks(undoStack, redoStack, paths) : { undo: [], redo: [], dropped: undoStack.length + redoStack.length };
+    const p = paths ? pruneStacks(undoStack, redoStack, paths, rebasable) : { undo: [], redo: [], dropped: undoStack.length + redoStack.length };
     this.update({ undoStack: p.undo, redoStack: p.redo, lastPruned: p.dropped, ...also(p.dropped) });
     return p.dropped;
   }

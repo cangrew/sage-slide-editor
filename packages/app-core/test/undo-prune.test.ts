@@ -47,6 +47,14 @@ describe('pruneStacks table cases', () => {
     expect(r.dropped).toBe(3);
   });
 
+  it('keeps only the topmost entry touching a rebasable file and prunes below it, transitively', () => {
+    const undo = [entry('u1', 'c'), entry('u2', 'b', 'c'), entry('u3', 'a', 'b'), entry('u4', 'a'), entry('u5', 'd')];
+    const r = pruneStacks(undo, [entry('r1', 'a'), entry('r2', 'a')], [], ['a']);
+    expect(titles(r.undo)).toEqual(['u4', 'u5']);
+    expect(titles(r.redo)).toEqual(['r2']);
+    expect(r.dropped).toBe(4);
+  });
+
   it('returns empty stacks for empty input and keeps all for no paths', () => {
     expect(pruneStacks([], [], ['a'])).toEqual({ undo: [], redo: [], dropped: 0 });
     const undo = [entry('u1', 'a')];
