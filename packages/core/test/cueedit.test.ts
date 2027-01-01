@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { locateCue, setCue } from '../src/cueedit.ts';
+import { insertCue, locateCue, setCue, type NewCue } from '../src/cueedit.ts';
 import { spineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles, type LoadedTalk } from '../src/load.ts';
 import { applyToTexts, EditError } from '../src/patch.ts';
@@ -118,5 +118,100 @@ describe('setCue and the recorder', () => {
     };
     expect(startOf(t)).toBe(0.5);
     expect(startOf(loadTalkFrom(memoryHost(applyToTexts(texts, e.patches))))).toBe(1.5);
+  });
+});
+
+describe('insertCue into an existing registration', () => {
+  const t = loadTalk(ISSTA), src = spineSources(t), texts = textsOf(t);
+
+  it('appends a statement to a block body with the previous indentation, options in CUE_OPTIONS order', () => {
+    const e = insertCue(src, 'tools.rr', { method: 'in', sel: '#tin', t: 2, dur: 0.5, opts: { ease: 'in', y: 10 } });
+    const out = applyToTexts(texts, e.patches)['beats/tools.js']!;
+    expect(out).toContain('  B.lib.tools.tool(B, 0, 1.2);\n  B.in("#tin", 2, { dur: 0.5, y: 10, ease: "in" });\n});\n');
+  });
+
+  it('turns an expression body into a block, keeping the trailing comment', () => {
+    const e = insertCue(src, 'tools.ntr', { method: 'show', sel: '#tin', t: 0.2 });
+    const out = applyToTexts(texts, e.patches)['beats/tools.js']!;
+    expect(out).toContain("Talk.beat('tools.ntr', (B) => {\n  B.lib.tools.tool(B, 1, 0.4);\n  B.show(\"#tin\", 0.2);\n});   // @143.1\n");
+  });
+
+  it('inserts into an empty block', () => {
+    const lt = oneChapter([['x', '']], SCENE), tx = textsOf(lt);
+    const e = insertCue(spineSources(lt), 'c.x', { method: 'hide', sel: '#h', t: 1 });
+    expect(applyToTexts(tx, e.patches)['beats/c.js']).toContain('(B) => {\n\n  B.hide("#h", 1);\n});');
+    expect(applyToTexts(applyToTexts(tx, e.patches), e.inverse)).toEqual(tx);
+  });
+
+  const withBeat = (code: string) => {
+    const tx = textsOf(oneChapter([['x', '']], SCENE));
+    return loadTalkFrom(memoryHost({ ...tx, 'beats/c.js': code }));
+  };
+  const oneLine = () => withBeat("Talk.beat('c.x', (B) => { /* c */ });\n");
+  const insertInto = (code: string, cue = { method: 'in', sel: '#p', t: 1 } as NewCue) => {
+    const lt = withBeat(code), tx = textsOf(lt), e = insertCue(spineSources(lt), 'c.x', cue);
+    const out = applyToTexts(tx, e.patches);
+    expect(applyToTexts(out, e.inverse)).toEqual(tx);
+    return { out: out['beats/c.js']!, calls: recordTalk(loadTalkFrom(memoryHost(out))).beats.get('c.x')!.calls };
+  };
+
+  it.each([
+    ['a parenthesized body', "Talk.beat('c.x', (B) => (B.in('#h', 0.5)));\n", "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  B.in(\"#p\", 1);\n});\n"],
+    ['a body on its own line', "Talk.beat('c.x', (B) =>\n  B.in('#h', 0.5));\n", "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  B.in(\"#p\", 1);\n});\n"],
+    ['a trailing return', "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  return;\n});\n", "  B.in('#h', 0.5);\n  B.in(\"#p\", 1);\n  return;\n"],
+    ['CRLF line endings', "Talk.beat('c.x', (B) => {\r\n  B.in('#h', 0.5);\r\n});\r\n", "{\r\n  B.in('#h', 0.5);\r\n  B.in(\"#p\", 1);\r\n});\r\n"],
+  ])('inserts into %s so the call runs', (_, code, want) => {
+    const { out, calls } = insertInto(code);
+    expect(out).toContain(want);
+    expect(calls.map((c) => c.sel)).toEqual(['#h', '#p']);
+  });
+
+  it('refuses a dur or option value whose type does not match its default', () => {
+    const code = "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n});\n";
+    expect(codeOf(() => insertInto(code, { method: 'in', sel: '#p', t: 1, dur: '2' as never }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => insertInto(code, { method: 'in', sel: '#p', t: 1, opts: { y: 'abc' } }))).toBe('cue-unsafe-value');
+  });
+
+  it.each([
+    ['a block holding only a comment', '  // todo later', '(B) => {\n  // todo later\n  B.hide("#h", 1);\n});'],
+    ['a one-line block with a comment', null, '(B) => { /* c */\n  B.hide("#h", 1);\n});'],
+  ])('keeps the comments of %s', (_, body, want) => {
+    const lt = body === null ? oneLine() : oneChapter([['x', body]], SCENE), tx = textsOf(lt);
+    const e = insertCue(spineSources(lt), 'c.x', { method: 'hide', sel: '#h', t: 1 });
+    expect(applyToTexts(tx, e.patches)['beats/c.js']).toContain(want);
+    expect(applyToTexts(applyToTexts(tx, e.patches), e.inverse)).toEqual(tx);
+  });
+
+  it.each(['tools.rr', 'tools.ntr'])('insert then delete (the inverse) restores %s byte-identically', (ref) => {
+    const e = insertCue(src, ref, { method: 'out', sel: '#tin', t: 1, dur: 0.3 });
+    expect(applyToTexts(applyToTexts(texts, e.patches), e.inverse)).toEqual(texts);
+  });
+
+  it('is seen by recordTalk', () => {
+    const lt = oneChapter([['x', "  B.in('#h', 0.5);"]], SCENE);
+    const e = insertCue(spineSources(lt), 'c.x', { method: 'in', sel: '#p', t: 1.5, dur: 0.5 });
+    const r = recordTalk(loadTalkFrom(memoryHost(applyToTexts(textsOf(lt), e.patches))));
+    const beat = r.beats.get('c.x')!, call = beat.calls.at(-1)!;
+    expect(beat.calls).toHaveLength(2);
+    expect([call.method, call.sel, call.start - beat.start, call.end - call.start]).toEqual(['in', '#p', 1.5, 0.5]);
+  });
+
+  it('writes a selector containing quotes and a script end as a safe string literal', () => {
+    const sel = `#a'b"c</script>\u2028`;
+    const e = insertCue(src, 'tools.rr', { method: 'in', sel, t: 1, opts: { ease: "x');alert(1)//" } });
+    const call = applyToTexts(texts, e.patches)['beats/tools.js']!.split('\n').find((l) => l.includes('#a'))!;
+    expect(call).toBe('  B.in("#a\'b\\"c\\u003c/script>\\u2028", 1, { ease: "x\');alert(1)//" });');
+  });
+
+  it('refuses a method outside CUE_OPTIONS, an unknown option key and a non-literal value', () => {
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'at', sel: '#h', t: 1 }))).toBe('cue-bad-method');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'tween', sel: null, t: 1, dur: 1 }))).toBe('cue-bad-method');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'in', sel: '#h', t: 1, opts: { __proto__x: 1 } }))).toBe('cue-bad-key');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'show', sel: '#h', t: 1, dur: 1 }))).toBe('cue-bad-key');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'in', sel: '#h', t: '1)' as unknown as number }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'in', sel: 5 as unknown as string, t: 1 }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'type', sel: '#h', t: 1 }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => insertCue(src, 'tools.rr', { method: 'in', sel: '#h', t: 1, opts: { y: null } as never }))).toBe('cue-unsafe-value');
+    expect(codeOf(() => insertCue(src, 'nope.x', { method: 'in', sel: '#h', t: 1 }))).not.toBe('no error');
   });
 });
