@@ -99,7 +99,7 @@ Notes:
 
 | Notification | Params |
 |---|---|
-| `talk.changed` | `{paths: string[], source: 'app' \| 'claude' \| 'external'}` |
+| `talk.changed` | `{paths: string[], source: 'app' \| 'claude' \| 'external', rebasable?: string[]}` |
 | `talk.built` | `{ok, diagnostics, ms, trigger: 'open' \| 'request' \| 'change' \| 'edit', holds?}` |
 
 The folder watcher uses `fs.watch` with `recursive`, which is FSEvents on macOS. It debounces
@@ -110,6 +110,11 @@ After each batch the sidecar sends:
 
 1. One `talk.changed` for the external paths and one for the app paths. Each is sent only if
    it has paths, so a batch with both kinds produces two notifications.
+   A `claude` notification lists in `rebasable` the paths whose Claude write log chain is
+   complete: only Claude wrote the file this turn, starting from where its logged chain ends
+   (or the file has no chain yet). An undo entry for such a path may survive the change, since
+   `talk.revert` can rebase it across Claude's disjoint edits. The field is absent when no path
+   qualifies, and on `app` and `external` notifications.
 2. A rebuild, then `talk.built` with `trigger: "change"`. Change-triggered builds coalesce while
    one is queued.
 

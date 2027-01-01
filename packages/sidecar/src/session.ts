@@ -295,7 +295,7 @@ export class Session {
     for (const f of b.external) this.noteExternal(t, f);
     if (b.external.length) this.events.changed({ paths: b.external, source: 'external' });
     if (b.app.length) this.events.changed({ paths: b.app, source: 'app' });
-    if (b.claude?.length) this.events.changed({ paths: b.claude, source: 'claude' });
+    if (b.claude?.length) this.events.changed(this.claudeChanged(t, b.claude));
     // App writes that talk.edit already rebuilt need no second build.
     const covered = !b.external.length && !b.claude?.length && b.app.every((f) => this.builtByEdit.has(f));
     for (const f of b.app) this.builtByEdit.delete(f);
@@ -304,6 +304,19 @@ export class Session {
       this.changeBuildQueued = true;
       void this.enqueueBuild('change').catch((e) => this.log('error', `rebuild failed: ${(e as Error).message}`));
     }
+  }
+
+  /** A Claude talk.changed, listing the paths whose write log chain is complete as rebasable. */
+  private claudeChanged(t: OpenTalk, paths: string[]): ChangedParams {
+    const rebasable = paths.filter((f) => this.chainComplete(t, f));
+    return rebasable.length ? { paths, source: 'claude', rebasable } : { paths, source: 'claude' };
+  }
+
+  /** Only Claude wrote `rel` this turn, starting from where its logged chain ends (or no chain yet). */
+  private chainComplete(t: OpenTalk, rel: string): boolean {
+    const from = t.recorder.cleanBefore(rel);
+    const last = t.writeLog.get(rel)?.at(-1);
+    return from !== null && (!last || last.to === from);
   }
 
   /** Builds run one at a time; change-triggered builds coalesce while one is queued. */

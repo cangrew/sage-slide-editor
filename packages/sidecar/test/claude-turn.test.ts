@@ -7,7 +7,8 @@ import {
   ClaudeTurnRecorder, FILE_CAP, LOG_BYTES, LOG_STEPS, LOG_TOTAL, TURN_CAP, logTurn, textDigest, type TurnRecord, type WriteLog,
 } from '../src/claude/turn.ts';
 import { Session } from '../src/session.ts';
-import { tempTalk } from './helpers.ts';
+import { eventually, tempTalk } from './helpers.ts';
+import type { ChangedParams } from '../src/protocol.ts';
 
 let disk: Map<string, Buffer>, rec: ClaudeTurnRecorder;
 const read = (rel: string): Buffer | null => disk.get(rel) ?? null;
@@ -56,6 +57,16 @@ describe('ClaudeTurnRecorder', () => {
     rec.noteOther('x.js', 'external');
     rec.noteOther('y.js', 'app');
     expect(rec.finish(read).excluded).toEqual([{ rel: 'x.js', reason: 'external' }]);
+  });
+
+  it('reports a clean before digest only for a file Claude alone wrote from existing text', () => {
+    put('a.js', 'a0');
+    put('b.js', 'b0');
+    rec.before('a.js');
+    rec.before('b.js');
+    rec.before('new.js');
+    rec.noteOther('b.js', 'app');
+    expect([rec.cleanBefore('a.js'), rec.cleanBefore('b.js'), rec.cleanBefore('new.js'), rec.cleanBefore('c.js')]).toEqual([textDigest('a0'), null, null, null]);
   });
 
   it('gives a created file a null before and lists it as created', () => {
@@ -242,6 +253,39 @@ describe('Claude write log', () => {
       expect(session.writeLog('beats/line.js').map((s) => s.from)).toEqual([textDigest('edited elsewhere')]);
       await session.close();
       expect(session.writeLog('beats/line.js')).toEqual([]);
+    } finally {
+      await session.close();
+      t.cleanup();
+    }
+  }, 60_000);
+
+  it('marks a Claude change rebasable only while the file\'s chain is complete', async () => {
+    const t = tempTalk();
+    const changed: ChangedParams[] = [];
+    const session = new Session({ changed: (c) => changed.push(c), built: () => {} }, undefined, () => {}, 30);
+    const rel = 'beats/line.js', file = path.join(t.root, rel);
+    const claudeWrites = async (turn: number, text: string): Promise<ChangedParams> => {
+      changed.length = 0;
+      session.turnBegin(turn);
+      session.claudeWillWrite(rel);
+      session.expectWrite(rel, text, 'claude', 'pre');
+      fs.writeFileSync(file, text);
+      session.expectWrite(rel, text, 'claude', 'post');
+      const c = await eventually(() => changed.find((x) => x.source === 'claude'), 8_000, 'talk.changed from claude');
+      await session.turnEnd();
+      return c;
+    };
+    try {
+      await session.open({ path: t.root, watch: true });
+      const v0 = fs.readFileSync(file, 'utf8');
+      expect(await claudeWrites(1, `${v0}// 1`)).toEqual({ paths: [rel], source: 'claude', rebasable: [rel] });
+      expect((await claudeWrites(2, `${v0}// 2`)).rebasable).toEqual([rel]);
+      await session.close();
+      fs.writeFileSync(file, 'edited while closed');
+      await session.open({ path: t.root, watch: true });
+      expect((await claudeWrites(3, `${v0}// 3`)).rebasable).toEqual([rel]); // a fresh log starts a chain
+      (session as unknown as { talk: { writeLog: WriteLog } }).talk.writeLog = new Map([[rel, [{ from: 'x', to: 'y', patch: { file: rel, range: [0, 0], newText: '' } }]]]);
+      expect(await claudeWrites(4, `${v0}// 4`)).toEqual({ paths: [rel], source: 'claude' }); // the log ends elsewhere
     } finally {
       await session.close();
       t.cleanup();
