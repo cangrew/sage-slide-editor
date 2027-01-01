@@ -32,6 +32,13 @@ describe('sniff', () => {
     expect(sniff(bytes('hello world'))).toBeNull();
     expect(sniff(new Uint8Array(0))).toBeNull();
     expect(sniff(svg('<html><svg/></html>'))).toBeNull();
+    expect(sniff(svg('<!-- never closed <svg/>'))).toBeNull();
+  });
+  it('scans a long run of comments in linear time', () => {
+    const start = performance.now();
+    expect(sniff(svg(`${'<!---->'.repeat(2000)}x`))).toBeNull();
+    expect(sniff(svg(`${'<!---->'.repeat(500)}<svg/>`))).toBe('svg');
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });
 
@@ -55,6 +62,10 @@ describe('imageSize on hand-built buffers', () => {
     expect(imageSize(svg('<svg viewBox="0 0 33 21.5"/>'), 'svg')).toEqual({ width: 33, height: 21.5 });
     expect(imageSize(svg('<svg width="100%" height="100%" viewBox="0,0,10,20"/>'), 'svg')).toEqual({ width: 10, height: 20 });
     expect(imageSize(svg('<svg/>'), 'svg')).toBeNull();
+  });
+  it('reads the root svg, not one inside a leading comment', () => {
+    const doc = '<?xml version="1.0"?><!-- <svg width="1" height="1"> --><!DOCTYPE svg><svg width="50" height="60"/>';
+    expect(imageSize(svg(doc), 'svg')).toEqual({ width: 50, height: 60 });
   });
   it('gives null for truncated buffers', () => {
     expect(imageSize(png(1, 1).slice(0, 20), 'png')).toBeNull();

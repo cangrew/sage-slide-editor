@@ -6,7 +6,8 @@ export interface ImageSize { width: number; height: number }
 
 const EXT_KIND: Readonly<Record<string, ImageKind>> = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', svg: 'svg' };
 const SVG_HEAD_BYTES = 4096;
-const SVG_START = /^﻿?\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>/]/i;
+/** Prolog items that may precede the root element, each with the text that closes it. */
+const SVG_PROLOG: readonly (readonly [string, string])[] = [['<?xml', '?>'], ['<!--', '-->'], ['<!doctype', '>']];
 
 const ascii = (buf: Uint8Array, at: number, len: number) => String.fromCharCode(...buf.subarray(at, at + len));
 const be16 = (buf: Uint8Array, at: number) => (buf[at]! << 8) | buf[at + 1]!;
@@ -23,7 +24,21 @@ export function sniff(buf: Uint8Array): ImageKind | null {
   if (buf.length >= 6 && /^GIF8[79]a$/.test(ascii(buf, 0, 6))) return 'gif';
   if (buf.length >= 12 && ascii(buf, 0, 4) === 'RIFF' && ascii(buf, 8, 4) === 'WEBP') return 'webp';
   const head = new TextDecoder('utf-8', { fatal: false }).decode(buf.subarray(0, SVG_HEAD_BYTES));
-  return SVG_START.test(head) ? 'svg' : null;
+  return svgRoot(head) >= 0 ? 'svg' : null;
+}
+
+/** Skips the BOM, whitespace, XML declaration, comments and doctype in one linear pass;
+ *  returns the offset of the root `<svg`, or -1 when the first element is anything else. */
+function svgRoot(text: string): number {
+  let at = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at]!)) at += 1;
+    const item = SVG_PROLOG.find(([open]) => text.slice(at, at + open.length).toLowerCase() === open);
+    if (!item) return /^<svg[\s>/]/i.test(text.slice(at, at + 5)) ? at : -1;
+    const end = text.indexOf(item[1], at + item[0].length);
+    if (end < 0) return -1;
+    at = end + item[1].length;
+  }
 }
 
 function pngSize(buf: Uint8Array): ImageSize | null {
@@ -71,7 +86,8 @@ const svgLength = (v: string | undefined) => (v && /^\s*[\d.]+\s*(px)?\s*$/.test
 
 function svgSize(buf: Uint8Array): ImageSize | null {
   const text = new TextDecoder().decode(buf);
-  const tag = /<svg\b([^>]*)>/i.exec(text)?.[1];
+  const root = svgRoot(text);
+  const tag = root < 0 ? undefined : /^<svg\b([^>]*)>/i.exec(text.slice(root))?.[1];
   if (tag === undefined) return null;
   const attr = (name: string) => new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(tag)?.[2];
   const direct = sized(svgLength(attr('width')), svgLength(attr('height')));
