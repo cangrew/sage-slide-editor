@@ -50,6 +50,25 @@ export function gallerySections(catalog: readonly PresetCardView[], category: st
 /** The cards in focus order. */
 export const galleryCards = (sections: readonly GallerySection[]): GalleryCard[] => sections.flatMap((s) => s.cards);
 
+/** The card that ends every tab, search or not (B6.10): it asks Claude to make a preset. */
+export const CREATE_CARD = { id: 'create-with-claude', name: 'Create with Claude...' } as const;
+export type GalleryItem = GalleryCard | typeof CREATE_CARD;
+
+/** The cards then Create with Claude..., in focus order. */
+export const galleryItems = (sections: readonly GallerySection[]): GalleryItem[] => [...galleryCards(sections), CREATE_CARD];
+
+/** How the draft names a preset of each category. */
+const DRAFT_KINDS: Readonly<Record<PresetCategory, string>> = { entrance: 'an entrance', emphasis: 'an emphasis', exit: 'an exit', path: 'a motion path' };
+
+/** Asks Claude for a preset of category (about the element on beat ref when there is one), prefilling a draft to finish. */
+export function askClaudeCommand(category: PresetCategory, ref: string | null, elementId: string | null): CommandOf<'claude.askAbout'> {
+  return {
+    type: 'claude.askAbout', topic: 'preset', category,
+    ...(elementId ? { id: elementId } : {}), ...(ref ? { beat: ref } : {}),
+    draft: `Create ${DRAFT_KINDS[category]} preset that `,
+  };
+}
+
 /** The card focused after moving delta from index among count cards, wrapping at both ends; -1 when there are none. */
 export function wrapFocus(index: number, delta: number, count: number): number {
   if (count <= 0) return -1;

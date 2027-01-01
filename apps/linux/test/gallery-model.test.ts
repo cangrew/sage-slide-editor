@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { addCommand, galleryCards, galleryRequests, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
+import { addCommand, askClaudeCommand, CREATE_CARD, galleryCards, galleryItems, GALLERY_TABS, galleryRequests, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
 
 const catalog: PresetCardView[] = [
   { id: 'swing', name: 'Swing In', category: 'entrance', scope: 'talk', description: 'A gentle swing', made: 'claude' },
@@ -64,5 +64,29 @@ describe('gallery model', () => {
     expect(take({ gallery: true, shown: 1 })).toBe(false); // a tab switch remounts the pane
     expect(take({ gallery: false, shown: 2 })).toBe(false);
     expect(take({ gallery: true, shown: 3 })).toBe(true);
+  });
+
+  it('ends every category tab with Create with Claude..., whatever the search', () => {
+    for (const [category] of GALLERY_TABS) {
+      for (const query of ['', 'swing', 'no such preset']) {
+        const items = galleryItems(gallerySections(catalog, category, query));
+        expect(items.at(-1)).toBe(CREATE_CARD);
+        expect(items.filter((c) => c === CREATE_CARD)).toHaveLength(1);
+      }
+    }
+    expect(galleryItems(gallerySections(catalog, 'entrance', 'swing')).map((c) => c.name)).toEqual(['Swing In', 'Create with Claude...']);
+  });
+
+  it('asks Claude for a preset of the tab category, with the element and beat when there are some', () => {
+    expect(askClaudeCommand('entrance', 'line.title', 'box')).toEqual({
+      type: 'claude.askAbout', topic: 'preset', category: 'entrance', id: 'box', beat: 'line.title',
+      draft: 'Create an entrance preset that ',
+    });
+    expect(askClaudeCommand('path', null, null)).toEqual({
+      type: 'claude.askAbout', topic: 'preset', category: 'path', draft: 'Create a motion path preset that ',
+    });
+    expect(askClaudeCommand('emphasis', null, 'box')).toEqual({
+      type: 'claude.askAbout', topic: 'preset', category: 'emphasis', id: 'box', draft: 'Create an emphasis preset that ',
+    });
   });
 });

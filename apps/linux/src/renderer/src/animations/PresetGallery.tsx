@@ -1,10 +1,11 @@
 // The preset gallery (Direct Building B6.6): category tabs, a search, and the Built-in, This talk and
 // My library cards. Hover or focus previews a card on the element (B7.3); Enter or a click adds it.
+// Create with Claude... ends every tab and asks Claude for a preset of that category (B6.10).
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { PresetCategory } from '@sage/app-core/animation-model';
 import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
-import { addCommand, galleryCards, gallerySections, GALLERY_TABS, previewCommand, wrapFocus, type GalleryCard } from './gallery-model.ts';
+import { addCommand, askClaudeCommand, CREATE_CARD, galleryCards, galleryItems, gallerySections, GALLERY_TABS, previewCommand, wrapFocus, type GalleryCard } from './gallery-model.ts';
 
 const cardKey = (c: GalleryCard): string => `${c.scope}.${c.id}`;
 const STEPS: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -16,6 +17,7 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const sections = gallerySections(s.animations.catalog, category, query);
   const cards = galleryCards(sections);
+  const count = galleryItems(sections).length; // the cards, then Create with Claude...
   // The previewed card's key: cards are rebuilt each render, so compare keys, not objects.
   const previewed = useRef<string | null>(null);
   const preview = (c: GalleryCard) => { const m = previewCommand(c, elementId); if (m) { previewed.current = cardKey(c); send(m); } };
@@ -34,11 +36,16 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
     send(m);
     onDone();
   };
+  const askClaude = () => {
+    stop();
+    send(askClaudeCommand(category, beat, elementId));
+    onDone();
+  };
   const onKey = (e: KeyboardEvent, i: number) => {
     const step = STEPS[e.key];
     if (step === undefined) return;
     e.preventDefault();
-    buttons.current[wrapFocus(i, step, cards.length)]?.focus();
+    buttons.current[wrapFocus(i, step, count)]?.focus();
   };
   return (
     <div className="preset-gallery" role="dialog" aria-label="Add Animation" onKeyDown={(e) => { if (e.key === 'Escape') onDone(); }}>
@@ -64,6 +71,11 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
           })}
         </section>
       ))}
+      <button type="button" className="gallery-card gallery-create" data-id={`animations.gallery.${CREATE_CARD.id}`}
+        ref={(b) => { buttons.current[cards.length] = b; }} title={`Ask Claude to create a ${category} preset`}
+        onFocus={stop} onKeyDown={(e) => onKey(e, cards.length)} onClick={askClaude}>
+        {CREATE_CARD.name}
+      </button>
     </div>
   );
 }
