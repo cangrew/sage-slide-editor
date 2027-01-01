@@ -124,6 +124,28 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
   });
 
+  it('batch ops carry their title and refuse nesting', () => {
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } } as const;
+    const batch = editOpSchema.parse({ op: 'batch', args: { title: 'Group', ops: [hold] } });
+    expect(editOpTitle(batch)).toBe('Group');
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Outer', ops: [batch] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Empty', ops: [] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
+    expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
+  });
+
+  it('fill, border, radius, opacity and zIndex round-trip the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-fill.json') as { params: unknown }).params);
+    const style = { background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'solid', borderRadius: 8, opacity: 0.5, zIndex: 3 };
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'c5-eye', style } });
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { background: 'red' } } })).toBe('Fill');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderWidth: 1 } } })).toBe('Border');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderRadius: 1 } } })).toBe('Corner Radius');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { opacity: 1 } } })).toBe('Opacity');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { zIndex: 1 } } })).toBe('Arrange');
+  });
+
   it('parse error keeps a null id', () => {
     const message = decodeMessage(fixtureText('error.parse-error.json'));
     expect(message.id).toBeUndefined();

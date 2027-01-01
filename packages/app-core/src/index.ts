@@ -1,5 +1,6 @@
 // Everything app-core exports; the per-feature protocol modules as namespaces (their Method,
 // Notification, ErrorCode and schemas tables share names). Subpath imports (@sage/app-core/<module>) also work.
+export * as BuildProtocol from './build-protocol.ts';
 export * from './chat-markdown.ts';
 export * from './claude-chat.ts';
 export * from './claude-format.ts';

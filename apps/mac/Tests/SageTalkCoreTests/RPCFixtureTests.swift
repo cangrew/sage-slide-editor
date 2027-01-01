@@ -109,6 +109,27 @@ enum RPCFixtures {
         #expect(seen == Set(EditOp.allNames))
     }
 
+    @Test func batchDecodeRefusesABlankTitle() throws {
+        let hold = #"{"op":"setHold","args":{"ref":"a.b","hold":1}}"#
+        let batch = { (title: String) in Data(#"{"op":"batch","args":{"title":"\#(title)","ops":[\#(hold)]}}"#.utf8) }
+        #expect(try JSONDecoder().decode(EditOp.self, from: batch("Group")) == .batch(title: "Group", ops: [.setHold(ref: "a.b", hold: 1)]))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("")) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("  ")) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("\\uFEFF")) }
+        #expect(try JSONDecoder().decode(EditOp.self, from: batch("\\u0085")) == .batch(title: "\u{0085}", ops: [.setHold(ref: "a.b", hold: 1)]))
+    }
+
+    @Test func batchDecodeRefusesAnEmptyOrOversizedOpList() throws {
+        let hold = #"{"op":"setHold","args":{"ref":"a.b","hold":1}}"#
+        let batch = { (count: Int) in
+            Data(#"{"op":"batch","args":{"title":"G","ops":[\#(Array(repeating: hold, count: count).joined(separator: ","))]}}"#.utf8)
+        }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch(0)) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch(EditOp.maxBatchOps + 1)) }
+        let full = try JSONDecoder().decode(EditOp.self, from: batch(EditOp.maxBatchOps))
+        #expect(full == .batch(title: "G", ops: Array(repeating: .setHold(ref: "a.b", hold: 1), count: EditOp.maxBatchOps)))
+    }
+
     @Test func editOpsKeepExplicitNulls() throws {
         let op = EditOp.setStyle(id: "a", style: StyleArgs(left: .set(.px(10)), fontSize: .remove))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
@@ -131,6 +152,21 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(color: .set(.css("red")))).title == "Text Color")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(textAlign: .set(.css("left")))).title == "Alignment")
         #expect(EditOp.setStyle(id: "a", style: .px(left: 1, top: 2)).title == "Move")
+    }
+
+    @Test func fillBorderStyleKeysRoundTripTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-fill.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let style = StyleArgs(background: .set(.css("var(--a1)")), borderColor: .set(.css("#000")), borderWidth: .set(.px(2)),
+                              borderStyle: .set(.css("solid")), borderRadius: .set(.px(8)), opacity: .set(.px(0.5)), zIndex: .set(.px(3)))
+        #expect(op == .setStyle(id: "c5-eye", style: style))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""zIndex":3"#) && json.contains(#""opacity":0.5"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(background: .set(.css("red")))).title == "Fill")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderWidth: .set(.px(1)))).title == "Border")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderRadius: .set(.px(1)))).title == "Corner Radius")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(opacity: .set(.px(1)))).title == "Opacity")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
     }
 
     @Test func parseErrorKeepsNullId() throws {
