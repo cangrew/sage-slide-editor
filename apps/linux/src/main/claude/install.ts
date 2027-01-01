@@ -19,6 +19,7 @@ export function installClaude(app: App): void {
     seek: (t) => app.canvas.seek(t),
     roots: app.opts.appRoots,
     shell: { reveal: (p) => shell.showItemInFolder(p), open: (p) => shell.openPath(p) },
+    spine: () => app.editing.currentSpine,
   });
   controllers.set(app, claude);
   app.talk.addHooks(claude);
