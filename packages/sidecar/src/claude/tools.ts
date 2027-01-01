@@ -45,7 +45,8 @@ export interface TalkTool {
   shape: z.ZodRawShape;
   /**
    * The tool changes the talk at one beat, so the canvas follows it: it must then be in
-   * SPINE_TOOLS (translate.ts) and app-core's EDITING_TOOLS (test/claude-tool-lists.test.ts).
+   * SPINE_TOOLS (translate.ts), app-core's EDITING_TOOLS and the Mac app's ClaudeChat.editingTools
+   * (apps/mac/Sources/SageTalkCore/ClaudeChat.swift), as test/claude-tool-lists.test.ts checks.
    */
   writes?: boolean;
   handler: (args: Record<string, unknown>) => Promise<ToolResult>;

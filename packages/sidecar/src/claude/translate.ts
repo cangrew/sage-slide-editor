@@ -81,19 +81,20 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
 
 /**
  * The app tools that write (TalkTool.writes); their result names the beat they changed (for the
- * canvas to follow). Keep it in step with app-core's EDITING_TOOLS: test/claude-tool-lists.test.ts.
+ * canvas to follow). Keep it in step with app-core's EDITING_TOOLS and the Mac app's
+ * ClaudeChat.editingTools: test/claude-tool-lists.test.ts.
  */
 export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes']);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
-/** The spine tools' heads, then the element tools' 'at beat <chapter.beat>' anywhere in the head line. */
-const BEAT_FORMS = [new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`), new RegExp(`\\bat beat ${BEAT_REF}`)];
+const SPINE_HEAD = new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`);
+/** The element tools' 'at beat <chapter.beat>', ending at punctuation, a space or the line end. */
+const AT_BEAT = new RegExp(`\\bat beat ${BEAT_REF}(?=[.;,]?(?:\\s|$))`, 'g');
+/** The beat a spine head names, else the last 'at beat' ref of the head line. */
 export function spineToolBeat(result: string): string | undefined {
   const head = result.split('\n', 1)[0] ?? '';
-  for (const form of BEAT_FORMS) {
-    const m = form.exec(head);
-    if (m) return m[1];
-  }
-  return undefined;
+  const spine = SPINE_HEAD.exec(head);
+  if (spine) return spine[1];
+  return [...head.matchAll(AT_BEAT)].at(-1)?.[1];
 }
 
 function resultText(content: unknown): string {
