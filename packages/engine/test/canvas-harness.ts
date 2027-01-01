@@ -68,12 +68,36 @@ const FLOW = `<!doctype html><html><head><meta charset="utf-8"><link rel="styles
   fit(); addEventListener('resize', fit);
 </script></body></html>`;
 
-/** Registers the browser launch and the fixture build (synthetic, flow and the compiled ISSTA talk) for the calling test file. */
+// Drawings (C1b): #dia scales a 100x50 viewBox by 4 and holds a g wrapper with two shapes, a
+// text and a Bezier path; #s1-x-wires is the scene's wire layer (a connector between #dia and
+// #rot); #bare is an svg that is itself the object; #rot is a box rotated by CSS.
+const DIAGRAM = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
+<style>body{font-size:16px}</style></head><body>
+<div class="film"><div class="stage">
+  <div class="scene" id="s1">
+    <div id="dia" style="position:absolute;left:100px;top:100px;width:400px;height:200px"><svg viewBox="0 0 100 50" style="width:100%;height:100%">
+      <g><rect x="0" y="0" width="40" height="20" fill="#c33"/><circle cx="70" cy="10" r="10" fill="#33c"/></g>
+      <text x="5" y="40" font-size="8">label</text>
+      <path d="M 50 45 C 60 30 80 30 95 45" fill="none" stroke="#000" stroke-width="2"/></svg></div>
+    <svg id="s1-x-wires" class="x-wires" viewBox="0 0 1920 1080" style="position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none">
+      <path id="w1" d="M 300 300 L 800 700" data-from="dia" data-to="rot" fill="none" stroke="#000" stroke-width="3"/></svg>
+    <svg id="bare" viewBox="0 0 10 10" style="position:absolute;left:1200px;top:150px;width:100px;height:100px"><rect width="10" height="10" fill="#3c3"/></svg>
+    <div id="rot" style="position:absolute;left:700px;top:700px;width:200px;height:200px;background:#cc3;transform:rotate(30deg)"></div>
+  </div>
+</div></div>
+<script>
+  const stage = document.querySelector('.stage');
+  const fit = () => { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = 'translate(-50%,-50%) scale(' + s + ')'; };
+  fit(); addEventListener('resize', fit);
+</script></body></html>`;
+
+/** Registers the browser launch and the fixture build (synthetic, flow, diagram and the compiled ISSTA talk) for the calling test file. */
 export function useCanvasHarness(): void {
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-canvas-'));
     fs.writeFileSync(path.join(tmp, 'synthetic.html'), SYNTHETIC);
     fs.writeFileSync(path.join(tmp, 'flow.html'), FLOW);
+    fs.writeFileSync(path.join(tmp, 'diagram.html'), DIAGRAM);
     await run(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'build')]);
     browser = await (ENGINE === 'chromium' ? chromium : webkit).launch();
   });
@@ -83,17 +107,17 @@ export function useCanvasHarness(): void {
   });
 }
 
-/** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-export async function open(file: string, { width = 1920, height = 1080 } = {}): Promise<Page> {
+/** Opens a page with canvas.js enabled (diagram: opts.diagram); messages are collected in window.__msgs. */
+export async function open(file: string, { width = 1920, height = 1080, diagram = false } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate(() => {
+  await page.evaluate((diagram) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50 });
-  });
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(diagram ? { diagram } : {}) });
+  }, diagram);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
