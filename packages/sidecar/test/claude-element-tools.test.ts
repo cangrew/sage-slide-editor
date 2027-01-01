@@ -110,7 +110,7 @@ describe('talk_insert_element', () => {
     const r = await appTool(claude.root, 'talk_insert_element', claudeEdit(claude.root))(intent);
     expect(r.isError, r.text).toBe(false);
     expect(r.text.split('\n')).toEqual([
-      'Inserted #c5-x-text-0000 (text) into #c5 at beat tools.d4c, with a fade in there and a fade out where its chapter ends.',
+      'Inserted #c5-x-text-0000 (text) into #c5 at beat tools.d4c, with a fade in there and a fade out at beat results.rq1.',
       'Changed: scenes/tools.html, talk.json.', 'It is hold 9 at t = 40 s.',
     ]);
     expect(edits).toHaveLength(1);
@@ -124,6 +124,22 @@ describe('talk_insert_element', () => {
     const tool = appTool(root, 'talk_insert_element', claudeEdit(root));
     expect(await tool({ kind: 'text', beat: 'backup.agent' })).toEqual({ isError: true, text: 'chapter "backup" has no scene to insert into' });
     expect(await tool({ kind: 'box', beat: 'tools.d4c', text: 'x' })).toEqual({ isError: true, text: 'params: only a text takes text' });
+    expect(edits).toEqual([]);
+  });
+
+  it('says an element in the last chapter of its cut stays to the end', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const root = talk();
+    const r = await appTool(root, 'talk_insert_element', claudeEdit(root))({ kind: 'box', beat: 'end.end' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n')[0]).toBe('Inserted #end-x-box-0000 (box) into #end at beat end.end, with a fade in there; it stays to the end of the talk.');
+  });
+
+  it('refuses a talk.json that does not load', async () => {
+    const root = talk();
+    fs.writeFileSync(path.join(root, 'talk.json'), '{');
+    const r = await appTool(root, 'talk_insert_element', claudeEdit(root))({ kind: 'text', beat: 'tools.d4c' });
+    expect(r).toEqual({ isError: true, text: 'talk.json cannot be loaded' });
     expect(edits).toEqual([]);
   });
 
