@@ -102,6 +102,7 @@ describe('presets validators reject drift', () => {
 type Reply = { result?: unknown; error?: { code: number; message: string; data?: { problems?: string[] } } };
 const flyIn = () => BUILTIN_PRESETS.find((p) => p.id === 'fly-in')!;
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const LONG_ID = 'a'.repeat(200);
 const talkDoc = (id: string, patch: Record<string, unknown>) => ({
   format: 'sage-preset/1', id, name: 'Pulse', category: 'emphasis', dur: 0.4,
   calls: [{ fn: 'anim', dur: 'dur', kf: [{ scale: 1 }, { scale: 1.1 }, { scale: 1 }] }], ...patch,
@@ -132,6 +133,7 @@ describe('presets.* handlers', () => {
     fs.writeFileSync(path.join(talk.root, 'talk.json'), JSON.stringify({ ...spine, presets: { pulse: talkDoc('pulse', { made: 'claude' }) } }));
     lib = tempDir('sage-preset-lib-');
     fs.writeFileSync(path.join(lib, 'wipe-out.sagepreset'), JSON.stringify(talkDoc('wipe-out', { name: 'Wipe Out', category: 'exit' })));
+    fs.writeFileSync(path.join(lib, `${LONG_ID}.sagepreset`), JSON.stringify(talkDoc(LONG_ID, {})));
     proc = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], { cwd: PKG, env: { ...process.env, SAGE_PRESET_LIBRARY: lib, SAGE_WATCH_DEBOUNCE_MS: '100' } });
     let buf = '';
     proc.stdout.on('data', (c: Buffer) => {
@@ -155,6 +157,7 @@ describe('presets.* handlers', () => {
     expect(ids(r)).toContain('builtin:fly-in');
     expect(ids(r).filter((x) => !x.startsWith('builtin:'))).toEqual(['library:wipe-out']);
     expect((r as unknown as PresetsListResult).presets.at(-1)!.path).toBe(path.join(fs.realpathSync(lib), 'wipe-out.sagepreset'));
+    expect((r as unknown as PresetsListResult).notes).toEqual([`${LONG_ID}.sagepreset: skipped, id longer than 128 characters`]);
   });
 
   it('lists the talk presets once a talk is open', async () => {
@@ -164,8 +167,26 @@ describe('presets.* handlers', () => {
     expect((r as unknown as PresetsListResult).presets.find((p) => p.id === 'pulse')).toMatchObject({ made: 'claude', category: 'emphasis', dur: 0.4 });
   });
 
+  it('reports a talk preset that shadows a built-in and drops a talk id over 128 characters', async () => {
+    const file = path.join(talk.root, 'talk.json');
+    const good = fs.readFileSync(file, 'utf8');
+    const spine = JSON.parse(good);
+    const extra = { 'fly-in': talkDoc('fly-in', {}), [LONG_ID]: talkDoc(LONG_ID, {}) };
+    fs.writeFileSync(file, JSON.stringify({ ...spine, presets: { ...spine.presets, ...extra } }));
+    try {
+      const r = (await ok('presets.list')) as unknown as PresetsListResult;
+      expect(ids(r as never).filter((x) => !x.startsWith('builtin:'))).toEqual(['talk:fly-in', 'talk:pulse', 'library:wipe-out']);
+      expect(r.notes).toContain('presets.fly-in: shadows the built-in preset "fly-in"');
+      expect(r.problems).toEqual([`presets.${LONG_ID}.id: longer than 128 characters`]);
+    } finally {
+      fs.writeFileSync(file, good);
+    }
+  });
+
   it('gets a preset of each scope', async () => {
-    expect(await ok('presets.get', { id: 'fly-in', scope: 'builtin' })).toEqual({ id: 'fly-in', scope: 'builtin', doc: flyIn() });
+    const builtin = await ok('presets.get', { id: 'fly-in', scope: 'builtin' });
+    expect(builtin).toEqual({ id: 'fly-in', scope: 'builtin', doc: flyIn() });
+    expect(builtin).toEqual((load('presets.get.response.json') as { result: unknown }).result);
     expect(await ok('presets.get', { id: 'pulse', scope: 'talk' })).toMatchObject({ id: 'pulse', scope: 'talk', doc: { made: 'claude' } });
     const got = await ok('presets.get', { id: 'wipe-out', scope: 'library' });
     expect(got).toMatchObject({ id: 'wipe-out', scope: 'library', doc: { name: 'Wipe Out' }, path: path.join(fs.realpathSync(lib), 'wipe-out.sagepreset') });
@@ -174,10 +195,9 @@ describe('presets.* handlers', () => {
   it('expands fly-in by id and a draft doc, as the fixtures say', async () => {
     const req = (f: string) => (load(f) as { params: unknown }).params;
     const res = (f: string) => (load(f) as { result: unknown }).result;
-    // The fixtures sketch fly-in; the shipped built-in (B2.1) differs in ease and wording.
     const byId = await ok('presets.expand', req('presets.expand.request.json'));
+    expect(byId).toEqual(res('presets.expand.response.json'));
     expect(byId).toEqual(expandPreset(flyIn(), { params: { direction: 'right', distance: 5000 }, dur: 0.8 }));
-    expect(byId).toMatchObject({ calls: [{ dur: 0.8, kf: [{ translate: '2000px 0px' }, {}] }], problems: (res('presets.expand.response.json') as { problems: string[] }).problems });
     expect(await ok('presets.expand', req('presets.expand.request.doc.json'))).toEqual(res('presets.expand.response.failed.json'));
   });
 

@@ -509,8 +509,10 @@ interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; nam
 - **No talk needed.** With no talk open (or a legacy deck) the `talk` scope is empty, so
   `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
   PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
-  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the library
-  files skipped, and why (a symlink, over 64 KB, invalid, a mismatched id). A talk.json that
+  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the talk
+  presets that shadow a built-in and the library files skipped, and why (a symlink, over 64 KB,
+  invalid, a mismatched id). An id over 128 characters is left out the same way, so every listed
+  id passes the `presets.get` params check. A talk.json that
   cannot be read (mid-save, say) leaves the `talk` scope empty, with a `talk.json: reason`
   problem, so the built-in and library presets still list.
 - **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,

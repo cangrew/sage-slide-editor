@@ -4,7 +4,7 @@
 // say) counts as no talk presets, with the reason in the list problems.
 import { expandPreset, parsePreset, type Preset } from '@sage/core';
 import {
-  PresetErrorCode, RpcError,
+  MAX_PRESET_ID, PresetErrorCode, RpcError,
   type PresetSummary, type PresetWireScope, type PresetsExpandParams, type PresetsExpandResult,
   type PresetsGetParams, type PresetsGetResult, type PresetsListResult,
 } from '../protocol.ts';
@@ -12,6 +12,18 @@ import type { PresetEntry, PresetLibrary } from './library.ts';
 
 /** The open talk's raw talk.json presets member, or undefined with no talk open. May throw. */
 export type TalkPresets = () => Promise<unknown>;
+
+const TOO_LONG = `longer than ${MAX_PRESET_ID} characters`;
+
+/** Drops entries whose id the result checker would refuse, so one long name cannot void the listing. */
+function withinIdLimit(entries: PresetEntry[]): { kept: PresetEntry[]; problems: string[]; notes: string[] } {
+  const long = entries.filter((e) => e.id.length > MAX_PRESET_ID);
+  return {
+    kept: entries.filter((e) => e.id.length <= MAX_PRESET_ID),
+    problems: long.filter((e) => e.scope === 'talk').map((e) => `presets.${e.id}.id: ${TOO_LONG}`),
+    notes: long.filter((e) => e.scope === 'library').map((e) => `${e.id}.sagepreset: skipped, id ${TOO_LONG}`),
+  };
+}
 
 const invalid = (field: string, message: string) => new RpcError(PresetErrorCode.PresetInvalid, message, { problems: [`${field}: ${message}`] });
 
@@ -26,7 +38,12 @@ export class PresetReader {
   async list(): Promise<PresetsListResult> {
     const { raw, problem } = await this.talk();
     const r = this.library.list(raw);
-    return { presets: r.entries.map(summary), problems: problem ? [problem, ...r.problems] : r.problems, notes: r.notes };
+    const ok = withinIdLimit(r.entries);
+    return {
+      presets: ok.kept.map(summary),
+      problems: [...(problem ? [problem] : []), ...r.problems, ...ok.problems],
+      notes: [...r.notes, ...ok.notes],
+    };
   }
 
   async get({ id, scope }: PresetsGetParams): Promise<PresetsGetResult> {
