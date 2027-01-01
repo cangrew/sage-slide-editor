@@ -23,21 +23,30 @@ export class BuildController {
 
   constructor(private readonly opts: BuildControllerOptions) {}
 
-  /** Fetches talk.element for each new selection into editing.element; returns the unsubscribe. */
+  /**
+   * Fetches talk.element into editing.element for each new selection, and again when the
+   * document changes under the same one (an edit, undo, a rebuild, a reload); returns the unsubscribe.
+   */
   watchSelection(): () => void {
     let last: string | null = null;
+    let doc: AppState['document'] | null = null;
     return this.opts.store.subscribe((s) => {
       const id = s.editing.selection?.id ?? null;
-      if (id === last) return;
+      if (id === last && s.document === doc) return;
+      const moved = id !== last;
       last = id;
-      void this.loadElement(id);
+      doc = s.document;
+      void this.loadElement(id, !moved);
     });
   }
 
-  /** Reads `id` into editing.element, unless the selection moved on while it was asked. */
-  async loadElement(id: string | null): Promise<void> {
+  /**
+   * Reads `id` into editing.element, unless the selection moved on while it was asked. A refresh
+   * keeps the old answer until the new one lands, so the sections do not blink on every edit.
+   */
+  async loadElement(id: string | null, refresh = false): Promise<void> {
     const fetch = ++this.fetches;
-    this.setElement(null);
+    if (!refresh) this.setElement(null);
     if (id === null || !this.opts.element) return;
     let result: ElementResult | null;
     // An element the sidecar cannot read (an address without an id, no talk open) has no

@@ -120,8 +120,8 @@ export function fillBorderFromPaint(paint: CanvasPaint): FillBorder {
   };
 }
 
-/** The build effects that reveal an element. */
-const ENTRANCES = new Set(['in', 'show']);
+/** The build effects that reveal the element they name (packages/core record.ts: 'entrance'). */
+const ENTRANCES = new Set(['in', 'show', 'words']);
 
 /**
  * Whether the opacity control may be offered. An element with data-a starts hidden by

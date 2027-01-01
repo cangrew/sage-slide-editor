@@ -78,6 +78,7 @@ describe('opacityAllowed', () => {
     // Act and Assert
     expect(opacityAllowed(info('<div id="c5-eye" data-a>Hi</div>'), [build('#c5-eye')])).toBe(true);
     expect(opacityAllowed(info('<div data-a="" id="c5-eye">Hi</div>'), [build('#x, #c5-eye', 'show')])).toBe(true);
+    expect(opacityAllowed(info('<p id="c5-eye" data-a>Hi</p>'), [build('#c5-eye', 'words')])).toBe(true);
   });
 
   it('allows an element without data-a', () => {
@@ -138,5 +139,26 @@ describe('BuildController element fetch', () => {
     await ctl.loadElement(null);
     // Assert
     expect(store.state.editing.element).toBeNull();
+  });
+
+  it('refetches when the document changes under the same selection', async () => {
+    // Arrange
+    const store = new Store<AppState>(initialState);
+    const asked: string[] = [];
+    const element = async (id: string) => { asked.push(id); return result(id); };
+    const ctl = new BuildController({ store, editable: () => true, element });
+    const stop = ctl.watchSelection();
+    store.patch('editing', { selection: selected('a') });
+    store.flush();
+    // Act: a rebuild replaces the document; a playback tick does not.
+    store.patch('playback', { t: 1 });
+    store.flush();
+    store.patch('document', { diagnostics: [] });
+    store.flush();
+    await Promise.resolve();
+    stop();
+    // Assert
+    expect(asked).toStrictEqual(['a', 'a']);
+    expect(store.state.editing.element?.ids).toStrictEqual(['a']);
   });
 });
