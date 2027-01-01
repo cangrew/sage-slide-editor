@@ -519,7 +519,8 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
 `bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `compose-address-multi`,
-and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, `scene-root`).
+and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, `duplicate-element`,
+`stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
@@ -551,8 +552,9 @@ and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, 
   fresh id only. A delete of ids gives one `batch[deleteElement..., setBuilds...]`: each element
   (an id inside another one's subtree goes with it) and the steps that target it or a descendant.
   One address (an id-less element, which a batch cannot hold) gives a plain `deleteElement` on the
-  address, and `stepRefs` lists the build steps whose selector names one of its classes; they stay.
-  An address with any other key is refused with `compose-address-multi`. `jsRefs` are the motion
+  address, and `stepRefs` lists the build steps it leaves: those targeting an id inside it, and in
+  its scene's beats those naming a class of it or of a descendant; they stay. Repeated keys count
+  once; an address with any other key is refused with `compose-address-multi`. `jsRefs` are the motion
   file sites (`range` in `file`) whose recorded calls animate a deleted element; they stay too.
   Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
   process with `'claude'`.

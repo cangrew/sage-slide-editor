@@ -57,6 +57,9 @@ const kind = z.enum(['text', 'box', 'ellipse', 'image', 'arrow']);
 const made = z.literal('app').exactOptional();
 /** The sidecar's element id rule: at most 128 chars. */
 const elementId = str.regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+/** An id-less element's address, as core parseAddress reads it. */
+const address = str.regex(/^[^>]+(?:>[a-z][a-z0-9-]*(?:\.[A-Za-z_][\w-]*)?(?::\d+)?)+$/);
+const index = z.number().int().nonnegative();
 /** Fields only some kinds take, as the sidecar checker rules them. */
 const ONLY: readonly [readonly string[], (k: string) => boolean, string][] = [
   [['from', 'to', 'head'], (k) => k === 'arrow', 'only an arrow takes from, to and head'],
@@ -73,17 +76,16 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
   z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
-  z.strictObject({ intent: z.literal('delete'), ids: z.array(str).min(1), made }),
+  z.strictObject({ intent: z.literal('delete'), ids: z.array(z.union([elementId, address])).min(1), made }),
 ]).superRefine((p, ctx) => {
   if (p.intent !== 'insert') return;
   for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
   if (p.kind === 'image' && p.src === undefined) ctx.addIssue({ code: 'custom', path: ['src'], message: 'an image needs a src' });
 }) satisfies z.ZodType<ComposeParams>;
 
-/** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
 const composedBatch = z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) });
-const jsRef = z.object({ beat: str, file: str, range: z.tuple([z.number(), z.number()]), method: str, sel: str.nullable() });
-const stepRef = z.object({ beat: str, index: z.number().int().nonnegative(), sel: str });
+const jsRef = z.object({ beat: str, file: str, range: z.tuple([index, index]).refine(([a, b]) => a <= b, 'expected [start, end]'), method: str, sel: str.nullable() });
+const stepRef = z.object({ beat: str, index, sel: str });
 /** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
 export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }) satisfies z.ZodType<ComposeResult>;
 /** A delete's op (a batch, or one deleteElement on an address) and the references it leaves. */

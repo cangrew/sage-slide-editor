@@ -163,6 +163,27 @@ describe('compose delete', () => {
     expect(r.stepRefs).toEqual([{ beat: 'tools.d4c', index: 0, sel: '#tin .issue' }]);
   });
 
+  it('reports the steps of an address\'s id\'d descendants and descendant classes, in its own scene only', () => {
+    fs.writeFileSync(path.join(t.root, 'scenes/tools.html'), tools().replace('<div class="it">', '<div class="it" id="qq">'));
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#qq', preset: 'fade', t: 0 }, { sel: '#tin .ilab', preset: 'fade', t: 0 }] } });
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'line.title', builds: [{ sel: '.issue', preset: 'fade', t: 0 }] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tin>div.issue', 'tin>div.issue'] });
+    expect(r.stepRefs).toEqual([{ beat: 'tools.d4c', index: 0, sel: '#qq' }, { beat: 'tools.d4c', index: 1, sel: '#tin .ilab' }]);
+  });
+
+  it('refuses an unknown id or a bad address with EditError', () => {
+    expect(() => compose(talk, { intent: 'delete', ids: ['zzz'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'no-element' }));
+    expect(() => compose(talk, { intent: 'delete', ids: ['tin>Div!'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'bad-address' }));
+  });
+
+  it('the result checker refuses what a delete never gives', () => {
+    const check = buildResultCheckers['talk.compose'];
+    expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'a>div' } }] } }, jsRefs: [] })).not.toEqual([]);
+    expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'setText', args: { id: 'a', html: 'x' } }] } }, jsRefs: [] })).not.toEqual([]);
+    const ref = { beat: 'a.b', file: 'f.js', range: [5, 1], method: 'in', sel: null };
+    expect(check({ op: { op: 'deleteElement', args: { id: 'a>div' } }, jsRefs: [ref] })).toEqual(['result.jsRefs[0].range: expected [start, end]']);
+  });
+
   it('refuses a set that mixes an address with other keys', () => {
     for (const ids of [['tin>div.issue', 'c5-eye'], ['tin>div.issue', 'tin>h4']]) {
       expect(() => compose(talk, { intent: 'delete', ids })).toThrow(expect.objectContaining({ code: 'compose-address-multi' }));

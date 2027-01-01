@@ -42,6 +42,14 @@ describe('build fixtures', () => {
     expect(() => B.assetsAddResultSchema.parse(rest)).toThrow();
   });
 
+  it('refuses delete params and refs the sidecar refuses', () => {
+    expect(B.composeParamsSchema.safeParse({ intent: 'delete', ids: ['c5-eye', 'tin>div.issue'] }).success).toBe(true);
+    expect(B.composeParamsSchema.safeParse({ intent: 'delete', ids: ['#c5-eye'] }).success).toBe(false);
+    const result = (range: number[]) => ({ op: { op: 'deleteElement', args: { id: 'a>div' } }, jsRefs: [{ beat: 'a.b', file: 'f.js', range, method: 'in', sel: null }] });
+    expect(B.composeDeleteResultSchema.safeParse(result([1, 5])).success).toBe(true);
+    for (const range of [[5, 1], [0.5, 2], [-1, 2]]) expect(B.composeDeleteResultSchema.safeParse(result(range)).success, String(range)).toBe(false);
+  });
+
   it('refuses compose params the sidecar refuses', () => {
     const insert = { intent: 'insert', kind: 'box', beat: 'a.b' } as const;
     for (const bad of [{ from: { x: 0, y: 0 } }, { src: 'assets/x.png' }, { root: 'a b' }, { extra: 1 }]) {

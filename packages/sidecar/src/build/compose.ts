@@ -2,7 +2,7 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, assignId, defaultArrow, defaultBox, deleteElement, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
+  EditError, assignId, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
   recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
@@ -77,10 +77,19 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
-/** The ids inside el (itself included), which a delete takes with it. */
-function subtreeIds(scene: SourceFile, el: SceneElement): string[] {
+/** The elements inside el (itself included), which a delete takes with it. */
+function subtree(scene: SourceFile, el: SceneElement): SceneElement[] {
   const { startOffset: s, endOffset: e } = el.loc;
-  return sceneElements(scene.text).flatMap((x) => (x.id && x.loc.startOffset >= s && x.loc.endOffset <= e ? [x.id] : []));
+  return sceneElements(scene.text).filter((x) => x.loc.startOffset >= s && x.loc.endOffset <= e);
+}
+const idsOf = (els: readonly SceneElement[]) => els.flatMap((x) => (x.id ? [x.id] : []));
+
+/** The scene file that holds #id, refused as EditError like every other compose refusal. */
+function sceneOf(talk: LoadedTalk, id: string): SourceFile {
+  try { return sceneFor(talk, id); } catch (e) {
+    const code = e instanceof RpcError ? (e.data as { code?: unknown } | undefined)?.code : undefined;
+    throw typeof code === 'string' ? new EditError(code, (e as Error).message) : e;
+  }
 }
 
 /** The JS sites whose recorded calls animate one of the recording keys or an element with one of the ids. */
@@ -90,32 +99,46 @@ function jsRefs(talk: LoadedTalk, keys: readonly string[], ids: ReadonlySet<stri
     .map((r) => ({ beat: r.beat, file: r.file!, range: r.range!, method: r.method, sel: r.sel }));
 }
 
-/** The build steps whose selector names one of the element's classes. */
-function classStepRefs(talk: LoadedTalk, el: SceneElement): StepRef[] {
-  const classes = (el.attrs.get('class') ?? '').split(/\s+/).filter((c) => /^[A-Za-z_][\w-]*$/.test(c));
-  if (!classes.length || !talk.spine) return [];
-  const names = new RegExp(`\\.(?:${classes.join('|')})(?![\\w-])`);
-  const { chapters, public: pub } = talk.spine;
-  const beats = [...chapters.flatMap((c) => c.beats.map((b) => [`${c.id}.${b.id}`, b] as const)), ...(pub?.beats ?? []).map((b) => [`${pub!.id ?? 'public'}.${b.id}`, b] as const)];
-  return beats.flatMap(([beat, b]) => (b.builds ?? []).flatMap((step, index) => (names.test(step.sel) ? [{ beat, index, sel: step.sel }] : [])));
+/** The beats setBuilds can reach (the first of a repeated chapter or beat id), with their chapter. */
+function spineBeats(talk: LoadedTalk): { chapter: string; ref: string; builds: readonly { sel: string }[] }[] {
+  const { chapters, public: pub } = talk.spine!;
+  const all = [...chapters, ...(pub ? [{ ...pub, id: pub.id ?? 'public' }] : [])];
+  const first = <T>(xs: T[], id: (x: T) => string) => xs.filter((x, i) => xs.findIndex((y) => id(y) === id(x)) === i);
+  return first(all, (c) => c.id).flatMap((c) => first(c.beats, (b) => b.id).map((b) => ({ chapter: c.id, ref: `${c.id}.${b.id}`, builds: b.builds ?? [] })));
+}
+
+/**
+ * The build steps a plain address delete leaves behind: those targeting an id inside the subtree
+ * (in any beat), and those in the scene's own beats whose selector names a class in the subtree.
+ */
+function addressStepRefs(talk: LoadedTalk, scene: SourceFile, els: readonly SceneElement[]): StepRef[] {
+  const byId = new Set(findSteps(talk.raw, idsOf(els)).map((f) => `${f.ref}:${f.index}`));
+  const classes = [...new Set(els.flatMap((e) => (e.attrs.get('class') ?? '').split(/\s+/)).filter((c) => /^[A-Za-z_][\w-]*$/.test(c)))];
+  const names = classes.length ? new RegExp(`\\.(?:${classes.join('|')})(?![\\w-])`) : null;
+  const inScene = new Set([...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].filter((c) => c.scene?.path === scene.path).map((c) => c.id));
+  return spineBeats(talk).flatMap(({ chapter, ref, builds }) => builds.flatMap((step, index) => (
+    byId.has(`${ref}:${index}`) || (inScene.has(chapter) && names?.test(step.sel)) ? [{ beat: ref, index, sel: step.sel }] : [])));
 }
 
 /** One id-less element by address: a plain deleteElement (a batch cannot hold an address). */
 function deleteAddress(talk: LoadedTalk, address: string): ComposeDeleteResult {
-  const scene = sceneFor(talk, parseAddress(address)?.base ?? '');
+  const parsed = parseAddress(address);
+  if (!parsed) throw new EditError('bad-address', `"${address}" is not an element address`);
+  const scene = sceneOf(talk, parsed.base);
   const { el, key } = resolveAddress(scene, address);
   const named = assignId(scene, address, takenIds(talk));
   deleteElement(named.scene, named.id); // refuses here what talk.edit would (the scene root)
+  const els = subtree(scene, el);
   const op = { op: 'deleteElement' as const, args: { id: address } };
-  return { op, jsRefs: jsRefs(talk, [key], new Set(subtreeIds(scene, el))), stepRefs: classStepRefs(talk, el) };
+  return { op, jsRefs: jsRefs(talk, [key], new Set(idsOf(els))), stepRefs: addressStepRefs(talk, scene, els) };
 }
 
 /** Elements by id: one batch deleting each (an id inside another one's subtree goes with it) and removing their steps. */
 function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResult {
-  const trees = [...new Set(keys)].map((id) => {
-    const scene = sceneFor(talk, id);
+  const trees = keys.map((id) => {
+    const scene = sceneOf(talk, id);
     deleteElement(scene, id);
-    return { id, inside: subtreeIds(scene, sceneElements(scene.text).find((e) => e.id === id)!) };
+    return { id, inside: idsOf(subtree(scene, sceneElements(scene.text).find((e) => e.id === id)!)) };
   });
   const roots = trees.filter((t) => !trees.some((o) => o !== t && o.inside.includes(t.id)));
   const gone = new Set(roots.flatMap((t) => t.inside));
@@ -126,7 +149,8 @@ function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResu
   return { op: { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: jsRefs(talk, [], gone) };
 }
 
-function remove(talk: LoadedTalk, { ids }: ComposeDeleteIntent): ComposeDeleteResult {
+function remove(talk: LoadedTalk, intent: ComposeDeleteIntent): ComposeDeleteResult {
+  const ids = [...new Set(intent.ids)];
   if (!ids.length) throw new EditError('bad-intent', 'delete needs at least one id');
   if (!ids.some(isAddress)) return deleteIds(talk, ids);
   if (ids.length > 1) throw new EditError('compose-address-multi', 'an element address is deleted alone; give the elements ids to delete them together');

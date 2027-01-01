@@ -1505,7 +1505,7 @@ export type ComposeParams = ComposeIntent & { made?: 'app' };
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 /** A JS motion site that animates a deleted element; it stays in the motion file. */
 export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
-/** A build step whose selector names a class of the deleted id-less element; it stays. */
+/** A build step an address delete leaves: it targets an id inside the element, or names a class in it. */
 export interface StepRef { beat: string; index: number; sel: string }
 export interface ComposeDeleteResult {
   op: { op: 'batch'; args: EditOps['batch'] } | { op: 'deleteElement'; args: EditOps['deleteElement'] };
@@ -1559,7 +1559,7 @@ const checkComposeDelete = (v: Record<string, unknown>): Problems => [
   ...(Array.isArray(v.ids) ? want(v.ids.length > 0, 'params.ids: expected at least one element id or address') : []),
   ...(Array.isArray(v.ids) ? checkList(v.ids, 'params.ids', (x, at) => want(isDeleteKey(x), `${at}: expected an element id or address`)) : []),
 ];
-const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0);
+const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
 const checkJsRef = (x: unknown, at: string) => shape(x, at, ['beat', 'file', 'range', 'method', 'sel'], [], (j) => [
   ...strs(j, ['beat', 'file', 'method'], at), ...want(isRange(j.range), `${at}.range: expected [start, end]`),
   ...want(j.sel === null || isStr(j.sel), `${at}.sel: expected a string or null`),
@@ -1570,6 +1570,8 @@ const checkStepRef = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 
 const checkComposeDeleteResult = (r: unknown): Problems => shape(r, 'result', ['op', 'jsRefs'], ['stepRefs'], (v) => [
   ...checkEditOp(v.op, 'result.op'),
   ...want(isObj(v.op) && (v.op.op === 'batch' || v.op.op === 'deleteElement'), 'result.op: expected a batch or a deleteElement'),
+  ...(isObj(v.op) && v.op.op === 'batch' && isObj(v.op.args) && Array.isArray(v.op.args.ops) ? checkList(v.op.args.ops, 'result.op.args.ops', (o, at) => want(
+    isObj(o) && (o.op === 'setBuilds' || (o.op === 'deleteElement' && isObj(o.args) && elementId(o.args.id))), `${at}: expected a deleteElement by id or a setBuilds`)) : []),
   ...checkList(v.jsRefs, 'result.jsRefs', checkJsRef),
   ...(v.stepRefs === undefined ? [] : checkList(v.stepRefs, 'result.stepRefs', checkStepRef)),
 ]);
