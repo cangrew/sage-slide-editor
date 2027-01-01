@@ -198,9 +198,10 @@ describe('copyAnimations', () => {
     ],
     y: [{ sel: '#q', effect: 'out', t: 0 }],
   }));
+  const noCues: CuesResult = { cues: [], digests: {} };
 
   it('copies the source steps to one target in every beat where the source has steps', () => {
-    const { edits, jsRows, skipped } = copyAnimations(talk(), 'p', ['r']);
+    const { edits, jsRows, skipped } = copyAnimations(talk(), noCues, 'p', ['r']);
     expect(edits).toStrictEqual([{ beat: 'a.x', builds: [
       { sel: '#p', effect: 'in', t: 0.5, dur: 2 }, { sel: '#q', effect: 'show', start: 'after', t: 0 },
       { sel: '#p', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } },
@@ -210,7 +211,7 @@ describe('copyAnimations', () => {
   });
 
   it('copies to two targets, replacing their existing steps, and ignores the source as a target', () => {
-    const { edits } = copyAnimations(talk(), 'p', ['q', 'p', 's']);
+    const { edits } = copyAnimations(talk(), noCues, 'p', ['q', 'p', 's']);
     expect(edits.map((e) => e.beat)).toStrictEqual(['a.x']);
     expect(edits[0]!.builds.map((b) => [asSel(b), (b as { start?: string }).start])).toStrictEqual([
       ['#p', undefined], ['#p', 'with'], ['#r', 'after'], ['#q', undefined], ['#q', 'with'], ['#s', undefined], ['#s', 'with'],
@@ -219,7 +220,7 @@ describe('copyAnimations', () => {
 
   it('returns and counts the source JS rows without copying them', () => {
     const cues = cuesOf(jsCue({ beat: 'a.x', sel: '#p' }), jsCue({ beat: 'a.y', sel: '#p', lock: 'helper' }), jsCue({ sel: '#q', targets: ['#q'] }));
-    const { edits, jsRows, skipped } = copyAnimations(talk(), 'p', ['q'], cues);
+    const { edits, jsRows, skipped } = copyAnimations(talk(), cues, 'p', ['q']);
     expect(jsRows.map((r) => [r.beat, r.editable, r.lock])).toStrictEqual([['a.x', true, null], ['a.y', false, 'helper']]);
     expect(skipped).toBe(2);
     expect(edits.map((e) => [e.beat, e.builds.filter((b) => asSel(b) === '#q').length])).toStrictEqual([['a.x', 2]]);
@@ -229,10 +230,24 @@ describe('copyAnimations', () => {
     const s = talk();
     const before = structuredClone(s.chapters);
     const toIds = Object.freeze(['p', 'q']);
-    const { edits } = copyAnimations(s, 'p', toIds);
-    expect(copyAnimations(s, 'p', ['p']).edits).toStrictEqual([]);
+    const { edits } = copyAnimations(s, noCues, 'p', toIds);
+    expect(copyAnimations(s, noCues, 'p', ['p']).edits).toStrictEqual([]);
     expect(s.chapters).toStrictEqual(before);
     expect(JSON.parse(JSON.stringify(edits))).toStrictEqual(edits);
+  });
+
+  it('leaves out beats that a repeat paint would not change', () => {
+    const s = talk();
+    const once = copyAnimations(s, noCues, 'p', ['r']).edits[0]!;
+    const painted = spine({}, { x: once.builds, y: [{ sel: '#q', effect: 'out', t: 0 }] });
+    expect(copyAnimations(painted, noCues, 'p', ['r']).edits).toStrictEqual([]);
+  });
+
+  it('rejects ids that are not element ids', () => {
+    for (const bad of ['r, #q', 'a.b', '']) {
+      expect(() => copyAnimations(talk(), noCues, 'p', [bad])).toThrow(RangeError);
+      expect(() => copyAnimations(talk(), noCues, bad, ['q'])).toThrow(RangeError);
+    }
   });
 });
 
