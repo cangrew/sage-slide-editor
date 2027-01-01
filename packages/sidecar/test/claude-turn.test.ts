@@ -4,7 +4,7 @@ import path from 'node:path';
 import { applyPatches } from '@sage/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  ClaudeTurnRecorder, FILE_CAP, LOG_BYTES, LOG_STEPS, TURN_CAP, logTurn, textDigest, type TurnRecord, type WriteLog,
+  ClaudeTurnRecorder, FILE_CAP, LOG_BYTES, LOG_STEPS, LOG_TOTAL, TURN_CAP, logTurn, textDigest, type TurnRecord, type WriteLog,
 } from '../src/claude/turn.ts';
 import { Session } from '../src/session.ts';
 import { tempTalk } from './helpers.ts';
@@ -171,6 +171,28 @@ describe('Claude write log', () => {
     expect(empty.size).toBe(0);
   });
 
+  it('drops a file\'s chain when Claude deletes it or the turn excludes it', () => {
+    const log = run(['v0', 'v1']);
+    expect(logTurn(log, turn('a.js', 'v1', null)).has('a.js')).toBe(false);
+    const mixed: TurnRecord = { turn: '2', files: [], excluded: [{ rel: 'a.js', reason: 'mixed' }] };
+    expect(logTurn(log, mixed).has('a.js')).toBe(false);
+  });
+
+  it('never splits a surrogate pair in a logged patch', () => {
+    const [step] = run(['x\u{1F600}y', 'x\u{1F601}y']).get('a.js')!;
+    expect(step!.patch).toEqual({ file: 'a.js', range: [1, 3], newText: '\u{1F601}' });
+  });
+
+  it('keeps at most LOG_TOTAL of patch text across files, dropping the least recently written', () => {
+    const chunk = Math.floor(FILE_CAP / 2);
+    const files = Array.from({ length: (2 * LOG_TOTAL) / chunk }, (_, i) => `f${i}.js`);
+    const log = files.reduce((l, rel) => logTurn(l, turn(rel, '', 'z'.repeat(chunk))), new Map() as WriteLog);
+    const bytes = [...log.values()].flat().reduce((n, s) => n + Buffer.byteLength(s.patch.newText), 0);
+    expect(bytes).toBeLessThanOrEqual(LOG_TOTAL);
+    expect(log.has(files[0]!)).toBe(false);
+    expect(log.has(files.at(-1)!)).toBe(true);
+  });
+
   it('an external write between Claude writes breaks the chain', () => {
     const first = run(['v0', 'v1']);
     const log = logTurn(first, turn('a.js', 'v1 edited elsewhere', 'v2'));
@@ -212,6 +234,12 @@ describe('Claude write log', () => {
       const steps = session.writeLog('beats/line.js');
       expect(steps.map((s) => s.to)).toEqual([textDigest(`${v0}// 1`), textDigest(`${v0}// 2`)]);
       expect(steps[1]!.from).toBe(steps[0]!.to);
+      fs.writeFileSync(file, 'edited elsewhere');
+      session.turnBegin(3);
+      session.claudeWillWrite('beats/line.js');
+      fs.writeFileSync(file, `${v0}// 3`);
+      await session.turnEnd();
+      expect(session.writeLog('beats/line.js').map((s) => s.from)).toEqual([textDigest('edited elsewhere')]);
       await session.close();
       expect(session.writeLog('beats/line.js')).toEqual([]);
     } finally {

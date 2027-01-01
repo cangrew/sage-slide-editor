@@ -13,6 +13,8 @@ export const TURN_CAP = 16 * 1024 * 1024;
 export const LOG_STEPS = 50;
 /** Most patch text (UTF-8 bytes) the write log keeps per file. */
 export const LOG_BYTES = 4 * 1024 * 1024;
+/** Most patch text the write log keeps across all files; the least recently written go first. */
+export const LOG_TOTAL = 8 * LOG_BYTES;
 
 export type OtherWriter = 'app' | 'external';
 export type ExcludeReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external';
@@ -140,33 +142,65 @@ export interface LogStep { from: string; to: string; patch: Patch }
 /** Per file, Claude's writes oldest first; consecutive steps chain (each `from` is the previous `to`). */
 export type WriteLog = ReadonlyMap<string, readonly LogStep[]>;
 
-/** Drops the oldest steps until the list fits LOG_STEPS and LOG_BYTES. */
-function capSteps(steps: readonly LogStep[]): readonly LogStep[] {
+const stepBytes = (steps: readonly LogStep[]): number => steps.reduce((n, s) => n + Buffer.byteLength(s.patch.newText), 0);
+
+/** Drops the oldest steps until the list fits LOG_STEPS and `cap` bytes. */
+function capSteps(steps: readonly LogStep[], cap = LOG_BYTES): readonly LogStep[] {
   let kept = steps.slice(-LOG_STEPS);
-  let bytes = kept.reduce((n, s) => n + Buffer.byteLength(s.patch.newText), 0);
-  while (kept.length && bytes > LOG_BYTES) {
+  let bytes = stepBytes(kept);
+  while (kept.length && bytes > cap) {
     bytes -= Buffer.byteLength(kept[0]!.patch.newText);
     kept = kept.slice(1);
   }
   return kept;
 }
 
+/** Trims the least recently written files (first in map order) until the log fits LOG_TOTAL. */
+function capTotal(log: Map<string, readonly LogStep[]>): Map<string, readonly LogStep[]> {
+  let over = [...log.values()].reduce((n, steps) => n + stepBytes(steps), 0) - LOG_TOTAL;
+  const next = new Map(log);
+  for (const [rel, steps] of log) {
+    if (over <= 0) break;
+    const bytes = stepBytes(steps);
+    const kept = capSteps(steps, bytes - over);
+    over -= bytes - stepBytes(kept);
+    if (kept.length) next.set(rel, kept);
+    else next.delete(rel);
+  }
+  return next;
+}
+
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/** Whole-file patch minimized by core minimize (patch.ts:16), widened so no surrogate pair is split. */
+function minimalPatch(rel: string, before: string, after: string): Patch | undefined {
+  const [p] = makeEdit({ [rel]: before }, [{ file: rel, range: [0, before.length], newText: after }]).patches;
+  if (!p) return undefined;
+  const start = p.range[0] - (isHigh(before.charCodeAt(p.range[0] - 1)) ? 1 : 0);
+  const end = p.range[1] + (isLow(before.charCodeAt(p.range[1])) ? 1 : 0);
+  return { file: rel, range: [start, end], newText: after.slice(start, after.length - (before.length - end)) };
+}
+
 /**
  * Returns `log` with one step per file the turn changed (both before and after present). A step
  * whose `from` is not the last logged `to` means someone else wrote the file in between: the
  * chain is broken, so the older steps (which can never chain to the file again) are dropped.
+ * A file the turn deleted or excluded (mixed, external, too large) loses its chain outright.
  */
 export function logTurn(log: WriteLog, record: TurnRecord): WriteLog {
   const next = new Map(log);
+  for (const { rel } of record.excluded) next.delete(rel);
   for (const { rel, before, after } of record.files) {
+    if (after === null) next.delete(rel);
     if (before === null || after === null || before === after) continue;
-    // makeEdit minimizes the whole-file patch (core minimize, patch.ts:16) to the bytes that change.
-    const [patch] = makeEdit({ [rel]: before }, [{ file: rel, range: [0, before.length], newText: after }]).patches;
+    const patch = minimalPatch(rel, before, after);
     if (!patch) continue;
     const step: LogStep = { from: textDigest(before), to: textDigest(after), patch };
     const prev = next.get(rel) ?? [];
     const chained = prev.at(-1)?.to === step.from ? prev : [];
+    next.delete(rel); // re-inserted last, so map order runs from least to most recently written
     next.set(rel, capSteps([...chained, step]));
   }
-  return next;
+  return capTotal(next);
 }
