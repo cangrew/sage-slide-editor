@@ -15,6 +15,11 @@
 //   duplicate-chapter-id (error), duplicate-beat-id (error)
 //   duplicate-element-id (error)   the same id twice across layers and scenes
 //   selector-no-match (warning)    a motion call whose selector matches no element
+//   connector-target-missing (warning)  a connector path's data-from or data-to names no element id
+//   connector-anchor-invalid (warning)  data-from-anchor or data-to-anchor is not a named or x,y anchor
+//   connector-head-orphan (warning)     a head path whose data-head-of names no connector path
+//   connector-id-missing (warning)      a connector or head path without an id (the app can only
+//                                       reroute it in a batch, and delete it with its heads, by id)
 //   asset-missing (error)          a scene/theme reference to a file that does not exist
 //   asset-not-in-build (warning)   a reference outside assets/ (the build copies assets/ only)
 //   notes-missing (warning)
@@ -34,7 +39,7 @@
 //   render-page-error (error)      the compiled film threw in the browser
 import { parse as parseJs } from 'acorn';
 import { diag, type Diagnostic } from './diagnostics.ts';
-import { assetRefs, cssUrls, isLocalRef, sceneElements } from './html.ts';
+import { assetRefs, cssUrls, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import { offsetOf } from './jsonast.ts';
 import { layoutChapters } from './layout.ts';
 import { SPINE_FILE, type LoadedTalk, type SourceFile } from './load.ts';
@@ -91,8 +96,9 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
   const addHtml = (f: SourceFile | null) => { if (f && !htmlFiles.some((h) => h.path === f.path)) htmlFiles.push(f); };
   addHtml(talk.layers); talk.chapters.forEach((c) => addHtml(c.scene)); addHtml(talk.publicChapter?.scene ?? null);
   const ids = new Map<string, string>();
-  for (const f of htmlFiles) {
-    for (const el of sceneElements(f.text)) {
+  const parsed = htmlFiles.map((f) => ({ f, els: sceneElements(f.text) }));
+  for (const { f, els } of parsed) {
+    for (const el of els) {
       if (!el.id) continue;
       const first = ids.get(el.id);
       if (first !== undefined) D.push(diag('duplicate-element-id', 'error', `id "${el.id}" is already used in ${first}`, { file: f.path, text: f.text, offset: el.loc.attrs?.id?.startOffset ?? el.loc.startOffset }));
@@ -100,6 +106,7 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
     }
     for (const r of assetRefs(f.text)) checkAsset(talk, r.ref, { file: f.path, text: f.text, offset: r.offset }, D);
   }
+  checkConnectors(parsed, ids, D);
   if (talk.theme) for (const u of cssUrls(talk.theme.text)) checkAsset(talk, u, { file: talk.theme.path, text: talk.theme.text, offset: talk.theme.text.indexOf(u) }, D);
 
   // ---- spine content (notes are stripped from the public cut, so not required there) ----
@@ -149,6 +156,54 @@ function checkAsset(talk: LoadedTalk, ref: string, where: { file: string; text: 
   const rel = path.posix.normalize(decodeURI(ref.split(/[?#]/)[0]!));
   if (!talk.host.exists(rel)) D.push(diag('asset-missing', 'error', `missing asset: ${ref}`, where));
   else if (!rel.startsWith('assets/')) D.push(diag('asset-not-in-build', 'warning', `${ref} is outside assets/, which is all the build copies`, where));
+}
+
+// ---- connector convention: <path data-from data-to data-from-anchor data-to-anchor>, heads <path data-head-of> ----
+const CONNECTOR_ENDS = ['data-from', 'data-to'] as const;
+const CONNECTOR_ANCHORS = ['data-from-anchor', 'data-to-anchor'] as const;
+const HEAD_OF = 'data-head-of';
+const NAMED_ANCHORS = new Set(['auto', 'center', 'top', 'right', 'bottom', 'left', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
+const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+const FRACTIONAL_ANCHOR = new RegExp(`^${FRACTION}\\s*,\\s*${FRACTION}$`);
+
+const isConnectorPath = (el: SceneElement) => el.tag === 'path' && CONNECTOR_ENDS.some((a) => el.attrs.has(a));
+const isHeadPath = (el: SceneElement) => el.tag === 'path' && el.attrs.has(HEAD_OF);
+const isValidAnchor = (v: string): boolean => NAMED_ANCHORS.has(v.trim()) || FRACTIONAL_ANCHOR.test(v.trim());
+
+const firstInSource = (el: SceneElement, names: readonly string[]): string =>
+  names.filter((a) => el.attrs.has(a)).reduce((best, a) => ((el.loc.attrs?.[a]?.startOffset ?? Infinity) < (el.loc.attrs?.[best]?.startOffset ?? Infinity) ? a : best));
+
+/**
+ * Connector reference checks over every scene file, once the element id map is complete.
+ * Heads must sit in the same file as their connector, so one edit can delete both.
+ */
+function checkConnectors(parsed: readonly { f: SourceFile; els: readonly SceneElement[] }[], ids: ReadonlyMap<string, string>, D: Diagnostic[]) {
+  for (const { f, els } of parsed) {
+    const connectorIds = new Set(els.filter((el) => isConnectorPath(el) && el.id).map((el) => el.id!));
+    for (const el of els) checkConnectorElement(f, el, ids, connectorIds, D);
+  }
+}
+
+function checkConnectorElement(f: SourceFile, el: SceneElement, ids: ReadonlyMap<string, string>, connectorIds: ReadonlySet<string>, D: Diagnostic[]) {
+  const at = (name: string) => ({ file: f.path, text: f.text, offset: el.loc.attrs?.[name]?.startOffset ?? el.loc.startOffset });
+  const connector = isConnectorPath(el), head = isHeadPath(el);
+  if (connector) {
+    for (const a of CONNECTOR_ENDS) {
+      const v = el.attrs.get(a);
+      if (v !== undefined && !ids.has(v)) D.push(diag('connector-target-missing', 'warning', `${a}="${v}" names no element id`, at(a)));
+    }
+    for (const a of CONNECTOR_ANCHORS) {
+      const v = el.attrs.get(a);
+      if (v !== undefined && !isValidAnchor(v)) D.push(diag('connector-anchor-invalid', 'warning', `${a}="${v}" is not a named anchor or an x,y fraction`, at(a)));
+    }
+  }
+  if (head) {
+    const v = el.attrs.get(HEAD_OF)!;
+    if (!connectorIds.has(v)) D.push(diag('connector-head-orphan', 'warning', `${HEAD_OF}="${v}" names no connector path in this file`, at(HEAD_OF)));
+  }
+  if ((connector || head) && !el.id) {
+    D.push(diag('connector-id-missing', 'warning', `a ${connector ? 'connector' : 'head'} path has no id, so the app cannot reroute or delete it in one step`, at(firstInSource(el, [...CONNECTOR_ENDS, HEAD_OF]))));
+  }
 }
 
 const SEV = { error: 0, warning: 1, info: 2 } as const;
