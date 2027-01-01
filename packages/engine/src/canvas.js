@@ -73,9 +73,9 @@
   const SVG_KINDS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'use', 'image']);
   /** Rotation or skew below this share of the scale counts as none (rounding in the matrix). */
   const AXIS_EPS = 1e-4;
-  // The svg block's attrs bounds, the same as app-core's select schema: an attribute past them (a
-  // long path d, say) is left out so the rest of the block still arrives.
-  const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096;
+  // The svg block's bounds, the same as app-core's select schema: an attribute past them (a long
+  // path d, say) is left out and a paint string past them reads "other", so the rest still arrives.
+  const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -84,6 +84,10 @@
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
+  /** A computed paint string within the select schema's bound ("other" past it). */
+  const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
+  /** A computed stroke-width in px, or its CSS value when it keeps another unit (a percentage). */
+  const strokeWidthOf = (v) => (/px$/.test(v) ? r2(parseFloat(v) || 0) : paintText(v || '0'));
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
   const toHex = (c) => {
     const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/.exec(String(c || '').trim());
@@ -517,8 +521,8 @@
         kind: SVG_KINDS.has(tag) ? tag : 'other',
         attrs: this.svgAttrs(el),
         paint: {
-          fill: toHex(cs.fill), stroke: toHex(cs.stroke), strokeWidth: r2(parseFloat(cs.strokeWidth) || 0),
-          dash: cs.strokeDasharray || 'none', cap: cs.strokeLinecap || 'butt',
+          fill: paintText(toHex(cs.fill)), stroke: paintText(toHex(cs.stroke)), strokeWidth: strokeWidthOf(cs.strokeWidth),
+          dash: paintText(cs.strokeDasharray || 'none'), cap: paintText(cs.strokeLinecap || 'butt'),
         },
         axisAligned: this.axisAligned(el),
         textEditable: tag === 'text' && el.children.length === 0,

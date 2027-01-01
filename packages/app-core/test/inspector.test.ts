@@ -198,10 +198,15 @@ describe('canvas messages', () => {
       { ...svg, kind: 'k'.repeat(33) },
       { ...svg, paint: { ...svg.paint, fill: 'f'.repeat(257) } },
       { ...svg, axisAligned: 'yes' },
+      { ...svg, paint: { ...svg.paint, strokeWidth: true } },
+      { ...svg, attrs: Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`a${i}`, 'x'])) },
+      { ...svg, attrs: ['x'] },
       'rect',
     ]) {
       expect(parseCanvasMessage({ ...select, svg: bad })).toStrictEqual({ type: 'select', object: base });
     }
+    const percent = { ...svg, paint: { ...svg.paint, strokeWidth: '10%' } };
+    expect(parseCanvasMessage({ ...select, svg: percent })).toStrictEqual({ type: 'select', object: { ...base, svg: percent } });
     const full = parseCanvasMessage({ ...select, svg: { ...svg, attrs: Object.fromEntries(Object.entries(manyAttrs).slice(0, 32)) } });
     expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
   });

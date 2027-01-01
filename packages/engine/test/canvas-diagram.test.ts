@@ -193,4 +193,18 @@ describe('svg info in the select message (C1.4)', () => {
     expect(Object.keys((await info(p, 'dia>svg>rect')).svg.attrs)).toHaveLength(32);
     await p.close();
   });
+
+  it('replaces an oversized paint string, and keeps a non-px stroke width as its CSS value', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const dash = Array.from({ length: 100 }, () => '1').join(' '); // computed: "1px, 1px, ..." over 256 characters
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+        `<circle cx="5" cy="5" r="2" stroke="#000" stroke-dasharray="${dash}"/><ellipse cx="5" cy="5" rx="2" ry="1" stroke="#000" stroke-width="10%"/>`);
+    });
+    const circle = (await info(p, 'dia>svg>circle')).svg;
+    expect(circle.attrs['stroke-dasharray']).toHaveLength(199);
+    expect(circle.paint).toMatchObject({ dash: 'other', stroke: '#000000', strokeWidth: 1 });
+    expect((await info(p, 'dia>svg>ellipse')).svg.paint.strokeWidth).toBe('10%');
+    await p.close();
+  });
 });

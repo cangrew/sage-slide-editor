@@ -31,7 +31,8 @@ export interface CanvasSvgPaint {
   /** "#rrggbb", "none", or the browser's CSS value (a url() paint server). */
   fill: string;
   stroke: string;
-  strokeWidth: number;
+  /** In px, or the CSS value when it keeps another unit ("10%"). */
+  strokeWidth: number | string;
   /** The computed stroke-dasharray ("none" or "4px, 2px"). */
   dash: string;
   cap: string;
@@ -146,9 +147,12 @@ const svgInfoSchema = z.object({
   kind: z.string().max(SVG_MAX_KIND),
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.string().max(SVG_MAX_VALUE))
     .refine((a) => Object.keys(a).length <= SVG_MAX_ATTRS, 'too many attributes'),
-  paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.number(), dash: paintText, cap: paintText }),
+  paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
   axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
 });
+/** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
+const attrsFit = (svg: unknown): boolean =>
+  isObject(svg) && isObject(svg.attrs) && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
@@ -166,7 +170,7 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   if (!r.success) return undefined;
   const { html, src, rect, text: info, ...rest } = r.data;
   // A malformed or oversized svg block is dropped; the selection itself still stands.
-  const svg = body.svg == null ? undefined : svgInfoSchema.safeParse(body.svg);
+  const svg = body.svg == null || !attrsFit(body.svg) ? undefined : svgInfoSchema.safeParse(body.svg);
   return {
     ...rest,
     ...(html != null ? { html } : {}),
