@@ -1017,7 +1017,9 @@ describe('preview (opts.build)', () => {
     expect(await inline()).toBe(before);
     await p.evaluate(() => { document.getElementById('line')!.removeAttribute('style'); });
     expect(await inline()).toBeNull();
-    await preview(p, 'line', [DRAW]);
+    expect(await preview(p, 'line', [DRAW])).toBe(true);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('line')!).strokeDasharray)).toMatch(/^100(px)?,? 200(px)?$/);
+    expect(parseFloat(await sample(p, 'line', 'strokeDashoffset', 500))).toBeCloseTo(50);
     await p.evaluate(() => { for (const a of (window as any).SageCanvas.previewing.anims) a.finish(); });
     await p.waitForFunction(() => !(window as any).SageCanvas.previewing);
     expect(await inline()).toBeNull();
