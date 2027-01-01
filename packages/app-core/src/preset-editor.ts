@@ -7,6 +7,9 @@ import type { Preset } from './preset-protocol.ts';
 type Call = Preset['calls'][number];
 type Param = Preset['params'][string];
 type Meta = Pick<Preset, 'name' | 'category' | 'dur'> & { description: string | undefined };
+const META_KEYS = ['name', 'category', 'dur', 'description'] as const;
+const NAME_MAX = 80;
+const COPY_SUFFIX = ' copy';
 
 /** A copy of @sage/core's KEYFRAME_PROPS (app-core does not depend on core); a test keeps them equal. */
 export const KEYFRAME_WHITELIST = [
@@ -48,9 +51,10 @@ export function uniquePresetId(base: string, taken: readonly string[]): string {
   return `${first}-${n}`;
 }
 
-/** Duplicate & Edit: a draft of `doc` under an id no preset in `taken` uses. */
-export function duplicateDraft(doc: Preset, taken: readonly string[]): PresetDraft {
-  return openDraft({ ...doc, id: uniquePresetId(doc.id, taken), name: `${doc.name} copy` });
+/** Duplicate & Edit: a draft of `doc` under an unused id. The copy is the person's, so no Claude stamp. */
+export function duplicateDraft({ made: _made, ...doc }: Preset, taken: readonly string[]): PresetDraft {
+  const name = `${doc.name.slice(0, NAME_MAX - COPY_SUFFIX.length)}${COPY_SUFFIX}`;
+  return openDraft({ ...doc, id: uniquePresetId(doc.id, taken), name });
 }
 
 export function toDoc(draft: PresetDraft): Preset {
@@ -66,8 +70,12 @@ function defined<T extends object>(o: T): T {
 
 // Meta
 
+/** Only meta keys apply; name, category and dur can be replaced but not cleared. */
 export function setMeta(draft: PresetDraft, changes: Partial<Meta>): PresetDraft {
-  return withDoc(draft, defined({ ...draft.doc, ...changes }) as Preset);
+  const picked = META_KEYS.filter((k) => Object.hasOwn(changes, k)).map((k) => [k, changes[k]] as const);
+  const cleared = picked.find(([k, v]) => k !== 'description' && v === undefined);
+  if (cleared) throw new PresetEditError(`a preset needs "${cleared[0]}"`);
+  return withDoc(draft, defined({ ...draft.doc, ...Object.fromEntries(picked) }) as Preset);
 }
 
 // Params
@@ -91,7 +99,7 @@ function checkIndex(length: number, i: number, what: string): void {
 const withCalls = (draft: PresetDraft, calls: Call[]): PresetDraft => withDoc(draft, { ...draft.doc, calls });
 
 export function addCall(draft: PresetDraft, call: Call = NEW_CALL): PresetDraft {
-  return withCalls(draft, [...draft.doc.calls, structuredClone(call)]);
+  return withCalls(draft, [...draft.doc.calls, defined(structuredClone(call))]);
 }
 
 type RequiredCallKey = 'fn' | 'at' | 'dur' | 'kf';
@@ -131,7 +139,7 @@ function withKeyframes(draft: PresetDraft, c: number, edit: (kf: Keyframe[]) => 
 export function addKeyframe(draft: PresetDraft, c: number, at: number, kf: Keyframe = {}): PresetDraft {
   return withKeyframes(draft, c, (list) => {
     if (!Number.isInteger(at) || at < 0 || at > list.length) throw new PresetEditError(`no keyframe slot ${at}`);
-    return [...list.slice(0, at), { ...kf }, ...list.slice(at)];
+    return [...list.slice(0, at), defined({ ...kf }), ...list.slice(at)];
   });
 }
 
@@ -140,6 +148,8 @@ export function setKeyframeValue(
   draft: PresetDraft, c: number, k: number, prop: string, value: number | string | undefined,
 ): PresetDraft {
   if (!isKeyframeProp(prop)) throw new PresetEditError(`"${prop}" is not an animatable property`);
+  const isBadOffset = prop === 'offset' && value !== undefined && !(typeof value === 'number' && value >= 0 && value <= 1);
+  if (isBadOffset) throw new PresetEditError('offset is a number in 0..1');
   return withKeyframes(draft, c, (list) => {
     checkIndex(list.length, k, 'keyframe');
     return list.map((kf, n) => (n === k ? defined({ ...kf, [prop]: value }) : kf));

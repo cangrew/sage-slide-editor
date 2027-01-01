@@ -31,6 +31,13 @@ describe('preset editor drafts', () => {
     valid(E.toDoc(d));
   });
 
+  it('drops the Claude stamp and keeps the name in bounds on duplicate', () => {
+    const doc = E.toDoc(E.duplicateDraft({ ...flyIn(), made: 'claude', name: 'S'.repeat(80) }, []));
+    expect('made' in doc).toBe(false);
+    expect(doc.name).toBe(`${'S'.repeat(75)} copy`);
+    valid(doc);
+  });
+
   it('round-trips a preset unchanged', () => {
     expect(E.toDoc(E.openDraft(flyIn()))).toStrictEqual(flyIn());
   });
@@ -50,6 +57,9 @@ describe('preset editor operations', () => {
     expect(doc).toMatchObject({ name: 'Rise', category: 'emphasis', dur: 1.2 });
     expect('description' in doc).toBe(false);
     valid(doc);
+    // Past the type check: required members stay, and only meta keys apply.
+    expect(() => E.setMeta(d(), { dur: undefined } as never)).toThrow(/needs "dur"/);
+    expect(E.toDoc(E.setMeta(d(), { calls: [] } as never)).calls).toEqual(flyIn().calls);
   });
 
   it('sets, replaces and removes params', () => {
@@ -65,6 +75,7 @@ describe('preset editor operations', () => {
     const two = E.addCall(d());
     expect(E.toDoc(two).calls).toHaveLength(2);
     expect(E.toDoc(two).calls[1]).toEqual(E.NEW_CALL);
+    expect('sub' in E.toDoc(E.addCall(d(), { ...E.NEW_CALL, sub: undefined })).calls[1]!).toBe(false);
     const updated = E.updateCall(two, 1, { ease: 'linear', sub: ' .w' });
     expect(E.toDoc(updated).calls[1]).toMatchObject({ ease: 'linear', sub: ' .w' });
     const cleared = E.updateCall(updated, 1, { sub: undefined });
@@ -92,6 +103,8 @@ describe('preset editor operations', () => {
     expect(() => E.setKeyframeValue(d(), 0, 0, 'transform', 'scale(2)')).toThrow(/not an animatable property/);
     expect(() => E.removeKeyframe(E.removeKeyframe(d(), 0, 0), 0, 0)).toThrow(/at least one keyframe/);
     expect(() => E.addKeyframe(d(), 0, 9)).toThrow(/no keyframe slot 9/);
+    expect(() => E.setKeyframeValue(d(), 0, 0, 'offset', '50%')).toThrow(/offset is a number in 0..1/);
+    expect('opacity' in E.toDoc(E.addKeyframe(d(), 0, 0, { opacity: undefined })).calls[0]!.kf[0]!).toBe(false);
   });
 });
 
