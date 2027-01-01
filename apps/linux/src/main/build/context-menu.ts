@@ -38,14 +38,24 @@ const ARRANGE: readonly [string, (typeof ARRANGE_DIRECTIONS)[number]][] = [
 const action = (label: string, command: Command | undefined, enabled: boolean): ContextMenuItem =>
   ({ kind: 'action', label, command, enabled: enabled && command !== undefined });
 
-export function contextMenuItems(s: AppState, hasClip: boolean): ContextMenuItem[] {
+export type ProviderErrorHandler = (err: unknown) => void;
+const logProviderError: ProviderErrorHandler = (err) => { console.error('a context menu items provider failed:', err); };
+
+/** Each provider's items; one that throws is reported and skipped, so it cannot break the menu. */
+function extraItems(info: ContextInfo, onError: ProviderErrorHandler): ContextItem[] {
+  return providers.flatMap((p) => {
+    try { return [...p(info)]; } catch (err) { onError(err); return []; }
+  });
+}
+
+export function contextMenuItems(s: AppState, hasClip: boolean, onProviderError = logProviderError): ContextMenuItem[] {
   const selection = s.editing.selection;
   const editable = s.editing.canEdit && !s.playback.playing && s.editing.textEditing === null;
   const object = canDuplicate(s);
   const arrange = canArrange(s);
   const id = selection?.id;
   const ask: Command | undefined = id && CONTEXT_ID_RE.test(id) ? { type: 'claude.askAbout', id, topic: 'element' } : undefined;
-  const extras = providers.flatMap((p) => p({ selection, state: s }))
+  const extras = extraItems({ selection, state: s }, onProviderError)
     .map((i) => action(i.label, i.command, i.enabled));
   return [
     action('Cut', { type: 'edit.cut' }, object),

@@ -1,6 +1,6 @@
 // The element context menu: its items and their enablement, the menu message check, and the
 // extra-items hook later areas register with.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contextMenuItems, menuShown, registerContextItems, type ContextMenuItem } from '../src/main/build/context-menu.ts';
 import { CANVAS_OPTIONS } from '../src/main/canvas/canvas-script.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
@@ -75,6 +75,18 @@ describe('element context menu', () => {
     unregister();
     unregister = undefined;
     expect(labels(contextMenuItems(state(true), true))).not.toContain('Convert to Connector');
+  });
+
+  it('a throwing provider is reported and skipped, and the other items still appear', () => {
+    const failing = registerContextItems(() => { throw new Error('boom'); });
+    unregister = registerContextItems(() => [{ label: 'Convert to Connector', command: { type: 'build.duplicate' }, enabled: true }]);
+    const onError = vi.fn();
+    try {
+      const l = labels(contextMenuItems(state(true), true, onError));
+      expect(l.slice(-2)).toEqual(['Convert to Connector', 'Ask Claude about this']);
+      expect(l).toContain('Cut');
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'boom' }));
+    } finally { failing(); }
   });
 
   it('turns on the canvas right-click', () => {
