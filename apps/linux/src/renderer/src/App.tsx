@@ -2,7 +2,8 @@
 // Claude, with the error banner over the canvas, the transport and the status line under it.
 // Panes and overlays come from their feature folders.
 import { useEffect, useRef, useState } from 'react';
-import { send, useAppState } from './store.ts';
+import { bootFocusRequest, send, useAppState } from './store.ts';
+import { isNewAsk } from './claude/ask-focus.ts';
 import { EmptyState } from './shell/EmptyState.tsx';
 import { PackageOffer } from './shell/PackageOffer.tsx';
 import { SplitPane } from './shell/SplitPane.tsx';
@@ -84,10 +85,10 @@ function useRightTabRequests(set: (t: RightTab) => void) {
 
 /** Every Ask Claude (a new focusRequest) shows the Claude tab; the pane then focuses its composer. */
 function useShowClaudeOnAsk(focusRequest: number, set: (t: RightTab) => void) {
-  const seen = useRef(focusRequest);
+  const taken = useRef(0);
   useEffect(() => {
-    if (focusRequest === seen.current) return;
-    seen.current = focusRequest;
+    if (!isNewAsk(focusRequest, bootFocusRequest(), taken.current)) return;
+    taken.current = focusRequest;
     set('claude');
   }, [focusRequest, set]);
 }

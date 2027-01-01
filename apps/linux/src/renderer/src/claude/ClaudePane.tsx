@@ -2,9 +2,10 @@
 // compact tool rows, an inline permission card, a cost and context footer, and the prompt.
 // Files dropped from the Materials tab or the file manager are attached to the next message.
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { send, useAppState } from '../store.ts';
+import { bootFocusRequest, send, useAppState } from '../store.ts';
 import type { ClaudeState } from '../../../shared/state/claude.ts';
 import { entryKey, MATERIAL_MIME } from './drag.ts';
+import { isNewAsk } from './ask-focus.ts';
 import { Icon } from './Icon.tsx';
 import { ClaudeFooter } from './ClaudeFooter.tsx';
 import { EntryView, PermissionCard } from './Transcript.tsx';
@@ -117,7 +118,7 @@ function Prompt({ c }: { c: ClaudeState }) {
   // Remounted by every ask (key={focusRequest}): take the focus once, caret after the prefilled draft.
   useEffect(() => {
     const el = field.current;
-    if (!el || c.focusRequest <= focusedRequest) return;
+    if (!el || !isNewAsk(c.focusRequest, bootFocusRequest(), focusedRequest)) return;
     focusedRequest = c.focusRequest;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
