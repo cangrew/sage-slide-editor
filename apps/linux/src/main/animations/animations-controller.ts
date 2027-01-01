@@ -28,7 +28,7 @@ interface BeatEdit { title: string; builds: unknown[]; sel: unknown }
 class RefusedError extends Error {}
 
 export function installAnimationEdits(app: App): void {
-  const run = serialized();
+  const run = queueFor(app);
   const status = refusalStatus(app);
   const edit = (change: Change) => run(() => editBuilds(app, status, change));
   const onBeat = (ref: string, change: (builds: Builds) => BeatEdit) => edit((read) => {
@@ -58,10 +58,25 @@ export function installAnimationEdits(app: App): void {
 }
 
 /**
+ * preset.copyToTalk (B6.9): copies a preset into talk.json as one undo step, in the anim edits'
+ * queue and with their refusals. Its status line, or null when the edit was not applied.
+ */
+export function copyToTalk(app: App, id: string, scope: 'builtin' | 'library'): Promise<string | null> {
+  return queueFor(app)(async () => {
+    checkEditable(app);
+    const copy = await talkCopy(app, id, scope);
+    checkEditable(app); // the film may start while the sidecar reads the preset
+    if (!copy.write) return `The talk already has ${id} as ${copy.id}.`;
+    const op = { op: 'batch', args: { title: 'Copy Preset to Talk', ops: [{ op: 'setPreset', args: copy.write }] } } as EditOp;
+    return (await app.editing.apply(op)) ? `Copied ${id} into the talk as ${copy.id}.` : null;
+  });
+}
+
+/**
  * The talk copy of library or built-in preset id: under id when free, else id-2, id-3 and on. An id a
  * built-in has is not free (the copy would shadow it); a talk preset equal to the copy is reused.
  */
-export async function talkCopy(app: App, id: string, scope: 'builtin' | 'library'): Promise<{ id: string; write?: PresetWrite }> {
+async function talkCopy(app: App, id: string, scope: 'builtin' | 'library'): Promise<{ id: string; write?: PresetWrite }> {
   const client = app.sidecar.current?.client;
   if (!client) throw new RefusedError('The sidecar is not running.');
   let doc: Preset;
@@ -153,9 +168,19 @@ async function expandForPreview(
   }
 }
 
+type Queue = <T>(task: () => Promise<T>) => Promise<T>;
+const queues = new WeakMap<App, Queue>();
+
+/** The app's one edit queue, shared by the anim edits and copyToTalk. */
+function queueFor(app: App): Queue {
+  const queue = queues.get(app) ?? serialized();
+  queues.set(app, queue);
+  return queue;
+}
+
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
-function serialized(): (task: () => Promise<void>) => Promise<void> {
-  let tail: Promise<void> = Promise.resolve();
+function serialized(): Queue {
+  let tail: Promise<unknown> = Promise.resolve();
   return (task) => {
     const next = tail.then(task);
     tail = next.catch(() => {}); // the caller sees the failure; the chain goes on
