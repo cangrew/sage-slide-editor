@@ -46,6 +46,7 @@ export type AskParams = W.AskParams;
 export type AskDecision = W.AskDecision;
 export type AskResult = W.AskResult;
 export type StateResult = W.AppStateResult;
+export type SelectedObject = W.SelectedObject;
 export type GotoParams = W.AppGotoParams;
 export type GotoResult = W.AppGotoResult;
 
@@ -101,6 +102,20 @@ const resultParams = z.object({
   }).exactOptional(),
 }) satisfies z.ZodType<ResultParams>;
 
+/** Mirrors protocol.ts SELECTED_TEXT_MAX. */
+export const SELECTED_TEXT_MAX = 200;
+
+const selectedObject = z.object({
+  id: str,
+  tag: str,
+  scene: str,
+  root: str,
+  box: z.object({ x: num, y: num, w: num.nonnegative(), h: num.nonnegative() }),
+  text: str.max(SELECTED_TEXT_MAX).exactOptional(),
+  made: str.exactOptional(),
+  builds: z.array(z.object({ beat: str, index: int.nonnegative() })).exactOptional(),
+}) satisfies z.ZodType<SelectedObject>;
+
 export const schemas = {
   sendParams: z.object({
     text: str,
@@ -152,6 +167,8 @@ export const schemas = {
     beat: str.exactOptional(),
     label: str.exactOptional(),
     selection: z.array(str),
+    selected: z.array(selectedObject).exactOptional(),
+    selectedHold: int.positive().exactOptional(),
     pinned: z.boolean(),
   }) satisfies z.ZodType<StateResult>,
   gotoParams: z.object({ t: num, beat: str.exactOptional() }) satisfies z.ZodType<GotoParams>,

@@ -10,6 +10,7 @@ import {
 } from '@sage/app-core/claude-protocol';
 import { loadMaterials } from '@sage/app-core/materials';
 import { jsonEqual, type JSONValue } from '@sage/app-core/json';
+import type { SpineSnapshot } from '@sage/app-core/inspector';
 import type { KeyValueStore } from '@sage/app-core/platform';
 import type { RequestHandler, SidecarClient } from '@sage/app-core/sidecar-client';
 import type { TalkFolder } from '@sage/app-core/talk-folder';
@@ -18,7 +19,7 @@ import type { MaterialEntryView, MaterialPreview } from '../../shared/state/clau
 import type { Store } from '../state/store.ts';
 import type { FilmRoots } from '../films/film-roots.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
-import { canvasStateResult, chatView, holdOfBeat } from './chat-view.ts';
+import { canvasStateResult, chatView, contextFor, holdOfBeat } from './chat-view.ts';
 import { listedPaths } from './materials-access.ts';
 import { buildPreview } from './preview.ts';
 
@@ -37,6 +38,8 @@ export interface ClaudeControllerOptions {
   seek: (t: number) => void;
   roots: FilmRoots;
   shell: MaterialsShell;
+  /** The spine as editing last read it (talk_state's scene and builds); none before a talk opens. */
+  spine?: () => SpineSnapshot | undefined;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -52,6 +55,8 @@ export class ClaudeController implements TalkHooks {
   private talkRoot: string | undefined;
   /** Folders registered for previews (real path to root id), released when the talk closes. */
   private readonly previewRoots = new Map<string, string>();
+  /** What the chip was last worked out from (selection, selectedHold, t, holds, duration). */
+  private contextInputs: readonly unknown[] | undefined;
 
   constructor(private readonly opts: ClaudeControllerOptions) {
     this.chat = new ClaudeChat(opts.settings);
@@ -65,14 +70,28 @@ export class ClaudeController implements TalkHooks {
     this.chat.subscribe(() => this.sync());
     this.requestHandler = createAppRequestHandler({
       ask: (p) => this.chat.ask(p),
-      state: () => canvasStateResult(opts.store.state, this.chat.state.followsClaude),
+      state: () => canvasStateResult(opts.store.state, this.chat.state.followsClaude, opts.spine?.()),
       goto: async (p) => {
         const follows = this.chat.state.followsClaude;
         if (follows) opts.seek(p.t);
         return { t: follows ? p.t : opts.store.state.playback.t };
       },
     });
+    opts.store.subscribe((s) => this.followSelection(s));
+    this.followSelection(opts.store.state);
     this.sync();
+  }
+
+  /** The chip follows the selection and its hold; app-core ignores an unchanged context and a pin.
+   *  Runs only when an input moved, and a removed chip comes back only with a new selection. */
+  private followSelection(s: AppState): void {
+    const inputs = [s.editing.selection, s.playback.selectedHold, s.playback.t, s.document.holds, s.document.duration];
+    const last = this.contextInputs;
+    if (last && inputs.every((v, i) => v === last[i])) return;
+    this.contextInputs = inputs;
+    const sameSelection = last !== undefined && s.editing.selection?.id === (last[0] as AppState['editing']['selection'])?.id;
+    if (sameSelection && this.chat.state.contextDismissed) return;
+    this.chat.setContext(contextFor(s));
   }
 
   // --- talk hooks --------------------------------------------------------------------

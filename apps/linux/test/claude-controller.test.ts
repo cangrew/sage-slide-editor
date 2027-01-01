@@ -3,15 +3,16 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { memoryStore } from '@sage/app-core/platform';
 import type { SidecarClient } from '@sage/app-core/sidecar-client';
 import type { Hold } from '@sage/app-core/talk-folder';
+import { SpineSnapshot, type CanvasObject } from '@sage/app-core/inspector';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { FilmRoots } from '../src/main/films/film-roots.ts';
 import { ClaudeController } from '../src/main/claude/claude-controller.ts';
-import { canvasStateResult } from '../src/main/claude/chat-view.ts';
+import { canvasStateResult, contextFor, plainText } from '../src/main/claude/chat-view.ts';
 import { listedPaths, looksLikeText, previewKind } from '../src/main/claude/materials-access.ts';
 
 const cleanup: (() => void)[] = [];
@@ -21,6 +22,25 @@ const holds: Hold[] = [
   { index: 1, at: 5, label: 'Title', backup: false, beat: 'line.title' },
   { index: 2, at: 13.5, label: 'Second', backup: false, beat: 'line.two' },
 ];
+
+const spine = SpineSnapshot.parse(JSON.stringify({ chapters: [{
+  id: 'line', scene: 'scenes/line.html', beats: [
+    { id: 'title', label: 'Title', builds: [{ sel: '#c5-eye', effect: 'in', t: 0 }, 'junk'] },
+    { id: 'two', label: 'Second', builds: [{ sel: '.other', effect: 'in', t: 0 }, { sel: ' #c5-eye ', effect: 'out', t: 1 }] },
+  ],
+}] }));
+
+const eye: CanvasObject = {
+  id: 'c5-eye', tag: 'DIV', left: 120, top: 64.5, width: 320, height: 180, fontSize: 24, movable: true, editable: true,
+  html: '<b>An eye</b> over <i>the</i>\n  replay log', made: 'app', root: 'c5',
+};
+
+function withSelection(selection: CanvasObject | null, selectedHold: number | null = 2): AppState {
+  return {
+    ...initialState, document: { ...initialState.document, holds, duration: 20 },
+    playback: { t: 13.5, playing: false, selectedHold }, editing: { ...initialState.editing, selection },
+  };
+}
 
 function setup() {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'sage-claudectl-')));
@@ -96,7 +116,7 @@ describe('app requests', () => {
   test('app.state reports the hold, beat and pin', async () => {
     const { ctl } = setup();
     await expect(ctl.requestHandler('app.state', undefined)).resolves.toEqual({
-      t: 13.5, playing: false, hold: 2, label: 'Second', beat: 'line.two', selection: [], pinned: false,
+      t: 13.5, playing: false, hold: 2, label: 'Second', beat: 'line.two', selection: [], selectedHold: 2, pinned: false,
     });
   });
 
@@ -138,6 +158,144 @@ describe('app requests', () => {
   test('canvasStateResult leaves hold fields out before the first hold', () => {
     const s: AppState = { ...initialState, document: { ...initialState.document, holds, duration: 20 }, playback: { t: 1, playing: true, selectedHold: null } };
     expect(canvasStateResult(s, false)).toEqual({ t: 1, playing: true, selection: [], pinned: true });
+  });
+});
+
+describe('talk_state selected', () => {
+  test('no selection leaves selected out and keeps selection empty', () => {
+    const r = canvasStateResult(withSelection(null), true, spine);
+    expect(r.selection).toEqual([]);
+    expect(r).not.toHaveProperty('selected');
+  });
+
+  test('the selected object carries its id, tag, scene, root, box, text and made', () => {
+    const r = canvasStateResult(withSelection(eye), true, spine);
+    expect(r.selection).toEqual(['c5-eye']);
+    expect(r.selected?.[0]).toMatchObject({
+      id: 'c5-eye', tag: 'div', scene: 'line', root: 'c5',
+      box: { x: 120, y: 64.5, w: 320, h: 180 }, text: 'An eye over the replay log', made: 'app',
+    });
+  });
+
+  test('html is stripped of tags and capped at 200 chars', () => {
+    const long = { ...eye, html: `<p>${'a'.repeat(150)}<br><span class="x">${'b'.repeat(150)}</span></p>` };
+    const text = canvasStateResult(withSelection(long), true, spine).selected?.[0]?.text ?? '';
+    expect(text).toHaveLength(200);
+    expect(text).not.toMatch(/[<>]/);
+    expect(text.startsWith(`${'a'.repeat(150)} b`)).toBe(true);
+    expect(plainText('An <b>eye</b>, &amp; a log')).toBe('An eye, & a log');
+  });
+
+  test('the scene follows the object root, not the hold at t', () => {
+    const two = SpineSnapshot.parse(JSON.stringify({ chapters: [{ id: 'c5', scene: 'scenes/eye.html', beats: [] }, ...spine.chapters] }));
+    const at = (o: CanvasObject, t: number) => canvasStateResult({ ...withSelection(o), playback: { t, playing: false, selectedHold: null } }, true, two).selected?.[0]?.scene;
+    expect(at({ ...eye, root: '' }, 13.5)).toBe('');
+    expect(at(eye, 13.5)).toBe('eye');
+    expect(at(eye, 0)).toBe('eye');
+    expect(at({ ...eye, root: 'c9' }, 13.5)).toBe('line');
+  });
+
+  test('plainText drops raw-text elements, spaces table cells and never ends in half a surrogate pair', () => {
+    expect(plainText('<style>.a{color:red}</style>Hi<script>x()</script>')).toBe('Hi');
+    expect(plainText('<table><tr><td>a</td><td>b</td></tr></table>')).toBe('a b');
+    expect(plainText(`${'a'.repeat(199)}\u{1F600}`)).toBe('a'.repeat(199));
+  });
+
+  test('an object without text, made or root leaves text and made out', () => {
+    const img = { id: 'pic', tag: 'IMG', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false };
+    const o = canvasStateResult(withSelection(img), true).selected?.[0];
+    expect(o).toEqual({ id: 'pic', tag: 'img', scene: '', root: '', box: { x: 0, y: 0, w: 10, h: 10 } });
+  });
+
+  test('selectedHold reports the inspector hold even when it differs from the hold at t', () => {
+    const r = canvasStateResult(withSelection(eye, 1), true, spine);
+    expect(r.hold).toBe(2);
+    expect(r.selectedHold).toBe(1);
+    expect(canvasStateResult(withSelection(eye, null), true, spine)).not.toHaveProperty('selectedHold');
+  });
+
+  test('builds lists every beat step whose sel targets the object, by beat ref and index', () => {
+    const o = canvasStateResult(withSelection(eye), true, spine).selected?.[0];
+    expect(o?.builds).toEqual([{ beat: 'line.title', index: 0 }, { beat: 'line.two', index: 1 }]);
+    expect(canvasStateResult(withSelection({ ...eye, id: 'none' }), true, spine).selected?.[0]).not.toHaveProperty('builds');
+  });
+
+  test('the controller reads the spine from its option for app.state', async () => {
+    const store = new Store<AppState>(withSelection(eye));
+    const ctl = new ClaudeController({
+      store, settings: memoryStore(), client: async () => ({}) as SidecarClient, roots: new FilmRoots(),
+      shell: { reveal: () => {}, open: async () => '' }, seek: () => {}, spine: () => spine,
+    });
+    const r = await ctl.requestHandler('app.state', undefined) as { selected: { scene: string }[] };
+    expect(r.selected[0]?.scene).toBe('line');
+  });
+});
+
+describe('context chip', () => {
+  const select = (store: Store<AppState>, o: CanvasObject | null) => {
+    store.patch('editing', { selection: o });
+    store.flush();
+  };
+
+  test('contextFor names the selection and the inspector hold, and is none without a selection', () => {
+    expect(contextFor(withSelection(eye, 1))).toEqual({ selection: ['c5-eye'], beat: 'line.title', hold: 1, label: 'Title' });
+    expect(contextFor(withSelection(eye, null))).toEqual({ selection: ['c5-eye'], beat: 'line.two', hold: 2, label: 'Second' });
+    expect(contextFor(withSelection(null))).toBeUndefined();
+  });
+
+  test('a selection change updates the chip', () => {
+    const { store } = setup();
+    expect(store.state.claude.context).toBeUndefined();
+    select(store, eye);
+    expect(store.state.claude.context).toEqual({ selection: ['c5-eye'], beat: 'line.two', hold: 2, label: 'Second' });
+    store.patch('playback', { selectedHold: 1 });
+    store.flush();
+    expect(store.state.claude.context?.beat).toBe('line.title');
+    select(store, null);
+    expect(store.state.claude.context).toBeUndefined();
+  });
+
+  test('removing the chip hides it and the next message carries no context', async () => {
+    const { ctl, store, calls } = setup();
+    select(store, eye);
+    ctl.chat.removeContext();
+    expect(store.state.claude.context).toBeUndefined();
+    await ctl.send('Fix it');
+    expect(calls[0]?.params).not.toHaveProperty('context');
+  });
+
+  test('a new selection restores the chip after it was removed', async () => {
+    const { ctl, store, calls } = setup();
+    select(store, eye);
+    ctl.chat.removeContext();
+    select(store, { ...eye, id: 'c5-lid' });
+    expect(store.state.claude.context?.selection).toEqual(['c5-lid']);
+    await ctl.send('Fix it');
+    expect(calls[0]?.params).toMatchObject({ context: { selection: ['c5-lid'], beat: 'line.two' } });
+  });
+
+  test('a removed chip stays removed while the selection stays, whatever the hold does', async () => {
+    const { ctl, store, calls } = setup();
+    select(store, eye);
+    ctl.chat.removeContext();
+    store.patch('playback', { selectedHold: 1 });
+    store.flush();
+    store.patch('playback', { selectedHold: null, t: 0 });
+    store.flush();
+    expect(store.state.claude.context).toBeUndefined();
+    await ctl.send('Fix it');
+    expect(calls[0]?.params).not.toHaveProperty('context');
+  });
+
+  test('the chip is not worked out again when none of its inputs moved', () => {
+    const { ctl, store } = setup();
+    select(store, eye);
+    const spy = vi.spyOn(ctl.chat, 'setContext');
+    store.patch('playback', { playing: true });
+    store.flush();
+    ctl.chat.setDraft('hi');
+    store.flush();
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 
