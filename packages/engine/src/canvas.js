@@ -138,7 +138,7 @@
     nudge: null,
     prev: null,
     lastRect: '',
-    /** The running preview: {el, anims, loop, restores, texts}. */
+    /** The running preview: {el, anims, loop, restores, texts, t (the film time it started at)}. */
     previewing: null,
 
     // --- lifecycle ---------------------------------------------------------------------
@@ -244,6 +244,10 @@
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
     rendered() {
+      if (this.previewing && window.T && window.T.t !== this.previewing.t) { // its snapshots are stale
+        this.stopPreview();
+        return window.T.render(window.T.t); // over the restored snapshot; renders again here
+      }
       this.update();
       if (this.suspended || window.T?.playing) return;
       clearTimeout(this._rv);
@@ -510,6 +514,7 @@
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
     select(id, { silent = false } = {}) {
       if (!this.on) return null;
+      if (this.previewing?.texts.length) this.stopPreview(); // info reads the text a type preview cut
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
@@ -1040,7 +1045,7 @@
         return false;
       }
       if (!anims.length) { this.undoPreview(anims, ctx.restores); return false; }
-      const p = { el, anims, loop: !!loop, ...ctx };
+      const p = { el, anims, loop: !!loop, t: window.T?.t, ...ctx };
       this.previewing = p;
       this.typeLoop(p);
       this.drag = null;
@@ -1054,11 +1059,12 @@
     /** One call's animations: its targets, with rel applied against each target's inline style. */
     previewCall(el, call, ctx) {
       const targets = call.sub ? [...el.querySelectorAll(':scope' + call.sub)] : [el];
+      const ease = call.ease ?? (call.fn === 'draw' ? 'inOut' : 'out'); // talk.js draw defaults to inOut
       const timing = (i) => ({
         duration: Math.max(1, (+call.dur || 0) * 1000),
         delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
         fill: 'none',
-        easing: Object.hasOwn(EASE, call.ease ?? 'out') ? EASE[call.ease ?? 'out'] : call.ease,
+        easing: Object.hasOwn(EASE, ease) ? EASE[ease] : ease,
       });
       if (call.fn === 'draw') {
         const paths = targets.flatMap((t) => (t instanceof SVGGeometryElement ? [t] : [...t.querySelectorAll(GEOMETRY)]));
@@ -1079,7 +1085,7 @@
       });
       t.style.strokeDasharray = `${L} ${2 * L}`; // a gap of 2L, as in talk.js (WebKit's round-cap dot)
       const frame = ({ draw, ...rest }) => (draw === undefined ? rest : { ...rest, strokeDashoffset: L * (1 - +draw) });
-      return t.animate(kf.map(frame), timing);
+      return t.animate(kf.map(frame), { ...timing, fill: 'backwards' }); // undrawn during its delay, as in talk.js
     },
 
     /** talk.js type: a linear clock the frame loop reads to show a prefix of the text. */
@@ -1097,7 +1103,8 @@
       if (this.previewing !== p || !p.texts.length) return;
       for (const { el, full, anim, from, to } of p.texts) {
         const q = anim.effect.getComputedTiming().progress ?? 0;
-        const text = full.slice(0, Math.round(full.length * (from + (to - from) * q)));
+        const f = Math.min(1, Math.max(0, from + (to - from) * q));
+        const text = full.slice(0, Math.round(full.length * f));
         if (el.textContent !== text) el.textContent = text;
       }
       requestAnimationFrame(() => this.typeLoop(p));
