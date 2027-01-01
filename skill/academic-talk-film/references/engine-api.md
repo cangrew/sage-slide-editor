@@ -117,6 +117,40 @@ or any CSS easing such as `steps(24)`.
   terminal) is a pair of steps in the beats where it opens and closes.
 - A step counts as motion ending at its time for the beat's hold seeding.
 
+## Builds in talk.json
+
+A beat may also carry declarative build steps, `"builds": [...]`, next to its `hold`. They are
+what the app's Timing section and Animation pane write; a talk without builds plays as before.
+
+```json
+{ "id": "rr", "label": "Round robin", "hold": 6, "builds": [
+  { "sel": "#x", "effect": "in", "t": 0.2, "dur": 0.8, "y": 20 },
+  { "sel": "#x-note", "preset": "fly-in", "params": { "direction": "left" }, "start": "after", "t": 0 }
+] }
+```
+
+- Each step has `sel`, `t`, `start` and exactly one of `effect` (`in`, `out`, `show`, `hide`, the
+  B methods of the same name) or `preset` (a built-in or talk-local preset id). Times are
+  seconds from 0 to 60.
+- What each kind reads: `in` and `out` take `dur`, `x`, `y`, `scale`, `blur`, `ease` and
+  `stagger`; `show` and `hide` read none of them (they always run for 0.01 s). On a preset
+  step only `params` and `dur` override the preset; its `ease` and `stagger` are ignored.
+  `repeat` validates but currently has no effect on any step. None of these raise a
+  diagnostic when ignored, so do not rely on them.
+- `start` places the step: `"beat"` (the default) starts `t` after the beat's start and needs
+  `t`; `"with"` starts `t` after the previous step's start (a first `with` anchors at the beat);
+  `"after"` starts `t` after the previous step ends (a first `after` waits for the beat's JS to
+  end). A step's end includes its stagger across every element `sel` matches.
+- Steps play **after** the beat's JS, in array order, so they register after any `B` call on the
+  same element (registration order is semantic, below). They count toward the beat's motion end
+  like JS calls: a beat without `hold` is seeded from it, and `hold-before-motion-end` sees them.
+- Builds change only through ops or the tools: the `setBuilds` edit op (one beat's array
+  replaced or removed, with an exact inverse) or the app's Timing and Animation controls. Do
+  not rewrite a `builds` array by hand, and do not mirror a step in JS.
+- A bad step (both `effect` and `preset`, neither, an unknown effect, a bad `start`, a missing
+  `t`, a time out of range, an unknown ease) is `build-step-invalid` at the step's line in
+  talk.json, and is skipped; an unknown key is `build-step-unknown-key`.
+
 ## Timing rules
 
 **Boundary rule.** Beat k+1 starts at hold k and owns [hold k, hold k+1). Motion registered at
@@ -181,6 +215,22 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
+## Elements the app and Claude make
+
+Direct Building inserts elements from fixed templates: one root with class `x-text`, `x-box`,
+`x-ellipse`, `x-image` or `x-arrow`, a unique `id`, `data-a`, inline absolute geometry, and
+`data-made`. `data-made="app"` marks an element the person made in the GUI; `data-made="claude"`
+marks one Claude made with the element tools (the bytes are otherwise the same). Keep the value
+when you edit an element and never change it by hand: the app uses it to say who made what.
+An app-made element's motion lives in its beat's builds, which the person edits in Timing; leave
+it there rather than animating it from `beats/*.js` (gotchas.md says why).
+
+A free arrow is `<svg class="x-arrow" data-head="end|both|none" viewBox="…">` whose inner shaft
+and head are generated from its endpoints, with stroke and fill `currentColor` (recolour it with
+a `color` style). Move its endpoints, head or width only through the `setArrow` edit op, never
+by hand editing the shaft, the head or the viewBox: an arrow whose inside no longer matches the
+generated geometry stops being an arrow to the app. Moving the whole arrow (`left`, `top`) is fine.
+
 ## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play
@@ -207,9 +257,9 @@ talkc publish talk/ [slug]                         # build/public/<slug>.html, s
 ```
 
 Diagnostic codes (`talkc validate`): errors `json-syntax`, `file-missing`, `schema-invalid`,
-`script-syntax`, `duplicate-chapter-id`, `duplicate-beat-id`, `duplicate-element-id`,
+`script-syntax`, `build-step-invalid`, `duplicate-chapter-id`, `duplicate-beat-id`, `duplicate-element-id`,
 `asset-missing`, `ghost-entrance`, `ghost-visible` and `render-page-error` (with `--render`);
-warnings `schema-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
+warnings `schema-unknown-key`, `build-step-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
 `hold-before-motion-end`, `first-owner-opacity`, `beat-not-in-spine`, `beat-registered-twice`,
 `record-script-failed`, `record-beat-failed`; infos `escape-hatch`, `beat-no-motion`. Each
 diagnostic names the file, line and beat.
