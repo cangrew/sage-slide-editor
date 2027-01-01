@@ -3,13 +3,24 @@ import { describe, expect, it } from 'vitest';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, PLAYING_STATUS } from '../src/main/build/controller.ts';
+import { SpineSnapshot } from '@sage/app-core/inspector';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import { BuildController, LOCKED_TIMING_STATUS, PLAYING_STATUS } from '../src/main/build/controller.ts';
 
-function setup(editable = true) {
+function spineWith(a: unknown[], b: unknown[] = []): SpineSnapshot {
+  const beats = [{ id: 'a', label: 'A', builds: a }, { id: 'b', label: 'B', builds: b }];
+  return SpineSnapshot.parse(JSON.stringify({ chapters: [{ id: 'c1', label: 'One', beats }] }));
+}
+
+function setup(editable = true, spine = spineWith([])) {
   const store = new Store<AppState>(initialState);
-  const gate = { editable };
-  const ctl = new BuildController({ store, editable: () => gate.editable });
-  return { store, gate, ctl };
+  const gate = { editable, locked: false };
+  const applied: EditOp[] = [];
+  const ctl = new BuildController({
+    store, editable: () => gate.editable, spine: () => spine, timingLocked: () => gate.locked,
+    apply: async (op) => { applied.push(op); return {} as never; },
+  });
+  return { store, gate, ctl, applied };
 }
 
 describe('build commands', () => {
@@ -33,7 +44,15 @@ describe('build commands', () => {
   });
 
   it.each([
+    { type: 'build.timing', id: 'x', appears: { beat: 'c1.b', t: 0.5, preset: 'fly-in' }, leaves: 'never' },
+    { type: 'build.timing', id: 'x', leaves: { beat: 'c1.b', dur: null } },
+  ])('accepts timing %j', (cmd) => {
+    expect(commandSchema.safeParse(cmd).success).toBe(true);
+  });
+
+  it.each([
     { type: 'build.insert' },
+    { type: 'build.timing', id: 'x', appears: 'never' },
     { type: 'build.insert', kind: 'image' },
     { type: 'build.insert', kind: 'script' },
     { type: 'build.arrange', to: 'sideways' },
@@ -95,5 +114,57 @@ describe('BuildController', () => {
       expect(result).toBe(false);
       expect(store.state.status).toBe(PLAYING_STATUS);
     }
+  });
+});
+
+describe('BuildController.timing', () => {
+  const entrance = { sel: '#x', effect: 'in', t: 0.5 };
+  const exit = { sel: '#x', effect: 'out', t: 2 };
+
+  it('moves the entrance between beats as one batch', async () => {
+    // Arrange
+    const { ctl, applied } = setup(true, spineWith([entrance, { sel: '#y', effect: 'in', t: 0 }], []));
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    // Assert
+    expect(ok).toBe(true);
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [{ sel: '#y', effect: 'in', t: 0 }] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [entrance] } },
+      ] },
+    }]);
+  });
+
+  it('Leaves Never removes the exit but keeps the entrance', async () => {
+    // Arrange
+    const { ctl, applied } = setup(true, spineWith([entrance, exit]));
+    // Act
+    await ctl.timing({ id: 'x', leaves: 'never' });
+    // Assert
+    expect(applied).toEqual([{ op: 'setBuilds', args: { ref: 'c1.a', builds: [entrance] } }]);
+  });
+
+  it('keeps t when the preset is swapped', async () => {
+    // Arrange
+    const { ctl, applied } = setup(true, spineWith([{ ...entrance, t: 1.5, x: -40 }]));
+    // Act
+    await ctl.timing({ id: 'x', appears: { preset: 'fly-in', params: { from: 'left' } } });
+    // Assert
+    expect(applied).toEqual([{
+      op: 'setBuilds', args: { ref: 'c1.a', builds: [{ sel: '#x', t: 1.5, preset: 'fly-in', params: { from: 'left' } }] },
+    }]);
+  });
+
+  it('refuses a locked element and says why', async () => {
+    // Arrange
+    const { store, gate, ctl, applied } = setup(true, spineWith([entrance]));
+    gate.locked = true;
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { t: 1 } });
+    // Assert
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe(LOCKED_TIMING_STATUS);
   });
 });

@@ -13,7 +13,12 @@ export function buildFeature(app: App): BuildController {
 }
 
 export function installBuild(app: App): void {
-  const build = new BuildController({ store: app.store, editable: () => app.editing.editable });
+  const build = new BuildController({
+    store: app.store,
+    editable: () => app.editing.editable,
+    spine: () => app.editing.currentSpine,
+    apply: (op) => app.editing.apply(op),
+  });
   features.set(app, build);
 
   app.commands
@@ -23,6 +28,7 @@ export function installBuild(app: App): void {
     .on('build.arrange', async (m) => { await build.arrange(m.to); })
     .on('build.insertImage', async () => { await build.insertImage(); })
     .on('build.replaceImage', async () => { await build.replaceImage(); })
+    .on('build.timing', async ({ type: _type, ...args }) => { await build.timing(args); })
     .on('edit.cut', async () => { await build.cut(); })
     .on('edit.copy', async () => { await build.copy(); })
     .on('edit.paste', async () => { await build.paste(); });
