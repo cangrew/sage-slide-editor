@@ -173,6 +173,14 @@ describe('canvas messages', () => {
     expect(del).toStrictEqual({ type: 'delete', id: 'b' });
     expect(canvasMessageEditOp(del)).toBeUndefined();
     expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'menu', id: 'b', x: 750, y: 500 })).toStrictEqual({ type: 'menu', id: 'b', x: 750, y: 500 });
+    expect(parseCanvasMessage({ type: 'menu', id: null, x: 5, y: 6 })).toStrictEqual({ type: 'menu', x: 5, y: 6 });
+    expect(parseCanvasMessage({ type: 'menu', id: 'b', x: Number.NaN, y: 1 })).toBeUndefined();
+    const drop = { type: 'drop', name: 'pic.png', mime: 'image/png', data: 'QUFB', x: 960, y: 540 };
+    expect(parseCanvasMessage(drop)).toStrictEqual(drop);
+    expect(canvasMessageEditOp(parseCanvasMessage(drop)!)).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, data: 1 })).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, y: undefined })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();

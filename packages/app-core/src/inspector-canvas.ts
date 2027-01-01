@@ -102,6 +102,10 @@ export type CanvasMessage =
   | { type: 'refused'; id: string; reason: string }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
+  /** Building: a right-click at stage point (x, y) selected #id (absent: nothing); show a menu. */
+  | { type: 'menu'; id?: string; x: number; y: number }
+  /** Building: an image file dropped at stage point (x, y); data is base64. The host re-checks it. */
+  | { type: 'drop'; name: string; mime: string; data: string; x: number; y: number }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -177,6 +181,16 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'menu': {
+      const x = finite(body.x), y = finite(body.y);
+      if (x === undefined || y === undefined) return undefined;
+      return id === undefined ? { type: 'menu', x, y } : { type: 'menu', id, x, y };
+    }
+    case 'drop': {
+      const name = text(body.name), mime = text(body.mime), data = text(body.data), x = finite(body.x), y = finite(body.y);
+      if (name === undefined || mime === undefined || data === undefined || x === undefined || y === undefined) return undefined;
+      return { type: 'drop', name, mime, data, x, y };
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;
   }
