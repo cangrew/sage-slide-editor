@@ -24,6 +24,8 @@ import { captureRetrying } from '../platform/capture.ts';
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 const TRACE = 'tests/claude/caption-frame.ndjson';
 const START_HOLD = 4;
+/** An object on the title (line.title) the canvas stands on after the replay. */
+const SELECT_ID = 't-g';
 
 function traceText(app: App): string | undefined {
   const named = app.opts.env['SAGE_SELFTEST_CLAUDE_TRACE'];
@@ -97,6 +99,7 @@ async function requestsAndCard(app: App, ctx: SelfTestContext, claude: ClaudeCon
   } catch (e) {
     ctx.check(false, `claude: app.state answered (${String(e)})`);
   }
+  await selectedCheck(app, ctx, claude);
   const holds = app.store.state.document.holds;
   const target = holds.length >= 2 ? holds[1]!.at : 0;
   chat.setFollowsClaude(false);
@@ -144,6 +147,23 @@ async function requestsAndCard(app: App, ctx: SelfTestContext, claude: ClaudeCon
   chat.setEffort('high');
   ctx.write('claude.txt', transcriptText(chat.state));
   await clickTab(app, '.right-pane', 'Inspector');
+}
+
+/** With #t-g selected on the title, app.state carries selected[0] (id, tag, box) next to selection. The
+ *  canvas reports a root only in build mode; with one, the scene is the title's (line). */
+async function selectedCheck(app: App, ctx: SelfTestContext, claude: ClaudeController): Promise<void> {
+  await app.dispatch({ type: 'canvas.selectObject', id: SELECT_ID });
+  try {
+    if (!ctx.check(await waitFor(5, () => app.store.state.editing.selection?.id === SELECT_ID), `claude: #${SELECT_ID} selected for app.state`)) return;
+    const s = decode(schemas.stateResult, await claude.requestHandler(AppRequest.state, undefined), 'app.state');
+    const o = s.selected?.[0];
+    ctx.check(s.selection.join(',') === SELECT_ID && o?.id === SELECT_ID && o.scene === (o.root ? 'line' : '') && o.tag !== '' && o.box.w > 0 && o.box.h > 0,
+      `claude: app.state reports selected ${o ? `#${o.id} (${o.tag} in ${o.scene || '-'} under ${o.root || '-'}, ${o.box.w}x${o.box.h})` : 'none'}`);
+  } catch (e) {
+    ctx.check(false, `claude: app.state answered with a selection (${String(e)})`);
+  } finally {
+    await app.dispatch({ type: 'canvas.selectObject', id: null });
+  }
 }
 
 export const claudeSteps: FeatureSteps = {

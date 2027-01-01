@@ -10,10 +10,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeBridge, type QueryFn } from '../src/claude/bridge.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { spineToolBeat } from '../src/claude/translate.ts';
-import type { ChangedParams } from '../src/protocol.ts';
+import { talkTools, type ToolContext } from '../src/claude/tools.ts';
+import type { AppStateResult, ChangedParams } from '../src/protocol.ts';
 import { claudeNotificationCheckers } from '../src/protocol.ts';
 import { Session } from '../src/session.ts';
-import { eventually, tempTalk } from './helpers.ts';
+import { eventually, RPC_FIXTURES, tempTalk } from './helpers.ts';
 
 const noFrames: FrameRenderer = { render: async () => ({ errors: [] }), close: async () => {} };
 const SID = '99999999-2222-3333-4444-555555555555';
@@ -119,5 +120,37 @@ describe('spine tools through talk.edit', () => {
     for (const r of rows) expect(claudeNotificationCheckers['claude.tool'](r.params)).toEqual([]);
     expect(rows[0]!.params).toMatchObject({ id: 'tu9', name: 'talk_insert_beat', status: 'running', summary: 'numbers2 "Two numbers" after results.overview' });
     expect(rows.at(-1)!.params).toMatchObject({ id: 'tu9', status: 'done', beat: 'results.numbers2' });
+  });
+});
+
+describe('talk_state', () => {
+  const stateTool = (st: AppStateResult) => {
+    const ctx = { app: { state: async () => st, goto: async () => ({ t: 0 }) } } as unknown as ToolContext;
+    return talkTools(ctx).find((x) => x.name === 'talk_state')!;
+  };
+  const run = async (st: AppStateResult) => (await stateTool(st).handler({})).content.map((c) => c.text).join('\n');
+  const fixture = () => (JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'claude/app.state.response.selection.json'), 'utf8')) as { result: AppStateResult }).result;
+
+  it('starts with a readable header naming the selected object and the beat, then the JSON', async () => {
+    const st = fixture();
+    const [head, ...rest] = (await run(st)).split('\n');
+    expect(head).toBe('Selected: #c5-eye (img in scenes/tools.html) at beat tools.rr (hold 7, "Record and replay"), t = 41.5 s; the inspector shows hold 6.');
+    expect(JSON.parse(rest.join('\n'))).toEqual(st);
+  });
+
+  it('says nothing is selected when selected is absent, and names bare ids from selection', async () => {
+    const bare: AppStateResult = { t: 3, playing: true, hold: 2, beat: 'line.fifteen', label: 'Fifteen', selection: [], pinned: false };
+    const [head, json] = (await run(bare)).split('\n');
+    expect(head).toBe('Nothing selected at beat line.fifteen (hold 2, "Fifteen"), t = 3 s.');
+    expect(JSON.parse(json!)).toEqual(bare);
+    const ids = await run({ t: 0.5, playing: false, selection: ['a', 'b'], selectedHold: 1, pinned: true });
+    expect(ids.split('\n')[0]).toBe('Selected: #a, #b at t = 0.5 s; the inspector shows hold 1.');
+  });
+
+  it('names an object outside any scene and several selected objects', async () => {
+    const st = fixture();
+    const other = { ...st.selected![0]!, id: 'loose', tag: 'div', scene: '', root: '' };
+    const head = (await run({ ...st, selected: [st.selected![0]!, other], selectedHold: 7 })).split('\n')[0];
+    expect(head).toBe('Selected: #c5-eye (img in scenes/tools.html), #loose (div outside any scene) at beat tools.rr (hold 7, "Record and replay"), t = 41.5 s.');
   });
 });
