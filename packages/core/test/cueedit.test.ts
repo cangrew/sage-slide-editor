@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { locateCue, setCue } from '../src/cueedit.ts';
+import { deleteCue, locateCue, setCue } from '../src/cueedit.ts';
 import { spineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles, type LoadedTalk } from '../src/load.ts';
 import { applyToTexts, EditError } from '../src/patch.ts';
@@ -118,5 +118,59 @@ describe('setCue and the recorder', () => {
     };
     expect(startOf(t)).toBe(0.5);
     expect(startOf(loadTalkFrom(memoryHost(applyToTexts(texts, e.patches))))).toBe(1.5);
+  });
+});
+
+describe('deleteCue', () => {
+  const del = (body: string, k: ReturnType<typeof key>) => {
+    const t = oneChapter([['x', body]], SCENE), texts = textsOf(t);
+    const e = deleteCue(spineSources(t), 'c.x', k);
+    const out = applyToTexts(texts, e.patches);
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+    return out['beats/c.js'];
+  };
+
+  it('removes the dfb.before B.anim(\'#gl\') line with its comment and reverts byte-identically', () => {
+    const t = loadTalk(ISSTA), texts = textsOf(t);
+    const k = key('anim', '#gl', "B.anim('#gl', 0.1, 0.3, [{ opacity: 0 }, { opacity: 1 }])");
+    const e = deleteCue(spineSources(t), 'dfb.before', k);
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/dfb.js']).toContain("  B.lib.device.rigShow(B, 0.4, true);\n  B.in('#c4-mh', 0.7, { dur: 0.9, y: 14 });\n");
+    expect(out['beats/dfb.js']).not.toContain('GPSLogger is on screen');
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  it('turns an expression body into {}', () => {
+    const t = oneChapter([['x', '']], SCENE), texts = textsOf(t);
+    const motion = "Talk.beat('c.x', (B) => B.in('#h', 0.5));\n";
+    const lt = loadTalkFrom(memoryHost({ ...texts, 'beats/c.js': motion }));
+    const e = deleteCue(spineSources(lt), 'c.x', key('in', '#h', "B.in('#h', 0.5)"));
+    const out = applyToTexts(textsOf(lt), e.patches);
+    expect(out['beats/c.js']).toBe("Talk.beat('c.x', (B) => {});\n");
+    expect(applyToTexts(out, e.inverse)).toEqual(textsOf(lt));
+  });
+
+  it('removes the last statement and the blank line above it', () => {
+    const out = del("  B.in('#h', 0.5);\n\n  B.show('#p', 1);", key('show', '#p', "B.show('#p', 1)"));
+    expect(out).toContain("(B) => {\n  B.in('#h', 0.5);\n});");
+  });
+
+  it('keeps a single blank line between the groups around a deleted statement', () => {
+    const out = del("  B.in('#h', 0.5);\n\n  B.in('#p', 1);\n\n  B.show('#p', 1);", key('in', '#p', "B.in('#p', 1)"));
+    expect(out).toContain("  B.in('#h', 0.5);\n\n  B.show('#p', 1);\n");
+  });
+
+  it('refuses a call inside a larger expression with cue-not-statement', () => {
+    const body = "  B.in('#h', 0.5), B.show('#p', 1);\n  foo(B.in('#p', 0.5), 2);\n  B.out('#h', 0.5) || 0;\n  B.hide('#h', 1); B.hide('#p', 1);";
+    const src = spineSources(oneChapter([['x', body]], SCENE));
+    for (const k of [key('in', '#h', "B.in('#h', 0.5)"), key('in', '#p', "B.in('#p', 0.5)"), key('out', '#h', "B.out('#h', 0.5)"), key('hide', '#p', "B.hide('#p', 1)")]) {
+      expect(codeOf(() => deleteCue(src, 'c.x', k))).toBe('cue-not-statement');
+    }
+  });
+
+  it('deletes an optional-chain statement and refuses a locked loop row', () => {
+    expect(del("  B?.out('#p', 0.5);\n  B.in('#h', 1);", key('out', '#p', "B?.out('#p', 0.5)"))).toContain("(B) => {\n  B.in('#h', 1);\n});");
+    const src = spineSources(oneChapter([['x', "  [1].forEach((i) => B.in('#p', i));"]], SCENE));
+    expect(codeOf(() => deleteCue(src, 'c.x', key('in', '#p', "B.in('#p', i)")))).toBe('cue-locked');
   });
 });
