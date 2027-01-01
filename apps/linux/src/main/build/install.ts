@@ -29,6 +29,7 @@ export function installBuild(app: App): void {
     element: async (id) => element(sidecar(), id),
     clipboard: new ObjectClipboard(),
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
+    stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
