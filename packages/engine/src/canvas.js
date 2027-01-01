@@ -35,6 +35,10 @@
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
+//   {type: 'menu', id, x, y}                                    (opts.build and opts.menu) a right-click at
+//                                                               stage point (x, y) selected #id (null: nothing)
+//   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
+//                                                               (data: base64, at most 20 MB) dropped at (x, y)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -65,6 +69,8 @@
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
 // (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
+// without them the browser's defaults are untouched.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -74,6 +80,7 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const MAX_DROP_BYTES = 20 * 1024 * 1024;
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -112,7 +119,7 @@
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
       // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). build: building is on.
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', build: false }, opts);
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', build: false, menu: false, drop: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -160,7 +167,8 @@
           [window, 'pointerdown', (e) => this.onDown(e)], [window, 'pointermove', (e) => this.onMove(e)], [window, 'pointerup', (e) => this.onUp(e)],
           [window, 'click', (e) => this.onClick(e)], [window, 'dblclick', (e) => this.onDblClick(e)], [window, 'keydown', (e) => this.onKey(e)],
           [window, 'resize', () => this.update()], [document, 'selectionchange', () => this.onSelectionChange()],
-          [document, 'mouseleave', () => this.setHover(null)],
+          [document, 'mouseleave', () => this.setHover(null)], [window, 'contextmenu', (e) => this.onMenu(e)],
+          [window, 'dragover', (e) => this.onDragOver(e)], [window, 'drop', (e) => this.onDrop(e)],
         ];
       }
       return this._ls;
@@ -709,6 +717,51 @@
       const key = this.keyOf(hit.el);
       if (key !== this.sel) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
+    },
+
+    /** opts.menu: a right-click on the stage selects what is under it, then asks the host for a menu. */
+    onMenu(e) {
+      if (!this.opts.build || !this.opts.menu || this.suspended || !this.inStage(e)) return;
+      if (this.editing && this.overText(this.editing.el, e.clientX, e.clientY)) return; // the text's own menu
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.editing) this.commitText();
+      this.flushNudge();
+      const p = this.toStage(e.clientX, e.clientY);
+      const key = this.keyOf(this.pick(this.chainAt(p.x, p.y)).el);
+      if (key !== this.sel) this.select(key);
+      this.post({ type: 'menu', id: key, x: round(p.x), y: round(p.y) });
+    },
+
+    /** True when building takes file drops and the drag carries files. */
+    takesDrop(e) {
+      return !!(this.opts.build && this.opts.drop && !this.suspended && [...(e.dataTransfer?.types || [])].includes('Files'));
+    },
+
+    onDragOver(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    },
+
+    /** opts.drop: the first image dropped (at most 20 MB) goes to the host as base64 at the drop point. */
+    onDrop(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // A drop off the stage (the letterbox) is still taken, so the browser never opens the file, but not posted.
+      if (!this.inStage(e)) return;
+      const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
+      if (!file || file.size > MAX_DROP_BYTES) return;
+      const p = this.toStage(e.clientX, e.clientY);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!this.on) return;
+        const data = String(reader.result).replace(/^data:[^,]*,/, '');
+        this.post({ type: 'drop', name: file.name, mime: file.type, data, x: round(p.x), y: round(p.y) });
+      };
+      reader.onerror = reader.onabort = () => console.warn('SageCanvas: could not read the dropped file', file.name, reader.error);
+      reader.readAsDataURL(file);
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
