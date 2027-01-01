@@ -42,8 +42,14 @@ export type ExportParams = W.PresetsGetParams;
 export type WriteResult = W.PresetsWriteResult;
 export type ExportResult = W.PresetsExportResult;
 
+// Limits copied from the sidecar (app-core imports only its types); preset-protocol.test.ts checks they agree.
 /** The largest preset text import takes and export gives (the sidecar's MAX_PRESET_TEXT). */
 export const MAX_PRESET_TEXT = 64 * 1024;
+/** The longest preset id (the sidecar's MAX_PRESET_ID). */
+export const MAX_PRESET_ID = 128;
+/** A preset id: a lowercase slug like "fly-in" (@sage/core's PRESET_ID). */
+export const PRESET_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const PRESET_EXT = '.sagepreset';
 
 // Schemas
 
@@ -52,6 +58,8 @@ const num = z.number();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const strings = z.array(str);
 const numOrStr = z.union([num, str]);
+const isPresetId = (s: string) => s.length <= MAX_PRESET_ID && PRESET_ID.test(s);
+const presetText = str.refine((t) => new TextEncoder().encode(t).length <= MAX_PRESET_TEXT, 'expected at most 64 KB of text');
 
 export const presetScopeSchema = z.enum(['builtin', 'talk', 'library']) satisfies z.ZodType<PresetScope>;
 const categorySchema = z.enum(['entrance', 'emphasis', 'exit', 'path']);
@@ -102,15 +110,17 @@ export const expandResultSchema = z.object({
 
 export const saveParamsSchema = z.object({ doc: z.unknown(), replace: z.boolean() }) satisfies z.ZodType<SaveParams>;
 /** Text, never a path: at most MAX_PRESET_TEXT bytes of UTF-8. */
-export const importParamsSchema = z.object({
-  text: str.refine((t) => new TextEncoder().encode(t).length <= MAX_PRESET_TEXT, 'expected at most 64 KB of text'),
-}) satisfies z.ZodType<ImportParams>;
+export const importParamsSchema = z.object({ text: presetText }) satisfies z.ZodType<ImportParams>;
 export const exportParamsSchema = getParamsSchema satisfies z.ZodType<ExportParams>;
 /** save and import: the library preset as written, its id renamed id-2, id-3 on an import clash. */
 export const writeResultSchema = z.object({
   id: str, scope: z.literal('library'), doc: presetSchema, path: str,
-}) satisfies z.ZodType<WriteResult>;
-export const exportResultSchema = z.object({ text: str, filename: str }) satisfies z.ZodType<ExportResult>;
+}).refine((r) => r.doc.id === r.id, 'doc.id must equal id') satisfies z.ZodType<WriteResult>;
+/** The main process writes these as a file: filename is <id>.sagepreset, never a path. */
+export const exportResultSchema = z.object({
+  text: presetText,
+  filename: str.refine((f) => f.endsWith(PRESET_EXT) && isPresetId(f.slice(0, -PRESET_EXT.length)), 'expected <id>.sagepreset'),
+}) satisfies z.ZodType<ExportResult>;
 
 // Service
 

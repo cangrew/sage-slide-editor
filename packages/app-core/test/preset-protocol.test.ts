@@ -68,6 +68,27 @@ describe('preset fixtures', () => {
     expect(P.exportResultSchema.safeParse({ text: '{}' }).success).toBe(false);
   });
 
+  it('rejects a written doc whose id is not the result id', () => {
+    const written = (fixtureJSON('presets.save.response.json', dir) as { result: { id: string; doc: object } }).result;
+    expect(P.writeResultSchema.safeParse({ ...written, id: `${written.id}-2` }).success).toBe(false);
+  });
+
+  it('rejects an export result with a bad filename or oversized text', () => {
+    const ok = { text: '{}', filename: 'fly-in.sagepreset' };
+    expect(P.exportResultSchema.safeParse(ok).success).toBe(true);
+    for (const filename of ['../../../.config/autostart/x.desktop', '../x.sagepreset', 'a/b.sagepreset', 'Fly.sagepreset', '.sagepreset', `${'a'.repeat(129)}.sagepreset`]) {
+      expect(P.exportResultSchema.safeParse({ ...ok, filename }).success, filename).toBe(false);
+    }
+    expect(P.exportResultSchema.safeParse({ ...ok, text: 'a'.repeat(P.MAX_PRESET_TEXT + 1) }).success).toBe(false);
+  });
+
+  it('shares its limits with the sidecar', async () => {
+    const S = await import('../../sidecar/src/protocol.ts');
+    const { PRESET_ID } = await import('../../core/src/presets/schema.ts');
+    expect([P.MAX_PRESET_TEXT, P.MAX_PRESET_ID]).toStrictEqual([S.MAX_PRESET_TEXT, S.MAX_PRESET_ID]);
+    expect(P.PRESET_ID.source).toBe(PRESET_ID.source);
+  });
+
   it('caps import text at 64 KB of UTF-8', () => {
     expect(P.importParamsSchema.safeParse({ text: 'a'.repeat(P.MAX_PRESET_TEXT) }).success).toBe(true);
     expect(P.importParamsSchema.safeParse({ text: 'a'.repeat(P.MAX_PRESET_TEXT + 1) }).success).toBe(false);
