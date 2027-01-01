@@ -161,6 +161,24 @@ describe('animations controller edits', () => {
     expect(editing.selectObject).toHaveBeenLastCalledWith('box');
   });
 
+  it('runs a second edit on the builds the first one wrote', async () => {
+    const [a, b, c] = [fade, pop, { ...fade, sel: '#c' }];
+    const builds: unknown[] = [a, b, c];
+    const { app, editing } = edit(builds);
+    let release: () => void = () => {};
+    editing.apply.mockImplementationOnce(async (op: unknown) => {
+      await new Promise<void>((r) => { release = r; });
+      builds.splice(0, 3, ...(op as ReturnType<typeof batch>).args.ops[0]!.args.builds!);
+      return { ok: true };
+    });
+    const first = app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 2, to: 1 });
+    const second = app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 1, to: 0 });
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    expect(applied(editing)).toEqual([batch('Reorder Animations', [a, c, b]), batch('Reorder Animations', [c, a, b])]);
+  });
+
   it('writes null when the last step goes', async () => {
     const { app, editing } = edit([fade]);
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });

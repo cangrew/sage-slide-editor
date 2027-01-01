@@ -16,14 +16,26 @@ interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
 class RefusedError extends Error {}
 
 export function installAnimationEdits(app: App): void {
+  const run = serialized();
+  const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, ref, change));
   app.commands
-    .on('anim.add', (m) => edit(app, m.ref, (b) => {
+    .on('anim.add', (m) => edit(m.ref, (b) => {
       const { ref: _r, type: _t, index, ...step } = m;
       return { title: 'Add Animation', builds: addStep(b, step, index), sel: m.sel };
     }))
-    .on('anim.remove', (m) => edit(app, m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
-    .on('anim.move', (m) => edit(app, m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
-    .on('anim.set', (m) => edit(app, m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })));
+    .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
+    .on('anim.move', (m) => edit(m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
+    .on('anim.set', (m) => edit(m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })));
+}
+
+/** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
+function serialized(): (task: () => Promise<void>) => Promise<void> {
+  let tail: Promise<void> = Promise.resolve();
+  return (task) => {
+    const next = tail.then(task);
+    tail = next.catch(() => {}); // the caller sees the failure; the chain goes on
+    return next;
+  };
 }
 
 /** Applies each field of anim.set in turn: preset, start, timing, then params. */
@@ -50,7 +62,7 @@ function checkEditable(app: App): void {
   if (!app.editing.editable) throw new RefusedError('Animations cannot be changed right now.');
 }
 
-async function edit(app: App, ref: string, change: (builds: Builds) => BuildsEdit): Promise<void> {
+async function editBuilds(app: App, ref: string, change: (builds: Builds) => BuildsEdit): Promise<void> {
   let next: BuildsEdit;
   try {
     checkEditable(app);
