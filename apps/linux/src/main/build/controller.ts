@@ -3,19 +3,53 @@
 // for now each one only answers whether it would have run.
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
+import type { ElementResult } from '@sage/app-core/build-protocol';
 import type { Store } from '../state/store.ts';
 
 export interface BuildControllerOptions {
   store: Store<AppState>;
   /** The canvas takes edits now (an editable talk, paused, not suspended). */
   editable: () => boolean;
+  /** talk.element on the open talk's sidecar (rejects when there is none). */
+  element?: (id: string) => Promise<ElementResult>;
 }
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
 export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, editable talk.';
 
 export class BuildController {
+  /** Bumped by every element fetch: an answer for an older one is dropped. */
+  private fetches = 0;
+
   constructor(private readonly opts: BuildControllerOptions) {}
+
+  /** Fetches talk.element for each new selection into editing.element; returns the unsubscribe. */
+  watchSelection(): () => void {
+    let last: string | null = null;
+    return this.opts.store.subscribe((s) => {
+      const id = s.editing.selection?.id ?? null;
+      if (id === last) return;
+      last = id;
+      void this.loadElement(id);
+    });
+  }
+
+  /** Reads `id` into editing.element, unless the selection moved on while it was asked. */
+  async loadElement(id: string | null): Promise<void> {
+    const fetch = ++this.fetches;
+    this.setElement(null);
+    if (id === null || !this.opts.element) return;
+    let result: ElementResult | null;
+    // An element the sidecar cannot read (an address without an id, no talk open) has no
+    // element info: the sections that need it stay hidden, so the error is not reported.
+    try { result = await this.opts.element(id); } catch { result = null; }
+    if (fetch !== this.fetches || this.opts.store.state.editing.selection?.id !== id) return;
+    this.setElement(result);
+  }
+
+  private setElement(element: ElementResult | null): void {
+    if (this.opts.store.state.editing.element !== element) this.opts.store.patch('editing', { element });
+  }
 
   /** Whether a build action may run now; when not, the status line says why. */
   ready(): boolean {

@@ -2,6 +2,8 @@
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
 import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
+import type { CanvasPaint } from '@sage/app-core/inspector-canvas';
+import type { ElementBuild } from '@sage/app-core/build-protocol';
 
 export interface CurrentBeat {
   ref: string;
@@ -49,4 +51,86 @@ export function primaryFamily(css: string): string {
   const first = css.split(',')[0] ?? css;
   const name = first.replace(/^[\s"']+|[\s"']+$/g, '');
   return name === '' ? 'Font' : name;
+}
+
+// Fill & Border.
+
+export interface ThemeToken {
+  /** The custom property, "--a1". */
+  name: string;
+  /** What setStyle writes, "var(--a1)", so the colour follows the theme and dark passages. */
+  value: string;
+}
+
+/** The talk.css colour tokens offered as swatches (:root, flipped by .dk). */
+export const THEME_TOKENS: readonly ThemeToken[] = ['--panel', '--bg', '--ink', '--ink-2', '--ink-3', '--line', '--a1', '--a2', '--a3']
+  .map((name) => ({ name, value: `var(${name})` }));
+
+/** The token a CSS value names ("var(--a1)"), if it is one of THEME_TOKENS. */
+export function tokenOf(value: string): ThemeToken | undefined {
+  const m = /^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(value);
+  return m ? THEME_TOKENS.find((t) => t.name === m[1]) : undefined;
+}
+
+export const BORDER_STYLES = ['none', 'solid', 'dashed', 'dotted'] as const;
+export type BorderStyle = (typeof BORDER_STYLES)[number];
+
+/** The section's values; null clears the inline property (radius null: elliptical corners). */
+export interface FillBorder {
+  fill: string | null;
+  borderWidth: number | null;
+  borderStyle: BorderStyle | null;
+  borderColor: string | null;
+  radius: number | null;
+  opacity: number | null;
+}
+
+/** The setStyle keys Fill & Border writes (A2.4's style keys). */
+export interface FillBorderStyleArgs {
+  background?: string | null;
+  borderWidth?: number | null;
+  borderStyle?: string | null;
+  borderColor?: string | null;
+  borderRadius?: number | null;
+  opacity?: number | null;
+}
+
+const STYLE_KEY = {
+  fill: 'background', borderWidth: 'borderWidth', borderStyle: 'borderStyle', borderColor: 'borderColor', radius: 'borderRadius', opacity: 'opacity',
+} as const satisfies Record<keyof FillBorder, keyof FillBorderStyleArgs>;
+const FIELDS = Object.keys(STYLE_KEY) as (keyof FillBorder)[];
+
+/** The setStyle args for a change: only the fields it names. */
+export function fillBorderStyle(change: Partial<FillBorder>): FillBorderStyleArgs {
+  return Object.fromEntries(FIELDS.filter((f) => change[f] !== undefined).map((f) => [STYLE_KEY[f], change[f]])) as FillBorderStyleArgs;
+}
+
+/** The fields setStyle args set (other style keys are ignored). */
+export function fillBorderFromStyle(style: Readonly<Record<string, unknown>>): Partial<FillBorder> {
+  return Object.fromEntries(FIELDS.filter((f) => style[STYLE_KEY[f]] !== undefined).map((f) => [f, style[STYLE_KEY[f]]])) as Partial<FillBorder>;
+}
+
+const isBorderStyle = (v: string): v is BorderStyle => (BORDER_STYLES as readonly string[]).includes(v);
+
+/** The section's values from the canvas's computed paint; a style it cannot offer reads as none. */
+export function fillBorderFromPaint(paint: CanvasPaint): FillBorder {
+  return {
+    fill: paint.fill, borderWidth: paint.borderWidth, borderStyle: isBorderStyle(paint.borderStyle) ? paint.borderStyle : 'none',
+    borderColor: paint.borderColor, radius: paint.radius, opacity: paint.opacity,
+  };
+}
+
+/** The build effects that reveal an element. */
+const ENTRANCES = new Set(['in', 'show']);
+
+/**
+ * Whether the opacity control may be offered. An element with data-a starts hidden by
+ * `.stage [data-a]{opacity:0}` (talk.css); an inline opacity beats that rule and would show the
+ * element before its entrance, so it needs a build step that brings the element itself in.
+ */
+export function opacityAllowed(info: { id: string; html: string }, builds: readonly ElementBuild[]): boolean {
+  const openTag = /^<[^>]*/.exec(info.html)?.[0] ?? '';
+  if (!/\sdata-a(?=[\s=/]|$)/.test(openTag)) return true;
+  const own = `#${info.id}`;
+  return builds.some((b) => ENTRANCES.has(String(b.step.effect)) && b.step.sel.split(',').some((s) => s.trim() === own));
 }
