@@ -37,6 +37,7 @@ const session = new Session(
   {
     changed: (p) => peer.notify('talk.changed', p),
     built: (p) => peer.notify('talk.built', p),
+    turn: (p) => peer.notify('claude.turn', p),
   },
   undefined,
   log,

@@ -16,7 +16,8 @@ public enum ClaudeProtocol {
         public static let delta = "claude.delta"
         public static let tool = "claude.tool"
         public static let result = "claude.result"
-        public static let all = [status, delta, tool, result]
+        public static let turn = "claude.turn"
+        public static let all = [status, delta, tool, result, turn]
     }
 
     /// Requests the sidecar sends to the app.
@@ -134,6 +135,30 @@ public enum ClaudeProtocol {
         public var durationMs: Double
         public var turns: Int
         public var error: ResultError?
+    }
+
+    /// An element a turn changed: its id, the 'chapter.beat' it belongs to, and its data-made value.
+    public struct TurnElement: Codable, Equatable, Sendable {
+        public var id: String
+        public var beat: String?
+        public var made: String?
+    }
+
+    public enum TurnExcludedReason: String, Codable, Sendable { case mixed, created, tooLarge, binary, external, deleted }
+
+    public struct TurnExcluded: Codable, Equatable, Sendable {
+        public var file: String
+        public var reason: TurnExcludedReason
+    }
+
+    /// claude.turn: what one turn changed and the inverse that undoes it through talk.revert.
+    public struct TurnParams: Codable, Equatable, Sendable {
+        public var turn: Int
+        public var files: [String]
+        public var beats: [String]
+        public var elements: [TurnElement]
+        public var excluded: [TurnExcluded]?
+        public var inverse: SidecarProtocol.Inverse
     }
 
     public struct AskParams: Codable, Equatable, Sendable {

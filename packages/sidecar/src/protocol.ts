@@ -681,11 +681,33 @@ export interface ClaudeResultParams {
   error?: { kind: ClaudeErrorKind; message: string };
 }
 
+/** An element a turn changed: its id, the 'chapter.beat' it belongs to, and its data-made value. */
+export interface ClaudeTurnElement { id: string; beat?: string; made?: string }
+
+/** Why a file Claude wrote is left out of the turn's inverse. */
+export type ClaudeTurnExcludedReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external' | 'deleted';
+export const CLAUDE_TURN_EXCLUDED_REASONS: readonly ClaudeTurnExcludedReason[] = ['mixed', 'created', 'tooLarge', 'binary', 'external', 'deleted'];
+
+/** Sent once after a turn that wrote talk files: what changed and how to undo it with talk.revert. */
+export interface ClaudeTurnParams {
+  /** The claude.send `turn` this reports. */
+  turn: number;
+  /** Talk-relative paths the inverse restores, sorted. */
+  files: string[];
+  /** 'chapter.beat' refs the turn changed. */
+  beats: string[];
+  elements: ClaudeTurnElement[];
+  /** Files Claude touched that the inverse leaves alone. */
+  excluded?: { file: string; reason: ClaudeTurnExcludedReason }[];
+  inverse: Inverse;
+}
+
 export interface ClaudeNotifications {
   'claude.status': ClaudeStatusParams;
   'claude.delta': ClaudeDeltaParams;
   'claude.tool': ClaudeToolParams;
   'claude.result': ClaudeResultParams;
+  'claude.turn': ClaudeTurnParams;
 }
 export type ClaudeNotificationName = keyof ClaudeNotifications;
 
@@ -729,7 +751,7 @@ export interface AppRequests {
 export type AppRequestName = keyof AppRequests;
 
 export const CLAUDE_METHOD_NAMES: readonly ClaudeMethodName[] = ['claude.send', 'claude.interrupt', 'claude.reset'];
-export const CLAUDE_NOTIFICATION_NAMES: readonly ClaudeNotificationName[] = ['claude.status', 'claude.delta', 'claude.tool', 'claude.result'];
+export const CLAUDE_NOTIFICATION_NAMES: readonly ClaudeNotificationName[] = ['claude.status', 'claude.delta', 'claude.tool', 'claude.result', 'claude.turn'];
 export const APP_REQUEST_NAMES: readonly AppRequestName[] = ['app.ask', 'app.state', 'app.goto'];
 
 const optStrAt = (v: Record<string, unknown>, k: string, at: string) => want(v[k] === undefined || typeof v[k] === 'string', `${at}.${k}: expected a string`);
@@ -758,6 +780,17 @@ export const claudeResultCheckers: { [M in ClaudeMethodName]: (r: unknown) => Pr
   'claude.interrupt': (r) => shape(r, 'result', ['interrupted'], [], (v) => want(typeof v.interrupted === 'boolean', 'result.interrupted: expected a boolean')),
   'claude.reset': (r) => checkEmpty(r ?? null, 'result'),
 };
+
+/** A talk-relative path: relPath (no leading '/', no '..' segment) and no backslash or drive prefix, so it cannot leave the talk. */
+const isTalkRelPath = (x: unknown) => relPath(x) && !(x as string).includes('\\') && !/^[A-Za-z]:/.test(x as string);
+const relPathAt = (x: unknown, at: string) => want(isTalkRelPath(x), `${at}: expected a relative path`);
+const checkTurnElement = (x: unknown, at: string) => shape(x, at, ['id'], ['beat', 'made'], (e) => [
+  ...want(typeof e.id === 'string' && e.id.length > 0, `${at}.id: expected a non-empty string`),
+  ...optStrAt(e, 'beat', at), ...optStrAt(e, 'made', at),
+]);
+const checkExcluded = (x: unknown, at: string) => shape(x, at, ['file', 'reason'], [], (e) => [
+  ...relPathAt(e.file, `${at}.file`), ...oneOf(e.reason, CLAUDE_TURN_EXCLUDED_REASONS, `${at}.reason`),
+]);
 
 const USAGE_FIELDS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'contextTokens'];
 const checkUsage = (u: unknown, at: string) =>
@@ -788,6 +821,14 @@ export const claudeNotificationCheckers: { [N in ClaudeNotificationName]: (p: un
       ...oneOf(e.kind, ['budget', 'max_turns', 'execution', 'interrupted', 'process'], 'params.error.kind'),
       ...strs(e, ['message'], 'params.error'),
     ])),
+  ]),
+  'claude.turn': (p) => shape(p, 'params', ['turn', 'files', 'beats', 'elements', 'inverse'], ['excluded'], (v) => [
+    ...want(isInt(v.turn) && v.turn >= 1, 'params.turn: expected a positive integer'),
+    ...checkList(v.files, 'params.files', relPathAt),
+    ...checkList(v.beats, 'params.beats', (x, at) => want(typeof x === 'string', `${at}: expected a string`)),
+    ...checkList(v.elements, 'params.elements', checkTurnElement),
+    ...(v.excluded === undefined ? [] : checkList(v.excluded, 'params.excluded', checkExcluded)),
+    ...checkInverse(v.inverse, 'params.inverse'),
   ]),
 };
 
