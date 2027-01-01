@@ -46,7 +46,8 @@ Source: `setAttr` and `setText` in `packages/core/src/edit-html.ts`; A2.12.
 | An event handler attribute runs code | names matching `on*` in any case are refused (unsafe-attr) | security.test.ts "setAttr refuses onclick", "refuses ONLOAD" |
 | srcdoc embeds a document | `srcdoc` is refused | "refuses srcdoc" |
 | A script URL in src, href, xlink:href, poster, action, formaction or data (`<object>`) | `javascript:`, `vbscript:`, `data:text/html` refused after trimming, any case | "refuses href", "refuses src", "refuses data", "refuses DATA" |
-| style or paint (fill, stroke, mask, clip-path) loads a URL or runs CSS script | `styleDanger` and `unsafeCssUrl` from safe-html.ts, as pasteElement applies them | "refuses style", "refuses fill" |
+| style, fill, stroke, mask or clip-path runs CSS script or loads a url() | `styleDanger` and `unsafeCssUrl` from safe-html.ts on these five names only, as pasteElement applies them | "refuses style", "refuses fill" |
+| A remote load through any other attribute: https src, href, srcset, background, poster, filter, marker-start/mid/end, cursor url(), `<set to>` | **Open gap, not mitigated.** setAttr is a denylist: URL attributes are checked for script schemes only, and url() only in the five CSS names above; the talk fetches the URL when rendered | none yet; to be filed as its own fix PR before the release sprint (isSafeUrl on URL attributes and srcset, unsafeCssUrl on any value holding `url(`) |
 | talk.edit setText writes script (`<img onerror>`, `<script>`) as inner HTML, the path the canvas page's text message commits to | **Open gap, not mitigated.** `setText` writes `html` raw, with no allowlist | security.test.ts "setText refuses <img onerror> and <script> (open gap)", an `it.fails` case; to be filed as its own fix PR before the release sprint |
 
 Note on the setText gap: the fix runs an inline allowlist (checkFragment 'element', or a
