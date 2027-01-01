@@ -6,7 +6,7 @@
 
 import { resolve } from 'node:path';
 import {
-  ClaudeNotification, STANDARD_MODEL, isModel, schemas,
+  CONTEXT_ID_RE, ClaudeNotification, MAX_CONTEXT_SELECTION, STANDARD_MODEL, isModel, schemas,
   type AskDecision, type AskParams, type ClaudeState, type Effort, type Model, type SendContext, type SendParams, type ToolParams,
 } from './claude-protocol.ts';
 import type { JSONValue } from './json.ts';
@@ -94,6 +94,10 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 /** A copy of `c`, so a caller's later changes to its selection array do not reach the state. */
 const copyContext = (c: SendContext): SendContext => ({ ...c, selection: [...c.selection] });
 
+/** A copy of `c` the sidecar accepts: ids it would refuse are dropped and the rest capped. */
+const acceptedContext = (c: SendContext): SendContext =>
+  ({ ...c, selection: c.selection.filter((id) => CONTEXT_ID_RE.test(id)).slice(0, MAX_CONTEXT_SELECTION) });
+
 function sameContext(a: SendContext | undefined, b: SendContext | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return a.beat === b.beat && a.hold === b.hold && a.label === b.label && a.topic === b.topic
@@ -112,6 +116,8 @@ export class ClaudeChat {
   private readonly listeners = new Set<(s: ChatState) => void>();
   private nextId = 0;
   private readonly waiting = new Map<number, (d: AskDecision) => void>();
+  /** The context the selection last implied, kept while a pin hides it so sending the pin restores it. */
+  private followed: SendContext | undefined;
 
   /** `store` remembers the chosen model (the app passes its settings; tests pass none or their own). */
   constructor(private readonly store?: KeyValueStore) {
@@ -161,9 +167,11 @@ export class ClaudeChat {
    * dismissed chip stays dismissed while the context is the same, and comes back when it changes.
    */
   setContext(context: SendContext | undefined): void {
+    const next = context && acceptedContext(context);
+    this.followed = next;
     const c = this.current;
-    if (c.contextPinned || sameContext(c.context, context)) return;
-    this.update({ context: context && copyContext(context), contextDismissed: false });
+    if (c.contextPinned || sameContext(c.context, next)) return;
+    this.update({ context: next, contextDismissed: false });
   }
 
   /** The user removed the chip: the next message carries no context, and a pin is released. */
@@ -173,7 +181,7 @@ export class ClaudeChat {
 
   /** Ask Claude: shows `context` and keeps it until it is sent or removed, whatever the selection does. */
   pinContext(context: SendContext): void {
-    this.update({ context: copyContext(context), contextPinned: true, contextDismissed: false });
+    this.update({ context: acceptedContext(context), contextPinned: true, contextDismissed: false });
   }
 
   /** Expands the row `id`, or collapses it when it is expanded. */
@@ -301,12 +309,14 @@ export class ClaudeChat {
     const text = this.current.draft.trim();
     const commands = this.commands;
     if (text === '' || !commands) return;
-    const { attachments, effort, chosenModel, contextDismissed } = this.current;
+    const { attachments, effort, chosenModel, contextDismissed, contextPinned } = this.current;
     const context = contextDismissed ? undefined : this.current.context;
     const carried = context === undefined ? {} : { context: copyContext(context) };
     const shown = attachments.length === 0 ? text : `${text}\n\nAttached: ${attachments.join(', ')}`;
+    // Sending a pin releases it: the chip goes back to what the selection implies now.
+    const unpinned = contextPinned ? { context: this.followed, contextPinned: false, contextDismissed: false } : {};
     this.update({
-      draft: '', attachments: [], phase: 'running', contextPinned: false,
+      ...unpinned, draft: '', attachments: [], phase: 'running',
       entries: [...this.current.entries, { kind: 'user', id: this.take(), text: shown, ...carried }],
     });
     const params: SendParams = {

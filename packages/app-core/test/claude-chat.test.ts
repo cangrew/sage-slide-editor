@@ -364,6 +364,31 @@ describe('ClaudeChat', () => {
       expect(chat.state).toMatchObject({ context: box, contextDismissed: false });
     });
 
+    it('sending a pin restores the selection that changed under it', async () => {
+      const { chat, sent } = recordingChat();
+      const preset: SendContext = { selection: [], topic: 'preset' };
+      chat.setContext({ selection: ['#a'] });
+      chat.pinContext(preset);
+      chat.setContext({ selection: ['#b'] });
+      expect(chat.state.context).toStrictEqual(preset);
+      await say(chat, 'one');
+      expect(sent[0]?.context).toStrictEqual(preset);
+      expect(chat.state).toMatchObject({ context: { selection: ['#b'] }, contextPinned: false, contextDismissed: false });
+      await say(chat, 'two');
+      expect(sent[1]?.context).toStrictEqual({ selection: ['#b'] });
+    });
+
+    it('drops ids the sidecar refuses and caps the selection', async () => {
+      const { chat, sent } = recordingChat();
+      const many = Array.from({ length: 65 }, (_, i) => `#e${i}`);
+      chat.setContext({ selection: ['', 'a b', 'x>y', ...many] });
+      await say(chat, 'hi');
+      expect(sent[0]?.context?.selection).toStrictEqual(many.slice(0, 64));
+      chat.pinContext({ selection: ['', '#p'], topic: 'cue' });
+      await say(chat, 'pinned');
+      expect(sent[1]?.context).toStrictEqual({ selection: ['#p'], topic: 'cue' });
+    });
+
     it('sends a copy, so later changes do not reach the sent params', async () => {
       const { chat, sent } = recordingChat();
       const selection = ['#a'];
