@@ -207,8 +207,10 @@ describe('setBeatProps and setChapterProps', () => {
 describe('setPreset (talk.json presets section)', () => {
   const bare = '{\n  "format": "sage-talk/1",\n  "title": "T",\n  "chapters": []\n}\n';
   const srcOf = (text: string): SpineSources => ({ spine: { path: 'talk.json', text } });
-  const fly = { id: 'fly', calls: [{ fn: 'anim', to: { opacity: 1 } }] };
-  const spin = { id: 'spin', calls: [{ fn: 'anim', to: { rotate: '90deg' } }] };
+  const presetDoc = (id: string, kf: Record<string, unknown>[]) =>
+    ({ format: 'sage-preset/1', id, name: id, category: 'entrance', dur: 0.5, calls: [{ fn: 'anim', dur: 0.5, kf }] });
+  const fly = presetDoc('fly', [{ opacity: 0 }, { opacity: 1 }]);
+  const spin = presetDoc('spin', [{ rotate: '0deg' }, { rotate: '90deg' }]);
   const presetsOf = (t: Record<string, string>) => JSON.parse(t['talk.json']!).presets as Record<string, unknown> | undefined;
   it('adds the presets object to a talk without one, then a second member', () => {
     const texts = { 'talk.json': bare };
@@ -220,7 +222,7 @@ describe('setPreset (talk.json presets section)', () => {
   });
   it('replaces a preset in place and removes the last one with its presets object', () => {
     const one = applyToTexts({ 'talk.json': bare }, setPreset(srcOf(bare), 'fly', fly).patches);
-    const moved = { ...fly, calls: [{ fn: 'anim', to: { opacity: 0.5 } }] };
+    const moved = presetDoc('fly', [{ opacity: 0 }, { opacity: 0.5 }]);
     const out = roundTrip(one, setPreset(srcOf(one['talk.json']!), 'fly', moved));
     expect(presetsOf(out)).toEqual({ fly: moved });
     const gone = roundTrip(one, setPreset(srcOf(one['talk.json']!), 'fly', null));
@@ -238,7 +240,14 @@ describe('setPreset (talk.json presets section)', () => {
     const src = srcOf(bare);
     expect(() => setPreset(src, 'Fly In', fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
     expect(() => setPreset(src, '__proto__', fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
-    for (const doc of [[], 'fly', 3, { calls: [] }, { id: 'fly', calls: 'x' }, { id: 'fly', calls: [] }, { id: 'fly', calls: [{ fn: 'anim' }], code: 'x()' }]) {
+    const [call] = fly.calls;
+    const bad = [
+      [], 'fly', 3, { ...fly, format: undefined }, { ...fly, name: '' }, { ...fly, category: 'wobble' }, { ...fly, dur: 0 },
+      { ...fly, calls: 'x' }, { ...fly, calls: [] }, { ...fly, code: 'x()' }, { ...fly, lib: 'gsap' }, { ...fly, extra: 1 },
+      { ...fly, calls: [{ fn: 'anim', kf: call!.kf }] }, { ...fly, calls: [{ ...call, fn: 'eval' }] }, { ...fly, calls: [{ ...call, kf: [] }] },
+      { ...fly, calls: [{ ...call, kf: [{ filter: 'url(http://x)' }] }] }, { ...fly, calls: [{ ...call, ease: 'javascript:alert(1)' }] },
+    ];
+    for (const doc of bad) {
       expect(() => setPreset(src, 'fly', doc as never)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
     }
     expect(() => setPreset(src, 'fly', spin)).toThrow(expect.objectContaining({ code: 'bad-preset' }));

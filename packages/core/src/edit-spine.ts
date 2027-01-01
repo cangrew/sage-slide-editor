@@ -238,18 +238,46 @@ export function moveBeat(src: SpineSources, ref: string, toChapter: string, toIn
 const PRESET_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const PRESET_MEMBERS = new Set(['format', 'id', 'name', 'category', 'description', 'dur', 'params', 'calls', 'made']);
+const PRESET_CATEGORIES = new Set(['entrance', 'emphasis', 'exit', 'path']);
+const CALL_FNS = new Set(['anim', 'draw', 'type']);
+/** Strings in calls reach CSS; refuse anything that could fetch, run script or end a declaration. */
+const UNSAFE_CSS = /url\s*\(|expression\s*\(|javascript:|@import|[\\<>;"'\n\r]/i;
+
+function unsafeStrings(v: unknown, at: string): string[] {
+  if (typeof v === 'string') return UNSAFE_CSS.test(v) ? [`${at}: unsafe CSS value`] : [];
+  if (Array.isArray(v)) return v.flatMap((x, i) => unsafeStrings(x, `${at}.${i}`));
+  if (isPlainObject(v)) return Object.entries(v).flatMap(([k, x]) => unsafeStrings(x, `${at}.${k}`));
+  return [];
+}
+
+function callProblems(c: unknown, i: number): string[] {
+  const at = `calls.${i}`;
+  if (!isPlainObject(c)) return [`${at}: must be an object`];
+  const problems: string[] = [];
+  if (typeof c.fn !== 'string' || !CALL_FNS.has(c.fn)) problems.push(`${at}.fn: must be anim, draw or type`);
+  if (c.dur === undefined) problems.push(`${at}.dur: is required`);
+  if (!Array.isArray(c.kf) || c.kf.length === 0 || !c.kf.every(isPlainObject)) problems.push(`${at}.kf: must be a non-empty array of keyframes`);
+  return [...problems, ...unsafeStrings(c, at)];
+}
+
 /**
- * Structural checks a talk preset must pass before it is written. parsePreset (B1.1) is not on
- * this branch yet; when it lands, its problems replace this list.
+ * Structural checks a talk preset must pass before it is written: the sage-preset/1 shape,
+ * no unknown or code members, and no unsafe CSS in calls. parsePreset (B1.1) is not on this
+ * branch yet; when it lands, its problems replace this list.
  */
 function presetProblems(id: string, doc: unknown): string[] {
   if (!isPlainObject(doc)) return ['a preset must be an object'];
-  const problems: string[] = [];
+  const problems = Object.keys(doc).filter(k => !PRESET_MEMBERS.has(k)).map(k => `${k}: unknown property`);
+  if (doc.format !== 'sage-preset/1') problems.push('format: must be "sage-preset/1"');
   if (doc.id !== id) problems.push(`id: must be "${id}", the key it is stored under`);
+  if (typeof doc.name !== 'string' || doc.name === '') problems.push('name: must be a non-empty string');
+  if (typeof doc.category !== 'string' || !PRESET_CATEGORIES.has(doc.category)) problems.push('category: must be entrance, emphasis, exit or path');
+  if (typeof doc.dur !== 'number' || !(doc.dur > 0)) problems.push('dur: must be a positive number');
+  if (doc.params !== undefined && !isPlainObject(doc.params)) problems.push('params: must be an object');
   const calls = doc.calls;
   if (!Array.isArray(calls) || calls.length === 0) problems.push('calls: must be a non-empty array');
-  else calls.forEach((c, i) => { if (!isPlainObject(c)) problems.push(`calls.${i}: must be an object`); });
-  for (const k of ['lib', 'code']) if (k in doc) problems.push(`${k}: presets cannot carry code`);
+  else problems.push(...calls.flatMap(callProblems));
   return problems;
 }
 
