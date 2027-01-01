@@ -1,5 +1,5 @@
 // edit-spine.ts — beat edits on talk.json plus the chapter's motion file: insertBeat,
-// deleteBeat, duplicateBeat, moveBeat, setHold, setNotes. talk.json keeps its formatting
+// deleteBeat, duplicateBeat, moveBeat, setHold, setNotes, setPreset. talk.json keeps its formatting
 // and key order; motion registrations move/copy/rename as whole line blocks.
 import { parseJsonAst, member, type JsonArray, type JsonNode, type JsonObject } from './jsonast.ts';
 import { emit, indentUnit, itemIndent, itemText, removeMemberPatch, rewriteArrayPatch, setMemberPatch } from './jsonedit.ts';
@@ -232,4 +232,41 @@ export function moveBeat(src: SpineSources, ref: string, toChapter: string, toIn
     } else throw new EditError('no-motion-file', `chapter "${toChapter}" has no motion file to move the registration into`);
   }
   return finish(src, patches, [...extra.values()]);
+}
+
+/** Preset ids are lowercase slugs like "fly-in" (the sage-preset/1 id rule). */
+const PRESET_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Structural checks a talk preset must pass before it is written. parsePreset (B1.1) is not on
+ * this branch yet; when it lands, its problems replace this list.
+ */
+function presetProblems(id: string, doc: unknown): string[] {
+  if (!isPlainObject(doc)) return ['a preset must be an object'];
+  const problems: string[] = [];
+  if (doc.id !== id) problems.push(`id: must be "${id}", the key it is stored under`);
+  const calls = doc.calls;
+  if (!Array.isArray(calls) || calls.length === 0) problems.push('calls: must be a non-empty array');
+  else calls.forEach((c, i) => { if (!isPlainObject(c)) problems.push(`calls.${i}: must be an object`); });
+  for (const k of ['lib', 'code']) if (k in doc) problems.push(`${k}: presets cannot carry code`);
+  return problems;
+}
+
+/** Add, replace or (with null) remove a talk-local preset in talk.json's presets section. */
+export function setPreset(src: SpineSources, id: string, doc: unknown): Edit {
+  if (!PRESET_ID.test(id)) throw new EditError('bad-preset-id', `preset id must be a lowercase slug like "fly-in", got "${id}"`);
+  if (doc !== null) {
+    const problems = presetProblems(id, doc);
+    if (problems.length) throw new EditError('bad-preset', `preset "${id}" is invalid: ${problems.join('; ')}`);
+  }
+  const f = src.spine.path, t = src.spine.text;
+  const root = parseJsonAst(t);
+  if (root.kind !== 'object') throw new EditError('bad-spine', 'talk.json is not an object');
+  const presets = member(root, 'presets')?.value;
+  if (presets && presets.kind !== 'object') throw new EditError('bad-presets', 'talk.json presets is not an object');
+  if (doc !== null) return finish(src, [presets ? setMemberPatch(f, t, presets, id, doc) : setMemberPatch(f, t, root, 'presets', { [id]: doc })]);
+  if (!presets || !member(presets, id)) return finish(src, []);
+  const p = presets.members.length === 1 ? removeMemberPatch(f, t, root, 'presets') : removeMemberPatch(f, t, presets, id);
+  return finish(src, p ? [p] : []);
 }

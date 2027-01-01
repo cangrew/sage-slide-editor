@@ -5,7 +5,7 @@ import fc from 'fast-check';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deleteBeat, duplicateBeat, insertBeat, moveBeat, setBeatProps, setChapterProps, setHold, setNotes, spineSources, type SpineSources } from '../src/edit-spine.ts';
+import { deleteBeat, duplicateBeat, insertBeat, moveBeat, setBeatProps, setChapterProps, setHold, setNotes, setPreset, spineSources, type SpineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles } from '../src/load.ts';
 import { applyToTexts, type Edit } from '../src/patch.ts';
 import { recordTalk } from '../src/record.ts';
@@ -201,5 +201,48 @@ describe('setBeatProps and setChapterProps', () => {
     const s = spineSources(t);
     roundTrip(tx, setBeatProps(s, 'line.title', { label: 'Opening', dark: true }));
     roundTrip(tx, setChapterProps(s, 'line', { label: 'The line, renamed', private: true }));
+  });
+});
+
+describe('setPreset (talk.json presets section)', () => {
+  const bare = '{\n  "format": "sage-talk/1",\n  "title": "T",\n  "chapters": []\n}\n';
+  const srcOf = (text: string): SpineSources => ({ spine: { path: 'talk.json', text } });
+  const fly = { id: 'fly', calls: [{ fn: 'anim', to: { opacity: 1 } }] };
+  const spin = { id: 'spin', calls: [{ fn: 'anim', to: { rotate: '90deg' } }] };
+  const presetsOf = (t: Record<string, string>) => JSON.parse(t['talk.json']!).presets as Record<string, unknown> | undefined;
+  it('adds the presets object to a talk without one, then a second member', () => {
+    const texts = { 'talk.json': bare };
+    const out = roundTrip(texts, setPreset(srcOf(bare), 'fly', fly));
+    expect(presetsOf(out)).toEqual({ fly });
+    expect(out['talk.json']).toBe(canonical(out['talk.json']!));
+    const two = roundTrip(out, setPreset(srcOf(out['talk.json']!), 'spin', spin));
+    expect(Object.keys(presetsOf(two)!)).toEqual(['fly', 'spin']);
+  });
+  it('replaces a preset in place and removes the last one with its presets object', () => {
+    const one = applyToTexts({ 'talk.json': bare }, setPreset(srcOf(bare), 'fly', fly).patches);
+    const moved = { ...fly, calls: [{ fn: 'anim', to: { opacity: 0.5 } }] };
+    const out = roundTrip(one, setPreset(srcOf(one['talk.json']!), 'fly', moved));
+    expect(presetsOf(out)).toEqual({ fly: moved });
+    const gone = roundTrip(one, setPreset(srcOf(one['talk.json']!), 'fly', null));
+    expect(gone['talk.json']).toBe(bare);
+  });
+  it('removing one of two keeps the presets object; removing an absent one is a no-op', () => {
+    const one = applyToTexts({ 'talk.json': bare }, setPreset(srcOf(bare), 'fly', fly).patches);
+    const two = applyToTexts(one, setPreset(srcOf(one['talk.json']!), 'spin', spin).patches);
+    const out = roundTrip(two, setPreset(srcOf(two['talk.json']!), 'fly', null));
+    expect(presetsOf(out)).toEqual({ spin });
+    expect(setPreset(srcOf(bare), 'fly', null).patches).toEqual([]);
+    expect(setPreset(srcOf(one['talk.json']!), 'spin', null).patches).toEqual([]);
+  });
+  it('refuses a non-slug id, an invalid doc, a mismatched doc id and a non-object presets member', () => {
+    const src = srcOf(bare);
+    expect(() => setPreset(src, 'Fly In', fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
+    expect(() => setPreset(src, '__proto__', fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
+    for (const doc of [[], 'fly', 3, { calls: [] }, { id: 'fly', calls: 'x' }, { id: 'fly', calls: [] }, { id: 'fly', calls: [{ fn: 'anim' }], code: 'x()' }]) {
+      expect(() => setPreset(src, 'fly', doc as never)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
+    }
+    expect(() => setPreset(src, 'fly', spin)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
+    const garbage = bare.replace('"chapters": []', '"chapters": [],\n  "presets": []');
+    expect(() => setPreset(srcOf(garbage), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
   });
 });
