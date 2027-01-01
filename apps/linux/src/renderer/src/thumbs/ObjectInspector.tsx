@@ -6,7 +6,7 @@ import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { fillBorderFromPaint, fillBorderOp, inlineFillToken, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
+import { fillBorderFromPaint, fillBorderOp, inlineFillToken, lockFor, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
 import { FillBorderSection } from './FillBorderSection.tsx';
 import { TimingSection } from './TimingSection.tsx';
 import { isElementId } from '../../../shared/element-id.ts';
@@ -31,6 +31,8 @@ export function ObjectInspector() {
       </EmptyHint>
     );
   }
+  const { opacity: opacityLocked, ask } = lockFor(o.id, s.motion);
+  const askMotion = opacityLocked && ask ? () => send({ type: 'claude.askAbout', ...ask }) : undefined;
   return (
     <div className="insp-stack">
       <div className="insp-object">
@@ -53,7 +55,7 @@ export function ObjectInspector() {
       {o.paint && o.tag !== 'x-arrow' && (
         <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)} computedBorderStyle={o.paint.borderStyle}
           activeToken={el ? inlineFillToken(el.html) : undefined}
-          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null}
+          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null} onAskMotion={askMotion}
           onCommit={(change) => commitFillBorder([o.id], change)} />
       )}
       <TextSection o={o} />

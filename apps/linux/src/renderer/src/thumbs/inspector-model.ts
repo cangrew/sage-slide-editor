@@ -2,11 +2,13 @@
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
 import { InspectorFormat, SpineSnapshot, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
 import { entranceOf, exitOf, rowsForElement, type Builds, type KnownPresets } from '@sage/app-core/animation-model';
-import type { CuesResult } from '@sage/app-core/cues-protocol';
+import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasPaint } from '@sage/app-core/inspector-canvas';
 import type { ElementBuild } from '@sage/app-core/build-protocol';
 import { styleTitle, type EditOp } from '@sage/app-core/edit-protocol';
+import type { CommandOf } from '../../../shared/commands.ts';
+import type { MotionState } from '../../../shared/state/motion.ts';
 
 export interface CurrentBeat {
   ref: string;
@@ -255,4 +257,44 @@ export function timingModel(chapters: readonly SpineChapter[] | null, id: string
   const beats = chapters.flatMap((c) => c.beats.map((b) => ({ ref: `${c.id}.${b.id}`, label: `${c.label}: ${b.label}` })));
   const unknown = rows.some((r) => r.origin === 'build' && r.unknownPreset);
   return { appears: side(entranceOf), leaves: side(exitOf), count: rows.length, unknown, beats };
+}
+
+// The motion lock.
+
+/** What Ask Claude sends about a locked element (claude.askAbout without its type). */
+export type MotionAsk = Omit<CommandOf<'claude.askAbout'>, 'type'>;
+
+export interface MotionLock {
+  /** A JS call animates the element's opacity, so an inline opacity would fight it. */
+  opacity: boolean;
+  /** A JS call brings the element in or takes it out, so its Timing is read-only. */
+  timing: boolean;
+  /** The Ask Claude request about the first locking call, or null when nothing locks. */
+  ask: MotionAsk | null;
+}
+
+/** The JS calls that show or hide what they name (core's in, show, out and hide). */
+const JS_ENTRANCE_EXIT: ReadonlySet<string> = new Set(['in', 'show', 'out', 'hide']);
+
+/** A JS entrance or exit: a show or hide call, or any call (a helper, an anim) that fades opacity. */
+const isJsEntranceExit = (c: Cue): boolean => JS_ENTRANCE_EXIT.has(c.method) || c.opacity;
+
+function askAboutCue(id: string, c: Cue): MotionAsk {
+  const at = c.loc ? { file: c.loc.file, line: c.loc.line } : c.file ? { file: c.file } : {};
+  const reason = c.lock ? { reason: c.lock } : {};
+  return { id, topic: 'motion', beat: c.beat, cue: { beat: c.beat, method: c.method, sel: c.sel ?? `#${id}`, ...reason, ...at } };
+}
+
+/**
+ * Which controls Claude's JS owns for element `id`, from the talk.cues rows (the motion slice).
+ * Only JS rows lock, matched like rowsForElement (sel '#id' or a recorded target): build steps,
+ * whoever made the element (data-made), stay editable.
+ */
+export function lockFor(id: string, motion: Pick<MotionState, 'cues'>): MotionLock {
+  const sel = `#${id}`;
+  const rows = motion.cues.filter((c) => c.origin === 'js' && (c.sel === sel || c.targets.includes(sel)));
+  const opacity = rows.some((c) => c.opacity);
+  const timing = rows.some(isJsEntranceExit);
+  const first = rows.find(isJsEntranceExit);
+  return { opacity, timing, ask: first ? askAboutCue(id, first) : null };
 }

@@ -6,7 +6,7 @@ import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import type { SpineChapter } from '@sage/app-core/inspector';
 import {
   THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken, opacityAllowed,
-  commitQueue, numberToCommit, timingModel, tokenOf, withVisibleBorder,
+  commitQueue, lockFor, numberToCommit, timingModel, tokenOf, withVisibleBorder,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { isElementId } from '../src/shared/element-id.ts';
 import { knownPresets, presetChoices, type PresetCardView } from '../src/shared/state/animations.ts';
@@ -15,6 +15,9 @@ import { Store } from '../src/main/state/store.ts';
 import { BuildController, type BuildControllerOptions } from '../src/main/build/controller.ts';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { ErrorCode } from '@sage/app-core/sidecar-protocol';
+import { cuesResultSchema, type Cue } from '@sage/app-core/cues-protocol';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 /**
  * The hooks the element fetch never calls, as refusing stubs: later building steps add them to
@@ -421,5 +424,35 @@ describe('timingModel', () => {
     // Act and Assert
     expect(['p', '_a-1'].map(isElementId)).toStrictEqual([true, true]);
     expect(['1a', 'a b', '.c', ''].map(isElementId)).toStrictEqual([false, false, false, false]);
+  });
+});
+
+describe('lockFor', () => {
+  const fixture = resolve(import.meta.dirname, '../../../tests/rpc/motion/talk.cues.response.json');
+  const { cues } = cuesResultSchema.parse((JSON.parse(readFileSync(fixture, 'utf8')) as { result: unknown }).result);
+  const motion = { cues };
+  const eye = cues.find((c) => c.sel === '#c5-eye')!;
+  const buildCue = (sel: string): Cue => ({
+    ...eye, origin: 'build', build: 0, key: undefined, file: undefined, range: undefined, loc: undefined, sel, targets: [sel],
+  });
+
+  it('locks the opacity and Timing of #c5-eye and asks Claude about its motion', () => {
+    const lock = lockFor('c5-eye', motion);
+    expect([lock.opacity, lock.timing]).toStrictEqual([true, true]);
+    expect(lock.ask).toMatchObject({ id: 'c5-eye', topic: 'motion', beat: eye.beat, cue: { beat: eye.beat, method: 'in', sel: '#c5-eye' } });
+  });
+
+  it('leaves an app-made box unlocked', () => {
+    expect(lockFor('n1', motion)).toStrictEqual({ opacity: false, timing: false, ask: null });
+  });
+
+  it('leaves a claude-made box with build steps only unlocked', () => {
+    expect(lockFor('n2', { cues: [...cues, buildCue('#n2')] })).toStrictEqual({ opacity: false, timing: false, ask: null });
+  });
+
+  it('still locks an element a helper row targets', () => {
+    const lock = lockFor('tc-rr', motion);
+    expect([lock.opacity, lock.timing]).toStrictEqual([true, true]);
+    expect(lock.ask?.cue).toMatchObject({ method: 'B.lib.tools.tool', sel: '#tc-rr', reason: 'helper' });
   });
 });
