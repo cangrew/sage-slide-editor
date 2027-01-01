@@ -2,7 +2,7 @@
 // each payload must parse through its typed schema unchanged.
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { z } from 'zod';
+import { z } from 'zod';
 import * as B from '../src/build-protocol.ts';
 import { decodeMessage } from '../src/rpc.ts';
 import { SidecarClient } from '../src/sidecar-client.ts';
@@ -16,7 +16,7 @@ const message = (name: string) => decodeMessage(fixtureText(name, dir));
 const schemas: Record<string, { request: z.ZodType; response: z.ZodType }> = {
   [B.Method.element]: { request: B.elementParamsSchema, response: B.elementResultSchema },
   [B.Method.addAsset]: { request: B.assetsAddParamsSchema, response: B.assetsAddResultSchema },
-  [B.Method.compose]: { request: B.composeParamsSchema, response: B.composeResultSchema },
+  [B.Method.compose]: { request: B.composeParamsSchema, response: z.union([B.composeResultSchema, B.composeDeleteResultSchema]) },
 };
 
 describe('build fixtures', () => {

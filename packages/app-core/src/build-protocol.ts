@@ -14,6 +14,7 @@ export type AssetsAddParams = W.AssetsAddParams;
 export type AssetsAddResult = W.AssetsAddResult;
 export type ComposeParams = W.ComposeParams;
 export type ComposeResult = W.ComposeResult;
+export type ComposeDeleteResult = W.ComposeDeleteResult;
 
 export const Method = {
   element: 'talk.element',
@@ -72,6 +73,7 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
   z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({ intent: z.literal('delete'), ids: z.array(str).min(1), made }),
 ]).superRefine((p, ctx) => {
   if (p.intent !== 'insert') return;
   for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
@@ -79,10 +81,16 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
 }) satisfies z.ZodType<ComposeParams>;
 
 /** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
-export const composeResultSchema = z.object({
-  op: z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) }).exactOptional(),
-  ids: z.array(elementId),
-}) satisfies z.ZodType<ComposeResult>;
+const composedBatch = z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) });
+const jsRef = z.object({ beat: str, file: str, range: z.tuple([z.number(), z.number()]), method: str, sel: str.nullable() });
+const stepRef = z.object({ beat: str, index: z.number().int().nonnegative(), sel: str });
+/** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
+export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }) satisfies z.ZodType<ComposeResult>;
+/** A delete's op (a batch, or one deleteElement on an address) and the references it leaves. */
+export const composeDeleteResultSchema = z.object({
+  op: z.union([composedBatch, z.object({ op: z.literal('deleteElement'), args: z.object({ id: str }) })]),
+  jsRefs: z.array(jsRef), stepRefs: z.array(stepRef).exactOptional(),
+}) satisfies z.ZodType<ComposeDeleteResult>;
 
 // Client calls.
 

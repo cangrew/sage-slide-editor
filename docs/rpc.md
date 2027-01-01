@@ -518,7 +518,8 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
-`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`.
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `compose-address-multi`,
+and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, `scene-root`).
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
@@ -526,6 +527,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
@@ -546,7 +548,13 @@ Direct building: reading one element of the open talk, adding image bytes to its
   else the kind's default size; a default box or arrow is centred on `at` (default: the stage
   centre). Only an arrow takes `from`, `to` (both or neither) and `head`; only an image `src`
   (required) and `alt`; only a text `text`. The id intent returns a
-  fresh id only. Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
+  fresh id only. A delete of ids gives one `batch[deleteElement..., setBuilds...]`: each element
+  (an id inside another one's subtree goes with it) and the steps that target it or a descendant.
+  One address (an id-less element, which a batch cannot hold) gives a plain `deleteElement` on the
+  address, and `stepRefs` lists the build steps whose selector names one of its classes; they stay.
+  An address with any other key is refused with `compose-address-multi`. `jsRefs` are the motion
+  file sites (`range` in `file`) whose recorded calls animate a deleted element; they stay too.
+  Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
   process with `'claude'`.
 
 ## Setup (Phase 6)

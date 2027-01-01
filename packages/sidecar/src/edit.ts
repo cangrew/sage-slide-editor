@@ -49,7 +49,7 @@ export function takenIds(talk: LoadedTalk): Set<string> {
 }
 
 /** The scene file that holds #id. */
-function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
+export function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
   const files = sceneFiles(talk);
   if (scene !== undefined) {
     const f = files.get(scene);

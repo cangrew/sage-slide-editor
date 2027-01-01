@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { MADE_BY, PRIMITIVE_KINDS, checkBuildStep, parseTheme, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
+import { MADE_BY, PRIMITIVE_KINDS, checkBuildStep, parseAddress, parseTheme, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -1496,16 +1496,28 @@ export interface ComposeInsertIntent {
 }
 /** A fresh id for a new element of `kind` under `root`, unused in every scene. */
 export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
-export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent;
+/** Elements to delete: ids (one batch with their steps removed), or one address alone (a plain deleteElement). */
+export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
 /** op (insert only) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
+/** A JS motion site that animates a deleted element; it stays in the motion file. */
+export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
+/** A build step whose selector names a class of the deleted id-less element; it stays. */
+export interface StepRef { beat: string; index: number; sel: string }
+export interface ComposeDeleteResult {
+  op: { op: 'batch'; args: EditOps['batch'] } | { op: 'deleteElement'; args: EditOps['deleteElement'] };
+  jsRefs: JsRef[];
+  /** An address only. */
+  stepRefs?: StepRef[];
+}
 
 export interface BuildMethods {
   'talk.element': { params: ElementParams; result: ElementResult };
   'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
-  'talk.compose': { params: ComposeParams; result: ComposeResult };
+  'talk.compose': { params: ComposeParams; result: ComposeResult | ComposeDeleteResult };
 }
 export type BuildMethodName = keyof BuildMethods;
 export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add', 'talk.compose'];
@@ -1540,6 +1552,27 @@ const COMPOSE_INSERT: ArgSpec = {
   text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
 };
 const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+const isDeleteKey = (v: unknown) => elementId(v) || (isStr(v) && parseAddress(v) !== null);
+const COMPOSE_DELETE: ArgSpec = { intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, ids: [true, Array.isArray, 'an array'] };
+const checkComposeDelete = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DELETE),
+  ...(Array.isArray(v.ids) ? want(v.ids.length > 0, 'params.ids: expected at least one element id or address') : []),
+  ...(Array.isArray(v.ids) ? checkList(v.ids, 'params.ids', (x, at) => want(isDeleteKey(x), `${at}: expected an element id or address`)) : []),
+];
+const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0);
+const checkJsRef = (x: unknown, at: string) => shape(x, at, ['beat', 'file', 'range', 'method', 'sel'], [], (j) => [
+  ...strs(j, ['beat', 'file', 'method'], at), ...want(isRange(j.range), `${at}.range: expected [start, end]`),
+  ...want(j.sel === null || isStr(j.sel), `${at}.sel: expected a string or null`),
+]);
+const checkStepRef = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'sel'], [], (j) => [
+  ...strs(j, ['beat', 'sel'], at), ...want(isInt(j.index) && j.index >= 0, `${at}.index: expected an index`),
+]);
+const checkComposeDeleteResult = (r: unknown): Problems => shape(r, 'result', ['op', 'jsRefs'], ['stepRefs'], (v) => [
+  ...checkEditOp(v.op, 'result.op'),
+  ...want(isObj(v.op) && (v.op.op === 'batch' || v.op.op === 'deleteElement'), 'result.op: expected a batch or a deleteElement'),
+  ...checkList(v.jsRefs, 'result.jsRefs', checkJsRef),
+  ...(v.stepRefs === undefined ? [] : checkList(v.stepRefs, 'result.stepRefs', checkStepRef)),
+]);
 
 const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
@@ -1557,7 +1590,8 @@ const checkComposedBatch = (v: unknown): Problems => [
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
   'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
     : p.intent === 'insert' ? checkComposeInsert(p)
-      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID) : ['params.intent: expected insert or id'],
+      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
+        : p.intent === 'delete' ? checkComposeDelete(p) : ['params.intent: expected insert, id or delete'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
@@ -1566,7 +1600,7 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
 };
 
 export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
-  'talk.compose': (r) => shape(r, 'result', ['ids'], ['op'], (v) => [
+  'talk.compose': (r) => isObj(r) && 'jsRefs' in r ? checkComposeDeleteResult(r) : shape(r, 'result', ['ids'], ['op'], (v) => [
     ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
     ...(v.op === undefined ? [] : checkComposedBatch(v.op)),
   ]),
