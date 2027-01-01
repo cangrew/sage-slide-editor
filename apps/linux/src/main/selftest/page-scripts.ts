@@ -35,3 +35,19 @@ export const OVERLAY_ON_JS = `return !!(window.SageCanvas && SageCanvas.on && do
 
 export const OVERLAY_STATE_JS = `const o = document.querySelector('.sage-canvas-overlay'); if (!window.SageCanvas || !SageCanvas.on || !o) return 'off';
 return SageCanvas.suspended && o.style.display === 'none' ? 'suspended' : !SageCanvas.suspended && o.style.display !== 'none' ? 'shown' : 'mixed';`;
+
+/** Selects #id as a click would (the host hears the select message). */
+export const SELECT_JS = `return !!SageCanvas.select(id);`;
+
+/** True when #id exists and shows at the current time. */
+export const VISIBLE_JS = `const el = document.getElementById(id); return !!el && SageCanvas.visible(el);`;
+
+/**
+ * 'yes' when the film's engine runs declarative builds (A3.8 adds runBuilds to talk-layout.js),
+ * 'no' when it does not, 'unknown' when the engine script cannot be read.
+ */
+export const BUILDS_PLAY_JS = `const s = document.querySelector('script[src$="talk-layout.js"]');
+try {
+  const r = await fetch(s.src);
+  return !r.ok ? 'unknown' : /\\brunBuilds\\b/.test(await r.text()) ? 'yes' : 'no';
+} catch { return 'unknown'; }`;
