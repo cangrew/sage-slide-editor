@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { rowsForBeat, rowsForElement } from '../src/animation-model.ts';
+import {
+  addStep, entranceOf, exitOf, moveStep, moveToBeat, removeExit, removeStep, replacePreset, rowsForBeat, rowsForElement,
+  setParams, setStart, setTiming,
+} from '../src/animation-model.ts';
 import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
 import { SpineSnapshot } from '../src/inspector.ts';
 import { fixtureJSON, rpcDir } from './support/fixtures.ts';
@@ -97,5 +100,78 @@ describe('rowsForElement', () => {
     const cues = cuesOf({ ...js, build: 0 }, jsCue({ sel: '#p, #q', targets: ['#p', '#q'], start: 1 }));
     expect(rowsForElement(list, cues, 'q').map((r) => r.origin)).toStrictEqual(['build', 'js']);
     expect(rowsForElement(list, cuesOf(), 'q')).toStrictEqual([]);
+  });
+});
+
+describe('edit transforms', () => {
+  const known = new Map([['fly-in', 'entrance'], ['fade-out', 'exit'], ['pulse', 'emphasis']] as const);
+  const frozen = <T>(v: T): T => {
+    if (v && typeof v === 'object') Object.values(v).forEach(frozen);
+    return Object.freeze(v);
+  };
+  const builds = () => frozen([
+    { sel: '#p', effect: 'in', t: 0.5 },
+    { sel: '#q', preset: 'pulse', start: 'after', t: 0, params: { n: 2 } },
+    { sel: '#p', preset: 'fade-out', start: 'with', t: 1 },
+  ]);
+
+  it('never mutates its input and returns plain JSON', () => {
+    const b = builds();
+    const copy = structuredClone(b);
+    const outs = [
+      addStep(b, { sel: '#r', effect: 'show' }), removeStep(b, 0), moveStep(b, 2, 0), setStart(b, 1, 'beat'),
+      setTiming(b, 0, { t: 2, dur: 1 }), setParams(b, 1, { n: 3 }), replacePreset(b, 0, 'fly-in'),
+      moveToBeat(b, frozen([]), 0).from, removeExit(b, '#p', known),
+    ];
+    expect(b).toStrictEqual(copy);
+    for (const out of outs) expect(JSON.parse(JSON.stringify(out))).toStrictEqual(out);
+  });
+
+  it('defaults the start mode: beat at t 0 for a first step, after previous otherwise', () => {
+    expect(addStep([], { sel: '#r', effect: 'show' })).toStrictEqual([{ sel: '#r', effect: 'show', start: 'beat', t: 0 }]);
+    expect(addStep(builds(), { sel: '#r', effect: 'show' })[3]).toStrictEqual({ sel: '#r', effect: 'show', start: 'after', t: 0 });
+    expect(addStep(builds(), { sel: '#r', effect: 'show', start: 'with', t: 2 }, 1)[1]).toStrictEqual({ sel: '#r', effect: 'show', start: 'with', t: 2 });
+    expect(setStart(builds(), 2, 'beat')[2]).toMatchObject({ start: 'beat', t: 1 });
+    expect(() => removeStep(builds(), 3)).toThrow(RangeError);
+  });
+
+  it('clamps timing and numeric params', () => {
+    expect(setTiming(builds(), 0, { t: -1, dur: 99 })[0]).toStrictEqual({ sel: '#p', effect: 'in', t: 0, dur: 60 });
+    expect(setTiming(builds(), 0, { dur: null })[0]).toStrictEqual({ sel: '#p', effect: 'in', t: 0.5 });
+    const defs = { n: { type: 'number', label: 'N', default: 1, min: 1, max: 5 }, c: { type: 'color', label: 'C', default: 'red' } } as const;
+    expect(setParams(builds(), 1, { n: 9, c: 'blue' }, defs)[1]).toMatchObject({ params: { n: 5, c: 'blue' } });
+    expect(setParams(builds(), 1, { n: -4 }, defs)[1]).toMatchObject({ params: { n: 1 } });
+    expect(setParams(builds(), 1, { n: null })[1]).not.toHaveProperty('params.n');
+  });
+
+  it('resets a with step that becomes the first row to the beat', () => {
+    expect(removeStep(removeStep(builds(), 0), 0)).toStrictEqual([{ sel: '#p', preset: 'fade-out', start: 'beat', t: 1 }]);
+    expect(moveStep(builds(), 2, 0)[0]).toMatchObject({ preset: 'fade-out', start: 'beat', t: 1 });
+    expect(moveStep(builds(), 0, 1)[0]).toMatchObject({ preset: 'pulse', start: 'after' });
+    expect(setStart(builds(), 0, 'with')[0]).toMatchObject({ start: 'beat' });
+  });
+
+  it('replaces a preset, dropping the effect options and the old params', () => {
+    const b = frozen([{ sel: '#p', effect: 'in', t: 0.5, dur: 2, x: 40, start: 'after' }]);
+    expect(replacePreset(b, 0, 'fly-in', { direction: 'left' })).toStrictEqual([
+      { sel: '#p', t: 0.5, dur: 2, start: 'after', preset: 'fly-in', params: { direction: 'left' } },
+    ]);
+    expect(replacePreset(builds(), 1, 'fly-in')[1]).toStrictEqual({ sel: '#q', preset: 'fly-in', start: 'after', t: 0 });
+  });
+
+  it('moveToBeat takes a step out of one beat and appends it to another as it is', () => {
+    const to = frozen([{ sel: '#z', effect: 'in', t: 0 }]);
+    expect(moveToBeat(builds(), to, 0)).toStrictEqual({
+      from: [{ sel: '#q', preset: 'pulse', start: 'after', t: 0, params: { n: 2 } }, { sel: '#p', preset: 'fade-out', start: 'with', t: 1 }],
+      to: [{ sel: '#z', effect: 'in', t: 0 }, { sel: '#p', effect: 'in', t: 0.5 }],
+    });
+    expect(moveToBeat(builds(), [], 2).to).toStrictEqual([{ sel: '#p', preset: 'fade-out', start: 'beat', t: 1 }]);
+  });
+
+  it('finds the entrance and exit of an element, and removeExit keeps the entrance', () => {
+    expect([entranceOf(builds(), '#p', known), exitOf(builds(), '#p', known), entranceOf(builds(), '#q', known)]).toStrictEqual([0, 2, -1]);
+    expect(exitOf(frozen([{ sel: '#p', effect: 'hide', t: 0 }]), '#p', known)).toBe(0);
+    expect(removeExit(builds(), '#p', known)).toStrictEqual([builds()[0], builds()[1]]);
+    expect(removeExit(builds(), '#q', known)).toStrictEqual(builds());
   });
 });

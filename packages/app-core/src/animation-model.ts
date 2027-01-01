@@ -2,8 +2,8 @@
 // the beat's build steps (talk.json, via SpineSnapshot) and the talk.cues JS rows in start order.
 // The Timing section (A9.3) and the Animation pane (B6) read these rows. Pure: nothing is mutated.
 
-import type { BUILD_EFFECTS } from '../../core/src/builds.ts';
-import type { Preset } from '../../core/src/presets/schema.ts';
+import type { BUILD_EFFECTS, StepStart } from '../../core/src/builds.ts';
+import type { MAX_SECONDS as CORE_MAX_SECONDS, Preset } from '../../core/src/presets/schema.ts';
 import type { Cue, CuesResult } from './cues-protocol.ts';
 import type { SpineSnapshot } from './inspector.ts';
 
@@ -118,4 +118,120 @@ export function rowsForElement(spine: SpineSnapshot, cues: CuesResult, id: strin
   const sel = `#${id}`;
   const matches = (r: AnimationRow) => r.sel === sel || (r.cue?.targets.includes(sel) ?? false);
   return spine.refs.flatMap((ref) => rowsForBeat(spine, cues, ref, known).filter(matches));
+}
+
+// Edit transforms: each takes a beat's builds array and returns a new plain JSON array for setBuilds.
+
+export type Builds = readonly unknown[];
+export type { StepStart };
+type Step = Record<string, unknown>;
+
+/** Mirrors core's MAX_SECONDS (checked at type level): the largest t or dur a step may carry. */
+const MAX_SECONDS: typeof CORE_MAX_SECONDS = 60;
+const EFFECT_OPTION_KEYS = ['x', 'y', 'scale', 'blur'] as const;
+const ENTRANCE_EFFECTS: readonly unknown[] = ['in', 'show'];
+const EXIT_EFFECTS: readonly unknown[] = ['out', 'hide'];
+
+const clampSeconds = (v: number): number => Math.min(MAX_SECONDS, Math.max(0, v));
+const asStep = (v: unknown): Step => (isRecord(v) ? v : {});
+
+function checkIndex(builds: Builds, index: number, end = builds.length - 1): void {
+  if (!Number.isInteger(index) || index < 0 || index > end) throw new RangeError(`no build step at index ${index}`);
+}
+
+/** A with step anchors at the beat when it is first, so the first row says beat instead. */
+function resetFirst(builds: readonly unknown[]): unknown[] {
+  const [first, ...rest] = builds;
+  if (!isRecord(first) || first.start !== 'with') return [...builds];
+  return [{ ...first, start: 'beat' }, ...rest];
+}
+
+function updateStep(builds: Builds, index: number, update: (step: Step) => Step): unknown[] {
+  checkIndex(builds, index);
+  return resetFirst(builds.map((s, i) => (i === index ? update(asStep(s)) : s)));
+}
+
+/** Inserts step at index (default: the end). A step without start starts at the beat when first, else after the previous. */
+export function addStep(builds: Builds, step: Step, index = builds.length): unknown[] {
+  checkIndex(builds, index, builds.length);
+  const start = step.start ?? (index === 0 ? 'beat' : 'after');
+  const added = { ...step, start, t: step.t ?? 0 };
+  return resetFirst([...builds.slice(0, index), added, ...builds.slice(index)]);
+}
+
+export function removeStep(builds: Builds, index: number): unknown[] {
+  checkIndex(builds, index);
+  return resetFirst(builds.filter((_, i) => i !== index));
+}
+
+export function moveStep(builds: Builds, from: number, to: number): unknown[] {
+  checkIndex(builds, from);
+  checkIndex(builds, to);
+  const rest = builds.filter((_, i) => i !== from);
+  return resetFirst([...rest.slice(0, to), builds[from], ...rest.slice(to)]);
+}
+
+/** A beat start needs its own t, so one is added (0) when the step has none. */
+export function setStart(builds: Builds, index: number, start: StepStart): unknown[] {
+  return updateStep(builds, index, (s) => ({ ...s, start, ...(start === 'beat' && typeof s.t !== 'number' ? { t: 0 } : {}) }));
+}
+
+/** Sets t and dur, clamped to 0..MAX_SECONDS; a null dur falls back to the effect's default. */
+export function setTiming(builds: Builds, index: number, timing: { t?: number; dur?: number | null }): unknown[] {
+  return updateStep(builds, index, ({ dur: oldDur, ...s }) => {
+    const dur = timing.dur === undefined ? oldDur : timing.dur === null ? undefined : clampSeconds(timing.dur);
+    return { ...s, ...(timing.t === undefined ? {} : { t: clampSeconds(timing.t) }), ...(dur === undefined ? {} : { dur }) };
+  });
+}
+
+function clampParam(value: unknown, def: Preset['params'][string] | undefined): unknown {
+  if (def?.type !== 'number' || typeof value !== 'number') return value;
+  return Math.min(def.max ?? Infinity, Math.max(def.min ?? -Infinity, value));
+}
+
+/** Merges params into the step's params; a null value removes one, and numbers are clamped to defs. */
+export function setParams(builds: Builds, index: number, params: Record<string, unknown>, defs: Preset['params'] = {}): unknown[] {
+  return updateStep(builds, index, (s) => {
+    const merged = { ...(isRecord(s.params) ? s.params : {}), ...params };
+    const kept = Object.entries(merged).filter(([, v]) => v !== null).map(([k, v]) => [k, clampParam(v, defs[k])]);
+    return { ...s, params: Object.fromEntries(kept) };
+  });
+}
+
+/** Swaps the step's effect or preset for preset, dropping the effect options and the old params. */
+export function replacePreset(builds: Builds, index: number, preset: string, params?: Record<string, unknown>): unknown[] {
+  return updateStep(builds, index, (s) => {
+    const dropped = new Set<string>(['effect', 'params', ...EFFECT_OPTION_KEYS]);
+    const kept = Object.fromEntries(Object.entries(s).filter(([k]) => !dropped.has(k)));
+    return { ...kept, preset, ...(params ? { params } : {}) };
+  });
+}
+
+/** Takes step index out of from and appends it, unchanged, to the to beat's builds. */
+export function moveToBeat(from: Builds, to: Builds, index: number): { from: unknown[]; to: unknown[] } {
+  checkIndex(from, index);
+  return { from: removeStep(from, index), to: resetFirst([...to, from[index]]) };
+}
+
+function stepCategory(step: unknown, known: KnownPresets): 'entrance' | 'exit' | null {
+  const { effect, preset } = asStep(step);
+  if (ENTRANCE_EFFECTS.includes(effect)) return 'entrance';
+  if (EXIT_EFFECTS.includes(effect)) return 'exit';
+  const category = typeof preset === 'string' && effect === undefined ? known.get(preset) : undefined;
+  return category === 'entrance' || category === 'exit' ? category : null;
+}
+
+const isKind = (kind: 'entrance' | 'exit', sel: string, known: KnownPresets) => (step: unknown) =>
+  asStep(step).sel === sel && stepCategory(step, known) === kind;
+
+/** The index of sel's first entrance step (in, show or an entrance preset), or -1. */
+export const entranceOf = (builds: Builds, sel: string, known: KnownPresets): number => builds.findIndex(isKind('entrance', sel, known));
+
+/** The index of sel's first exit step (out, hide or an exit preset), or -1. */
+export const exitOf = (builds: Builds, sel: string, known: KnownPresets): number => builds.findIndex(isKind('exit', sel, known));
+
+/** Removes every exit step of sel; its entrance and all other steps stay. */
+export function removeExit(builds: Builds, sel: string, known: KnownPresets): unknown[] {
+  const isExit = isKind('exit', sel, known);
+  return resetFirst(builds.filter((s) => !isExit(s)));
 }
