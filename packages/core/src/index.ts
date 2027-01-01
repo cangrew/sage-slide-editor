@@ -20,7 +20,7 @@ export {
   type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions,
   type ArrowHead, type ArrowPoint, type ArrowSpec, type ArrowTemplateOptions, type ArrowParts,
 } from './primitives.ts';
-export { defaultBox, defaultArrow, fitImage, pasteIdMap, newElementId, STAGE, IMAGE_FIT, PASTE_OFFSET } from './placement.ts';
+export { defaultBox, defaultArrow, fitImage, pasteIdMap, newElementId, STAGE, IMAGE_FIT, PASTE_OFFSET, pasteOffset } from './placement.ts';
 export { checkFragment, isSafeUrl, styleDanger, type SafeHtmlMode, type SafeHtmlResult } from './safe-html.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';

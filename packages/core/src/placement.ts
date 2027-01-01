@@ -1,7 +1,7 @@
 // placement.ts: where new elements go and what they are called. Pure, so the GUI (through talk.compose)
 // and Claude's tools (in process) compute the same boxes and ids.
 
-import { sceneElements } from './html.ts';
+import { pasteIds } from './edit-html.ts';
 import { PRIMITIVE_KINDS, type ArrowPoint, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 
 /** The stage in CSS px. */
@@ -10,6 +10,8 @@ export const STAGE = { w: 1920, h: 1080 } as const;
 export const IMAGE_FIT = { w: 960, h: 540 } as const;
 /** A paste lands this many px right of and below the original. */
 export const PASTE_OFFSET = 24;
+/** PASTE_OFFSET under the name the roadmap uses. */
+export const pasteOffset = PASTE_OFFSET;
 
 const DEFAULT_SIZES: Record<PrimitiveKind, { w: number; h: number }> = {
   text: { w: 480, h: 120 },
@@ -43,24 +45,16 @@ export function defaultArrow(): { from: ArrowPoint; to: ArrowPoint } {
   return { from: { x: (STAGE.w - DEFAULT_ARROW_LENGTH) / 2, y }, to: { x: (STAGE.w + DEFAULT_ARROW_LENGTH) / 2, y } };
 }
 
-/** An image of natural size w by h, scaled down (never up) to fit 960x540, centred in the stage. */
+/** An image of natural size w by h, scaled down (never up) to fit 960x540, at least 1 px a side, centred in the stage. */
 export function fitImage(w: number, h: number): PrimitiveBox {
   if (![w, h].every((v) => Number.isFinite(v) && v > 0)) throw new Error(`image size must be positive finite numbers: ${JSON.stringify({ w, h })}`);
   const s = Math.min(1, IMAGE_FIT.w / w, IMAGE_FIT.h / h);
-  return centred(round(w * s), round(h * s));
+  // at least 1 px a side, so a very thin image stays visible and selectable
+  return centred(Math.max(1, round(w * s)), Math.max(1, round(h * s)));
 }
 
-/**
- * The ids pasteElement(…, {id, html}) writes, as [old id, new id] in document order: the root's id
- * (null when it had none) becomes `id`, and each descendant id d becomes `${id}-${d}`.
- */
-export function pasteIdMap(id: string, html: string): [string | null, string][] {
-  const els = sceneElements(html.trim());
-  const tops = els.filter((e) => e.parent === -1);
-  if (tops.length !== 1) throw new Error(`a paste needs exactly one top-level element, not ${tops.length}`);
-  const rest = els.slice(1).flatMap((e): [string, string][] => (e.id ? [[e.id, `${id}-${e.id}`]] : []));
-  return [[els[0]!.id || null, id], ...rest];
-}
+/** The [old id, new id] pairs pasteElement(…, {id, html}) writes; refuses what pasteElement refuses. */
+export const pasteIdMap = pasteIds;
 
 /**
  * A fresh id `${root}-x-${kind}-<4hex>` that is not in `taken`. rand (in [0, 1)) picks the start;

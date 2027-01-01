@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pasteElement } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
-import { applyPatches } from '../src/patch.ts';
-import { PASTE_OFFSET, STAGE, defaultArrow, defaultBox, fitImage, newElementId, pasteIdMap } from '../src/placement.ts';
+import { applyPatches, EditError } from '../src/patch.ts';
+import { PASTE_OFFSET, STAGE, pasteOffset, defaultArrow, defaultBox, fitImage, newElementId, pasteIdMap } from '../src/placement.ts';
 import { arrowParts, template } from '../src/primitives.ts';
 import { REPO } from './helpers.ts';
 
@@ -30,6 +30,7 @@ describe('default placement', () => {
 
   it('pastes 24 px down and right', () => {
     expect(PASTE_OFFSET).toBe(24);
+    expect(pasteOffset).toBe(PASTE_OFFSET);
   });
 });
 
@@ -47,6 +48,11 @@ describe('fitImage', () => {
     const b = fitImage(1000, 333);
     expect(b.w).toBe(960);
     expect(b.h).toBe(319.68);
+  });
+
+  it('never rounds a thin image down to zero', () => {
+    expect(fitImage(1e6, 1)).toMatchObject({ w: 960, h: 1 });
+    expect(fitImage(1, Number.MAX_VALUE)).toMatchObject({ w: 1, h: 540 });
   });
 
   it('refuses a size that is not a positive finite number', () => {
@@ -69,6 +75,22 @@ describe('pasteIdMap', () => {
 
   it('refuses a fragment that is not one element', () => {
     expect(() => pasteIdMap('n', '<p></p><p></p>')).toThrow(/one top-level element/);
+  });
+
+  it('refuses exactly what pasteElement refuses, with the same error', () => {
+    const bad: [string, string][] = [
+      ['n', '<div><p id=a></p><p id=a></p></div>'],
+      ['9bad', '<div></div>'],
+      ['n', '<div id=a></div>junk'],
+      ['n', '<div><p>'],
+      ['n', '<div><script>x</script></div>'],
+    ];
+    for (const [id, html] of bad) {
+      const caught = (f: () => unknown): unknown => { try { f(); } catch (e) { return e; } return undefined; };
+      const err = caught(() => pasteElement(scene, { id, root: 'r', html, dx: 0, dy: 0 }));
+      expect(err).toBeInstanceOf(EditError);
+      expect(caught(() => pasteIdMap(id, html))).toMatchObject({ code: (err as EditError).code, message: (err as EditError).message });
+    }
   });
 });
 

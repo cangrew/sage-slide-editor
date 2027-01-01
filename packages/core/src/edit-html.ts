@@ -462,20 +462,35 @@ function rawDecls(html: string): Map<string, string> {
   return new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
 }
 
+/** The checks pasteElement makes on its id and fragment, then the fragment, its elements and its id map. */
+function checkedPaste(id: string, raw: string): { html: string; els: SceneElement[]; map: [string | null, string][] } {
+  if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
+  assertSafe(raw);
+  const html = raw.trim();
+  const els = pasteRoot(html);
+  const map: [string | null, string][] = [[els[0]!.id || null, id], ...els.slice(1).flatMap((e): [string, string][] => (e.id ? [[e.id, `${id}-${e.id}`]] : []))];
+  if (new Set(map.map(([, n]) => n)).size < map.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
+  return { html, els, map };
+}
+
+/**
+ * The ids pasteElement(…, {id, html}) writes, as [old id, new id] in document order: the root's id
+ * (null when it had none) becomes `id`, and each descendant id d becomes `${id}-${d}`. Throws the
+ * EditError pasteElement throws for the same id and fragment.
+ */
+export function pasteIds(id: string, html: string): [string | null, string][] {
+  return checkedPaste(id, html).map;
+}
+
 /**
  * Paste a copied element into the .scene element #root: ids renamed (see PasteElementArgs),
  * data-made on the root set to `made` (default 'app'), left and top offset by dx and dy.
  */
 export function pasteElement(scene: SourceFile, args: PasteElementArgs): Edit {
   const { id, root, dx, dy, made = 'app' } = args;
-  if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new EditError('bad-style', 'dx and dy must be finite numbers');
-  assertSafe(args.html);
-  const html = args.html.trim();
-  const els = pasteRoot(html);
-  const newIds = [id, ...els.slice(1).flatMap((e) => (e.id ? [`${id}-${e.id}`] : []))];
-  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
-  const parent = sceneRoot(scene, root, newIds);
+  const { html, els, map } = checkedPaste(id, args.html);
+  const parent = sceneRoot(scene, root, map.map(([, n]) => n));
   const step = (f: SourceFile, e: Edit): SourceFile => ({ path: f.path, text: applyPatches(f.text, e.patches) });
   const renamed = { path: scene.path, text: renameIds(html, els, id) };
   const frag = step(renamed, setAttr(renamed, id, 'data-made', made));
