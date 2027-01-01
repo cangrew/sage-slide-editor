@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parsePreset, type Preset } from '@sage/core';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { PresetLibrary, defaultPresetLibrary } from '../src/presets/library.ts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_PRESET_BYTES, PresetLibrary, defaultPresetLibrary } from '../src/presets/library.ts';
 import { tempDir } from './theme-helpers.ts';
 
 const doc = (id: string, patch: Record<string, unknown> = {}) => ({
@@ -52,6 +52,9 @@ describe('PresetLibrary reads', () => {
     expect(l.get('pop', 'talk', { pop: doc('pop') })?.doc.id).toBe('pop');
     expect(l.get('zoom', 'builtin')).toBeNull();
     expect(l.get('nope', 'library')).toBeNull();
+    expect(l.get('zoom', 'bogus' as never)).toBeNull();
+    const spy = vi.spyOn(fs, 'readdirSync').mockReturnValue([]);
+    try { expect(l.get('zoom', 'library')).toBeNull(); } finally { spy.mockRestore(); }
   });
 
   it('a missing library folder gives no library presets and no note', () => {
@@ -66,18 +69,26 @@ describe('PresetLibrary reads', () => {
     write(lib, 'bad.sagepreset', JSON.stringify(doc('bad', { code: 'alert(1)' })));
     write(lib, 'other.sagepreset', JSON.stringify(doc('mismatch')));
     write(lib, 'big.sagepreset', JSON.stringify(doc('big', { description: 'x'.repeat(70 * 1024) })));
-    write(lib, 'deep.sagepreset', `${'['.repeat(20)}${']'.repeat(20)}`);
+    const pad = (n: number) => JSON.stringify(doc('limit')).padEnd(n);
+    write(lib, 'limit.sagepreset', pad(MAX_PRESET_BYTES));
+    write(lib, 'over.sagepreset', pad(MAX_PRESET_BYTES + 1));
+    write(lib, 'deep.sagepreset', `${'['.repeat(17)}${']'.repeat(17)}`);
+    write(lib, 'edge.sagepreset', `${'['.repeat(16)}${']'.repeat(16)}`);
     write(root, 'outside.sagepreset', JSON.stringify(doc('outside')));
     fs.symlinkSync(path.join(root, 'outside.sagepreset'), path.join(lib, 'outside.sagepreset'));
     fs.mkdirSync(path.join(lib, 'dir.sagepreset'));
     const r = library().list(undefined);
-    expect(r.entries.filter((e) => e.scope === 'library').map((e) => e.id)).toEqual(['ok']);
+    expect(r.entries.filter((e) => e.scope === 'library').map((e) => e.id)).toEqual(['limit', 'ok']);
     const note = (file: string) => r.notes.find((n) => n.startsWith(`${file}:`)) ?? '';
     expect(note('broken.sagepreset')).toMatch(/skipped/);
     expect(note('bad.sagepreset')).toMatch(/code/);
     expect(note('other.sagepreset')).toMatch(/does not match/);
     expect(note('big.sagepreset')).toMatch(/larger than 64 KB/);
+    expect(note('over.sagepreset')).toMatch(/larger than 64 KB/);
+    expect(note('limit.sagepreset')).toBe('');
     expect(note('deep.sagepreset')).toMatch(/deeper than 16/);
+    expect(note('edge.sagepreset')).not.toMatch(/deeper/);
+    expect(note('edge.sagepreset')).toMatch(/skipped/);
     expect(note('outside.sagepreset')).toMatch(/symlink/);
     expect(note('dir.sagepreset')).toMatch(/not a regular file/);
     expect(library().get('outside', 'library')).toBeNull();

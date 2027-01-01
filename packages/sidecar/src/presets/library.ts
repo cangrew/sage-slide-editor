@@ -5,13 +5,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILTIN_PRESETS, parsePreset, presetCatalog, type Preset, type PresetScope } from '@sage/core';
+import { BUILTIN_PRESETS, PRESET_ID, parsePreset, presetCatalog, type Preset, type PresetScope } from '@sage/core';
 import { platformDirs } from '../platform-dirs.ts';
 
 export const PRESET_EXT = '.sagepreset';
 export const MAX_PRESET_BYTES = 64 * 1024;
 export const MAX_PRESET_DEPTH = 16;
-const PRESET_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export type LibraryScope = PresetScope | 'library';
 export interface PresetEntry { id: string; scope: LibraryScope; doc: Preset; path?: string }
@@ -130,8 +129,11 @@ export class PresetLibrary {
       const e = presetCatalog(talkRaw, []).catalog.get(id);
       return e ? { id, scope, doc: e.doc } : null;
     }
-    if (!PRESET_ID.test(id)) return null;
+    if (scope !== 'library' || !PRESET_ID.test(id)) return null;
     const { dir } = this.folder();
-    return dir ? readLibraryFile(dir, `${id}${PRESET_EXT}`).entry ?? null : null;
+    const name = `${id}${PRESET_EXT}`;
+    // Only an exact name from readdir, as list() sees it (a case-insensitive disk would open Zoom for zoom).
+    try { if (!dir || !fs.readdirSync(dir).includes(name)) return null; } catch { return null; }
+    return readLibraryFile(dir, name).entry ?? null;
   }
 }
