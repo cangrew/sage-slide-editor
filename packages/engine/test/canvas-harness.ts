@@ -69,18 +69,18 @@ const FLOW = `<!doctype html><html><head><meta charset="utf-8"><link rel="styles
 </script></body></html>`;
 
 // Drawings (C1b): #dia scales a 100x50 viewBox by 4 and holds a g wrapper with two shapes, a
-// text and a Bezier path; #s1-x-wires is the scene's wire layer (a connector between #dia and
-// #rot); #bare is an svg that is itself the object; #rot is a box rotated by CSS.
+// text and a Bezier path; #s1-x-wires is the scene's wire layer at index 0, below the objects
+// (a connector between #dia and #rot); #bare is an svg that is itself the object; #rot is a box rotated by CSS.
 const DIAGRAM = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
 <style>body{font-size:16px}</style></head><body>
 <div class="film"><div class="stage">
   <div class="scene" id="s1">
+    <svg id="s1-x-wires" class="x-wires" viewBox="0 0 1920 1080" style="position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none">
+      <path id="w1" d="M 300 300 L 800 700" data-from="dia" data-to="rot" fill="none" stroke="#000" stroke-width="3"/></svg>
     <div id="dia" style="position:absolute;left:100px;top:100px;width:400px;height:200px"><svg viewBox="0 0 100 50" style="width:100%;height:100%">
       <g><rect x="0" y="0" width="40" height="20" fill="#c33"/><circle cx="70" cy="10" r="10" fill="#33c"/></g>
       <text x="5" y="40" font-size="8">label</text>
       <path d="M 50 45 C 60 30 80 30 95 45" fill="none" stroke="#000" stroke-width="2"/></svg></div>
-    <svg id="s1-x-wires" class="x-wires" viewBox="0 0 1920 1080" style="position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none">
-      <path id="w1" d="M 300 300 L 800 700" data-from="dia" data-to="rot" fill="none" stroke="#000" stroke-width="3"/></svg>
     <svg id="bare" viewBox="0 0 10 10" style="position:absolute;left:1200px;top:150px;width:100px;height:100px"><rect width="10" height="10" fill="#3c3"/></svg>
     <div id="rot" style="position:absolute;left:700px;top:700px;width:200px;height:200px;background:#cc3;transform:rotate(30deg)"></div>
   </div>

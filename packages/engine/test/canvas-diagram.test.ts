@@ -12,7 +12,10 @@ describe('the DIAGRAM page', () => {
     expect(await p.evaluate(() => (window as any).SageCanvas.opts.diagram)).toBe(false);
     expect(await p.evaluate(() => document.querySelectorAll('#dia svg > g > rect, #dia svg > g > circle, #dia svg > text, #dia svg > path').length)).toBe(4);
     // a drawing, the outermost svg and the rotated box are selected whole, as before
+    expect(await p.evaluate(() => document.getElementById('s1')!.firstElementChild!.id)).toBe('s1-x-wires');
     expect(await hit(p, 470, 150)).toBe('dia');
+    expect(await hit(p, 180, 140)).toBe('dia'); // inside the rect
+    expect(await hit(p, 382, 235)).toBe('dia'); // on the Bezier path
     expect(await hit(p, 1250, 200)).toBe('bare');
     expect(await hit(p, 800, 800)).toBe('rot');
     expect(await p.evaluate(() => getComputedStyle(document.getElementById('rot')!).transform)).not.toBe('none');
