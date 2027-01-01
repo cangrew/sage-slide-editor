@@ -202,6 +202,7 @@ interface EditResult {
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
 | `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). Kind `arrow` takes `arrow: {from: {x, y}, to: {x, y}, head?, width?}` (as `setArrow`; head default `end`, width default 2) instead of `box`, and writes one `<svg class="x-arrow">`; params with both or neither are InvalidParams. `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`, or an arrow whose endpoints are equal) |
+| `pasteElement` | `{id, root, html, dx, dy, made?}`: one element (`html`, at most 256 KB as UTF-8; larger is InvalidParams) as the last child of the `.scene` element `#root`, in the chapter scene file holding it (a root in the layers file is EditFailed `layers-root`), moved by `dx`, `dy` px. Its id becomes `id`, each descendant id `d` becomes `id-d`; any of these already in a scene of the talk is EditFailed `duplicate-id`. `data-made` on it records `made` (`app`, the default, or `claude`). The html passes the safe-html allowlist (no `iframe`, `srcdoc`, event handlers or `javascript:` URLs), else EditFailed `unsafe-html`. Undo title `Paste` |
 | `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
@@ -232,7 +233,7 @@ interface EditResult {
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
+| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-root`, `duplicate-id`, `layers-root`, `unsafe-html`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
 
 ### Batch
@@ -518,9 +519,9 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
-`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `compose-address-multi`,
-and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, `duplicate-element`,
-`stale-path`, `bad-address`, `scene-root`).
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `unsafe-html`, `duplicate-id`,
+`compose-address-multi`, and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
+`duplicate-element`, `stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
@@ -529,12 +530,15 @@ and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, 
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
-  `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
+  `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
+  every element that starts inside `html` (so they may fall outside the `{id}` param pattern);
   `made` is its `data-made` value (null for hand-written markup); `builds` are the talk.json
-  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names the
-  element or a descendant.
+  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names one of
+  `ids` with a `#id` token (CSS escapes decoded; quoted strings and `[...]` attribute
+  selectors are skipped).
 - **assets.add.** The app reads the file the person chose and sends its bytes; the params have
   no path, so the sidecar never reads a path taken from RPC. `name` is used for the slug only
   and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
@@ -556,8 +560,19 @@ and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, 
   its scene's beats those naming a class of it or of a descendant; they stay. Repeated keys count
   once; an address with any other key is refused with `compose-address-multi`. `jsRefs` are the motion
   file sites (`range` in `file`) whose recorded calls animate a deleted element; they stay too.
-  Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
-  process with `'claude'`.
+  A duplicate gives `batch[pasteElement..., setBuilds...]`, titled `Duplicate` for
+  `ids` and `Paste` for `html`: one `pasteElement` per element of `ids` (into its own `.scene`
+  root unless `root` is given; `no-element` when no chapter scene has it) or for the one `html`
+  fragment (into `root`), each moved by `dx`, `dy` (default 24) under a fresh id named for the
+  source's `x-<kind>` class (`box` for other markup), so an arrow's copy stays an arrow. `ids` in
+  the result are the new ids in order, and the result checker holds them to the batch's
+  `insertElement` and `pasteElement` ids. Unless `steps` is false, every talk.json step naming a
+  source id or a descendant is copied right after itself with the new ids, but only for an old id
+  found in the scene the copy is pasted into, since another chapter's beats cannot show the copy.
+  The fragments are checked as `pasteElement` checks them (`unsafe-html` first), every new id,
+  descendants included, must be a wire id (`bad-id`), no new id may already be in a
+  scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
+  call the same compose in process with `'claude'`.
 
 ## Setup (Phase 6)
 

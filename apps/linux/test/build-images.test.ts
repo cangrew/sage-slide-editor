@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AssetsAddParams, ComposeParams } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+import { ObjectClipboard } from '../src/main/build/clipboard.ts';
 import { BuildController, NO_IMAGE_STATUS } from '../src/main/build/controller.ts';
 import { chooseImage, openImage, replaceEdit, MAX_IMAGE_BYTES, type AddedImage, type ImageFiles } from '../src/main/build/images.ts';
 import { altCommit, altEdit } from '../src/shared/commands/build.ts';
@@ -46,7 +47,8 @@ function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED
     composeInsert: async (p) => { composed.push(p); return { op: { op: 'batch', args: { title: 'Insert Image', ops: [{ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-x-image-0a1b' } }] } }, ids: ['c5-x-image-0a1b'] }; },
     activeRoot: async () => 'c5', saveText: async () => {}, selectAfterReload: () => () => {},
     apply: async (op) => { applied.push(op); return { ok: true } as never; },
-    chooseImage: choose,
+    chooseImage: choose, clipboard: new ObjectClipboard(),
+    composeDuplicate: async () => { throw new Error('unused'); }, element: async () => { throw new Error('unused'); },
   });
   return { store, ctl, composed, applied };
 }

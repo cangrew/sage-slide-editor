@@ -20,6 +20,7 @@ import type { MenuHost } from '../src/main/menu-types.ts';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
+import { ObjectClipboard } from '../src/main/build/clipboard.ts';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
@@ -52,7 +53,8 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
   const pending: [string, boolean][] = [];
   const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return gate.applyOk ? { ok: true } as never : undefined; };
   const ctl = new BuildController({
-    store, editable: () => gate.editable, compose, composeInsert, apply,
+    store, editable: () => gate.editable, compose, composeInsert, apply, clipboard: new ObjectClipboard(),
+    composeDuplicate: async () => { throw new Error('no duplicate here'); }, element: async () => { throw new Error('no element here'); },
     activeRoot: async () => gate.root, chooseImage: async () => undefined,
     selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
