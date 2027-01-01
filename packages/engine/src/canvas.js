@@ -15,7 +15,8 @@
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
-//    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
+//    rect, text[, scope]}         text: {bold, italic, underline, color, align, family} (computed);
+//                                 scope (opts.diagram only): the entered drawing's key, or null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -58,6 +59,8 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
+// part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -87,6 +90,8 @@
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
+    /** The key of the drawing (an svg) whose parts a click selects, under opts.diagram; null outside one. */
+    scope: null,
     opts: null,
     stage: null,
     film: null,
@@ -143,6 +148,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.scope = null;
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
@@ -371,6 +377,7 @@
     candidate(el) {
       if (!el || el === this.stage || !this.stage.contains(el)) return false;
       if (el.id) return this.selectable(el);
+      if (this.inScope(el)) return this.visible(el) && this.inks(el) && !!this.addressOf(el);
       if (el.closest('#slideno') || (el.closest('svg') && el.tagName.toLowerCase() !== 'svg')) return false;
       if (el.tagName !== 'IMG' && getComputedStyle(el).display === 'inline') return false;
       if (!this.visible(el) || this.isBackground(el)) return false;
@@ -379,6 +386,25 @@
       if (el.querySelector('[id]')) return false;
       return !!this.addressOf(el);
     },
+    /** The entered drawing's element, or null. */
+    scopeEl() { return this.scope ? this.el(this.scope) : null; },
+    /** True when the element is a part inside the entered drawing (not the drawing itself). */
+    inScope(el) { const s = this.scopeEl(); return !!s && s !== el && s.contains(el); },
+
+    /** Enters the drawing #key (an svg) under opts.diagram: its parts become selectable. True when entered. */
+    enterDiagram(key) {
+      const el = this.el(key);
+      if (!this.on || !this.opts.diagram || !(el instanceof SVGSVGElement) || !this.stage.contains(el)) return false;
+      this.scope = this.keyOf(el);
+      return true;
+    },
+    /** Leaves the drawing scope; returns the drawing's key, or null when none was entered. */
+    leaveDiagram() {
+      const key = this.scope;
+      this.scope = null;
+      return key;
+    },
+
     /** The nearest enclosing candidate (Escape goes up to it), or null. */
     parentCandidate(el) {
       for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) return n;
@@ -388,16 +414,17 @@
     /**
      * The objects under a stage point, outermost first (a card, then its title), for the
      * topmost element there that draws something. Text is a leaf: the chain ends at the first
-     * editable text. Empty when nothing selectable is there.
+     * editable text. Empty when nothing selectable is there. Inside a drawing scope the chain
+     * holds only the drawing's parts: it is cut at the scope.
      */
     chainAt(x, y) {
-      const g = this.geom();
+      const g = this.geom(), scope = this.scopeEl(), top = scope || this.stage;
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
-        if (!this.stage.contains(e) || e === this.stage) continue;
+        if (!top.contains(e) || e === top) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
         if (!this.visible(e) || !this.paints(e)) continue;
         const out = [];
-        for (let n = e; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
+        for (let n = e; n && n !== top; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
         const leaf = out.findIndex((n) => this.editable(n));
         if (leaf >= 0) out.length = leaf + 1;
         if (out.length) return out;
@@ -457,9 +484,11 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
-        rect: this.clientRect(el), text: this.textInfo(el),
+        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(),
       };
     },
+    /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
+    scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
     select(id, { silent = false } = {}) {
@@ -471,7 +500,7 @@
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
       this._selecting = false;
-      const msg = id ? this.info(id) : { type: 'select', id: null };
+      const msg = id ? this.info(id) : { type: 'select', id: null, ...this.scopeField() };
       this.lastRect = id ? this.rectKey(msg.rect) : '';
       this._lastInfo = JSON.stringify(msg);
       if (!silent) this.post(msg);
@@ -655,10 +684,19 @@
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
+      if (this.scope && !this.pointInScope(p)) this.leaveDiagram();
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       if (key !== this.sel) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
+    },
+
+    /** True when a stage point lies on the entered drawing's box. */
+    pointInScope(p) {
+      const s = this.scopeEl();
+      if (!s) return false;
+      const r = this.rectOf(s);
+      return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -827,12 +865,38 @@
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
       const p = this.toStage(e.clientX, e.clientY);
+      if (this.diveAt(p)) return;
       const chain = this.chainAt(p.x, p.y);
       if (!chain.length) return;
       const el = [...chain].reverse().find((n) => this.editable(n)) || chain[chain.length - 1];
       const id = this.keyOf(el);
       if (id !== this.sel) this.select(id);
       if (this.beginText(id, { x: e.clientX, y: e.clientY })) this.selectWordAt(e.clientX, e.clientY);
+    },
+
+    /**
+     * Under opts.diagram a double-click on a drawing enters it (or, inside one, stays) and selects
+     * the deepest part under the pointer. True when it did.
+     */
+    diveAt(p) {
+      if (!this.opts.diagram) return false;
+      if (!this.scope || !this.pointInScope(p)) {
+        const svg = this.drawingAt(p);
+        if (!svg || !this.enterDiagram(this.keyOf(svg))) return false;
+      }
+      const chain = this.chainAt(p.x, p.y);
+      this.select(chain.length ? this.keyOf(chain[chain.length - 1]) : null);
+      return true;
+    },
+
+    /** The outermost svg of the topmost drawn element at a stage point, or null. */
+    drawingAt(p) {
+      const g = this.geom();
+      const e = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((n) => this.stage.contains(n) && n !== this.stage && this.visible(n) && this.paints(n));
+      let svg = e?.closest('svg') || null;
+      while (svg?.parentElement?.closest('svg')) svg = svg.parentElement.closest('svg');
+      return svg;
     },
 
     selectWordAt(x, y) {
