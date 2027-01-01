@@ -36,10 +36,13 @@ export interface BuildControllerOptions {
   apply: (op: EditOp) => Promise<EditResult | undefined>;
   /** Asks for an image and adds it to assets/ (undefined when cancelled; throws when refused). */
   chooseImage: (title: string) => Promise<AddedImage | undefined>;
-  /** assets.add on the open talk's sidecar, for a dropped or pasted image (throws when it refuses). */
-  addAsset: (p: AssetsAddParams) => Promise<AssetsAddResult>;
-  /** The system clipboard's image as PNG bytes, or undefined when it holds none. */
-  systemImage: () => Promise<Uint8Array | undefined>;
+  /**
+   * assets.add on the open talk's sidecar, for a dropped or pasted image (throws when it refuses).
+   * Optional so a controller built for other actions need not stub it; without it a drop is refused.
+   */
+  addAsset?: (p: AssetsAddParams) => Promise<AssetsAddResult>;
+  /** The system clipboard's image as PNG bytes, or undefined when it holds none (or is absent). */
+  systemImage?: () => Promise<Uint8Array | undefined>;
 }
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
@@ -54,6 +57,7 @@ export const TEXT_DUPLICATE_STATUS = 'Finish editing the text before duplicating
 export const NO_SCENE_STATUS = 'Show a scene to paste into.';
 export const PASTE_TOO_LARGE_STATUS = 'The clipboard image was ignored: it is over 20 MB.';
 export const BUSY_IMAGE_STATUS = 'An image is still being added; try again when it is in.';
+export const NO_ASSETS_MESSAGE = 'adding images is not available here';
 
 /** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
@@ -208,7 +212,7 @@ export class BuildController {
   private async pasteImage(): Promise<boolean> {
     let png: Uint8Array | undefined;
     try {
-      png = await this.opts.systemImage();
+      png = await this.opts.systemImage?.();
     } catch (e) {
       this.opts.store.set('error', `Could not read the clipboard: ${(e as Error).message}`);
       return false;
@@ -234,6 +238,7 @@ export class BuildController {
     if (!selectedBeat(this.opts.store.state)) return this.refuse(NO_BEAT_STATUS);
     let image: AddedImage;
     try {
+      if (!this.opts.addAsset) throw new Error(NO_ASSETS_MESSAGE);
       image = addedImage(await this.opts.addAsset({ name, data }));
     } catch (e) {
       this.opts.store.set('error', `Could not add the image: ${(e as Error).message}`);

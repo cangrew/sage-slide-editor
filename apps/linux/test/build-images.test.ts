@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssetsAddParams, ComposeParams } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { ObjectClipboard } from '../src/main/build/clipboard.ts';
-import { BuildController, BUSY_IMAGE_STATUS, NO_IMAGE_STATUS, PASTE_TOO_LARGE_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, BUSY_IMAGE_STATUS, NO_ASSETS_MESSAGE, NO_IMAGE_STATUS, PASTE_TOO_LARGE_STATUS } from '../src/main/build/controller.ts';
 import { checkDrop, chooseImage, clampToStage, openImage, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage, type ImageFiles } from '../src/main/build/images.ts';
 import { altCommit, altEdit } from '../src/shared/commands/build.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
@@ -35,7 +35,8 @@ function fakeFiles(file: string | undefined, size = 10, opts: { isFile?: boolean
   return { files, add, calls, added };
 }
 
-function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED, systemImage: () => Promise<Uint8Array | undefined> = async () => undefined) {
+/** A controller over one hold; `hasImageHooks` false builds it without addAsset and systemImage. */
+function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED, systemImage: () => Promise<Uint8Array | undefined> = async () => undefined, hasImageHooks = true) {
   const calls: string[] = [];
   const added: AssetsAddParams[] = [];
   const store = new Store<AppState>(initialState);
@@ -49,8 +50,11 @@ function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED
     composeInsert: async (p) => { calls.push('compose'); composed.push(p); return { op: { op: 'batch', args: { title: 'Insert Image', ops: [{ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-x-image-0a1b' } }] } }, ids: ['c5-x-image-0a1b'] }; },
     activeRoot: async () => 'c5', saveText: async () => {}, selectAfterReload: () => () => {},
     apply: async (op) => { applied.push(op); return { ok: true } as never; },
-    chooseImage: choose, clipboard: new ObjectClipboard(), systemImage,
-    addAsset: async (p) => { calls.push('add'); added.push(p); return { path: ADDED.src, width: 800, height: 200, existed: false }; },
+    chooseImage: choose, clipboard: new ObjectClipboard(),
+    ...(hasImageHooks ? {
+      systemImage,
+      addAsset: async (p: AssetsAddParams) => { calls.push('add'); added.push(p); return { path: ADDED.src, width: 800, height: 200, existed: false }; },
+    } : {}),
     composeDuplicate: async () => { throw new Error('unused'); }, element: async () => { throw new Error('unused'); },
   });
   return { store, ctl, composed, applied, calls, added };
@@ -334,6 +338,19 @@ describe('image drop and system clipboard paste', () => {
     expect(calls).toEqual(['add', 'compose']);
     expect(store.state.status).toBe(BUSY_IMAGE_STATUS);
     expect(await ctl.drop(drop())).toBe(true);
+  });
+
+  it('refuses a drop and ignores Paste on a controller built without addAsset and systemImage', async () => {
+    // Arrange: other building steps construct the controller without the image hooks.
+    const { store, ctl, calls } = setup(undefined, undefined, false);
+    // Act
+    const pasted = await ctl.paste();
+    const dropped = await ctl.drop(drop());
+    // Assert
+    expect(pasted).toBe(false);
+    expect(dropped).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.error).toBe(`Could not add the image: ${NO_ASSETS_MESSAGE}`);
   });
 
   it('does nothing on Paste when both clipboards are empty', async () => {
