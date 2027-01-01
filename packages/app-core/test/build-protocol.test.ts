@@ -50,6 +50,16 @@ describe('build fixtures', () => {
     expect(B.composeParamsSchema.safeParse({ ...insert, kind: 'image' }).success).toBe(false);
     expect(B.composeParamsSchema.parse({ ...insert, kind: 'image', src: 'assets/x.png' })).toEqual({ ...insert, kind: 'image', src: 'assets/x.png' });
   });
+
+  it('holds a duplicate to the sidecar html cap and the result ids to the created ids', () => {
+    const dup = { intent: 'duplicate', root: 'c5' } as const;
+    expect(B.composeParamsSchema.safeParse({ ...dup, html: '<div></div>' }).success).toBe(true);
+    expect(B.composeParamsSchema.safeParse({ ...dup, html: 'x'.repeat(300 * 1024) }).success).toBe(false);
+    const paste = { op: 'pasteElement', args: { id: 'A', root: 'c5', html: '<div></div>', dx: 0, dy: 0 } };
+    const result = (ids: string[]) => ({ op: { op: 'batch', args: { title: 'Paste', ops: [paste] } }, ids });
+    expect(B.composeResultSchema.safeParse(result(['A'])).success).toBe(true);
+    expect(B.composeResultSchema.safeParse(result(['B'])).success).toBe(false);
+  });
 });
 
 describe('build client calls', () => {

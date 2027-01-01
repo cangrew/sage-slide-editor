@@ -3,7 +3,7 @@
 // talk.compose turning an insert or id intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
 
 import { z } from 'zod';
-import { leafEditOpSchema } from './edit-protocol.ts';
+import { leafEditOpSchema, pasteHtml } from './edit-protocol.ts';
 import type * as W from '../../sidecar/src/protocol.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 
@@ -72,16 +72,26 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
   z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({
+    intent: z.literal('duplicate'), ids: z.array(elementId).min(1).max(200).exactOptional(), html: pasteHtml.exactOptional(), root: elementId.exactOptional(),
+    dx: z.number().exactOptional(), dy: z.number().exactOptional(), steps: z.boolean().exactOptional(), made,
+  }),
 ]).superRefine((p, ctx) => {
+  if (p.intent === 'duplicate' && (p.ids ? p.html !== undefined : p.html === undefined || p.root === undefined)) {
+    ctx.addIssue({ code: 'custom', message: 'a duplicate takes ids or html with a root' });
+  }
   if (p.intent !== 'insert') return;
   for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
   if (p.kind === 'image' && p.src === undefined) ctx.addIssue({ code: 'custom', path: ['src'], message: 'an image needs a src' });
 }) satisfies z.ZodType<ComposeParams>;
 
-/** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
+/** The composed talk.edit batch, its steps as talk.edit's own schema reads them, and `ids` naming the elements it creates. */
 export const composeResultSchema = z.object({
   op: z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) }).exactOptional(),
   ids: z.array(elementId),
+}).superRefine((r, ctx) => {
+  const created = (r.op?.args.ops ?? []).flatMap((o) => (o.op === 'insertElement' || o.op === 'pasteElement' ? [o.args.id] : []));
+  if (r.op && JSON.stringify(created) !== JSON.stringify(r.ids)) ctx.addIssue({ code: 'custom', path: ['ids'], message: 'expected the ids of the new elements' });
 }) satisfies z.ZodType<ComposeResult>;
 
 // Client calls.
@@ -98,7 +108,7 @@ export function addAsset(client: BuildClient, p: AssetsAddParams): Promise<Asset
   return client.call(Method.addAsset, assetsAddResultSchema, p);
 }
 
-/** Turns an insert or id intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
+/** Turns an insert, id or duplicate intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
 export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult> {
   return client.call(Method.compose, composeResultSchema, p);
 }
