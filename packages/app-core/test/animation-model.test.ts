@@ -161,6 +161,13 @@ describe('timelineFor', () => {
     expect(timelineFor('a.x', rowsForBeat(s, cues, 'a.x'), cues).end).toBe(3.25);
   });
 
+  it('keeps a recorded preset step the app cannot resolve and chains the next step after it', () => {
+    const s = spine({}, { x: [{ sel: '#p', preset: 'glow', t: 0 }, { sel: '#q', effect: 'in', start: 'after', t: 0 }] });
+    const cues = cuesOf(buildCue(0, 0.5, 2));
+    expect(timelineFor('a.x', rowsForBeat(s, cues, 'a.x'), cues).bars.map((b) => [b.start, b.end, b.exact]))
+      .toStrictEqual([[0.5, 2, true], [2, 3, false]]);
+  });
+
   it('locks every JS row and leaves a JS row that did not run without a bar', () => {
     const s = spine({}, { x: [] });
     const cues = cuesOf(jsCue({ start: 1, end: 2 }), jsCue({ lock: 'helper', start: 0, end: 3 }), jsCue({ start: null, end: null }));

@@ -201,12 +201,17 @@ function passesStepCheck(step: Record<string, unknown>): boolean {
 const isPlayable = (row: BuildRow): boolean =>
   !row.invalid && !row.unknownPreset && row.sel !== null && isRecord(row.step) && passesStepCheck(row.step);
 
-/** Build bars in builds-array order, each anchored to the bar before it (the first after at jsEnd). */
+/**
+ * Build bars in builds-array order, each anchored to the bar before it (the first after at jsEnd).
+ * A step with a recorded span did run, so it keeps its bar even when the app-side mirror of core's checks disagrees.
+ */
 function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, jsEnd: number): TimelineBar[] {
-  const ordered = rows.filter(isPlayable).sort((a, b) => a.index - b.index);
-  return ordered.reduce<{ bars: TimelineBar[]; prev: Span }>(({ bars, prev }, row) => {
-    const cue = cues?.find((c) => c.origin === 'build' && c.beat === row.beat && c.build === row.index);
-    const recorded = recordedSpan(cue);
+  const withSpans = rows.map((row) => ({
+    row,
+    recorded: recordedSpan(cues?.find((c) => c.origin === 'build' && c.beat === row.beat && c.build === row.index)),
+  }));
+  const ordered = withSpans.filter(({ row, recorded }) => recorded !== null || isPlayable(row)).sort((a, b) => a.row.index - b.row.index);
+  return ordered.reduce<{ bars: TimelineBar[]; prev: Span }>(({ bars, prev }, { row, recorded }) => {
     const span = recorded ?? approxSpan(row, prev);
     const bar: TimelineBar = { row, ...span, exact: recorded !== null, locked: false, lock: null };
     return { bars: [...bars, bar], prev: span };
@@ -216,7 +221,7 @@ function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, 
 /**
  * The bars of one beat: exact from talk.cues when cues are given (build cues and JS rows), else
  * approximated from the step anchors with each effect's dur. JS rows are always locked, and one that
- * did not run has no bar, nor does a build step core would drop (any checkBuildStep error, unknown preset or no sel). Bars are in start order; end is the latest bar end.
+ * did not run has no bar, nor does an unrecorded build step core would drop (any checkBuildStep error, unknown preset or no sel). Bars are in start order; end is the latest bar end.
  */
 export function timelineFor(beat: string, rows: readonly AnimationRow[], cues?: CuesResult): Timeline {
   const own = rows.filter((r) => r.beat === beat);
