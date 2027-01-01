@@ -102,13 +102,16 @@ function editReport(head: string, r: EditResult, beat?: string): string {
   return lines.join('\n');
 }
 
-const describeSelected = (o: SelectedObject) => `#${o.id} (${o.tag} ${o.scene ? `in scenes/${o.scene}.html` : 'outside any scene'})`;
+/** Untrusted names on the one-line header: control characters become spaces so they cannot start a line. */
+const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, ' ');
+/** An empty scene means the producer could not tell (no root outside build mode), not that there is none. */
+const describeSelected = (o: SelectedObject) => `#${oneLine(o.id)} (${oneLine(o.tag)}${o.scene ? ` in scenes/${oneLine(o.scene)}.html` : ', scene unknown'})`;
 
 /** talk_state's first line: what is selected, where the canvas is, and the inspector's hold when it differs. */
 export function stateHeader(st: AppStateResult): string {
   const what = st.selected?.length ? `Selected: ${st.selected.map(describeSelected).join(', ')}`
-    : st.selection.length ? `Selected: ${st.selection.map((id) => `#${id}`).join(', ')}` : 'Nothing selected';
-  const beat = st.beat ? `beat ${st.beat} (hold ${st.hold ?? '?'}, "${st.label ?? ''}"), ` : '';
+    : st.selection.length ? `Selected: ${st.selection.map((id) => `#${oneLine(id)}`).join(', ')}` : 'Nothing selected';
+  const beat = st.beat ? `beat ${oneLine(st.beat)} (hold ${st.hold ?? '?'}, ${JSON.stringify(st.label ?? '')}), ` : '';
   const inspector = st.selectedHold !== undefined && st.selectedHold !== st.hold ? `; the inspector shows hold ${st.selectedHold}` : '';
   return `${what} at ${beat}t = ${r3(st.t)} s${inspector}.`;
 }

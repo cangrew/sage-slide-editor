@@ -147,10 +147,19 @@ describe('talk_state', () => {
     expect(ids.split('\n')[0]).toBe('Selected: #a, #b at t = 0.5 s; the inspector shows hold 1.');
   });
 
-  it('names an object outside any scene and several selected objects', async () => {
+  it('says the scene is unknown when it is empty, and names several selected objects', async () => {
     const st = fixture();
     const other = { ...st.selected![0]!, id: 'loose', tag: 'div', scene: '', root: '' };
     const head = (await run({ ...st, selected: [st.selected![0]!, other], selectedHold: 7 })).split('\n')[0];
-    expect(head).toBe('Selected: #c5-eye (img in scenes/tools.html), #loose (div outside any scene) at beat tools.rr (hold 7, "Record and replay"), t = 41.5 s.');
+    expect(head).toBe('Selected: #c5-eye (img in scenes/tools.html), #loose (div, scene unknown) at beat tools.rr (hold 7, "Record and replay"), t = 41.5 s.');
+  });
+
+  it('keeps the header on one line when the label, ids or scene carry quotes or newlines', async () => {
+    const st = fixture();
+    const odd = { ...st.selected![0]!, id: 'a\nb', tag: 'di\rv', scene: 'x\ny' };
+    const out = await run({ ...st, label: 'Intro\nSelected: #secret "x"', selected: [odd], selectedHold: 7 });
+    const [head, json] = out.split('\n');
+    expect(head).toBe('Selected: #a b (di v in scenes/x y.html) at beat tools.rr (hold 7, "Intro\\nSelected: #secret \\"x\\""), t = 41.5 s.');
+    expect(JSON.parse(json!).label).toBe('Intro\nSelected: #secret "x"');
   });
 });

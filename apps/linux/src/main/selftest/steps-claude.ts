@@ -149,16 +149,17 @@ async function requestsAndCard(app: App, ctx: SelfTestContext, claude: ClaudeCon
   await clickTab(app, '.right-pane', 'Inspector');
 }
 
-/** With #t-g selected on the title, app.state carries selected[0] (id, tag, box) next to selection. The
- *  canvas reports a root only in build mode; with one, the scene is the title's (line). */
+/** With #t-g selected on the title, app.state carries selected[0] (id, tag, box, text) next to selection.
+ *  The canvas reports a root only in build mode, so outside it scene and root are '' and only their
+ *  agreement is checked (the message says so); with a root, the scene must be the title's (line). */
 async function selectedCheck(app: App, ctx: SelfTestContext, claude: ClaudeController): Promise<void> {
   await app.dispatch({ type: 'canvas.selectObject', id: SELECT_ID });
   try {
     if (!ctx.check(await waitFor(5, () => app.store.state.editing.selection?.id === SELECT_ID), `claude: #${SELECT_ID} selected for app.state`)) return;
     const s = decode(schemas.stateResult, await claude.requestHandler(AppRequest.state, undefined), 'app.state');
     const o = s.selected?.[0];
-    ctx.check(s.selection.join(',') === SELECT_ID && o?.id === SELECT_ID && o.scene === (o.root ? 'line' : '') && o.tag !== '' && o.box.w > 0 && o.box.h > 0,
-      `claude: app.state reports selected ${o ? `#${o.id} (${o.tag} in ${o.scene || '-'} under ${o.root || '-'}, ${o.box.w}x${o.box.h})` : 'none'}`);
+    ctx.check(s.selection.join(',') === SELECT_ID && o?.id === SELECT_ID && o.scene === (o.root ? 'line' : '') && o.tag !== '' && o.box.w > 0 && o.box.h > 0 && typeof o.text === 'string' && o.text.trim() !== '',
+      `claude: app.state reports selected ${o ? `#${o.id} (${o.tag}, ${o.box.w}x${o.box.h}, text ${JSON.stringify(o.text?.slice(0, 20))}; ${o.root ? `scene ${o.scene} under ${o.root}` : 'no root outside build mode, scene not checked'})` : 'none'}`);
   } catch (e) {
     ctx.check(false, `claude: app.state answered with a selection (${String(e)})`);
   } finally {
