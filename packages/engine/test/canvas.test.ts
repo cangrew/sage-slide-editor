@@ -260,7 +260,7 @@ describe('selection, move and resize', () => {
     await p.mouse.click(pt.x, pt.y);
     const [m, ...rest] = await msgs(p);
     expect(rest).toEqual([]);
-    expect(sel(m)).toEqual({ type: 'select', id: 'a', tag: 'div', left: 100, top: 100, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null });
+    expect(sel(m)).toEqual({ type: 'select', id: 'a', tag: 'div', left: 100, top: 100, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null, alt: null });
     expect(m!.rect).toEqual({ x: pt.x - 50, y: pt.y - 50, w: 200, h: 100 }); // client px (scale 1)
     expect(await p.evaluate(() => (window as any).__clicks)).toBe(0);
     const empty = await at(p, 50, 1000);
@@ -425,7 +425,7 @@ describe('selection, move and resize', () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await drag(p, await at(p, 1410, 305), 50, 50);
     const m = await msgs(p);
-    expect(m.map(sel)).toEqual([{ type: 'select', id: 'inner', tag: 'span', left: 0, top: 0, width: expect.any(Number), height: expect.any(Number), fontSize: 16, movable: false, editable: true, html: 'static child', src: null }]);
+    expect(m.map(sel)).toEqual([{ type: 'select', id: 'inner', tag: 'span', left: 0, top: 0, width: expect.any(Number), height: expect.any(Number), fontSize: 16, movable: false, editable: true, html: 'static child', src: null, alt: null }]);
     expect(m[0]!.text).toEqual({ bold: false, italic: false, underline: false, color: expect.stringMatching(/^#[0-9a-f]{6}$/), align: expect.any(String), family: expect.any(String) });
     const pt = await at(p, 150, 150);
     await p.mouse.click(pt.x, pt.y);

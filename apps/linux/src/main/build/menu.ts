@@ -17,8 +17,7 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
     { label: 'Box', enabled, click: run(host, { type: 'build.insert', kind: 'box' }) },
     { label: 'Ellipse', enabled, click: run(host, { type: 'build.insert', kind: 'ellipse' }) },
     { type: 'separator' },
-    // Disabled until the image insert step lands (its handler does nothing yet).
-    { label: 'Image…', enabled: false, click: run(host, { type: 'build.insertImage' }) },
+    { label: 'Image…', enabled, click: run(host, { type: 'build.insertImage' }) },
   ];
   return { insert };
 }

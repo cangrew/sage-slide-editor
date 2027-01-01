@@ -3,6 +3,7 @@
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
+import { altEdit } from '../../../shared/commands/build.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { primaryFamily } from './inspector-model.ts';
@@ -43,6 +44,8 @@ export function ObjectInspector() {
       {o.tag === 'img' && (
         <Section title="Image">
           <TextCommitField title="Source" value={o.src ?? ''} id="src" onCommit={(v) => applyEdit({ op: 'setAttr', args: { id: o.id, name: 'src', value: v } })} />
+          <button type="button" data-id="inspector.replaceImage" onClick={() => send({ type: 'build.replaceImage' })}>Replace…</button>
+          <TextCommitField title="Alt text" value={o.alt ?? ''} id="alt" onCommit={(v) => applyEdit(altEdit(o.id, v))} />
         </Section>
       )}
     </div>

@@ -2,6 +2,7 @@
 // Paste. This feature's commands (validated by the main process before they run); each acts on
 // the current editing selection, which main owns.
 import { z } from 'zod';
+import type { EditOp } from '@sage/app-core/edit-protocol';
 import { cmd } from './common.ts';
 
 /** What Insert makes in place. An image goes through build.insertImage (a file dialog). */
@@ -22,3 +23,8 @@ export const buildCommands = [
   cmd('edit.copy'),
   cmd('edit.paste'),
 ] as const;
+
+/** The edit the inspector's Alt text field sends: one setAttr, so one undo step. */
+export function altEdit(id: string, alt: string): EditOp {
+  return { op: 'setAttr', args: { id, name: 'alt', value: alt } };
+}
