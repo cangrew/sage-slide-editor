@@ -306,17 +306,14 @@ export class Session {
     }
   }
 
-  /** A Claude talk.changed, listing the paths whose write log chain is complete as rebasable. */
+  /**
+   * A Claude talk.changed, listing as rebasable the paths only Claude wrote this turn from existing
+   * text: logTurn chains their step from the turn's before-text, extending the old chain or starting
+   * a fresh one when another writer moved the file between turns.
+   */
   private claudeChanged(t: OpenTalk, paths: string[]): ChangedParams {
-    const rebasable = paths.filter((f) => this.chainComplete(t, f));
+    const rebasable = paths.filter((f) => t.recorder.cleanBefore(f) !== null);
     return rebasable.length ? { paths, source: 'claude', rebasable } : { paths, source: 'claude' };
-  }
-
-  /** Only Claude wrote `rel` this turn, starting from where its logged chain ends (or no chain yet). */
-  private chainComplete(t: OpenTalk, rel: string): boolean {
-    const from = t.recorder.cleanBefore(rel);
-    const last = t.writeLog.get(rel)?.at(-1);
-    return from !== null && (!last || last.to === from);
   }
 
   /** Builds run one at a time; change-triggered builds coalesce while one is queued. */

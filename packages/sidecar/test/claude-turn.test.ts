@@ -259,7 +259,7 @@ describe('Claude write log', () => {
     }
   }, 60_000);
 
-  it('marks a Claude change rebasable only while the file\'s chain is complete', async () => {
+  it('marks a Claude change rebasable whenever the turn logs a step from its before-text', async () => {
     const t = tempTalk();
     const changed: ChangedParams[] = [];
     const session = new Session({ changed: (c) => changed.push(c), built: () => {} }, undefined, () => {}, 30);
@@ -280,12 +280,20 @@ describe('Claude write log', () => {
       const v0 = fs.readFileSync(file, 'utf8');
       expect(await claudeWrites(1, `${v0}// 1`)).toEqual({ paths: [rel], source: 'claude', rebasable: [rel] });
       expect((await claudeWrites(2, `${v0}// 2`)).rebasable).toEqual([rel]);
+      const held = `// hold\n${v0}// 2`;
+      session.expectWrite(rel, held, 'app', 'pre');
+      fs.writeFileSync(file, held);
+      session.expectWrite(rel, held, 'app', 'post');
+      await eventually(() => changed.find((x) => x.source === 'app'), 8_000, 'talk.changed from app');
+      expect((await claudeWrites(3, `// hold\n${v0}// 3`)).rebasable).toEqual([rel]); // an app write between turns
+      const log = (session as unknown as { talk: { writeLog: WriteLog } }).talk.writeLog.get(rel)!;
+      expect(log.map((s) => s.from)).toEqual([textDigest(held)]);
       await session.close();
       fs.writeFileSync(file, 'edited while closed');
       await session.open({ path: t.root, watch: true });
       expect((await claudeWrites(3, `${v0}// 3`)).rebasable).toEqual([rel]); // a fresh log starts a chain
       (session as unknown as { talk: { writeLog: WriteLog } }).talk.writeLog = new Map([[rel, [{ from: 'x', to: 'y', patch: { file: rel, range: [0, 0], newText: '' } }]]]);
-      expect(await claudeWrites(4, `${v0}// 4`)).toEqual({ paths: [rel], source: 'claude' }); // the log ends elsewhere
+      expect(await claudeWrites(4, `${v0}// 4`)).toEqual({ paths: [rel], source: 'claude', rebasable: [rel] }); // the log ends elsewhere
     } finally {
       await session.close();
       t.cleanup();
