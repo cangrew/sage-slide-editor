@@ -1,7 +1,7 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
 import type { ChatState } from '@sage/app-core/claude-chat';
-import type { SelectedObject, StateResult } from '@sage/app-core/claude-protocol';
+import { SELECTED_TEXT_MAX, type SelectedObject, type StateResult } from '@sage/app-core/claude-protocol';
 import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
 import type { AppState, Hold } from '../../shared/state.ts';
@@ -35,32 +35,36 @@ export function canvasStateResult(s: AppState, followsClaude: boolean, spine?: S
   const t = s.playback.t;
   const h = new HoldTimeline(s.document.holds, s.document.duration).current(t);
   const sel = s.editing.selection;
-  const scene = sceneOf(spine, h?.beat);
   return {
     t,
     playing: s.playback.playing,
     ...(h ? { hold: h.index, label: h.label } : {}),
     ...(h?.beat !== undefined ? { beat: h.beat } : {}),
     selection: sel ? [sel.id] : [],
-    ...(sel ? { selected: [selectedObject(sel, scene, spine)] } : {}),
+    ...(sel ? { selected: [selectedObject(sel, sceneOf(spine, sel.root ?? '', h?.beat), spine)] } : {}),
     ...(s.playback.selectedHold !== null ? { selectedHold: s.playback.selectedHold } : {}),
     pinned: !followsClaude,
   };
 }
 
-/** Mirrors protocol.ts SELECTED_TEXT_MAX. */
-const SELECTED_TEXT_MAX = 200;
 const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
 
-/** An object's html as plain text: tags dropped (line breaks and blocks become spaces), a few entities decoded, whitespace collapsed, capped. */
+/** An object's html as plain text: style, script and template dropped with their contents, tags dropped
+ *  (line breaks, blocks and cells become spaces), a few entities decoded, whitespace collapsed, capped
+ *  without leaving half a surrogate pair. */
 export function plainText(html: string): string {
-  return html.replace(/<(?:br|\/?(?:p|div|li|h[1-6]))\b[^>]*>/gi, ' ').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e: string) => ENTITIES[e] ?? '')
+  const cut = html.replace(/<(style|script|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(?:br|\/?(?:p|div|li|ul|ol|h[1-6]|section|tr|td|th))\b[^>]*>/gi, ' ').replace(/<[^>]*>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e: string) => ENTITIES[e] ?? '')
     .replace(/\s+/g, ' ').trim().slice(0, SELECTED_TEXT_MAX);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
-/** The scene file stem ("scenes/x.html" is "x") of the chapter that owns `beat`, or ''. */
-function sceneOf(spine: SpineSnapshot | undefined, beat: string | undefined): string {
-  const file = beat === undefined ? undefined : spine?.locate(beat)?.chapter.scene;
+/** The scene file stem ("scenes/x.html" is "x") holding the .scene `root`: the chapter named `root`,
+ *  else the chapter that owns `beat` (the hold at t). '' outside any .scene or when neither is known. */
+function sceneOf(spine: SpineSnapshot | undefined, root: string, beat: string | undefined): string {
+  if (root === '') return '';
+  const file = (spine?.chapter(root) ?? (beat === undefined ? undefined : spine?.locate(beat)?.chapter))?.scene;
   return file?.replace(/^.*\//, '').replace(/\.html?$/, '') ?? '';
 }
 

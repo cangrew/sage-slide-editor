@@ -186,6 +186,21 @@ describe('talk_state selected', () => {
     expect(plainText('An <b>eye</b>, &amp; a log')).toBe('An eye, & a log');
   });
 
+  test('the scene follows the object root, not the hold at t', () => {
+    const two = SpineSnapshot.parse(JSON.stringify({ chapters: [{ id: 'c5', scene: 'scenes/eye.html', beats: [] }, ...spine.chapters] }));
+    const at = (o: CanvasObject, t: number) => canvasStateResult({ ...withSelection(o), playback: { t, playing: false, selectedHold: null } }, true, two).selected?.[0]?.scene;
+    expect(at({ ...eye, root: '' }, 13.5)).toBe('');
+    expect(at(eye, 13.5)).toBe('eye');
+    expect(at(eye, 0)).toBe('eye');
+    expect(at({ ...eye, root: 'c9' }, 13.5)).toBe('line');
+  });
+
+  test('plainText drops raw-text elements, spaces table cells and never ends in half a surrogate pair', () => {
+    expect(plainText('<style>.a{color:red}</style>Hi<script>x()</script>')).toBe('Hi');
+    expect(plainText('<table><tr><td>a</td><td>b</td></tr></table>')).toBe('a b');
+    expect(plainText(`${'a'.repeat(199)}\u{1F600}`)).toBe('a'.repeat(199));
+  });
+
   test('an object without text, made or root leaves text and made out', () => {
     const img = { id: 'pic', tag: 'IMG', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false };
     const o = canvasStateResult(withSelection(img), true).selected?.[0];
