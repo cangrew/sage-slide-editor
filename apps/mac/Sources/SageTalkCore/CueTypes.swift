@@ -59,9 +59,9 @@ public struct CueSet: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey { case t, dur, method, opts }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(t: try c.decodeIfPresent(Double.self, forKey: .t), dur: try c.decodeIfPresent(Double.self, forKey: .dur),
-                  method: try c.decodeIfPresent(String.self, forKey: .method),
-                  opts: try c.decodeIfPresent([String: CueOptValue].self, forKey: .opts))
+        self.init(t: try c.decodeNonNull(Double.self, forKey: .t), dur: try c.decodeNonNull(Double.self, forKey: .dur),
+                  method: try c.decodeNonNull(String.self, forKey: .method),
+                  opts: try c.decodeNonNull([String: CueOptValue].self, forKey: .opts))
     }
     /// Absent fields stay off the wire; `.remove` inside opts encodes as an explicit null.
     public func encode(to encoder: Encoder) throws {
@@ -70,5 +70,17 @@ public struct CueSet: Codable, Equatable, Sendable {
         try c.encodeIfPresent(dur, forKey: .dur)
         try c.encodeIfPresent(method, forKey: .method)
         try c.encodeIfPresent(opts, forKey: .opts)
+    }
+}
+
+// decodeIfPresent reads an explicit null as absent; setCue's top-level fields reject it instead.
+extension KeyedDecodingContainer {
+    func decodeNonNull<V: Decodable>(_ type: V.Type, forKey key: Key) throws -> V? {
+        guard contains(key) else { return nil }
+        if try decodeNil(forKey: key) {
+            throw DecodingError.valueNotFound(V.self, .init(codingPath: codingPath + [key as any CodingKey],
+                                                             debugDescription: "\(key.stringValue) may be absent but not null"))
+        }
+        return try decode(V.self, forKey: key)
     }
 }

@@ -6,7 +6,7 @@ import Testing
 @Suite struct CueTypesTests {
     func json<T: Encodable>(_ v: T) throws -> [String: Any] {
         let data = try JSONEncoder().encode(v)
-        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     func roundTrip<T: Codable & Equatable>(_ v: T) throws -> T {
@@ -29,6 +29,13 @@ import Testing
         #expect(try json(CueSet()).isEmpty)
         let timed = try json(CueSet(t: 1.5, dur: 0.4))
         #expect(timed["t"] as? Double == 1.5 && timed["dur"] as? Double == 0.4)
+    }
+
+    @Test func topLevelNullIsRejected() throws {
+        for wire in [#"{"t":null}"#, #"{"dur":null}"#, #"{"method":null}"#, #"{"opts":null}"#] {
+            #expect(throws: DecodingError.self) { try JSONDecoder().decode(CueSet.self, from: Data(wire.utf8)) }
+        }
+        #expect(try JSONDecoder().decode(CueSet.self, from: Data("{}".utf8)) == CueSet())
     }
 
     @Test func numberStringAndBoolRoundTrip() throws {
