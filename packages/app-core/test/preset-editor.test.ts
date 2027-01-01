@@ -75,6 +75,9 @@ describe('preset editor operations', () => {
     expect(E.toDoc(E.removeCall(moved, 0)).calls).toEqual(flyIn().calls);
     expect(() => E.removeCall(d(), 0)).toThrow(/at least one call/);
     expect(() => E.updateCall(d(), 5, {})).toThrow(/no call 5/);
+    // A required member cannot be cleared, even past the type check.
+    // @ts-expect-error kf is required
+    expect(() => E.updateCall(d(), 0, { kf: undefined })).toThrow(/a call needs "kf"/);
   });
 
   it('adds, edits and removes keyframes', () => {

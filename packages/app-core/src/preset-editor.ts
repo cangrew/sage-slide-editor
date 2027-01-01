@@ -94,8 +94,16 @@ export function addCall(draft: PresetDraft, call: Call = NEW_CALL): PresetDraft 
   return withCalls(draft, [...draft.doc.calls, structuredClone(call)]);
 }
 
-export function updateCall(draft: PresetDraft, i: number, changes: { [K in keyof Call]?: Call[K] | undefined }): PresetDraft {
+type RequiredCallKey = 'fn' | 'at' | 'dur' | 'kf';
+const REQUIRED_CALL_KEYS: readonly RequiredCallKey[] = ['fn', 'at', 'dur', 'kf'];
+/** Required members can be replaced but not cleared; undefined clears an optional one. */
+export type CallChanges = Partial<Pick<Call, RequiredCallKey>> &
+  { [K in Exclude<keyof Call, RequiredCallKey>]?: Call[K] | undefined };
+
+export function updateCall(draft: PresetDraft, i: number, changes: CallChanges): PresetDraft {
   checkIndex(draft.doc.calls.length, i, 'call');
+  const cleared = REQUIRED_CALL_KEYS.find((k) => Object.hasOwn(changes, k) && changes[k] === undefined);
+  if (cleared) throw new PresetEditError(`a call needs "${cleared}"`);
   return withCalls(draft, draft.doc.calls.map((c, n) => (n === i ? defined({ ...c, ...changes }) as Call : c)));
 }
 
