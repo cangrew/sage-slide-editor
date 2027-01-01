@@ -1,0 +1,76 @@
+// The Animation pane's view model (Direct Building B6.4): the rows of the current beat or of the
+// selected element (app-core's B5.1 rows), each with a label, an icon and a detail line. Pure.
+// JS rows arrive with the motion slice (E5.2); until then the cues are empty.
+import { rowsForBeat, rowsForElement, type AnimationRow, type KnownPresets, type PresetCategory } from '@sage/app-core/animation-model';
+import type { CuesResult } from '@sage/app-core/cues-protocol';
+import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
+import type { PresetCardView } from '../../../shared/state/animations.ts';
+
+export type PaneMode = 'beat' | 'element';
+export type RowIcon = PresetCategory | 'js' | 'unknown' | 'invalid';
+
+export interface RowView {
+  key: string;
+  label: string;
+  icon: RowIcon;
+  glyph: string;
+  /** The target, and why the row is odd when it is. */
+  detail: string;
+  /** A JS row: shown, not edited here. */
+  locked: boolean;
+}
+
+export interface PaneInput {
+  mode: PaneMode;
+  chapters: readonly SpineChapter[] | null;
+  /** The current beat (`chapter.beat`). */
+  ref: string | null;
+  /** The element selected on the canvas. */
+  elementId: string | null;
+  catalog: readonly PresetCardView[];
+}
+
+const GLYPHS: Readonly<Record<RowIcon, string>> = {
+  entrance: '↗', emphasis: '✦', exit: '↘', path: '⤳', js: '{}', unknown: '?', invalid: '!',
+};
+const CATEGORIES: readonly string[] = ['entrance', 'emphasis', 'exit', 'path'] satisfies PresetCategory[];
+const ENTRANCE_EFFECTS: readonly unknown[] = ['in', 'show'];
+const NO_CUES: CuesResult = { cues: [], digests: {} };
+
+const isCategory = (c: string): c is PresetCategory => CATEGORIES.includes(c);
+
+/** The catalog by preset id, for the rows' categories. */
+export function knownPresets(catalog: readonly PresetCardView[]): KnownPresets {
+  return new Map(catalog.flatMap((p) => (isCategory(p.category) ? [[p.id, p.category] as const] : [])));
+}
+
+function rowIcon(row: AnimationRow): RowIcon {
+  if (row.origin === 'js') return 'js';
+  if (row.invalid) return 'invalid';
+  if (row.unknownPreset) return 'unknown';
+  if (row.category) return row.category;
+  const { effect } = row.step as { effect?: unknown };
+  return ENTRANCE_EFFECTS.includes(effect) ? 'entrance' : 'exit';
+}
+
+export function rowView(row: AnimationRow): RowView {
+  const icon = rowIcon(row);
+  const target = row.sel ?? 'no target';
+  const detail = icon === 'unknown' ? `${target}, missing preset` : target;
+  const key = row.origin === 'build' ? `build:${row.beat}:${row.index}` : `js:${row.beat}:${row.cue.file ?? ''}:${row.cue.range?.[0] ?? row.cue.key?.nth ?? 0}`;
+  return { key, label: row.label, icon, glyph: GLYPHS[icon], detail, locked: row.origin === 'js' };
+}
+
+/** The rows the pane lists: the beat's in beat mode, the element's (every beat) in element mode. */
+export function paneRows({ mode, chapters, ref, elementId, catalog }: PaneInput): AnimationRow[] {
+  if (!chapters) return [];
+  const spine = new SpineSnapshot(chapters);
+  const known = knownPresets(catalog);
+  if (mode === 'beat') return ref ? rowsForBeat(spine, NO_CUES, ref, known) : [];
+  return elementId ? rowsForElement(spine, NO_CUES, elementId, known) : [];
+}
+
+export const beatRowCount = (chapters: readonly SpineChapter[] | null, ref: string, catalog: readonly PresetCardView[]): number =>
+  paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog }).length;
+
+export const animationsLinkLabel = (n: number): string => `Animations (${n})`;
