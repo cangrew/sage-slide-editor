@@ -18,6 +18,8 @@ export interface BuildControllerOptions {
   composeInsert: (p: Extract<ComposeParams, { intent: 'insert' }>) => Promise<ComposeResult>;
   /** The id of the scene the canvas shows, or null (then the sidecar picks the beat's only root). */
   activeRoot: () => Promise<string | null>;
+  /** Saves text being edited in place (its save may reload the canvas, so it runs before an insert). */
+  saveText: () => Promise<void>;
   /** Selects the new object once the canvas reloads, with the caret in it for a text box. */
   selectAfterReload: (id: string, text: boolean) => void;
   /** Applies a composed edit as one undo step (undefined when it failed; the error is shown). */
@@ -67,6 +69,8 @@ export class BuildController {
   /** Inserts `kind` at the selected hold's beat in the shown scene, as one undo step, and selects it. */
   async insert(kind: InsertKind): Promise<boolean> {
     if (!this.ready()) return false;
+    // A save that reloads the canvas would otherwise use up the new object's pending selection.
+    await this.opts.saveText();
     const s = this.opts.store.state;
     const beat = s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
     if (!beat) return this.refuse(NO_BEAT_STATUS);

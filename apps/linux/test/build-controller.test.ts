@@ -46,7 +46,8 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
   const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return { ok: true } as never; };
   const ctl = new BuildController({
     store, editable: () => gate.editable, compose, composeInsert, apply,
-    activeRoot: async () => 'c5', selectAfterReload: (id, text) => { pending.push([id, text]); },
+    activeRoot: async () => 'c5', selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); },
+    saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
   });
   return { store, gate, ctl, calls, composed, applied, pending };
 }
@@ -208,7 +209,7 @@ describe('BuildController.insert', () => {
     const done = await ctl.insert('box');
     // Assert
     expect(done).toBe(true);
-    expect(calls).toEqual(['compose', 'apply']);
+    expect(calls).toEqual(['compose', 'select', 'apply']);
     expect(composed).toEqual([{ intent: 'insert', kind: 'box', beat: 'tools.d4c', root: 'c5' }]);
     expect(applied).toEqual([INSERT_OP]);
     expect(pending).toEqual([['c5-box', false]]);
@@ -222,6 +223,19 @@ describe('BuildController.insert', () => {
     await ctl.insert('text');
     // Assert
     expect(composed).toEqual([{ intent: 'insert', kind: 'text', beat: 'tools.d4c', root: 'c5', text: 'Text' }]);
+    expect(pending).toEqual([['c5-text', true]]);
+  });
+
+  it('saves open text editing before it leaves the new object\'s pending selection', async () => {
+    // Arrange
+    const { store, ctl, calls, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    store.patch('editing', { selection: SELECTED, textEditing: 'c5-eye' });
+    // Act
+    const done = await ctl.insert('text');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['saveText', 'compose', 'select', 'apply']);
     expect(pending).toEqual([['c5-text', true]]);
   });
 
