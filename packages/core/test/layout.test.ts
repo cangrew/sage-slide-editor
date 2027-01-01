@@ -2,7 +2,9 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { formatCplist, layout, r6 } from '../src/layout.ts';
 import { SpineSchema, type TalkSpine } from '../src/schema.ts';
-import { spineOf, type MiniChapter } from './helpers.ts';
+import { lastEnds, recordTalk } from '../src/record.ts';
+import { loadTalk } from '../src/load.ts';
+import { ISSTA, spineOf, type MiniChapter } from './helpers.ts';
 
 const spine = (chs: MiniChapter[], extra: Record<string, unknown> = {}): TalkSpine => SpineSchema.parse(spineOf(chs, extra));
 
@@ -122,5 +124,15 @@ describe('layout (properties)', () => {
       expect(l2.beats.map((b) => b.at)).toEqual(l1.beats.map((b) => b.at));
       expect(layout(s, ends)).toEqual(l2);
     }));
+  });
+});
+
+describe('layout (issta26 golden)', () => {
+  it('a talk without builds records the same lastEnds and layout as before builds ran', () => {
+    const t = loadTalk(ISSTA);
+    const r = recordTalk(t);
+    expect(lastEnds(r)).toMatchSnapshot();
+    expect([...r.beats.values()].every((b) => b.builds === 0 && b.calls.every((c) => c.origin === undefined))).toBe(true);
+    expect(layout(t.spine!, lastEnds(r))).toEqual(r.layout);
   });
 });
