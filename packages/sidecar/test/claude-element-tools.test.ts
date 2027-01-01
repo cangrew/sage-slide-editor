@@ -2,12 +2,15 @@
 // plus the talkCues rows that animate it; editReport is the shared report of element and spine edits.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadTalk, validateTalk } from '@sage/core';
+import { compose } from '../src/build/compose.ts';
 import { editReport } from '../src/claude/element-tools.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { talkTools, type ToolContext } from '../src/claude/tools.ts';
 import { summarize } from '../src/claude/translate.ts';
-import type { EditResult } from '../src/protocol.ts';
+import { applyEdit } from '../src/edit.ts';
+import type { EditParams, EditResult } from '../src/protocol.ts';
 import { tempTalk } from './helpers.ts';
 
 const noFrames: FrameRenderer = { render: async () => ({ errors: [] }), close: async () => {} };
@@ -16,16 +19,21 @@ const fail = async (): Promise<never> => { throw new Error('not used'); };
 let cleanup = () => {};
 afterEach(() => cleanup());
 
-function elementTool(root: string) {
+function appTool(root: string, name: string, edit?: ToolContext['edit']) {
   const ctx: ToolContext = {
     talkRoot: root, layout: fail, build: fail, materials: () => ({ dirs: [], entries: [] }) as never,
-    app: { state: fail, goto: fail }, frames: noFrames,
+    app: { state: fail, goto: fail }, frames: noFrames, ...(edit ? { edit } : {}),
   };
-  const tool = talkTools(ctx).find((t) => t.name === 'talk_element')!;
-  return async (id: string) => {
-    const r = await tool.handler({ id });
+  const tool = talkTools(ctx).find((t) => t.name === name)!;
+  return async (args: Record<string, unknown>) => {
+    const r = await tool.handler(args);
     return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
   };
+}
+
+function elementTool(root: string) {
+  const tool = appTool(root, 'talk_element');
+  return (id: string) => tool({ id });
 }
 
 function talk() {
@@ -77,6 +85,51 @@ describe('talk_element', () => {
 
   it('summarizes its row as the element id', () => {
     expect(summarize('mcp__talk__talk_element', { id: 'c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+  });
+});
+
+describe('talk_insert_element', () => {
+  const files = ['talk.json', 'scenes/tools.html'];
+  const read = (root: string) => files.map((f) => fs.readFileSync(path.join(root, f), 'utf8'));
+  const errors = (root: string) => validateTalk(loadTalk(root)).filter((d) => d.severity === 'error');
+  /** talk.edit as Claude, without the rebuild: the hold list and diagnostics are the test's. */
+  const edits: EditParams[] = [];
+  const claudeEdit = (root: string) => async (p: EditParams): Promise<EditResult> => {
+    edits.push(p);
+    return { ...applyEdit(root, null, p, 'claude'), ok: true, diagnostics: [], holds: [{ index: 9, at: 40, beat: 'tools.d4c', label: 'D4C', chapter: 'tools' } as never] };
+  };
+  afterEach(() => { vi.restoreAllMocks(); edits.length = 0; });
+
+  it('writes the bytes the GUI composite writes, apart from data-made="claude", and validates clean', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const intent = { kind: 'text', beat: 'tools.d4c', text: 'Hello', at: { x: 600, y: 300 } } as const;
+    const gui = tempTalk(), claude = tempTalk();
+    cleanup = () => { gui.cleanup(); claude.cleanup(); };
+    const before = errors(claude.root);
+    applyEdit(gui.root, null, compose(loadTalk(gui.root), { intent: 'insert', ...intent }).op as EditParams);
+    const r = await appTool(claude.root, 'talk_insert_element', claudeEdit(claude.root))(intent);
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n')).toEqual([
+      'Inserted #c5-x-text-0000 (text) into #c5 at beat tools.d4c, with a fade in there and a fade out where its chapter ends.',
+      'Changed: scenes/tools.html, talk.json.', 'It is hold 9 at t = 40 s.',
+    ]);
+    expect(edits).toHaveLength(1);
+    expect(read(claude.root).join('').match(/data-made="claude"/g)).toHaveLength(1);
+    expect(read(claude.root).map((x) => x.replace('data-made="claude"', 'data-made="app"'))).toEqual(read(gui.root));
+    expect(errors(claude.root)).toEqual(before);
+  });
+
+  it('refuses a chapter with no scene and a bad intent, writing nothing', async () => {
+    const root = talk();
+    const tool = appTool(root, 'talk_insert_element', claudeEdit(root));
+    expect(await tool({ kind: 'text', beat: 'backup.agent' })).toEqual({ isError: true, text: 'chapter "backup" has no scene to insert into' });
+    expect(await tool({ kind: 'box', beat: 'tools.d4c', text: 'x' })).toEqual({ isError: true, text: 'params: only a text takes text' });
+    expect(edits).toEqual([]);
+  });
+
+  it('needs talk.edit, and summarizes its row', async () => {
+    expect((await appTool(talk(), 'talk_insert_element')({ kind: 'box', beat: 'tools.d4c' })).isError).toBe(true);
+    expect(summarize('mcp__talk__talk_insert_element', { kind: 'box', beat: 'tools.d4c' }, '/t')).toEqual({ summary: 'box at beat tools.d4c' });
   });
 });
 
