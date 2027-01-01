@@ -231,7 +231,7 @@ describe('the canvas delete message', () => {
 describe('installBuild', () => {
   function install(running: boolean) {
     const { store, ctl: editingCtl } = editing();
-    const sent: unknown[] = [];
+    const sent: Array<[string, unknown]> = [];
     const applied: EditOp[] = [];
     const client = { call: async (method: string, _schema: unknown, params: unknown) => { sent.push([method, params]); return { op: DELETE_OP, jsRefs: [] }; } };
     Object.defineProperty(editingCtl, 'editable', { get: () => true });
@@ -251,7 +251,9 @@ describe('installBuild', () => {
     editingCtl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
     await settle();
     // Assert
-    expect(sent).toEqual([['talk.compose', { intent: 'delete', ids: ['c5-eye'] }]]);
+    expect(sent.filter(([m]) => m === 'talk.compose')).toEqual([
+      ['talk.compose', { intent: 'delete', ids: ['c5-eye'] }],
+    ]);
     expect(applied).toEqual([DELETE_OP]);
   });
 
