@@ -137,6 +137,11 @@ enum RPCFixtures {
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(json.utf8)) == op)
         let hold = String(decoding: try JSONEncoder().encode(EditOp.setHold(ref: "a.b", hold: nil)), as: UTF8.self)
         #expect(hold.contains(#""hold":null"#))
+        let clear = EditOp.setBuilds(ref: "a.b", builds: nil)
+        let builds = String(decoding: try JSONEncoder().encode(clear), as: UTF8.self)
+        #expect(builds.contains(#""builds":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
+        #expect(clear.title == "Timing")
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
