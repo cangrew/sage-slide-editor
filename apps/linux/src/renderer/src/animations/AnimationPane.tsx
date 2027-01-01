@@ -23,19 +23,23 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
     <div className="animation-pane">
       <Tabs value={mode} onChange={setMode} items={MODES} />
       <button type="button" className="anim-add" data-id="animations.add" disabled={!add || !s.editing.canEdit}
-        title={add ? `Animate #${elementId} on ${ref}` : 'Select an element on a beat first'} onClick={add}>Add Animation</button>
+        title={add ? `Animate #${elementId} on ${ref}` : addBlocker(ref, hasUnnamed)} onClick={add}>Add Animation</button>
       {rows.length === 0
         ? <div className="placeholder">{emptyText(mode, ref, elementId, hasUnnamed)}</div>
         : (
           <ol className="anim-rows">
-            {rows.map((r) => (r.origin === 'js' && renderJsCue
-              ? <li key={rowView(r).key}>{renderJsCue(r)}</li>
-              : <AnimationRow key={rowView(r).key} row={r} />))}
+            {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (r.origin === 'js' && renderJsCue
+              ? <li key={key}>{renderJsCue(r)}</li> : <AnimationRow key={key} row={r} />))}
           </ol>
         )}
       {s.animations.status && <p className="anim-status" role="status">{s.animations.status}</p>}
     </div>
   );
+}
+
+function addBlocker(ref: string | null, hasUnnamed: boolean): string {
+  if (hasUnnamed) return 'Give the element a plain id to animate it';
+  return ref ? 'Select an element to animate' : 'Move the canvas to a beat first';
 }
 
 function emptyText(mode: PaneMode, ref: string | null, elementId: string | null, hasUnnamed: boolean): string {

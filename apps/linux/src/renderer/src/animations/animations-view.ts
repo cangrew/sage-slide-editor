@@ -39,7 +39,8 @@ const NO_CUES: CuesResult = { cues: [], digests: {} };
 
 const isCategory = (c: string): c is PresetCategory => CATEGORIES.includes(c);
 
-/** The catalog by preset id, for the rows' categories. */
+/** The catalog by preset id, for the rows' categories. presets.list validates each category against
+ *  the four kinds, so the filter only narrows the type and never drops a real preset. */
 export function knownPresets(catalog: readonly PresetCardView[]): KnownPresets {
   return new Map(catalog.flatMap((p) => (isCategory(p.category) ? [[p.id, p.category] as const] : [])));
 }
@@ -70,15 +71,14 @@ export function paneRows({ mode, chapters, ref, elementId, catalog }: PaneInput)
   return elementId ? rowsForElement(spine, NO_CUES, elementId, known) : [];
 }
 
-/** A canvas selection's id is an address (`g1>div.t`) when the element has no id of its own. */
-const isAddress = (id: string): boolean => id.includes('>');
+/** A plain CSS identifier (canvas.js stepClass's rule). An unnamed element's address (`g1>div.t`) and
+ *  ids CSS reads differently (`1box`, `hero.title`, `a b`) fail it, since a step's `sel` is `#id`. */
+const PLAIN_ID = /^[A-Za-z_][\w-]*$/;
 
-/** The element id animations can target: a plain id only, since a step's `sel` is `#id`. */
+/** The element id animations can target, or null. */
 export function animTarget(selection: { id: string } | null | undefined): string | null {
-  return selection && !isAddress(selection.id) ? selection.id : null;
+  return selection && PLAIN_ID.test(selection.id) ? selection.id : null;
 }
 
 export const beatRowCount = (chapters: readonly SpineChapter[] | null, ref: string, catalog: readonly PresetCardView[]): number =>
   paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog }).length;
-
-export const animationsLinkLabel = (n: number): string => `Animations (${n})`;

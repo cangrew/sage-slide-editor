@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { animTarget, animationsLinkLabel, beatRowCount, knownPresets, paneRows, rowView } from '../src/renderer/src/animations/animations-view.ts';
+import { animTarget, beatRowCount, knownPresets, paneRows, rowView } from '../src/renderer/src/animations/animations-view.ts';
 
 const { chapters } = SpineSnapshot.parse(JSON.stringify({
   chapters: [{
@@ -52,19 +52,19 @@ describe('animations view', () => {
     expect(paneRows({ mode: 'beat', chapters: null, ref: 'line.title', elementId: null, catalog })).toStrictEqual([]);
   });
 
-  it('counts a beat and labels the inspector link', () => {
+  it('counts a beat for the inspector link', () => {
     expect(beatRowCount(chapters, 'line.title', catalog)).toBe(5);
-    expect(animationsLinkLabel(5)).toBe('Animations (5)');
   });
 
-  it('keeps only catalog categories the model knows', () => {
-    const odd = { ...catalog[0]!, id: 'odd', category: 'sideways' };
-    expect([...knownPresets([...catalog, odd])]).toStrictEqual([['fly-in', 'entrance'], ['pulse', 'emphasis']]);
+  it('maps the catalog by preset id', () => {
+    expect([...knownPresets(catalog)]).toStrictEqual([['fly-in', 'entrance'], ['pulse', 'emphasis']]);
   });
 
   it('targets only plain element ids, not addresses of unnamed elements', () => {
     expect(animTarget({ id: 'box' })).toBe('box');
     expect(animTarget({ id: 'g1>div.t' })).toBeNull();
     expect(animTarget(null)).toBeNull();
+    for (const id of ['1box', 'hero.title', 'a b']) expect(animTarget({ id })).toBeNull();
+    expect(animTarget({ id: '_hero-2' })).toBe('_hero-2');
   });
 });
