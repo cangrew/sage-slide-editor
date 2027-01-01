@@ -129,17 +129,20 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then). */
-  selectAfterReload(id: string, text: boolean): void {
-    this.pendingSelection = { id, text };
+  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean): () => void {
+    const pending = { id, text };
+    this.pendingSelection = pending;
+    return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
 
   private async restore(bridge: CanvasBridge): Promise<void> {
+    // The next boot uses up the pending selection even when it cannot select, so it never goes stale.
+    const pending = this.pendingSelection;
+    this.pendingSelection = undefined;
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const pending = this.pendingSelection;
-    this.pendingSelection = undefined;
     const id = pending?.id ?? this.state.selection?.id ?? null;
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);

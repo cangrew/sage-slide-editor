@@ -20,8 +20,8 @@ export interface BuildControllerOptions {
   activeRoot: () => Promise<string | null>;
   /** Saves text being edited in place (its save may reload the canvas, so it runs before an insert). */
   saveText: () => Promise<void>;
-  /** Selects the new object once the canvas reloads, with the caret in it for a text box. */
-  selectAfterReload: (id: string, text: boolean) => void;
+  /** Selects the new object once the canvas reloads, with the caret in it for a text box; returns its cancel. */
+  selectAfterReload: (id: string, text: boolean) => () => void;
   /** Applies a composed edit as one undo step (undefined when it failed; the error is shown). */
   apply: (op: EditOp) => Promise<EditResult | undefined>;
 }
@@ -41,6 +41,11 @@ type InsertParams = Extract<ComposeParams, { intent: 'insert' }>;
 function insertShape(kind: InsertKind): Pick<InsertParams, 'kind' | 'head' | 'text'> {
   if (kind === 'line') return { kind: 'arrow', head: 'none' };
   return kind === 'text' ? { kind, text: NEW_TEXT } : { kind };
+}
+
+/** The beat of the selected hold, where an insert lands (undefined when no hold with a beat is selected). */
+export function selectedBeat(s: AppState): string | undefined {
+  return s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
 }
 
 /** The refs named in the status line; the rest are counted. */
@@ -71,8 +76,7 @@ export class BuildController {
     if (!this.ready()) return false;
     // A save that reloads the canvas would otherwise use up the new object's pending selection.
     await this.opts.saveText();
-    const s = this.opts.store.state;
-    const beat = s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
+    const beat = selectedBeat(this.opts.store.state);
     if (!beat) return this.refuse(NO_BEAT_STATUS);
     const root = await this.opts.activeRoot();
     const shape = insertShape(kind);
@@ -84,8 +88,12 @@ export class BuildController {
       this.opts.store.set('error', `Could not insert ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}: ${(e as Error).message}`);
       return false;
     }
-    this.opts.selectAfterReload(composed.ids[0], shape.kind === 'text');
-    return !!(await this.opts.apply(composed.op));
+    // Play or a suspended overlay during the compose must still keep the edit out.
+    if (!this.ready()) return false;
+    const cancel = this.opts.selectAfterReload(composed.ids[0], shape.kind === 'text');
+    if (await this.opts.apply(composed.op)) return true;
+    cancel(); // the reload that drops the failed edit restores the previous selection
+    return false;
   }
   /** Deletes `id` (default: the selection) and what it holds, with its build steps, as one undo step. */
   async delete(id = this.opts.store.state.editing.selection?.id): Promise<boolean> {

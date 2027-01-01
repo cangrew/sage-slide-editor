@@ -3,11 +3,11 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import type { AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
+import { selectedBeat } from './controller.ts';
 
 /** An insert can run now: an editable, paused canvas at a hold with a beat. */
 export function canInsert(s: AppState): boolean {
-  const beat = s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
-  return s.editing.canEdit && !s.playback.playing && !!beat;
+  return s.editing.canEdit && !s.playback.playing && !!selectedBeat(s);
 }
 
 export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
@@ -17,7 +17,8 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
     { label: 'Box', enabled, click: run(host, { type: 'build.insert', kind: 'box' }) },
     { label: 'Ellipse', enabled, click: run(host, { type: 'build.insert', kind: 'ellipse' }) },
     { type: 'separator' },
-    { label: 'Image…', enabled, click: run(host, { type: 'build.insertImage' }) },
+    // Disabled until the image insert step lands (its handler does nothing yet).
+    { label: 'Image…', enabled: false, click: run(host, { type: 'build.insertImage' }) },
   ];
   return { insert };
 }

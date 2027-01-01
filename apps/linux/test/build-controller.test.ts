@@ -1,16 +1,23 @@
 // The build feature: its commands' schemas and the controller's gate.
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { composeAt } from '@sage/sidecar/src/build/compose.ts';
+import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
+import { menuTemplate } from '../src/main/menu.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
-import { installBuild } from '../src/main/build/install.ts';
+import { buildFeature, installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
 import { canInsert, insertMenu } from '../src/main/build/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
+import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
@@ -27,7 +34,7 @@ const BACKUP = { index: 30, at: 200, label: 'b1', backup: true, chapter: 'backup
 
 function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refuse?: string) {
   const store = new Store<AppState>(initialState);
-  const gate = { editable };
+  const gate = { editable, applyOk: true, root: 'c5' as string | null, onCompose: () => {} };
   const calls: string[] = [];
   const composed: ComposeParams[] = [];
   const applied: EditOp[] = [];
@@ -38,15 +45,16 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
     return { op: DELETE_OP, jsRefs };
   };
   const composeInsert: ComposeInsert = async (p) => {
-    calls.push('compose'); composed.push(p);
+    calls.push('compose'); composed.push(p); gate.onCompose();
     if (p.beat.startsWith('backup.')) throw new Error('chapter "backup" has no scene to insert into');
     return { op: INSERT_OP, ids: [`${p.root ?? 'c5'}-${p.kind}`] };
   };
   const pending: [string, boolean][] = [];
-  const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return { ok: true } as never; };
+  const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return gate.applyOk ? { ok: true } as never : undefined; };
   const ctl = new BuildController({
     store, editable: () => gate.editable, compose, composeInsert, apply,
-    activeRoot: async () => 'c5', selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); },
+    activeRoot: async () => gate.root,
+    selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
   });
   return { store, gate, ctl, calls, composed, applied, pending };
@@ -252,6 +260,42 @@ describe('BuildController.insert', () => {
     expect(store.state.error).toBe('Could not insert a box: chapter "backup" has no scene to insert into');
   });
 
+  it('sends no root when the canvas shows none (the sidecar picks the only one)', async () => {
+    // Arrange
+    const { store, gate, ctl, composed } = setup(true);
+    gate.root = null;
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    await ctl.insert('box');
+    // Assert
+    expect(composed).toEqual([{ intent: 'insert', kind: 'box', beat: 'tools.d4c' }]);
+  });
+
+  it('cancels the pending selection when the edit does not land', async () => {
+    // Arrange
+    const { store, gate, ctl, calls } = setup(true);
+    gate.applyOk = false;
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual(['compose', 'select', 'apply', 'cancel']);
+  });
+
+  it('applies nothing when the film starts playing during the compose', async () => {
+    // Arrange
+    const { store, gate, ctl, calls } = setup(true);
+    gate.onCompose = () => store.patch('playback', { playing: true });
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual(['compose']);
+    expect(store.state.status).toBe(PLAYING_STATUS);
+  });
+
   it('asks for a hold when none with a beat is selected', async () => {
     // Arrange
     const { store, ctl, calls } = setup(true);
@@ -273,12 +317,22 @@ describe('the Insert menu', () => {
     playback: { ...initialState.playback, playing: p.playing ?? false, selectedHold: p.hold === undefined ? 7 : p.hold },
   });
 
-  it('lists Text, Box, Ellipse and Image...', () => {
+  const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
+
+  it('lists Text, Box, Ellipse and Image... (disabled until the image step lands)', () => {
     // Act
     const items = insertMenu(host, at({})).insert ?? [];
     // Assert
     expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Image…']);
-    expect(items.every((i) => i.type === 'separator' || i.enabled)).toBe(true);
+    expect(shapes(items).every((i) => i.enabled)).toBe(true);
+    expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(false);
+  });
+
+  it('is the application menu\'s Insert, right after Edit', () => {
+    // Act
+    const labels = menuTemplate(host, at({})).map((m) => m.label);
+    // Assert
+    expect(labels[labels.indexOf('&Edit') + 1]).toBe('&Insert');
   });
 
   it.each([
@@ -291,7 +345,7 @@ describe('the Insert menu', () => {
     const items = insertMenu(host, at(p)).insert ?? [];
     // Assert
     expect(canInsert(at(p))).toBe(enabled);
-    expect(items.filter((i) => i.type !== 'separator').every((i) => i.enabled === enabled)).toBe(true);
+    expect(shapes(items).every((i) => i.enabled === enabled)).toBe(true);
   });
 });
 
@@ -360,6 +414,93 @@ describe('the pending selection', () => {
     // Assert: the second boot restores the selection without the caret.
     expect(calls).toEqual([['enable', 'c5-text'], ['beginText', 'c5-text'], ['enable', 'c5-text']]);
     expect(store.state.editing.selection?.id).toBe('c5-text');
+  });
+});
+
+describe('the pending selection after a failed insert', () => {
+  const bridgeLog = (calls: unknown[]) => ({
+    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...SELECTED, id } : null; },
+    beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
+  } as unknown as CanvasBridge);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('is cancelled, so the reload restores the previous selection', async () => {
+    // Arrange
+    const { store, ctl } = editing();
+    store.patch('editing', { canEdit: true, selection: SELECTED });
+    const calls: unknown[] = [];
+    // Act
+    ctl.selectAfterReload('c5-box', false)();
+    ctl.booted(bridgeLog(calls));
+    await settle();
+    // Assert
+    expect(calls).toEqual([['enable', 'c5-eye']]);
+    expect(store.state.editing.selection?.id).toBe('c5-eye');
+  });
+
+  it('is used up by a boot that cannot select, so a later reload does not pick it', async () => {
+    // Arrange
+    const { store, ctl } = editing();
+    const calls: unknown[] = [];
+    ctl.selectAfterReload('c5-box', false);
+    ctl.booted(bridgeLog(calls));
+    await settle();
+    store.patch('editing', { canEdit: true, selection: SELECTED });
+    // Act
+    ctl.booted(bridgeLog(calls));
+    await settle();
+    // Assert
+    expect(calls).toEqual([['enable', 'c5-eye']]);
+  });
+});
+
+describe('insert through the real talk.compose on an issta26 copy', () => {
+  function install() {
+    const base = mkdtempSync(join(tmpdir(), 'sage-insert-'));
+    const root = join(base, 'issta26');
+    cpSync(join(REPO_ROOT, 'fixtures/issta26'), root, { recursive: true });
+    const { store, ctl: editingCtl } = editing();
+    const applied: EditOp[] = [];
+    const client = { call: async (_m: string, _schema: unknown, params: never) => composeAt(root, params) };
+    Object.defineProperty(editingCtl, 'editable', { get: () => true });
+    editingCtl.apply = async (op) => { applied.push(op); return { ok: true } as never; };
+    const commands = { on() { return commands; } };
+    const canvas = { overlay: { activeRoot: async () => 'c5' } };
+    const app = { store, editing: editingCtl, canvas, sidecar: { current: { client } }, commands } as unknown as App;
+    installBuild(app);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] } }));
+    return { store, ctl: buildFeature(app), applied, cleanup: () => rmSync(base, { recursive: true, force: true }) };
+  }
+
+  it('at tools.d4c inserts into #c5, enters at d4c and leaves at the next chapter', async () => {
+    // Arrange
+    const { store, ctl, applied, cleanup } = install();
+    store.patch('playback', { selectedHold: 7 });
+    // Act
+    const done = await ctl.insert('box');
+    cleanup();
+    // Assert
+    expect(done).toBe(true);
+    const ops = (applied[0] as Extract<EditOp, { op: 'batch' }>).args.ops;
+    const id = (ops[0]?.args as { id: string }).id;
+    expect(ops.map((o) => [o.op, (o.args as { root?: string; ref?: string }).root ?? (o.args as { ref?: string }).ref])).toEqual([
+      ['insertElement', 'c5'], ['setBuilds', 'tools.d4c'], ['setBuilds', 'results.rq1'],
+    ]);
+    expect(ops[1]?.args).toMatchObject({ builds: expect.arrayContaining([expect.objectContaining({ sel: `#${id}`, preset: 'fade' })]) });
+    expect(ops[2]?.args).toMatchObject({ builds: expect.arrayContaining([expect.objectContaining({ sel: `#${id}`, preset: 'fade-out' })]) });
+  });
+
+  it('is refused in the backup chapter (no scene), with the sidecar\'s reason', async () => {
+    // Arrange
+    const { store, ctl, applied, cleanup } = install();
+    store.patch('playback', { selectedHold: 30 });
+    // Act
+    const done = await ctl.insert('box');
+    cleanup();
+    // Assert
+    expect(done).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.error).toBe('Could not insert a box: chapter "backup" has no scene to insert into');
   });
 });
 
