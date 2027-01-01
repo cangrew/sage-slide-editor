@@ -68,9 +68,15 @@ describe('CUE_OPTIONS', () => {
   });
 
   it('records the documented in defaults and a non-literal default as null', () => {
-    expect(CUE_OPTIONS.in!.defaults).toEqual({ dur: 1, y: 40, x: 0, scale: 1, blur: 12, stagger: 0, ease: 'out' });
+    expect(CUE_OPTIONS.in!.defaults).toEqual({ dur: 1, y: 40, x: 0, scale: 1, blur: 12, stagger: 0, ease: 'out', op: 1 });
     expect(CUE_OPTIONS.count!.defaults.format).toBeNull();
-    expect(CUE_OPTIONS.show!.opts).toBeUndefined();
+    expect(CUE_OPTIONS.hide!.opts).toBeUndefined();
+  });
+
+  it('records the target opacity op of in and show, with show taking an options slot', () => {
+    expect(CUE_OPTIONS.show).toEqual({ args: ['sel', 't', 'opts'], opts: 2, defaults: { op: 1 } });
+    expect(signature(engine.get('show')!)).toEqual(CUE_OPTIONS.show);
+    expect(signature(engine.get('in')!).defaults.op).toBe(1);
   });
 
   it('records positional slot defaults such as the ease of tween and draw', () => {
