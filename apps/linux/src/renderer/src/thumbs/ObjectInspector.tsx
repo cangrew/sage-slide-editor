@@ -5,11 +5,16 @@ import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { primaryFamily } from './inspector-model.ts';
+import { fillBorderFromPaint, fillBorderOp, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
+import { FillBorderSection } from './FillBorderSection.tsx';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
 const HEX = /^#[0-9a-f]{6}$/i;
+const commitFillBorder = (ids: readonly string[], change: Partial<FillBorder>) => {
+  const op = fillBorderOp(ids, change);
+  if (op) applyEdit(op);
+};
 
 export function ObjectInspector() {
   const s = useAppState();
@@ -39,6 +44,12 @@ export function ObjectInspector() {
         </Row>
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
+      {/* An arrow's stroke and heads belong to its own section (A9.6). */}
+      {o.paint && o.tag !== 'x-arrow' && (
+        <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)}
+          opacityAllowed={s.editing.element !== null && opacityAllowed({ id: o.id, html: s.editing.element.html }, s.editing.element.builds)}
+          onCommit={(change) => commitFillBorder([o.id], change)} />
+      )}
       <TextSection o={o} />
       {o.tag === 'img' && (
         <Section title="Image">

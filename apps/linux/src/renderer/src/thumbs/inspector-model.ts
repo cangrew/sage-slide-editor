@@ -4,6 +4,7 @@ import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-co
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasPaint } from '@sage/app-core/inspector-canvas';
 import type { ElementBuild } from '@sage/app-core/build-protocol';
+import { styleTitle, type EditOp } from '@sage/app-core/edit-protocol';
 
 export interface CurrentBeat {
   ref: string;
@@ -103,6 +104,14 @@ const FIELDS = Object.keys(STYLE_KEY) as (keyof FillBorder)[];
 /** The setStyle args for a change: only the fields it names. */
 export function fillBorderStyle(change: Partial<FillBorder>): FillBorderStyleArgs {
   return Object.fromEntries(FIELDS.filter((f) => change[f] !== undefined).map((f) => [STYLE_KEY[f], change[f]])) as FillBorderStyleArgs;
+}
+
+/** The edit for a change to `ids`: one setStyle, or a batch titled like one so it undoes as one step. */
+export function fillBorderOp(ids: readonly string[], change: Partial<FillBorder>): EditOp | undefined {
+  const style = fillBorderStyle(change);
+  const ops = ids.map((id) => ({ op: 'setStyle' as const, args: { id, style } }));
+  if (ops.length <= 1) return ops[0];
+  return { op: 'batch', args: { title: styleTitle(style), ops } };
 }
 
 const isBorderStyle = (v: unknown): v is BorderStyle => (BORDER_STYLES as readonly unknown[]).includes(v);

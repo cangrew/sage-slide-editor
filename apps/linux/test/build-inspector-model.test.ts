@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import {
-  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, tokenOf,
+  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, opacityAllowed, tokenOf,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -68,6 +68,30 @@ describe('fill and border values', () => {
     const values = fillBorderFromPaint({ fill: '#ffffff', borderWidth: 1, borderStyle: 'groove', borderColor: '#000000', radius: null, opacity: 0.8 });
     // Assert
     expect(values).toStrictEqual({ fill: '#ffffff', borderWidth: 1, borderStyle: 'none', borderColor: '#000000', radius: null, opacity: 0.8 });
+  });
+});
+
+describe('fillBorderOp', () => {
+  it('styles one element with one setStyle', () => {
+    // Act
+    const op = fillBorderOp(['a'], { fill: 'var(--a1)' });
+    // Assert
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { background: 'var(--a1)' } } });
+  });
+
+  it('styles several elements as one titled undo step', () => {
+    // Act
+    const op = fillBorderOp(['a', 'b'], { radius: 4 });
+    // Assert
+    expect(op).toStrictEqual({ op: 'batch', args: { title: 'Corner Radius', ops: [
+      { op: 'setStyle', args: { id: 'a', style: { borderRadius: 4 } } },
+      { op: 'setStyle', args: { id: 'b', style: { borderRadius: 4 } } },
+    ] } });
+  });
+
+  it('has nothing to do without ids', () => {
+    // Act, Assert
+    expect(fillBorderOp([], { opacity: 0.5 })).toBeUndefined();
   });
 });
 
