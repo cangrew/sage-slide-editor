@@ -58,6 +58,14 @@ describe('talk_element', () => {
     expect(r.text).toMatch(/^#c5-eye is in scenes\/\w+\.html and scenes\/\w+\.html\. Read those scene files, or rename one of the ids\.$/);
   });
 
+  it('a duplicate id in one scene file', async () => {
+    const root = talk();
+    const scene = path.join(root, 'scenes/tools.html');
+    fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8').replace('Patch evaluation methodology', '$&<i id="c5-eye"></i>'));
+    const r = await elementTool(root)('c5-eye');
+    expect(r).toEqual({ isError: true, text: '#c5-eye appears 2 times in scenes/tools.html. Read that scene file, or rename one of the ids.' });
+  });
+
   it('accepts a leading # and rejects what talk.element rejects', async () => {
     const root = talk();
     const scene = path.join(root, 'scenes/results.html');
@@ -69,14 +77,30 @@ describe('talk_element', () => {
   });
 
   it('caps the html of a large element and lists motion on the elements inside it', async () => {
-    const r = await elementTool(talk())('c5');
+    const root = talk();
+    const beats = path.join(root, 'beats/tools.js');
+    fs.writeFileSync(beats, fs.readFileSync(beats, 'utf8').replace(/( *)B\.in\('#c5-total'.*\n/, "$&$1B.in('#c5-total .sub', p + 3.2, { dur: 0.5 });\n"));
+    const r = await elementTool(root)('c5');
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toMatch(/\(\d+ more characters cut; Read scenes\/tools\.html for the rest\)/);
     expect(r.text).toMatch(/tools\.rr\tjs in #c5-eye\t/);
+    expect(r.text).toMatch(/\tjs in #c5-total \.sub\t/);
+  });
+
+  it('never cuts the html inside a surrogate pair', async () => {
+    const root = talk();
+    const scene = path.join(root, 'scenes/tools.html');
+    // The 4000th code unit of the outerHTML is the high half of a surrogate pair.
+    fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8').replace(/<div class="eyebrow" id="c5-eye"[^>]*>/, (m) => m + 'x'.repeat(3999 - m.length) + '\u{1D400}'.repeat(4)));
+    const r = await elementTool(root)('c5-eye');
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   it('summarizes its row as the element id', () => {
     expect(summarize('mcp__talk__talk_element', { id: 'c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+    expect(summarize('mcp__talk__talk_element', { id: ' #c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+    expect(summarize('mcp__talk__talk_element', { id: 'a'.repeat(100) }, '/t').summary).toHaveLength(41);
   });
 });
 

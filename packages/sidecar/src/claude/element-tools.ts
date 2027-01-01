@@ -1,9 +1,10 @@
 // element-tools.ts: the app tools that read and change scene elements (F5a). They run the same
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
 // talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
-import { loadTalk, recordTalk, talkCues, type TalkCue } from '@sage/core';
+import { loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
 import { z } from 'zod';
 import { elementInfo } from '../build/elements.ts';
+import { sceneFor } from '../edit.ts';
 import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
 import { truncate } from './paths.ts';
 import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
@@ -37,19 +38,34 @@ function cueLine(c: TalkCue): string {
 
 const buildLine = (b: ElementBuild) => `${b.beat}\tstep ${b.index}\t${JSON.stringify(b.step)}`;
 
+/** elementInfo takes the first of two same-id elements in one file; say so instead of describing either. */
+function checkUnique(talk: LoadedTalk, id: string): void {
+  const scene = sceneFor(talk, id);
+  const n = sceneElements(scene.text).filter((e) => e.id === id).length;
+  if (n > 1) throw new Error(`#${id} appears ${n} times in ${scene.path}. Read that scene file, or rename one of the ids.`);
+}
+
+/** The first `max` code units of `s`, one fewer when the cut would split a surrogate pair. */
+function cutAt(s: string, max: number): string {
+  const c = s.charCodeAt(max - 1);
+  return s.slice(0, c >= 0xd800 && c <= 0xdbff ? max - 1 : max);
+}
+
 function describeElement(root: string, id: string): string {
   const talk = loadTalk(root);
+  checkUnique(talk, id);
   const info = elementInfo(talk, id);
-  // The builds cover the element and every id inside it, so the motion rows do too.
+  // The builds cover the element and every id inside it, so the motion rows do too. A target key is
+  // the nearest id'd ancestor-or-self plus child indices (#c5-total/1), so match on its head.
   const keys = new Set(info.ids.map((i) => `#${i}`));
-  const animates = (t: string) => keys.has(t) || t.startsWith(`#${id}/`);
+  const animates = (t: string) => keys.has(t.split('/')[0]!);
   const rows = talkCues(talk, recordTalk(talk)).filter((r) => r.targets.some(animates));
-  const cut = info.html.length - MAX_HTML;
+  const kept = cutAt(info.html, MAX_HTML);
   const made = info.made ? `made by ${info.made === 'claude' ? 'Claude' : 'the app'}` : 'made by the author';
   return [
     `#${id} in ${info.scene} (root #${info.root}), ${made}.`,
     `Ids inside: ${truncate(info.ids.join(', '), MAX_HTML)}.`,
-    cut > 0 ? `${info.html.slice(0, MAX_HTML)}\n(${cut} more characters cut; Read ${info.scene} for the rest)` : info.html,
+    kept.length < info.html.length ? `${kept}\n(${info.html.length - kept.length} more characters cut; Read ${info.scene} for the rest)` : info.html,
     info.builds.length ? `Builds (${info.builds.length}) naming it or an element inside:` : 'Builds: none.',
     ...info.builds.map(buildLine),
     rows.length ? `Motion rows (${rows.length}) animating it or an element inside. Columns: beat, origin and method, beat time, source, editability.` : 'Motion rows: none.',
