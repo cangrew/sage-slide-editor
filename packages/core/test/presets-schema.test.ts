@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parsePreset, KEYFRAME_PROPS, cssProblem } from '../src/index.ts';
 
@@ -92,5 +93,17 @@ describe('presets schema', () => {
     expect(parsePreset({ ...flyIn(), made: 'app' }).preset?.made).toBe('app');
     expect(parsePreset({ ...flyIn(), made: 'claude' }).preset?.made).toBe('claude');
     expect(parsePreset({ ...flyIn(), made: 'gpt' }).problems[0]).toMatch(/^made: /);
+  });
+});
+
+describe('the presets.get fixture', () => {
+  // app-core's preset editor copies KEYFRAME_PROPS and checks its copy against this same fixture.
+  const url = new URL('../../../tests/rpc/presets/presets.get.response.json', import.meta.url);
+  const doc = (JSON.parse(readFileSync(url, 'utf8')) as { result: { doc: { calls: { kf: object[] }[] } } }).result.doc;
+
+  it('parses and keyframes only whitelisted properties', () => {
+    expect(parsePreset(doc).problems).toEqual([]);
+    const used = doc.calls.flatMap(c => c.kf.flatMap(k => Object.keys(k)));
+    expect(used.filter(p => !(KEYFRAME_PROPS as readonly string[]).includes(p))).toEqual([]);
   });
 });
