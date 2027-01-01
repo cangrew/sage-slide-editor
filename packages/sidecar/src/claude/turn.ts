@@ -104,6 +104,13 @@ export class ClaudeTurnRecorder {
     if (entry) this.entries = new Map(this.entries).set(rel, { ...entry, mixed: true });
   }
 
+  /** The digest of `rel`'s before-text when only Claude has written it this turn, else null. */
+  cleanBefore(rel: string): string | null {
+    const entry = this.entries.get(rel);
+    if (!entry || entry.mixed || !entry.before.ok || entry.before.text === null) return null;
+    return textDigest(entry.before.text);
+  }
+
   /** Reads every captured file's after-text, classifies the files and resets the recorder. */
   finish(readAfter: ReadFile): TurnRecord {
     const record: TurnRecord = { turn: this.turn, files: [], excluded: [] };

@@ -110,6 +110,8 @@ public enum SidecarProtocol {
     public struct ChangedParams: Codable, Equatable, Sendable {
         public var paths: [String]
         public var source: ChangeSource
+        /// With source claude: the paths whose undo entries may survive (talk.revert rebases them).
+        public var rebasable: [String]?
     }
 
     public struct BuiltParams: Codable, Equatable, Sendable {
