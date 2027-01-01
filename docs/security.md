@@ -78,7 +78,13 @@ Source: `talk.compose` in `packages/sidecar/src/main.ts`, `COMPOSE_COMMON` in `p
 
 | Threat | Mitigation | Test |
 |---|---|---|
-| An RPC caller claims an element was made by Claude | `made` over RPC may only be `'app'`; only in-process callers pass `'claude'` | security.test.ts "talk.compose refuses made 'claude' from an RPC caller"; compose.test.ts |
+| An RPC caller claims, through talk.compose, that an element was made by Claude | talk.compose `made` over RPC may only be `'app'`; only in-process callers pass `'claude'` | security.test.ts "talk.compose refuses made 'claude' from an RPC caller"; compose.test.ts |
+| An RPC caller claims it through talk.edit instead | **Open gap, not mitigated.** talk.edit `insertElement` accepts `made: 'claude'` (`EDIT_ARGS` uses `MADE_BY`; the `insertElement-claude` fixture ships it), and `setAttr` accepts `data-made` with any value; both write `data-made="claude"` | none yet; to be filed as its own fix PR before the release sprint |
+
+Note on the gap: the op shape itself must keep `'claude'`, because Claude's in-process tools
+(F5.9) force made 'claude' on insertElement. The fix is a check on the RPC entry point only, for
+insertElement `made` and for setAttr `data-made`, with the fixture, docs/rpc.md and the app-core
+schema updated, plus a security.test.ts case for each.
 
 ## Canvas page messages
 
