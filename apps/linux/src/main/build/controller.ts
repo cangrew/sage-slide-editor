@@ -79,6 +79,13 @@ export class BuildController {
 
 type Finder = (builds: Builds, sel: string, known: KnownPresets) => number;
 interface At { ref: string; index: number }
+type Side = 'entrance' | 'exit';
+
+/** A preset step of sel whose category the catalog does not know, so it may already be the wanted entrance or exit. */
+const hasUnknownPreset = (builds: Builds, sel: string, known: KnownPresets): boolean => builds.some((s) => {
+  const step = s as { sel?: unknown; preset?: unknown; effect?: unknown } | null;
+  return step?.sel === sel && typeof step.preset === 'string' && step.effect === undefined && !known.has(step.preset);
+});
 
 /** The new builds of every beat that build.timing changes, in the order they first change. */
 export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownPresets): Map<string, Builds> {
@@ -92,19 +99,22 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     if (beat.malformedBuilds !== undefined) throw new Error(`The builds of beat ${ref} are not a list; fix talk.json first.`);
     return beat.builds ?? [];
   };
+  // Searching skips malformed beats, so one bad beat only refuses the edits that write to it.
+  const readable = (): string[] => spine.refs.filter((ref) => out.has(ref) || spine.locate(ref)?.beat?.malformedBuilds === undefined);
   const find = (of: Finder): At | undefined => {
-    for (const ref of spine.refs) {
+    for (const ref of readable()) {
       const index = of(builds(ref), sel, known);
       if (index >= 0) return { ref, index };
     }
     return undefined;
   };
-  const place = (side: TimingSide, of: Finder, effect: 'in' | 'out'): At => {
+  const place = (side: TimingSide, of: Finder, kind: Side): At => {
     const at = find(of);
     if (!at) {
-      if (!side.beat) throw new Error(`${sel} has no ${effect === 'in' ? 'entrance' : 'exit'} yet: choose a beat.`);
+      if (!side.beat) throw new Error(`${sel} has no ${kind} yet: choose a beat.`);
+      if (readable().some((ref) => hasUnknownPreset(builds(ref), sel, known))) throw new Error(`${sel} has a preset step of an unknown kind; fix its ${kind} in talk.json first.`);
       const before = builds(side.beat);
-      out.set(side.beat, addStep(before, { sel, effect }));
+      out.set(side.beat, addStep(before, { sel, effect: kind === 'entrance' ? 'in' : 'out' }));
       return { ref: side.beat, index: before.length };
     }
     if (!side.beat || side.beat === at.ref) return at;
@@ -112,14 +122,16 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     out.set(at.ref, moved.from).set(side.beat, moved.to);
     return { ref: side.beat, index: moved.to.length - 1 };
   };
-  const edit = (side: TimingSide, of: Finder, effect: 'in' | 'out'): void => {
-    const at = place(side, of, effect);
+  const edit = (side: TimingSide, of: Finder, kind: Side): void => {
+    // A preset of another kind (or none known) would leave a step that entranceOf and exitOf cannot find again.
+    if (side.preset && known.get(side.preset) !== kind) throw new Error(`${side.preset} is not a known ${kind} preset.`);
+    const at = place(side, of, kind);
     if (side.preset) out.set(at.ref, replacePreset(builds(at.ref), at.index, side.preset, side.params));
     if (side.t !== undefined || side.dur !== undefined) out.set(at.ref, setTiming(builds(at.ref), at.index, { t: side.t, dur: side.dur }));
   };
-  if (args.appears) edit(args.appears, entranceOf, 'in');
+  if (args.appears) edit(args.appears, entranceOf, 'entrance');
   if (args.leaves === 'never') {
-    for (const ref of spine.refs) if (exitOf(builds(ref), sel, known) >= 0) out.set(ref, removeExit(builds(ref), sel, known));
-  } else if (args.leaves) edit(args.leaves, exitOf, 'out');
+    for (const ref of readable()) if (exitOf(builds(ref), sel, known) >= 0) out.set(ref, removeExit(builds(ref), sel, known));
+  } else if (args.leaves) edit(args.leaves, exitOf, 'exit');
   return out;
 }

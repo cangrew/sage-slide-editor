@@ -7,17 +7,19 @@ import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { BuildController, LOCKED_TIMING_STATUS, PLAYING_STATUS } from '../src/main/build/controller.ts';
 
-function spineWith(a: unknown[], b: unknown[] = []): SpineSnapshot {
+function spineWith(a: unknown, b: unknown = []): SpineSnapshot {
   const beats = [{ id: 'a', label: 'A', builds: a }, { id: 'b', label: 'B', builds: b }];
   return SpineSnapshot.parse(JSON.stringify({ chapters: [{ id: 'c1', label: 'One', beats }] }));
 }
+
+const KNOWN = new Map([['fly-in', 'entrance'], ['fly-out', 'exit']] as const);
 
 function setup(editable = true, spine = spineWith([])) {
   const store = new Store<AppState>(initialState);
   const gate = { editable, locked: false };
   const applied: EditOp[] = [];
   const ctl = new BuildController({
-    store, editable: () => gate.editable, spine: () => spine, timingLocked: () => gate.locked,
+    store, editable: () => gate.editable, spine: () => spine, timingLocked: () => gate.locked, known: () => KNOWN,
     apply: async (op) => { applied.push(op); return {} as never; },
   });
   return { store, gate, ctl, applied };
@@ -166,5 +168,51 @@ describe('BuildController.timing', () => {
     expect(ok).toBe(false);
     expect(applied).toEqual([]);
     expect(store.state.status).toBe(LOCKED_TIMING_STATUS);
+  });
+
+  it('finds a preset entrance again after the swap and moves it', async () => {
+    // Arrange: the entrance is already a Fly In preset step.
+    const flyIn = { sel: '#x', t: 1.5, preset: 'fly-in' };
+    const { ctl, applied } = setup(true, spineWith([flyIn]));
+    await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    // Assert: moved, not duplicated as a new effect step.
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [{ ...flyIn }] } },
+      ] },
+    }]);
+  });
+
+  it.each([
+    { leaves: { preset: 'fly-in' } },
+    { appears: { preset: 'fly-out' } },
+    { appears: { preset: 'mystery' } },
+  ])('refuses a preset of the wrong or unknown kind %j', async (side) => {
+    const { store, ctl, applied } = setup(true, spineWith([entrance, exit]));
+    const ok = await ctl.timing({ id: 'x', ...side });
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/is not a known (entrance|exit) preset/);
+  });
+
+  it('does not add a second entrance beside a preset step of unknown kind', async () => {
+    const { store, ctl, applied } = setup(true, spineWith([{ sel: '#x', t: 0, preset: 'mystery' }]));
+    const ok = await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/unknown kind/);
+  });
+
+  it('edits timing in valid beats when another beat is malformed', async () => {
+    // Arrange: beat b's builds are not a list.
+    const { ctl, applied } = setup(true, spineWith([entrance, exit], { bad: true }));
+    const moved = await ctl.timing({ id: 'x', appears: { t: 1 } });
+    const never = await ctl.timing({ id: 'x', leaves: 'never' });
+    expect([moved, never]).toEqual([true, true]);
+    expect(applied).toEqual([
+      { op: 'setBuilds', args: { ref: 'c1.a', builds: [{ ...entrance, t: 1 }, exit] } },
+      { op: 'setBuilds', args: { ref: 'c1.a', builds: [entrance] } },
+    ]);
   });
 });
