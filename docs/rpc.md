@@ -483,6 +483,29 @@ interface FontInfo { id: string /* Fontsource id */; family: string; category: s
 | -32030 | ThemeInvalid | The theme does not validate. `data.problems`: `field.path: message` |
 | -32031 | FontFailed | A font is not in the catalog (or not embeddable), lacks the weight/style/subset, could not be downloaded, or is not woff2. `data.code`: `unknown-font`, `variant`, `network`, `not-woff2` |
 
+## Build
+
+Direct building: reading one element of the open talk and adding image bytes to its
+`assets/` (`talk.compose` joins later). Its own section of `protocol.ts` (`BuildMethods`,
+`buildParamCheckers`, `buildResultCheckers`), not in `METHOD_NAMES`; fixtures in
+`tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
+`data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.element` | `{id}` (no `#`) | `{scene, root, html, ids: string[], made: 'app'\|'claude'\|null, builds: {beat, index, step}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+
+- **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
+  `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
+  `made` is its `data-made` value (null for hand-written markup); `builds` are the talk.json
+  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names the
+  element or a descendant.
+- **assets.add.** The app reads the file the person chose and sends its bytes; the params have
+  no path, so the sidecar never reads a path taken from RPC. `name` is used for the slug only
+  and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
+  natural size in CSS pixels; the same bytes again return `existed: true` and write nothing.
+
 ## Setup (Phase 6)
 
 The onboarding sheet's checks and the render browser download (docs/packaging.md). Source:
