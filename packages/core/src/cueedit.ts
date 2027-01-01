@@ -2,12 +2,11 @@
 //
 // locateCue finds a cue by its CueKey among the beat's staticCues, guarded by its text (cue-stale).
 // setCue rewrites t, dur and the method within EFFECT_FAMILIES, writing only through literalSource.
-import { parseExpressionAt } from 'acorn';
 import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type StaticCue } from './cues.ts';
 import { assertLiteralCall, literalSource, methodAllowed } from './cuewrite.ts';
 import { locate, type SpineSources } from './edit-spine.ts';
 import type { SourceFile } from './load.ts';
-import { beatParam, numLit, type N } from './motionast.ts';
+import { beatParam, callSites, numLit, type N } from './motionast.ts';
 import { parseScript, registrations } from './motionsrc.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
@@ -24,7 +23,10 @@ export function locateCue(src: SpineSources, ref: string, key: CueKey): LocatedC
   const cue = reg && bName ? staticCues(file.text, reg).find((c) => sameKey(c.key, key)) : undefined;
   if (!cue || !bName) throw new EditError('cue-not-found', `no ${key.method} cue #${key.nth} for ${key.sel ?? 'no selector'} in ${ref}`);
   if (cue.key.text !== key.text) throw new EditError('cue-stale', `the ${key.method} cue in ${ref} changed since it was read`);
-  return { file, cue, call: parseExpressionAt(file.text, cue.start, { ecmaVersion: 'latest' }) as N, bName };
+  // The exact call node: re-parsing from cue.start would read `B.in(...), x` as a sequence.
+  const call = callSites(fn!, bName).find((s) => s.call.start === cue.start && s.call.end === cue.end)?.call;
+  if (!call) throw new EditError('cue-not-found', `the ${key.method} cue in ${ref} has no call node`);
+  return { file, cue, call, bName };
 }
 
 const sameKey = (a: CueKey, b: CueKey) => a.method === b.method && a.sel === b.sel && a.nth === b.nth;
@@ -72,6 +74,7 @@ function timePatch({ file, cue, call }: LocatedCue, field: 't' | 'dur', v: numbe
     ? (opts.properties as N[]).filter((p) => (p.key?.name ?? p.key?.value) === field).at(-1)
     : undefined;
   const lit = numLit(prop?.value);
+  // Adding a missing dur key (editable lists it) is E3.2's option-key insertion.
   if (!lit) throw new EditError('cue-no-slot', `this ${cue.key.method} cue has no literal ${field} to rewrite`);
   // Other option values may be computed, so only the positional slot is re-checked as written.
   return { patch: { file: file.path, range: [lit.start, lit.end], newText }, index: null };

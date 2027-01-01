@@ -80,7 +80,9 @@ function parseCall(text: string, start: number): N {
 /** Re-parse the patched call at range and check it is `B.<method>(...)` with literal written arguments. */
 export function assertLiteralCall(text: string, range: readonly [number, number], opts: LiteralCallOptions = {}): void {
   const [start, end] = range;
-  const call = parseCall(text, start);
+  // Parse only up to end, so a call followed by `, x` or `|| x` is not read as a larger expression.
+  const parsed = parseCall(text.slice(0, end), start);
+  const call = parsed.type === 'ChainExpression' ? parsed.expression as N : parsed;
   if (call.type !== 'CallExpression' || call.end !== end) throw unsafe('the patched range is not exactly one call');
   const c = call.callee as N;
   const isDirect = c.type === 'MemberExpression' && !c.computed && c.object.type === 'Identifier'

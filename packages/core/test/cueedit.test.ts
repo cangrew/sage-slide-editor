@@ -87,6 +87,27 @@ describe('locateCue and setCue refusals', () => {
   });
 });
 
+describe('setCue on a cue inside a larger expression', () => {
+  const body = "  B.in('#h', 0.5), B.show('#p', 1);\n  foo(B.in('#p', 0.5), 2);\n  B.out('#h', 0.5) || 0;\n  B?.out('#p', 0.5);";
+  const t = oneChapter([['x', body]], SCENE), src = spineSources(t), texts = textsOf(t);
+
+  it.each([
+    [key('in', '#h', "B.in('#h', 0.5)"), "B.in('#h', 1), B.show('#p', 1);"],
+    [key('in', '#p', "B.in('#p', 0.5)"), "foo(B.in('#p', 1), 2);"],
+    [key('out', '#h', "B.out('#h', 0.5)"), "B.out('#h', 1) || 0;"],
+    [key('out', '#p', "B?.out('#p', 0.5)"), "B?.out('#p', 1);"],
+  ])('retimes %j', (k, want) => {
+    const e = setCue(src, 'c.x', k, { t: 1 });
+    const out = applyToTexts(texts, e.patches);
+    expect(Object.values(out).join('\n')).toContain(want);
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  it('refuses a dur with no options slot with cue-no-slot until E3.2 inserts option keys', () => {
+    expect(codeOf(() => setCue(src, 'c.x', key('in', '#h', "B.in('#h', 0.5)"), { dur: 2 }))).toBe('cue-no-slot');
+  });
+});
+
 describe('setCue and the recorder', () => {
   it('moves the recorded start of the call', () => {
     const t = oneChapter([['x', "  B.in('#h', 0.5, { dur: 1 });"]], SCENE), texts = textsOf(t);
