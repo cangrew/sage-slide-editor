@@ -103,8 +103,78 @@ describe('setCue on a cue inside a larger expression', () => {
     expect(applyToTexts(out, e.inverse)).toEqual(texts);
   });
 
-  it('refuses a dur with no options slot with cue-no-slot until E3.2 inserts option keys', () => {
-    expect(codeOf(() => setCue(src, 'c.x', key('in', '#h', "B.in('#h', 0.5)"), { dur: 2 }))).toBe('cue-no-slot');
+  it('inserts the options argument for a dur with no options slot', () => {
+    const e = setCue(src, 'c.x', key('in', '#h', "B.in('#h', 0.5)"), { dur: 2 });
+    expect(applyToTexts(texts, e.patches)['beats/c.js']).toContain("B.in('#h', 0.5, { dur: 2 }), B.show('#p', 1);");
+  });
+});
+
+describe('setCue options', () => {
+  const multi = "{\n    dur: 1,\n    y: 20,\n  }";
+  const rows: [string, string, Record<string, unknown>, string][] = [
+    ['replaces a value', "B.in('#h', 1, { dur: 1, y: 20 })", { y: 5 }, "B.in('#h', 1, { dur: 1, y: 5 })"],
+    ['appends a key', "B.in('#h', 1, { dur: 1 })", { ease: 'inOut' }, `B.in('#h', 1, { dur: 1, ease: "inOut" })`],
+    ['removes a middle key', "B.in('#h', 1, { dur: 1, y: 20, x: 3 })", { y: null }, "B.in('#h', 1, { dur: 1, x: 3 })"],
+    ['removes a final key', "B.in('#h', 1, { dur: 1, y: 20 })", { y: null }, "B.in('#h', 1, { dur: 1 })"],
+    ['removes the last key leaving {}', "B.in('#h', 1, { y: 20 })", { y: null }, "B.in('#h', 1, {})"],
+    ['removes every key leaving {}', "B.in('#h', 1, { dur: 1, y: 20 })", { dur: null, y: null }, "B.in('#h', 1, {})"],
+    ['inserts the options argument', "B.in('#h', 1)", { y: 0, op: 0.5 }, "B.in('#h', 1, { y: 0, op: 0.5 })"],
+    ['adds to an empty object', "B.in('#h', 1, {})", { x: -4 }, "B.in('#h', 1, { x: -4 })"],
+    ['ignores removing a missing key', "B.in('#h', 1)", { y: null }, "B.in('#h', 1)"],
+    ['replaces a repeated key at its last occurrence', "B.in('#h', 1, { y: 1, y: 2 })", { y: 3 }, "B.in('#h', 1, { y: 1, y: 3 })"],
+    ['removes every occurrence of a repeated key', "B.in('#h', 1, { y: 1, dur: 2, y: 3 })", { y: null }, "B.in('#h', 1, { dur: 2 })"],
+    ['replaces in a multi-line object', `B.in('#h', 1, ${multi})`, { y: 7 }, "B.in('#h', 1, {\n    dur: 1,\n    y: 7,\n  })"],
+    ['appends to a multi-line object', `B.in('#h', 1, ${multi})`, { x: 2 }, "B.in('#h', 1, {\n    dur: 1,\n    y: 20,\n    x: 2,\n  })"],
+    ['removes from a multi-line object', `B.in('#h', 1, ${multi})`, { dur: null }, "B.in('#h', 1, {\n    y: 20,\n  })"],
+    ['removes the final key of a multi-line object', `B.in('#h', 1, ${multi})`, { y: null }, "B.in('#h', 1, {\n    dur: 1,\n  })"],
+    ['escapes a string value', "B.in('#h', 1)", { ease: '</script>' }, `B.in('#h', 1, { ease: "\\u003c/script>" })`],
+    ['writes count options after its positionals', "B.count('#h', 1, 2, 10)", { from: 5 }, "B.count('#h', 1, 2, 10, { from: 5 })"],
+  ];
+
+  it.each(rows)('%s', (_name, call, opts, want) => {
+    const t = oneChapter([['x', `  ${call};`]], SCENE), texts = textsOf(t);
+    const method = call.slice(2, call.indexOf('('));
+    const e = setCue(spineSources(t), 'c.x', key(method, '#h', call), { opts } as never);
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/c.js']).toContain(`  ${want};`);
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  it('combines a retime, a swap and options into one reversible edit', () => {
+    const t = oneChapter([['x', "  B.in('#h', 1, { dur: 1, y: 20 });"]], SCENE), texts = textsOf(t);
+    const e = setCue(spineSources(t), 'c.x', key('in', '#h', "B.in('#h', 1, { dur: 1, y: 20 })"), { t: 2, method: 'out', opts: { y: null, x: 1 } });
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/c.js']).toContain("B.out('#h', 2, { dur: 1, x: 1 });");
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  it('adds an option on issta26 tools.rr and reverts byte-identically', () => {
+    const t = loadTalk(ISSTA), texts = textsOf(t);
+    const e = setCue(spineSources(t), 'tools.rr', key('in', '#c5-eye', "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })"), { opts: { ease: 'inOut', y: null } });
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/tools.js']).toContain(`B.in('#c5-eye', 0.4, { dur: 0.8, ease: "inOut" });`);
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  const body = "  B.hide('#h', 1);\n  B.in('#h', 1, { ...o });\n  B.anim('#p', 1, 2);\n  B.in('#p', 1, { y: 1 });";
+  const src = spineSources(oneChapter([['x', body]], SCENE));
+  const inP = key('in', '#p', "B.in('#p', 1, { y: 1 })");
+  it.each([
+    ['an unsafe value', inP, { y: { toString: 1 } }, 'cue-unsafe-value'],
+    ['a value of the wrong type', inP, { y: '1); alert(1' }, 'cue-unsafe-value'],
+    ['a non-finite number', inP, { y: Number.POSITIVE_INFINITY }, 'cue-unsafe-value'],
+    ['a prototype key', inP, JSON.parse('{"__proto__": 1}'), 'cue-bad-field'],
+    ['an unknown key', inP, { 'y: 1, z': 2 }, 'cue-bad-field'],
+    ['a method with no options slot', key('hide', '#h', "B.hide('#h', 1)"), { y: 1 }, 'cue-no-options-slot'],
+    ['a missing positional before the options slot', key('anim', '#p', "B.anim('#p', 1, 2)"), { ease: 'in' }, 'cue-no-options-slot'],
+    ['a spread in the options', key('in', '#h', "B.in('#h', 1, { ...o })"), { y: 1 }, 'cue-spread'],
+  ])('refuses %s', (_name, k, opts, code) => {
+    expect(codeOf(() => setCue(src, 'c.x', k, { opts } as never))).toBe(code);
+  });
+
+  it('refuses an options key on a loop row with cue-locked', () => {
+    const s = spineSources(oneChapter([['x', "  [1].forEach((i) => B.in('#p', i));"]], SCENE));
+    expect(codeOf(() => setCue(s, 'c.x', key('in', '#p', "B.in('#p', i)"), { opts: { y: 1 } }))).toBe('cue-locked');
   });
 });
 
