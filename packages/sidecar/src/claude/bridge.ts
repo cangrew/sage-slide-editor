@@ -27,6 +27,7 @@ import type {
 } from '../protocol.ts';
 import type { Log } from '../rpc.ts';
 import { locateBeat } from './beat-locator.ts';
+import { contextPreamble } from './context.ts';
 import { chromiumFrames, type FrameRenderer } from './frames.ts';
 import { resolveMaterials, type Materials } from './materials.ts';
 import { absFrom, relInside, truncate } from './paths.ts';
@@ -50,6 +51,12 @@ export const SYSTEM_APPEND = [
   'Use the academic-talk-film skill for the format, style and voice. Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json). For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font.',
   'Do not start browsers, servers or headless Chrome yourself. Keep replies short; the user sees your tool calls.',
 ].join('\n');
+
+/** The message Claude reads: the [Context] block, the user's text, then the attached files. */
+function composeText(root: string, p: ClaudeSendParams): string {
+  const files = p.attachments?.length ? `\n\nAttached files:\n${p.attachments.map((a) => `- ${absFrom(root, a)}`).join('\n')}` : '';
+  return `${p.context ? contextPreamble(p.context) : ''}${p.text}${files}`;
+}
 
 /** The slice of the sidecar the bridge needs. */
 export interface BridgeHost {
@@ -195,7 +202,8 @@ export class ClaudeBridge {
 
   async send(p: ClaudeSendParams): Promise<ClaudeSendResult> {
     if (this.closed) throw new Error('the Claude bridge is closed');
-    this.opts.trace?.({ kind: 'send', text: p.text });
+    const text = composeText(this.host.root, p);
+    this.opts.trace?.({ kind: 'send', text });
     if (this.live && !this.running && this.live.spent > 0) await this.recycle();
     if (p.effort) this.effortLevel = p.effort;
     // Mid-request the change waits for the next message (a restart would end the running request).
@@ -203,9 +211,6 @@ export class ClaudeBridge {
     if (p.model) this.modelId = p.model;
     if (this.live && !this.running && this.live.model !== this.modelId) await this.switchModel(this.live);
     const live = await this.ensureLive();
-    const text = p.attachments?.length
-      ? `${p.text}\n\nAttached files:\n${p.attachments.map((a) => `- ${absFrom(this.host.root, a)}`).join('\n')}`
-      : p.text;
     this.turns += 1;
     this.running = true;
     this.sawResult = false;
