@@ -4,6 +4,7 @@ import type { App } from '../app.ts';
 import { element } from '@sage/app-core/build-protocol';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
+import { knownPresets } from '../../shared/state/animations.ts';
 
 const features = new WeakMap<App, BuildController>();
 
@@ -20,8 +21,7 @@ export function installBuild(app: App): void {
     editable: () => app.editing.editable,
     spine: () => app.editing.currentSpine,
     apply: (op) => app.editing.apply(op),
-    // TODO(B6.1c): pass `known` from the catalog state that presets.list loads. Until then every
-    // preset is unknown here, so build.timing refuses preset swaps and preset steps.
+    known: () => knownPresets(app.store.state.animations.catalog),
     element: (id) => {
       const client = app.sidecar.current?.client;
       return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));

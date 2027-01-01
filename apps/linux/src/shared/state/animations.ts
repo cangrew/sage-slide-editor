@@ -1,6 +1,7 @@
 // The Animation pane and the preset catalog the Timing picker reads (Direct Building B6).
-// This feature's slice of AppState (AppState['animations']). Plain data only: the main process
-// fills the catalog from presets.list (animations/install.ts).
+// This feature's slice of AppState (AppState['animations']): plain data, plus the pure catalog
+// lookups both processes read. The main process fills the catalog from presets.list (animations/install.ts).
+import type { KnownPresets, PresetCategory } from '@sage/app-core/animation-model';
 
 /** Where a preset comes from; a talk preset shadows a library or built-in one with its id. */
 export type PresetScope = 'builtin' | 'library' | 'talk';
@@ -37,3 +38,25 @@ export interface AnimationsState {
 export const initialAnimations: AnimationsState = {
   catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0,
 };
+
+const SCOPE_RANK: Readonly<Record<PresetScope, number>> = { builtin: 0, library: 1, talk: 2 };
+
+/** One card per id, a talk preset over a library one over a built-in, in the order ids first appear. */
+function resolvedCatalog(catalog: readonly PresetCardView[]): PresetCardView[] {
+  const byId = new Map<string, PresetCardView>();
+  for (const p of catalog) {
+    const had = byId.get(p.id);
+    if (!had || SCOPE_RANK[p.scope] > SCOPE_RANK[had.scope]) byId.set(p.id, p);
+  }
+  return [...byId.values()];
+}
+
+/** The resolved catalog by id, as the step model and build.timing read it. */
+export function knownPresets(catalog: readonly PresetCardView[]): KnownPresets {
+  return new Map(resolvedCatalog(catalog).map((p) => [p.id, p.category as PresetCategory]));
+}
+
+/** The presets the Appears or Leaves picker offers. */
+export function presetChoices(catalog: readonly PresetCardView[], category: 'entrance' | 'exit'): PresetCardView[] {
+  return resolvedCatalog(catalog).filter((p) => p.category === category);
+}
