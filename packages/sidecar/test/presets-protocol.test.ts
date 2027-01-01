@@ -175,7 +175,7 @@ describe('presets.* handlers', () => {
     expect((await call('talk.open', { path: talk.root, watch: false })).error).toBeUndefined();
     const r = await ok('presets.list');
     expect(ids(r).filter((x) => !x.startsWith('builtin:'))).toEqual(['talk:pulse', 'library:wipe-out']);
-    expect((r as unknown as PresetsListResult).presets.find((p) => p.id === 'pulse')).toMatchObject({ made: 'claude', category: 'emphasis', dur: 0.4 });
+    expect((r as unknown as PresetsListResult).presets.find((p) => p.id === 'pulse' && p.scope === 'talk')).toMatchObject({ made: 'claude', category: 'emphasis', dur: 0.4 });
   });
 
   it('reports a talk preset that shadows a built-in and drops a talk id over 128 characters', async () => {
@@ -214,8 +214,8 @@ describe('presets.* handlers', () => {
 
   it('answers an unknown id or an invalid doc with PresetInvalid', async () => {
     const fixture = (load('error.preset-invalid.json') as { error: unknown }).error;
-    expect((await call('presets.get', { id: 'fly-out', scope: 'builtin' })).error).toEqual(fixture);
-    for (const params of [{ id: 'fly-out', scope: 'builtin' }, { id: 'nope', scope: 'talk' }, { id: 'fly-in', scope: 'library' }, { doc: { format: 'sage-preset/1' } }]) {
+    expect((await call('presets.get', { id: 'fly-nowhere', scope: 'builtin' })).error).toEqual(fixture);
+    for (const params of [{ id: 'fly-nowhere', scope: 'builtin' }, { id: 'nope', scope: 'talk' }, { id: 'fly-in', scope: 'library' }, { doc: { format: 'sage-preset/1' } }]) {
       const { error } = await call('presets.expand', params);
       expect(error?.code, JSON.stringify(params)).toBe(PresetErrorCode.PresetInvalid);
       expect(error?.data?.problems?.length).toBeGreaterThan(0);

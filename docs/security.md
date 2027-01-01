@@ -1,0 +1,86 @@
+# Security review: the build surface
+
+Threat model and checklist for every path where untrusted input reaches a write, a read or a
+render. Untrusted input here is: talk files Claude wrote, the canvas page that runs talk JS,
+imported presets, and files the person dropped or chose. Each line names its threat, its
+mitigation in the code, and the test that pins it. `security.test.ts` is
+`packages/sidecar/test/security.test.ts`, which drives the real sidecar over JSON-RPC on a temp
+copy of `fixtures/issta26`. Later reviews add their own sections (B11.1, C4.12, D9.1, F8.1);
+A11.2 signs off the release.
+
+Signed off against the code for A11.1 (#233).
+
+## assets.add
+
+Source: `packages/sidecar/src/build/assets.ts`, `buildParamCheckers['assets.add']` in
+`protocol.ts`; A5.4, A5.6.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A request makes the sidecar read an arbitrary file | Params are exactly `{name, data}`; the bytes come from the app, never a path | security.test.ts "reads no path from the request" |
+| The name walks out of assets/ | `name` may not hold `/`, `\` or NUL; it only feeds the slug | "refuses a name that is a path" |
+| The name injects markup or odd file names | `assetSlug`: lowercase `[a-z0-9-]`, at most 40 chars, plus sha8 | "slugs the name into assets/" |
+| An SVG carries script | `checkFragment(svg, 'svg-file')` allowlist before any write (unsafe-svg) | "refuses a scripted SVG" |
+| A huge payload exhausts memory or disk | base64 checked to at most 20 MB decoded before decoding | "refuses data over 20 MB" |
+| A symlinked assets/ (or file) redirects the write outside the talk | `guardReal` lstat and realpath checks (unsafe-asset-dir); nothing is written | "refuses to write through a symlinked assets/" |
+| Large inlined assets make the public page heavy | publish warns: publish-asset-large over 5 MB, publish-size-large over 25 MB total | "publish warns when it inlines an asset over 5 MB"; core publish.test.ts |
+
+## pasteElement and duplicate
+
+Source: `pasteElement` in `packages/core/src/edit-html.ts`, `checkFragment` in `safe-html.ts`;
+A2.7a, A2.7b. Not on the wire yet: A2.8c wires pasteElement and later compose adds duplicate,
+each adding its RPC case to security.test.ts.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| Pasted HTML carries script, iframes, handlers or script URLs | parse5 allowlist of tags, attributes and URL forms (unsafe-html) | core edit-html.test.ts "refuses an unsafe fragment, naming the offender"; safe-html.test.ts |
+| Several roots or loose text slip past the single-element rule | exactly one top-level element | core edit-html.test.ts "refuses more than one root, no root, loose text, a taken id and a bad root" |
+| An inserted image points outside the talk (the wired neighbour) | `insertElement` src must be a talk file (unsafe-attr) | security.test.ts "insertElement refuses an image src outside the talk" |
+
+## setAttr
+
+Source: `setAttr` in `packages/core/src/edit-html.ts`; A2.12.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| An event handler attribute runs code | names matching `on*` in any case are refused (unsafe-attr) | security.test.ts "setAttr refuses onclick", "refuses ONLOAD" |
+| srcdoc embeds a document | `srcdoc` is refused | "refuses srcdoc" |
+| A script URL in src, href, xlink:href, poster, action or formaction | `javascript:`, `vbscript:`, `data:text/html` refused after trimming, any case | "refuses href", "refuses src" |
+
+## Preset import
+
+Source: `packages/sidecar/src/presets/library.ts` and `rpc.ts`, `packages/core/src/presets/`;
+B1.1 to B1.3, B4.4a, B4.4b, B4.6.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A huge preset text exhausts memory | `presets.import` text capped at 64 KB (InvalidParams); library files too | security.test.ts "refuses text over 64 KB" |
+| Deep nesting overflows the stack | `tooDeep` refuses nesting past 16 before parsing | "refuses nesting past the depth cap" |
+| An expression runs code | `expr.ts` is a tokenizer and Pratt parser: no eval, no Function, arithmetic only | "expands no calls for alert(1)"; core presets-expr.test.ts "rejects injection strings" |
+| An identifier reaches prototypes or globals | only declared params and enum fields resolve; `__proto__`, `constructor`, `prototype` refused | "expands no calls for constructor", "process.env", "distance.__proto__" |
+| A CSS value ends its declaration or loads a URL | `cssProblem`: no url(), expression(), javascript:, @import, quotes, `;`, `<`, `>` | core presets-schema.test.ts |
+
+Note: import stores a preset whose expressions do not evaluate; it is never run as code, and
+`presets.expand` returns `calls: null` with the reason.
+
+## Batch cost
+
+Source: `foldEdits` in `packages/sidecar/src/edit.ts`, `MAX_BATCH_OPS` in `protocol.ts`; A1.1.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A batch with unbounded steps ties up the sidecar | 1 to 200 steps (InvalidParams on the wire, batch-size inside) | security.test.ts "refuses more than 200 steps" |
+| Every step re-records the talk (quadratic cost) | the runtime-text recording runs once per batch, again only after a motion file changes | sidecar edit.test.ts "records the talk once for 50 setText steps, and still refuses runtime text"; security.test.ts "applies 200 steps as one undo step" |
+
+## Compose made
+
+Source: `talk.compose` in `packages/sidecar/src/main.ts`, `COMPOSE_COMMON` in `protocol.ts`; A7.5.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| An RPC caller claims an element was made by Claude | `made` over RPC may only be `'app'`; only in-process callers pass `'claude'` | security.test.ts "talk.compose refuses made 'claude' from an RPC caller"; compose.test.ts |
+
+## Canvas page messages
+
+Placeholder: the messages the canvas page (which runs talk JS) sends to the app are reviewed in
+A11.1b.
