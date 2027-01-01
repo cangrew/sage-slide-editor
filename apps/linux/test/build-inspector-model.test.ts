@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import {
-  THEME_TOKENS, arrowColorCommit, arrowColorOp, arrowHeadOp, arrowValues, arrowWidthOp, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, tokenOf,
+  THEME_TOKENS, arrowColorCommit, arrowCurrent, arrowColorOp, arrowHeadOp, arrowValues, arrowWidthOp, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, tokenOf,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { readArrow, template } from '../../../packages/core/src/primitives.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, type BuildControllerOptions } from '../src/main/build/controller.ts';
@@ -241,8 +242,10 @@ describe('arrow values', () => {
     // Act and Assert
     expect(arrowHeadOp('a1', v, 'both')).toStrictEqual({ op: 'setArrow', args: { id: 'a1', ...ends, head: 'both' } });
     expect(arrowWidthOp('a1', v, 6)).toStrictEqual({ op: 'setArrow', args: { id: 'a1', ...ends, width: 6 } });
-    expect(arrowWidthOp('a1', v, 40).args).toMatchObject({ width: 24 });
-    expect(arrowWidthOp('a1', v, 0.2).args).toMatchObject({ width: 1 });
+    expect(arrowWidthOp('a1', v, 40)?.args).toMatchObject({ width: 24 });
+    expect(arrowWidthOp('a1', v, 0.2)?.args).toMatchObject({ width: 1 });
+    expect(arrowWidthOp('a1', { ...v, width: 24 }, 30)).toBeNull();
+    expect(arrowWidthOp('a1', { ...v, width: 1 }, 0.5)).toBeNull();
     expect(arrowColorOp('a1', 'var(--a1)')).toStrictEqual({ op: 'setStyle', args: { id: 'a1', style: { color: 'var(--a1)' } } });
   });
 
@@ -260,5 +263,40 @@ describe('arrow values', () => {
     expect(arrowValues(END.replace('class="shaft"', 'class="line"'))).toBeNull();
     expect(arrowValues(END.replace('left:88px;', ''))).toBeNull();
     expect(arrowValues('<div class="x-box" id="b1"></div>')).toBeNull();
+  });
+
+  it('reads an arrow whose numbers or viewBox were edited as null, as the sidecar readArrow does', () => {
+    // Act and Assert
+    expect(arrowValues(END.replace('x2="302.19"', 'x2="250"'))).toBeNull();
+    expect(arrowValues(END.replace('viewBox="0 0 324 84"', 'viewBox="0 0 10 10"'))).toBeNull();
+    expect(arrowValues(BOTH.replace('M12 12 L20 28', 'M12 14 L20 28'))).toBeNull();
+  });
+
+  it('reads attributes only at their own place in the open tag, so a quoted value cannot forge them', () => {
+    // Arrange: the true left is 88px; a title carries a fake class, data-head and style.
+    const forged = END.replace('<svg class', `<svg title='class="x" data-head="end" style="left:500px;top:188px"' class`);
+    // Act and Assert
+    expect(arrowValues(forged)).toBeNull();
+    expect(arrowValues(END.replace('data-head="end"', "data-head='end'"))).toBeNull();
+    expect(arrowValues(END.replace('id="a1"', 'id="a1" id="a2"'))).toBeNull();
+    expect(arrowValues(END.replace('id="a1"', 'title="a > b" id="a1"'))).toStrictEqual(arrowValues(END));
+  });
+
+  it('agrees with core readArrow on arrows the template makes', () => {
+    // Arrange: arrowMarkup is a copy of core arrowParts, so check it against the real one.
+    const cases = [[3.3, 7.77, 900.1, -40.5, 'end', 1], [640, 360, 20, 1000, 'both', 24], [0, 0, 0.01, 5, 'none', 7.5], [10, 10, 11, 11, 'both', 3]] as const;
+    for (const [fx, fy, tx, ty, head, width] of cases) {
+      const html = template('arrow', { id: 'p', from: { x: fx, y: fy }, to: { x: tx, y: ty }, head, width });
+      // Act and Assert
+      expect(arrowValues(html)).toMatchObject(readArrow(html)!);
+    }
+  });
+
+  it('matches the arrow only while the canvas box is where its endpoints put it', () => {
+    // Arrange: END's box is left 88, top 188; the canvas rounds to whole px.
+    const v = arrowValues(END)!;
+    // Act and Assert: after a drag the canvas box moves before talk.element answers again.
+    expect(arrowCurrent(v, { left: 88, top: 188 })).toBe(true);
+    expect(arrowCurrent(v, { left: 300, top: 188 })).toBe(false);
   });
 });
