@@ -308,6 +308,47 @@ describe('animation preview', () => {
     }
   });
 
+  it('drops an expand superseded while in flight: no play, no status', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (v: unknown) => void = () => {};
+      const slow = new Promise((r) => { answer = r; });
+      const { app, bridge } = fakeApp(async (method) => (method === 'presets.expand' ? slow : listed));
+      await app.commands.dispatch({ ...preview, preset: 'pop', scope: 'talk' });
+      await vi.advanceTimersByTimeAsync(150);
+      await app.commands.dispatch({ type: 'anim.previewStop' });
+      answer({ calls: null, problems: ['late'] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(app.store.state.animations.status).toBeNull();
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the running preview when the next one cannot expand, and reports a failed call', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge } = fakeApp(async (method, p) => {
+        if (method !== 'presets.expand') return listed;
+        if ((p as { id: string }).id === 'broken') throw new Error('sidecar gone');
+        return { calls: [lowered], problems: [] };
+      });
+      await app.commands.dispatch({ ...preview, loop: true });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(app.store.state.animations.previewing).toEqual({ target: 'box', presetId: 'fade-in' });
+      await app.commands.dispatch({ ...preview, preset: 'broken' });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.preview).toHaveBeenCalledTimes(1);
+      expect(bridge.stopPreview).toHaveBeenCalled();
+      expect(app.store.state.animations.previewing).toBeNull();
+      expect(app.store.state.animations.status).toMatch(/^broken cannot be previewed: .*sidecar gone/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stops: a pending hover never plays and the canvas preview ends', async () => {
     vi.useFakeTimers();
     try {

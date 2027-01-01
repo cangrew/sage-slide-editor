@@ -37,7 +37,8 @@ export function installAnimationEdits(app: App): void {
 
 /**
  * anim.preview (B7.3): after the debounce, presets.expand, then the canvas plays the calls.
- * Each preview or stop supersedes the one before, even while its expand is in flight.
+ * Each preview or stop supersedes the one before, even while its expand is in flight: a
+ * superseded expand writes nothing, and a preview that cannot play ends the one still running.
  */
 export function installAnimationPreview(app: App): void {
   const status = refusalStatus(app);
@@ -51,34 +52,42 @@ export function installAnimationPreview(app: App): void {
     })
     .on('anim.previewStop', async () => {
       cancel();
-      app.store.patch('animations', { previewing: null });
-      await app.canvas.overlay?.stopPreview();
+      await endPreview(app);
     });
 }
 
 async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, isCurrent: () => boolean): Promise<void> {
   const bridge = app.canvas.overlay;
   const client = app.sidecar.current?.client;
-  if (!bridge || !client || !app.editing.editable) return; // a hover while playing or presenting does nothing
-  const calls = await expandForPreview(client, status, m);
-  if (!calls || !isCurrent()) return;
-  const started = await bridge.preview(m.target, calls, m.loop ?? false);
+  if (!bridge || !client) return;
+  if (!app.editing.editable) return endPreview(app); // a hover while playing or presenting plays nothing
+  const result = await expandForPreview(client, m);
+  if (!isCurrent()) return;
+  if (typeof result === 'string') {
+    status.refuse(result);
+    return endPreview(app);
+  }
+  status.accepted();
+  const started = await bridge.preview(m.target, result, m.loop ?? false);
   if (isCurrent()) app.store.patch('animations', { previewing: started ? { target: m.target, presetId: m.preset } : null });
 }
 
-/** The preset's lowered calls, or null with the reason in status. */
+async function endPreview(app: App): Promise<void> {
+  app.store.patch('animations', { previewing: null });
+  await app.canvas.overlay?.stopPreview();
+}
+
+/** The preset's lowered calls, or the reason it cannot be previewed. */
 async function expandForPreview(
-  client: Parameters<typeof presetService>[0], status: RefusalStatus, m: PreviewCommand,
-): Promise<readonly LoweredCall[] | null> {
+  client: Parameters<typeof presetService>[0], m: PreviewCommand,
+): Promise<readonly LoweredCall[] | string> {
   const { preset: id, scope, params, dur } = m;
   try {
     const r = await presetService(client).expandPreset({ id, scope, params, dur });
-    if (r.calls) { status.accepted(); return r.calls; }
-    status.refuse(`${id} cannot be previewed: ${r.problems.join('; ')}`);
+    return r.calls ?? `${id} cannot be previewed: ${r.problems.join('; ')}`;
   } catch (e) {
-    status.refuse(`${id} cannot be previewed: ${describeEditError(e)}`);
+    return `${id} cannot be previewed: ${describeEditError(e)}`;
   }
-  return null;
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
