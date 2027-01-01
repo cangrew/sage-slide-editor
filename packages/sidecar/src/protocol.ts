@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type CueLock, type CueOptValue, type Theme } from '@sage/core';
+import { MADE_BY, PRIMITIVE_KINDS, checkBuildStep, parseTheme, type CueLock, type CueOptValue, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -324,13 +324,19 @@ export interface LeafEditOps {
   moveBeat: { ref: string; chapter: string; index: number };
   setHold: { ref: string; hold: number | null };
   setNotes: { ref: string; notes: string | null };
+  /** Replaces the beat's builds array (each step `{sel, t?, effect | preset, ...}`); null removes it. */
+  setBuilds: { ref: string; builds: BuildStepArgs[] | null };
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /** A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made. */
+  insertElement: { kind: PrimitiveKind; root: string; id: string; box: PrimitiveBox; text?: string; src?: string; alt?: string; made?: MadeBy };
 }
+/** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
+export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -375,6 +381,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const optStr = (v: unknown) => v === undefined || isStr(v);
 const nullable = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
 const isBool = (v: unknown) => typeof v === 'boolean';
+const isId = (v: unknown) => isStr(v) && /^[^\s>]+$/.test(v);
+const isOneOf = (values: readonly string[]) => (v: unknown) => isStr(v) && values.includes(v);
 
 function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: boolean, ok: (v: unknown) => boolean, what: string]>): Problems {
   if (!isObj(a)) return [`${at}: expected an object`];
@@ -393,6 +401,16 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
+const isFiniteJson = (v: unknown): boolean =>
+  typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every(isFiniteJson)
+    : isObj(v) ? Object.values(v).every(isFiniteJson)
+    : true;
+// t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
+const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
+  && isFiniteJson(v) && checkBuildStep(v).errors.length === 0;
+
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
@@ -406,9 +424,15 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   moveBeat: { ref: [true, isStr, 'a string'], chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'] },
   setHold: { ref: [true, isStr, 'a string'], hold: [true, nullable((v) => isNum(v) && v >= 0), 'a non-negative number or null'] },
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
+  setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  insertElement: {
+    kind: [true, isOneOf(PRIMITIVE_KINDS), PRIMITIVE_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
+    box: [true, (v) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum), '{x, y, w, h} as finite numbers'],
+    text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {
