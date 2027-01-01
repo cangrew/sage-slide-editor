@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PRESET_CONCURRENT, PRESET_METHOD_NAMES, PresetErrorCode, checkErrorObject, classify,
-  presetParamCheckers, presetResultCheckers, type PresetMethodName, type PresetsListResult,
+  RpcError, presetParamCheckers, presetResultCheckers, type PresetMethodName, type PresetsListResult,
 } from '../src/protocol.ts';
+import { PresetLibrary } from '../src/presets/library.ts';
+import { PresetReader } from '../src/presets/rpc.ts';
 import { RPC_FIXTURES, tempTalk } from './helpers.ts';
 import { tempDir } from './theme-helpers.ts';
 import { BUILTIN_PRESETS, LOWERED_FNS, expandPreset } from '@sage/core';
@@ -267,5 +269,36 @@ describe('presets.* handlers', () => {
       expect(error?.data?.problems?.length).toBeGreaterThan(0);
     }
     expect((await call('presets.import', { text: 'x'.repeat(64 * 1024 + 1) })).error?.code).toBe(-32602);
+  });
+});
+
+// PresetReader without the sidecar process: the export cap and the wrapping of refused writes.
+describe('PresetReader writes', () => {
+  const kf = Array.from({ length: 32 }, () => ({ opacity: 1, translate: `${'0px '.repeat(60)}0px` }));
+  const big = talkDoc('big', { calls: Array.from({ length: 8 }, () => ({ fn: 'anim', dur: 'dur', kf })) });
+  const reader = (dir: string) => new PresetReader(new PresetLibrary({ library: dir }), async () => ({ big }));
+  const refusal = async (run: () => unknown) => {
+    try { await run(); } catch (e) { return e as RpcError; }
+    throw new Error('expected a refusal');
+  };
+
+  it('refuses to export a talk preset over 64 KB', async () => {
+    const e = await refusal(() => reader(tempDir('sage-preset-lib-')).exportText({ id: 'big', scope: 'talk' }));
+    expect(e.code).toBe(PresetErrorCode.PresetInvalid);
+    expect((e.data as { problems: string[] }).problems).toEqual(['id: the preset is larger than 64 KB']);
+  });
+
+  it('names params.text when import text is not JSON', async () => {
+    const e = await refusal(() => reader(tempDir('sage-preset-lib-')).importText({ text: 'not json' }));
+    expect(e.code).toBe(PresetErrorCode.PresetInvalid);
+    expect((e.data as { problems: string[] }).problems[0]).toMatch(/^text: /);
+  });
+
+  it('answers a library fs failure with PresetInvalid', async () => {
+    const dir = tempDir('sage-preset-lib-');
+    fs.mkdirSync(path.join(dir, 'pulse.sagepreset'));
+    const e = await refusal(() => reader(dir).save({ doc: talkDoc('pulse', {}), replace: true }));
+    expect(e.code).toBe(PresetErrorCode.PresetInvalid);
+    expect((e.data as { problems: string[] }).problems[0]).toMatch(/^library: /);
   });
 });

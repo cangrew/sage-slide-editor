@@ -534,7 +534,7 @@ interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; nam
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder). `data.problems`: `field: message` |
+| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder or a failed file write), or an export would pass 64 KB. `data.problems`: `field: message` |
 
 ## Setup (Phase 6)
 

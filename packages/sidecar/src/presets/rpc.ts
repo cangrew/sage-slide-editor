@@ -5,7 +5,7 @@
 // say) counts as no talk presets, with the reason in the list problems.
 import { expandPreset, parsePreset, type Preset } from '@sage/core';
 import {
-  MAX_PRESET_ID, PresetErrorCode, RpcError,
+  MAX_PRESET_ID, MAX_PRESET_TEXT, PresetErrorCode, RpcError,
   type PresetSummary, type PresetWireScope, type PresetsExpandParams, type PresetsExpandResult,
   type PresetsExportResult, type PresetsGetParams, type PresetsGetResult, type PresetsImportParams,
   type PresetsListResult, type PresetsSaveParams, type PresetsWriteResult,
@@ -37,14 +37,18 @@ function checkIdLength(raw: unknown): void {
 
 const parsedOrNull = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
 
-/** A refused write as PresetInvalid, with parsePreset's problems when it has them. */
-function written(write: () => PresetEntry): PresetsWriteResult {
+const isFsError = (err: unknown): err is NodeJS.ErrnoException => err instanceof Error && typeof (err as NodeJS.ErrnoException).code === 'string';
+
+/** A refused write as PresetInvalid, with parsePreset's problems when it has them; field names the param
+ * (doc or text) for a refusal without them, and an fs failure in the library folder is a `library:` problem. */
+function written(field: 'doc' | 'text', write: () => PresetEntry): PresetsWriteResult {
   try {
     const e = write();
     return { id: e.id, scope: 'library', doc: e.doc, path: e.path! };
   } catch (err) {
+    if (isFsError(err)) throw invalid('library', err.message);
     if (!(err instanceof PresetWriteError)) throw err;
-    throw new RpcError(PresetErrorCode.PresetInvalid, err.message, { problems: err.problems.length ? err.problems : [`doc: ${err.message}`] });
+    throw new RpcError(PresetErrorCode.PresetInvalid, err.message, { problems: err.problems.length ? err.problems : [`${field}: ${err.message}`] });
   }
 }
 
@@ -80,17 +84,18 @@ export class PresetReader {
 
   save({ doc, replace }: PresetsSaveParams): PresetsWriteResult {
     checkIdLength(doc);
-    return written(() => this.library.save(doc, replace));
+    return written('doc', () => this.library.save(doc, replace));
   }
 
   importText({ text }: PresetsImportParams): PresetsWriteResult {
     checkIdLength(parsedOrNull(text));
-    return written(() => this.library.importText(text));
+    return written('text', () => this.library.importText(text));
   }
 
   async exportText(p: PresetsGetParams): Promise<PresetsExportResult> {
-    const { doc } = await this.get(p);
-    return { text: canonical(doc), filename: `${p.id}${PRESET_EXT}` };
+    const text = canonical((await this.get(p)).doc);
+    if (Buffer.byteLength(text, 'utf8') > MAX_PRESET_TEXT) throw invalid('id', 'the preset is larger than 64 KB');
+    return { text, filename: `${p.id}${PRESET_EXT}` };
   }
 
   private async talk(): Promise<{ raw: unknown; problem?: string }> {
