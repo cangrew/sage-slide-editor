@@ -80,4 +80,58 @@ describe('the drawing scope (C1.3a)', () => {
     expect(await hit(p, 1250, 200)).toBe('bare');
     await p.close();
   });
+
+  it('refuses a full-stage background drawing and one under #slideno', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const s1 = document.getElementById('s1')!;
+      s1.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 1920 1080" style="position:absolute;left:0;top:0;width:1920px;height:1080px"><rect x="1500" y="800" width="400" height="200" fill="#999"/></svg>');
+      document.querySelector('.stage')!.insertAdjacentHTML('beforeend', '<div id="slideno" style="position:absolute;left:10px;top:1000px"><svg width="60" height="60"><circle cx="30" cy="30" r="30"/></svg></div>');
+    });
+    await dbl(p, 1700, 900);
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe(null);
+    expect((await msgs(p)).some((m) => m.scope)).toBe(false);
+    await dbl(p, 40, 1030);
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe(null);
+    expect((await msgs(p)).some((m) => m.scope || String(m.id).startsWith('slideno'))).toBe(false);
+    await p.close();
+  });
+
+  it('leaving the scope without a selection change still reports scope null', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    await click(p, 300, 270); // nothing painted, inside the drawing
+    expect(await lastSelect(p)).toEqual({ type: 'select', id: null, scope: 'dia>svg' });
+    await click(p, 1800, 1000); // the empty stage
+    expect(await lastSelect(p)).toEqual({ type: 'select', id: null, scope: null });
+    await p.close();
+  });
+
+  it('hover outside the scope predicts the click, and adopt renames the scope', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    const c = await at(p, 800, 800);
+    await p.mouse.move(c.x, c.y);
+    await p.waitForFunction(() => (window as any).SageCanvas.hover === 'rot');
+    expect(await p.evaluate(() => (window as any).SageCanvas.adopt('dia>svg', 'dsvg'))).toBe(true);
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe('dsvg');
+    await p.close();
+  });
+
+  it('a press on an object over the drawing box, or off a rotated drawing, leaves the scope', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const s1 = document.getElementById('s1')!;
+      document.getElementById('bare')!.style.transform = 'rotate(45deg)';
+      s1.insertAdjacentHTML('beforeend', '<div id="dot" style="position:absolute;left:1180px;top:155px;width:10px;height:10px;background:#000"></div>' +
+        '<div id="lbl" style="position:absolute;left:440px;top:250px;width:40px;height:30px;background:#0c0"></div>');
+    });
+    await dbl(p, 180, 140);
+    await click(p, 460, 265);
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'lbl', scope: null });
+    expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('bare'))).toBe(true);
+    await click(p, 1185, 160);
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'dot', scope: null });
+    await p.close();
+  });
 });

@@ -391,12 +391,20 @@
     /** True when the element is a part inside the entered drawing (not the drawing itself). */
     inScope(el) { const s = this.scopeEl(); return !!s && s !== el && s.contains(el); },
 
-    /** Enters the drawing #key (an svg) under opts.diagram: its parts become selectable. True when entered. */
+    /**
+     * Enters the drawing #key (an svg) under opts.diagram: its parts become selectable. Only a
+     * drawing the canvas offers (itself or inside an object) is entered: never a background or
+     * one under #slideno. True when entered.
+     */
     enterDiagram(key) {
       const el = this.el(key);
       if (!this.on || !this.opts.diagram || !(el instanceof SVGSVGElement) || !this.stage.contains(el)) return false;
-      this.scope = this.keyOf(el);
-      return true;
+      if (el.closest('#slideno') || this.isBackground(el)) return false;
+      const prev = this.scope;
+      this.scope = null; // the candidate rules outside any scope decide
+      const offered = this.candidate(el) || !!this.parentCandidate(el);
+      this.scope = offered ? this.keyOf(el) : prev;
+      return offered;
     },
     /** Leaves the drawing scope; returns the drawing's key, or null when none was entered. */
     leaveDiagram() {
@@ -519,6 +527,7 @@
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
       if (this.hover === key) this.hover = id;
+      if (this.scope === key) this.scope = id;
       return true;
     },
 
@@ -603,7 +612,7 @@
         if (!this.on || this.suspended || this.drag || this.editing) return this.setHover(null);
         const p = this.toStage(cx, cy);
         if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return this.setHover(null);
-        this.setHover(this.keyOf(this.pick(this.chainAt(p.x, p.y)).el));
+        this.setHover(this.keyOf(this.pick(this.chainFor(p)).el));
       });
     },
 
@@ -684,19 +693,32 @@
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
-      if (this.scope && !this.pointInScope(p)) this.leaveDiagram();
+      const left = this.scope && !this.pointInScope(p) ? this.leaveDiagram() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
-      if (key !== this.sel) this.select(key);
+      if (key !== this.sel || left) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
     },
 
-    /** True when a stage point lies on the entered drawing's box. */
+    /**
+     * True when a press at a stage point lands on the entered drawing: the topmost element there
+     * that is in the drawing or paints is in the drawing (so a label above it, or a corner of a
+     * rotated drawing's box, is outside).
+     */
     pointInScope(p) {
       const s = this.scopeEl();
       if (!s) return false;
-      const r = this.rectOf(s);
-      return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+      const g = this.geom();
+      const e = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((n) => this.stage.contains(n) && n !== this.stage && this.visible(n) && (s.contains(n) || this.paints(n)));
+      return !!e && s.contains(e);
+    },
+    /** The chain a press at a stage point picks from: outside the scope, as if none were entered. */
+    chainFor(p) {
+      if (!this.scope || this.pointInScope(p)) return this.chainAt(p.x, p.y);
+      const scope = this.scope;
+      this.scope = null;
+      try { return this.chainAt(p.x, p.y); } finally { this.scope = scope; }
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
