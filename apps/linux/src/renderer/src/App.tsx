@@ -1,7 +1,7 @@
 // The talk window (TalkWindow.swift): navigator (Beats | Materials) | canvas | inspector or
 // Claude, with the error banner over the canvas, the transport and the status line under it.
 // Panes and overlays come from their feature folders.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { send, useAppState } from './store.ts';
 import { EmptyState } from './shell/EmptyState.tsx';
 import { PackageOffer } from './shell/PackageOffer.tsx';
@@ -32,6 +32,7 @@ export function App() {
   const [nav, setNav] = useState<NavigatorTab>('beats');
   const [pane, setPane] = useState<RightTab>('inspector');
   useRightTabRequests(setPane);
+  useShowClaudeOnAsk(s.claude.focusRequest, setPane);
   const overlays = (<><ThumbsOverlays /><ClaudeOverlays /><ThemesOverlays /><PublishOverlays /><PresentOverlays /></>);
   if (!s.document.talk) {
     return (
@@ -79,6 +80,16 @@ function useRightTabRequests(set: (t: RightTab) => void) {
     rightTabRequests.addEventListener('show', on);
     return () => rightTabRequests.removeEventListener('show', on);
   }, [set]);
+}
+
+/** Every Ask Claude (a new focusRequest) shows the Claude tab; the pane then focuses its composer. */
+function useShowClaudeOnAsk(focusRequest: number, set: (t: RightTab) => void) {
+  const seen = useRef(focusRequest);
+  useEffect(() => {
+    if (focusRequest === seen.current) return;
+    seen.current = focusRequest;
+    set('claude');
+  }, [focusRequest, set]);
 }
 
 function ErrorBanner({ text }: { text: string }) {

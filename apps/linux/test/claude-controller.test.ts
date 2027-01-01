@@ -15,6 +15,8 @@ import { ClaudeController } from '../src/main/claude/claude-controller.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { canvasStateResult, contextFor, plainText } from '../src/main/claude/chat-view.ts';
 import { listedPaths, looksLikeText, previewKind } from '../src/main/claude/materials-access.ts';
+import { claudeMenu, claudeMenuKey } from '../src/main/claude/menu.ts';
+import type { Command } from '../src/shared/commands.ts';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const c of cleanup.splice(0)) c(); });
@@ -450,5 +452,27 @@ describe('materials access', () => {
       .toEqual(['pdf', 'image', 'text', 'text', undefined]);
     expect(looksLikeText(new TextEncoder().encode('plain words'))).toBe(true);
     expect(looksLikeText(new Uint8Array([0x50, 0x00, 0x41]))).toBe(false);
+  });
+});
+
+describe('the Claude menu', () => {
+  const menuFor = (s: AppState) => {
+    const sent: Command[] = [];
+    const host = { store: { state: s, subscribe: () => () => {} }, dispatch: async (c: Command) => { sent.push(c); } };
+    const item = claudeMenu(host, s).edit?.find((i) => i.label === 'Ask Claude about Selection');
+    return { item, sent };
+  };
+
+  test('Ask Claude about Selection is enabled only with a selection', () => {
+    expect(menuFor(withSelection(null)).item?.enabled).toBe(false);
+    expect(menuFor(withSelection(eye)).item?.enabled).toBe(true);
+    expect(claudeMenuKey(withSelection(null))).not.toEqual(claudeMenuKey(withSelection(eye)));
+  });
+
+  test('Ask Claude about Selection dispatches claude.askAbout', () => {
+    const { item, sent } = menuFor(withSelection(eye));
+    (item?.click as () => void)();
+    expect(sent).toEqual([{ type: 'claude.askAbout' }]);
+    expect(commandSchema.safeParse(sent[0]).success).toBe(true);
   });
 });

@@ -108,8 +108,20 @@ function Chips({ attachments }: { attachments: readonly string[] }) {
   );
 }
 
+/** The last ask the composer took the focus for (showing the tab again later does not refocus). */
+let focusedRequest = 0;
+
 function Prompt({ c }: { c: ClaudeState }) {
   const [draft, setDraft] = useState(c.draft);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Remounted by every ask (key={focusRequest}): take the focus once, caret after the prefilled draft.
+  useEffect(() => {
+    const el = field.current;
+    if (!el || c.focusRequest <= focusedRequest) return;
+    focusedRequest = c.focusRequest;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [c.focusRequest]);
   const busy = c.phase === 'running' || c.phase === 'starting';
   const change = (text: string) => { setDraft(text); send({ type: 'claude.draft', text }); };
   const submit = () => {
@@ -119,7 +131,7 @@ function Prompt({ c }: { c: ClaudeState }) {
   };
   return (
     <div className="claude-prompt">
-      <textarea value={draft} placeholder="Message Claude" aria-label="Message Claude" rows={1} data-testid="claude.prompt"
+      <textarea ref={field} value={draft} placeholder="Message Claude" aria-label="Message Claude" rows={1} data-testid="claude.prompt"
         onChange={(e) => change(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.nativeEvent.isComposing) return;
