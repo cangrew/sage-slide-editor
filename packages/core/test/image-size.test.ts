@@ -92,3 +92,42 @@ describe('type mismatch', () => {
     expect(imageSize(png(10, 10), 'bmp')).toBeNull();
   });
 });
+
+describe('second review regressions', () => {
+  const app1 = (orientation: number, le: boolean) => {
+    const u16 = le ? le16 : be16;
+    const u32 = (n: number) => (le ? [...be32(n)].reverse() : be32(n));
+    const tiff = [...(le ? [0x49, 0x49] : [0x4d, 0x4d]), ...u16(42), ...u32(8), ...u16(1), ...u16(0x0112), ...u16(3), ...u32(1), ...u16(orientation), 0, 0, ...u32(0)];
+    return bytes([0xff, 0xe1], be16(2 + 6 + tiff.length), 'Exif\0\0', tiff);
+  };
+  const oriented = (o: number, le = false) =>
+    bytes([0xff, 0xd8], [...app1(o, le)], [0xff, 0xc0], be16(11), [8], be16(20), be16(40), [1, 1, 0x11, 0], [0xff, 0xd9]);
+  it('swaps JPEG width and height for EXIF orientations 5 to 8', () => {
+    expect(imageSize(oriented(6), 'jpg')).toEqual({ width: 20, height: 40 });
+    expect(imageSize(oriented(8, true), 'jpg')).toEqual({ width: 20, height: 40 });
+    expect(imageSize(oriented(1), 'jpg')).toEqual({ width: 40, height: 20 });
+    expect(imageSize(oriented(3, true), 'jpg')).toEqual({ width: 40, height: 20 });
+  });
+  it('skips standalone JPEG markers before the frame header', () => {
+    const buf = bytes([0xff, 0xd8, 0xff, 0xd0, 0xff, 0x01, 0xff, 0xc0, 0, 11, 8, 0, 10, 0, 20, 1, 1, 0x11, 0, 0xff, 0xd9]);
+    expect(imageSize(buf, 'jpg')).toEqual({ width: 20, height: 10 });
+  });
+  it('ends a doctype after its internal subset, ignoring quoted text', () => {
+    const spoof = `<!DOCTYPE x [<!ENTITY a "><svg width='1' height='1'>"><!ENTITY b "<script/>">]><svg width="500" height="400">&b;</svg>`;
+    expect(imageSize(svg(spoof), 'svg')).toEqual({ width: 500, height: 400 });
+    const illustrator = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd" [ <!ENTITY ns_svg "http://www.w3.org/2000/svg"> ]><svg width="7" height="8"/>';
+    expect(imageSize(svg(illustrator), 'svg')).toEqual({ width: 7, height: 8 });
+    expect(sniff(svg('<!DOCTYPE x [ <!ENTITY a "]>"> <svg/>'))).toBeNull();
+  });
+  it('reads an SVG whose prolog runs past 4 KB', () => {
+    expect(imageSize(svg(`<!--${'x'.repeat(5000)}--><svg width="10" height="10"/>`), 'svg')).toEqual({ width: 10, height: 10 });
+  });
+  it('reads SVG attributes by exact name, quote-aware', () => {
+    expect(imageSize(svg(`<svg data-a=" width='5000'" width="10" height="10"/>`), 'svg')).toEqual({ width: 10, height: 10 });
+    expect(imageSize(svg('<svg aria-label="a>b" width="10" height="10"/>'), 'svg')).toEqual({ width: 10, height: 10 });
+  });
+  it('refuses sizes above 2^31-1', () => {
+    expect(imageSize(svg('<svg viewBox="0 0 1e308 1e308"/>'), 'svg')).toBeNull();
+    expect(imageSize(png(0xffffffff, 1), 'png')).toBeNull();
+  });
+});
