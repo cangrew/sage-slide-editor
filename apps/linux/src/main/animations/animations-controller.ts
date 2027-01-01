@@ -17,7 +17,8 @@ class RefusedError extends Error {}
 
 export function installAnimationEdits(app: App): void {
   const run = serialized();
-  const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, ref, change));
+  const status = refusalStatus(app);
+  const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
   app.commands
     .on('anim.add', (m) => edit(m.ref, (b) => {
       const { ref: _r, type: _t, index, ...step } = m;
@@ -62,24 +63,43 @@ function checkEditable(app: App): void {
   if (!app.editing.editable) throw new RefusedError('Animations cannot be changed right now.');
 }
 
-async function editBuilds(app: App, ref: string, change: (builds: Builds) => BuildsEdit): Promise<void> {
+/** The status line as this controller uses it: an accepted edit clears only its own refusal. */
+interface RefusalStatus { refuse(message: string): void; accepted(): void }
+
+function refusalStatus(app: App): RefusalStatus {
+  let last: string | null = null;
+  return {
+    refuse: (message) => { last = message; app.store.patch('animations', { status: message }); },
+    accepted: () => {
+      if (last !== null && app.store.state.animations.status === last) app.store.patch('animations', { status: null });
+      last = null;
+    },
+  };
+}
+
+async function editBuilds(app: App, status: RefusalStatus, ref: string, change: (builds: Builds) => BuildsEdit): Promise<void> {
+  let current: Builds;
   let next: BuildsEdit;
   try {
     checkEditable(app);
-    next = change(beatBuilds(app, ref));
+    current = beatBuilds(app, ref);
+    next = change(current);
   } catch (e) {
     if (!(e instanceof RefusedError || e instanceof RangeError)) throw e;
-    app.store.patch('animations', { status: e.message });
+    status.refuse(e.message);
     return;
   }
-  app.store.patch('animations', { status: null });
+  status.accepted();
+  if (JSON.stringify(next.builds) === JSON.stringify(current)) return; // nothing changes: no empty undo step
   const builds = next.builds.length > 0 ? next.builds : null;
   const op = { op: 'batch', args: { title: next.title, ops: [{ op: 'setBuilds', args: { ref, builds } }] } } as EditOp;
-  if (await app.editing.apply(op)) await reselect(app, next.sel);
+  // The edit reloads the canvas, maybe before apply resolves: the reload selects the step's element.
+  const id = elementId(next.sel);
+  if (id) app.editing.selectOnReload(id);
+  if (!(await app.editing.apply(op)) && id) app.editing.selectOnReload(undefined);
 }
 
-/** The edit reloads the canvas: the step's element is selected so the reload restores it. */
-async function reselect(app: App, sel: unknown): Promise<void> {
-  const id = typeof sel === 'string' && /^#[^\s>.,:[]+$/.test(sel) ? sel.slice(1) : undefined;
-  if (id && app.store.state.editing.selection?.id !== id) await app.editing.selectObject(id);
+/** The element id of a plain `#id` selector, or undefined for anything else. */
+function elementId(sel: unknown): string | undefined {
+  return typeof sel === 'string' && /^#[^\s>.,:[]+$/.test(sel) ? sel.slice(1) : undefined;
 }

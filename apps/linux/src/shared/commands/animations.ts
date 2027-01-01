@@ -7,7 +7,10 @@ import { cmd, id } from './common.ts';
 const index = z.number().int().min(0).max(10_000);
 const seconds = z.number().finite().min(0).max(60);
 /** Preset params: a null value removes one. */
-const params = z.record(z.string().min(1).max(64), z.json());
+const paramKey = z.string().min(1).max(64);
+const params = z.record(paramKey, z.json());
+/** A new step's params: nothing to remove, so no null values. */
+const newParams = z.record(paramKey, z.json().refine((v) => v !== null, 'a new step has no null params'));
 const start = z.enum(['beat', 'with', 'after']);
 
 export const animationsCommands = [
@@ -17,8 +20,9 @@ export const animationsCommands = [
   // Adds a step to beat ref for sel: a preset (with params) or a build effect.
   cmd('anim.add', {
     ref: id, sel: id, preset: id.optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),
-    params: params.optional(), index: index.optional(),
-  }).refine((c) => (c.preset === undefined) !== (c.effect === undefined), 'give exactly one of preset and effect'),
+    params: newParams.optional(), index: index.optional(),
+  }).refine((c) => (c.preset === undefined) !== (c.effect === undefined), 'give exactly one of preset and effect')
+    .refine((c) => c.params === undefined || c.preset !== undefined, 'params need a preset'),
   cmd('anim.remove', { ref: id, index }),
   cmd('anim.move', { ref: id, from: index, to: index }),
   // Changes one step: a null dur goes back to the default.

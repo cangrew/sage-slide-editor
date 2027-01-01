@@ -42,6 +42,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  /** The element the next reload selects instead of the current selection (an edit's target). */
+  private selectionOnReload: string | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -108,6 +110,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
+    this.selectionOnReload = undefined;
     this.opts.store.update((s) => ({ ...s, editing: { ...emptyEditing, canEdit: s.editing.canEdit } }));
   }
 
@@ -124,7 +127,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.state.selection?.id ?? null;
+    const id = this.selectionOnReload ?? this.state.selection?.id ?? null;
+    this.selectionOnReload = undefined;
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id !== null && !this.suspended) this.patch({ selection: obj });
@@ -290,6 +294,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   async selectObject(id: string | null): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
     this.patch({ selection: await this.bridge.select(id, true) });
+  }
+
+  /** An edit that reloads the canvas is under way: the reload selects id (undefined cancels). */
+  selectOnReload(id: string | undefined): void {
+    this.selectionOnReload = id;
   }
 
   // --- presenting --------------------------------------------------------------------

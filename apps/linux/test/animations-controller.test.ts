@@ -6,6 +6,7 @@ import { Store } from '../src/main/state/store.ts';
 import { CommandRegistry } from '../src/main/commands.ts';
 import { installAnimations } from '../src/main/animations/install.ts';
 import { commandSchema } from '../src/shared/commands.ts';
+import { EditingController } from '../src/main/canvas/editing-controller.ts';
 
 vi.mock('electron', () => ({}));
 
@@ -25,7 +26,7 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
     get editable() { return !store.state.playback.playing && !this.suspended; },
     currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
-    selectObject: vi.fn(async (_id: string | null) => {}),
+    selectOnReload: vi.fn((_id: string | undefined) => {}),
   };
 }
 
@@ -145,7 +146,39 @@ describe('animations controller edits', () => {
     const { app, editing } = edit([fade]);
     await app.commands.dispatch({ type: 'anim.add', ref: 'c.b', sel: '#box', preset: 'fly-in', params: { from: 'left' } });
     expect(applied(editing)).toEqual([batch('Add Animation', [fade, { sel: '#box', preset: 'fly-in', params: { from: 'left' }, start: 'after', t: 0 }])]);
-    expect(editing.selectObject).toHaveBeenCalledWith('box');
+    expect(editing.selectOnReload).toHaveBeenCalledWith('box');
+  });
+
+  it('asks the reload to select the element before the edit can start it', async () => {
+    const { app, editing } = edit([fade, pop]);
+    app.store.patch('editing', { selection: { id: 'title' } as never });
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    expect(editing.selectOnReload).toHaveBeenCalledWith('box');
+    expect(editing.selectOnReload.mock.invocationCallOrder[0]).toBeLessThan(editing.apply.mock.invocationCallOrder[0]!);
+  });
+
+  it('cancels the reselection when the edit fails', async () => {
+    const { app, editing } = edit([fade]);
+    editing.apply.mockResolvedValueOnce(undefined as never);
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined]]);
+  });
+
+  it('skips an anim.set that changes nothing', async () => {
+    const { app, editing } = edit([fade]);
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0 });
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, start: 'beat' });
+    expect(editing.apply).not.toHaveBeenCalled();
+  });
+
+  it('clears its own refusal on the next edit but keeps a catalog error', async () => {
+    const { app } = edit([fade]);
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 5 });
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, dur: 1 });
+    expect(app.store.state.animations.status).toBeNull();
+    app.store.patch('animations', { status: 'sidecar gone' });
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, dur: 2 });
+    expect(app.store.state.animations.status).toBe('sidecar gone');
   });
 
   it('removes, moves and sets steps with their own undo titles', async () => {
@@ -158,7 +191,7 @@ describe('animations controller edits', () => {
       batch('Effect Options', [fade, { ...pop, start: 'with', dur: 2 }]),
       batch('Remove Animation', [pop]),
     ]);
-    expect(editing.selectObject).toHaveBeenLastCalledWith('box');
+    expect(editing.selectOnReload).toHaveBeenLastCalledWith('box');
   });
 
   it('runs a second edit on the builds the first one wrote', async () => {
@@ -216,8 +249,30 @@ describe('animations controller edits', () => {
     expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in' })).toBe(true);
     expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box' })).toBe(false);
     expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in', preset: 'pop' })).toBe(false);
+    expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in', params: { from: 'left' } })).toBe(false);
+    expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', preset: 'fly-in', params: { from: null } })).toBe(false);
     expect(ok({ type: 'anim.move', ref: 'c.b', from: -1, to: 0 })).toBe(false);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, dur: null, params: { from: 'left', n: null } })).toBe(true);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, start: 'soon' })).toBe(false);
+  });
+});
+
+describe('editing controller reselection', () => {
+  it('selects the element an edit asked for when the reloaded canvas boots', async () => {
+    const store = new Store(initialState);
+    store.patch('editing', { canEdit: true, selection: { id: 'title' } as never });
+    const ctl = new EditingController({
+      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
+      script: () => 'canvas.js', nativeUndo: () => {},
+    });
+    const enable = vi.fn(async (_src: string, id: string | null) => ({ id }));
+    ctl.selectOnReload('box');
+    ctl.booted({ enable } as never);
+    await settle();
+    expect(enable).toHaveBeenCalledWith('canvas.js', 'box');
+    expect(store.state.editing.selection).toEqual({ id: 'box' });
+    ctl.booted({ enable } as never);
+    await settle();
+    expect(enable).toHaveBeenLastCalledWith('canvas.js', 'box');
   });
 });
