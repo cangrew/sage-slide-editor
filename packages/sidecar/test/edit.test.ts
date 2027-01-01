@@ -127,3 +127,72 @@ describe('talk.edit on a temp copy', () => {
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'talk.json', range: [0, 0], newText: 'x' }], digests: {} })).toThrow(/no digest/);
   });
 });
+
+describe('talk.revert rebases across logged Claude edits', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let s: Session;
+  const changed: ChangedParams[] = [];
+  const built: BuiltParams[] = [];
+  const spine = () => path.join(t.root, 'talk.json');
+  const read = () => fs.readFileSync(spine(), 'utf8');
+  let original = '';
+  beforeAll(async () => {
+    t = tempTalk();
+    original = read();
+    s = new Session({ changed: (p) => changed.push(p), built: (p) => built.push(p) }, sageCore, () => {}, 60);
+    await s.open({ path: t.root });
+    await new Promise((r) => setTimeout(r, 300)); // FSEvents tail of the copy
+  }, 60_000);
+  afterAll(async () => { await s.close(); t.cleanup(); });
+
+  /** One Claude turn that writes `text` to talk.json, logged like a Write tool call. */
+  const claudeWrites = async (text: string) => {
+    s.turnBegin(1);
+    s.claudeWillWrite('talk.json');
+    fs.writeFileSync(spine(), text);
+    s.expectWrite('talk.json', text, 'claude', 'post');
+    await s.turnEnd();
+  };
+  /** Sets a hold, then runs `between`, starting from the original talk.json each time. */
+  const holdThen = async (between: (afterHold: string) => Promise<void> | void) => {
+    fs.writeFileSync(spine(), original);
+    await quiet([changed, built]);
+    const r = await s.edit({ op: 'setHold', args: { ref: 'line.title', hold: 5.5 } });
+    await between(read());
+    return r;
+  };
+  const conflict = { code: ErrorCode.EditConflict, data: { files: ['talk.json'] } };
+
+  it('undoes a hold across a disjoint Claude edit, byte for byte', async () => {
+    const r = await holdThen((text) => claudeWrites(text.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"')));
+    const back = await s.revert(r.inverse);
+    expect(read()).toBe(original.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"'));
+    expect(back.changed).toEqual(['talk.json']);
+    expect(back.inverse.digests['talk.json']).toBe(sha256(read()));
+  }, 30_000);
+
+  it('refuses when Claude overlapped the undone bytes', async () => {
+    const r = await holdThen((text) => claudeWrites(text.replace('"hold": 5.5', '"hold": 6')));
+    const now = read();
+    const last = s.writeLog('talk.json').at(-1);
+    expect(last?.from).toBe(r.inverse.digests['talk.json']);
+    expect(last?.to).toBe(sha256(now));
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+    expect(read()).toBe(now);
+  }, 30_000);
+
+  it('refuses an unlogged (external) edit as before', async () => {
+    const r = await holdThen((text) => fs.writeFileSync(spine(), text.replace('"ISSTA 2026"', '"ISSTA 2027"')));
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+  }, 30_000);
+
+  it('refuses when the chain is broken by a later external edit', async () => {
+    const r = await holdThen(async (text) => {
+      const claude = text.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"');
+      await claudeWrites(claude);
+      fs.writeFileSync(spine(), claude.replace('"stage"', '"stage" '));
+    });
+    expect(s.writeLog('talk.json').at(-1)?.from).toBe(r.inverse.digests['talk.json']);
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+  }, 30_000);
+});
