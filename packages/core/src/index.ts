@@ -15,7 +15,12 @@ export { publishTalk, renderPublic, publicSpine, publicCut, privateNeedles, PUBL
 export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FrameProbe, type VisibleElement, type RenderValidateOptions } from './talk-render.ts';
 export * from './edit.ts';
 export { sceneElements, type SceneElement } from './html.ts';
-export { template, PRIMITIVE_KINDS, MADE_BY, type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions } from './primitives.ts';
+export {
+  template, arrowParts, readArrow, PRIMITIVE_KINDS, MADE_BY, ARROW_HEADS,
+  type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions,
+  type ArrowHead, type ArrowPoint, type ArrowSpec, type ArrowTemplateOptions, type ArrowParts,
+} from './primitives.ts';
+export { defaultBox, defaultArrow, fitImage, pasteIdMap, newElementId, STAGE, IMAGE_FIT, PASTE_OFFSET, pasteOffset } from './placement.ts';
 export { checkFragment, isSafeUrl, styleDanger, type SafeHtmlMode, type SafeHtmlResult } from './safe-html.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
