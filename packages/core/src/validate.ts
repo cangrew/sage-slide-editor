@@ -21,6 +21,9 @@
 //                                  and preset, an unknown effect, a bad start, t, dur, ease...),
 //                                  at the step in talk.json; the step is skipped
 //   build-step-unknown-key (warning)  a build step key no step or its effect reads
+//   build-element-leak (warning)   an element a build step brings in that no exit (JS or build, on
+//                                  it or an ancestor) takes out before the next chapter whose
+//                                  scene differs; at the step in talk.json
 //   asset-missing (error)          a scene/theme reference to a file that does not exist
 //   asset-not-in-build (warning)   a reference outside assets/ (the build copies assets/ only)
 //   notes-missing (warning)
@@ -47,7 +50,7 @@ import { offsetOf } from './jsonast.ts';
 import { layoutChapters } from './layout.ts';
 import { SPINE_FILE, type LoadedTalk, type SourceFile } from './load.ts';
 import { recordTalk, type CallLoc, type Recording } from './record.ts';
-import type { TalkSpine } from './schema.ts';
+import type { ChapterSpec, TalkSpine } from './schema.ts';
 import path from 'node:path';
 
 const EPS = 1e-6;
@@ -162,7 +165,36 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
       }
     }
   }
+  D.push(...buildLeaks(r, layoutChapters(spine, opts), buildAt));
   return sortDiagnostics(D);
+}
+
+type StepWhere = (beat: string, i: number) => ReturnType<typeof stepAt> & { beat: string };
+
+/** build-element-leak: each build entrance's targets need an exit on themselves or an ancestor, at or after it, before the scene changes. */
+function buildLeaks(r: Recording, chs: ChapterSpec[], buildAt: StepWhere): Diagnostic[] {
+  const order = new Map(chs.map((c, i) => [c.id, i]));
+  // Flattened in creation order: beats run in layout order, and each beat's JS runs before its builds.
+  const calls = r.layout.beats.flatMap((lb) => (r.beats.get(lb.id)?.calls ?? []).map((c) => ({ c, ci: order.get(lb.chapter) ?? 0 })));
+  const exits = calls.map((x, at) => ({ ...x, at })).filter(({ c }) => c.kind === 'exit' && c.n);
+  const out: Diagnostic[] = [];
+  const seen = new Set<string>();
+  for (const [at, { c, ci }] of calls.entries()) {
+    if (c.origin !== 'build' || c.kind !== 'entrance') continue;
+    const end = chs.findIndex((ch, k) => k > ci && ch.scene !== chs[ci]?.scene);
+    if (end < 0) continue;
+    for (const el of c.targets.map((t) => r.elements[t]).filter((e) => e !== undefined)) {
+      const ancestors = new Set(el.ancestors);
+      // A self exit wins only if created later (fills stack by creation order); an ancestor exit hides it whenever it starts.
+      const hides = (x: (typeof exits)[number], key: string | undefined) => (key === el.key && x.at > at) || (key !== undefined && ancestors.has(key) && x.c.start >= c.start - EPS);
+      const exited = exits.some((x) => x.ci < end && x.c.targets.some((i) => hides(x, r.elements[i]?.key)));
+      const key = `${c.beat}:${c.build}:${el.key}`;
+      if (exited || seen.has(key)) continue;
+      seen.add(key);
+      out.push(diag('build-element-leak', 'warning', `build step ${c.build} of ${c.beat} brings in ${el.key}, but nothing takes it or an ancestor out before chapter "${chs[end]!.id}" changes the scene`, buildAt(c.beat, c.build ?? 0)));
+    }
+  }
+  return out;
 }
 
 /** Where build step i of the beat at beatPath sits in talk.json, for diagnostics about that step. */

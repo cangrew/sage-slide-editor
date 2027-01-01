@@ -122,6 +122,41 @@ describe('validate: one positive and one negative per code', () => {
     expect(find(codes(built([{ sel: '#h', effect: 'zoom', t: 0 }])), 'beat-no-motion')).toHaveLength(1);
   });
 
+  describe('build-element-leak', () => {
+    const OTHER = '<div class="scene"><h2 id="o" data-a>Other</h2></div>';
+    const enter = [{ sel: '#h', effect: 'in', t: 0 }];
+    /** Chapters given as [id, scene file, beat builds]; c.js holds beat JS for chapter c. */
+    const leakTalk = (chs: [string, string, Record<string, unknown>[]][], js = '', jsBeat = 'c.b') => mini(spineOf(chs.map(([id, scene, builds]) => ({
+      id, scene, ...(id === 'c' && js ? { motion: 'beats/c.js' } : {}), beats: [{ id: 'a', hold: 2, builds } as never, ...(id === 'c' && js ? [{ id: 'b', hold: 2 }] : [])],
+    }))), { 'scenes/c.html': SCENE, 'scenes/d.html': OTHER, ...(js ? { 'beats/c.js': `Talk.beat('${jsBeat}', (B) => {\n${js}\n});\n` } : {}) }, A);
+    const leaks = (t: LoadedTalk) => find(codes(t), 'build-element-leak');
+
+    it('warns at the step when a build-entered element is never exited before the scene changes', () => {
+      const t = leakTalk([['c', 'scenes/c.html', enter], ['d', 'scenes/d.html', []]]);
+      const ds = leaks(t);
+      expect(ds).toMatchObject([{ severity: 'warning', beat: 'c.a', file: 'talk.json' }]);
+      expect(ds[0]!.message).toMatch(/#h/);
+      expect(stepLines(t, ds[0]!)).toMatch(/\{\s+"sel": "#h"/);
+    });
+
+    it('an exit in the next chapter, which shares the scene, is enough', () => {
+      const t = leakTalk([['c', 'scenes/c.html', enter], ['c2', 'scenes/c.html', [{ sel: '#h', effect: 'out', t: 0 }]], ['d', 'scenes/d.html', []]]);
+      expect(leaks(t)).toEqual([]);
+    });
+
+    it('a root faded out by JS takes the element with it', () => {
+      expect(leaks(leakTalk([['c', 'scenes/c.html', enter], ['d', 'scenes/d.html', []]], "B.out('.scene', 0);"))).toEqual([]);
+    });
+
+    it('a JS exit on the element in the same beat still leaks, since the later build entrance fills over it', () => {
+      expect(leaks(leakTalk([['c', 'scenes/c.html', enter], ['d', 'scenes/d.html', []]], "B.out('#h', 1.5);", 'c.a'))).toHaveLength(1);
+    });
+
+    it('the last chapter never leaks', () => {
+      expect(leaks(leakTalk([['d', 'scenes/d.html', []], ['c', 'scenes/c.html', enter]]))).toEqual([]);
+    });
+  });
+
   it('issta26 (no builds) gets no build diagnostics, and beat-no-motion still follows registration', () => {
     const t = loadTalk(ISSTA);
     const r = recordTalk(t);

@@ -63,6 +63,8 @@ export interface RecordedElement {
   tag: string;
   /** Stable address shared with the browser: see elementKey. */
   key: string;
+  /** Keys of the element's ancestors below the stage, nearest first: see ancestorKeys. */
+  ancestors: string[];
 }
 
 /**
@@ -80,6 +82,13 @@ export function elementKey(el: Element, stage: Element): string {
     parts.unshift(String(p ? Array.prototype.indexOf.call(p.children, e) : 0));
   }
   return ['', ...parts].join('/');
+}
+
+/** The elementKey of every ancestor of el below the stage, nearest first. */
+export function ancestorKeys(el: Element, stage: Element): string[] {
+  const keys: string[] = [];
+  for (let e = el.parentElement; e && e !== stage; e = e.parentElement) keys.push(elementKey(e, stage));
+  return keys;
 }
 
 /**
@@ -153,7 +162,7 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     let i = elIndex.get(el);
     if (i === undefined) {
       i = elements.length;
-      elements.push({ id: el.getAttribute('id'), dataA: el.hasAttribute('data-a'), tag: el.tagName.toLowerCase(), key: elementKey(el, stage) });
+      elements.push({ id: el.getAttribute('id'), dataA: el.hasAttribute('data-a'), tag: el.tagName.toLowerCase(), key: elementKey(el, stage), ancestors: ancestorKeys(el, stage) });
       elIndex.set(el, i);
     }
     return i;
