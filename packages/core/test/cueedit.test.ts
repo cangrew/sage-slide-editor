@@ -168,6 +168,13 @@ describe('deleteCue', () => {
     }
   });
 
+  it('refuses a delete that would let ASI join its neighbours, but allows a terminated one', () => {
+    const k = key('in', '#h', "B.in('#h', 0.5)");
+    const src = spineSources(oneChapter([['x', "  x = y\n  B.in('#h', 0.5);\n  [1, 2].forEach(f);"]], SCENE));
+    expect(codeOf(() => deleteCue(src, 'c.x', k))).toBe('cue-not-statement');
+    expect(del("  x = y;\n  B.in('#h', 0.5);\n  [1, 2].forEach(f);", k)).toContain("  x = y;\n  [1, 2].forEach(f);\n");
+  });
+
   it('deletes an optional-chain statement and refuses a locked loop row', () => {
     expect(del("  B?.out('#p', 0.5);\n  B.in('#h', 1);", key('out', '#p', "B?.out('#p', 0.5)"))).toContain("(B) => {\n  B.in('#h', 1);\n});");
     const src = spineSources(oneChapter([['x', "  [1].forEach((i) => B.in('#p', i));"]], SCENE));

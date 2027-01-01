@@ -155,13 +155,26 @@ function statementPatch({ file, cue, call, fn, site }: LocatedCue): Patch {
   const text = file.text;
   const start = text.lastIndexOf('\n', stmt.start - 1) + 1;
   const tail = TAIL.exec(text.slice(stmt.end));
-  if (!BLANK.test(text.slice(start, stmt.start)) || !tail) throw notStatement(cue);
+  if (!BLANK.test(text.slice(start, stmt.start)) || !tail || joinsNeighbours(text, body, stmt)) throw notStatement(cue);
   const end = stmt.end + tail[0].length;
   const prev = lineBefore(text, start), next = lineAt(text, end);
   const first = body[0] === stmt, last = body.at(-1) === stmt;
   if (next && BLANK.test(next.text) && (first || (prev && BLANK.test(prev.text)))) return { file: file.path, range: [start, next.end], newText: '' };
   if (prev && BLANK.test(prev.text) && last) return { file: file.path, range: [prev.start, end], newText: '' };
   return { file: file.path, range: [start, end], newText: '' };
+}
+
+/** Statements whose closing `}` always ends them, so no following line can continue them. */
+const SELF_CLOSING = new Set(['FunctionDeclaration', 'ClassDeclaration', 'BlockStatement', 'TryStatement', 'SwitchStatement']);
+/** A line starting with one of these continues an unterminated statement above it. */
+const CONTINUES = /^[([`+\-/]/;
+
+/** True when removing `stmt` would let ASI join its unterminated previous sibling to the next one. */
+function joinsNeighbours(text: string, body: N[], stmt: N): boolean {
+  const i = body.indexOf(stmt), prev = body[i - 1], next = body[i + 1];
+  if (!prev || !next) return false;
+  const closed = text.slice(prev.start, prev.end).trimEnd().endsWith(';') || SELF_CLOSING.has(prev.type);
+  return !closed && CONTINUES.test(text.slice(next.start));
 }
 
 interface Line { text: string; start: number; end: number }
