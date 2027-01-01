@@ -1,5 +1,4 @@
 // session.ts — the open talk: method implementations, build serialization, watcher wiring.
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,7 +13,9 @@ import { applyComputed, applyEdit, applyInverse, type Applied } from './edit.ts'
 import type { Patch } from '@sage/core';
 import type { Log } from './rpc.ts';
 import { TalkWatcher, atomicAppWrite, type ExpectPhase, type WatchBatch, type WriteAuthor } from './watcher.ts';
-import { ClaudeTurnRecorder, FILE_CAP, type ReadFile, type TurnRecord } from './claude/turn.ts';
+import {
+  ClaudeTurnRecorder, FILE_CAP, logTurn, textDigest as digest, type LogStep, type ReadFile, type TurnRecord, type WriteLog,
+} from './claude/turn.ts';
 
 export interface SessionEvents {
   changed: (p: ChangedParams) => void;
@@ -30,6 +31,8 @@ interface AwaitingPost { pending: number; held: readonly (string | null)[] }
 interface OpenTalk {
   root: string; kind: TalkKind; watcher: TalkWatcher | null; recorder: ClaudeTurnRecorder;
   awaiting: ReadonlyMap<string, AwaitingPost>;
+  /** Claude's minimized patches per file, for undo rebase (F7). Dropped with the talk on close. */
+  writeLog: WriteLog;
 }
 
 /**
@@ -61,8 +64,6 @@ function fileDigest(root: string, rel: string): string | null {
   }
 }
 
-const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
-
 export class Session {
   private talk: OpenTalk | null = null;
   private buildChain: Promise<unknown> = Promise.resolve();
@@ -90,7 +91,7 @@ export class Session {
     else if (has('index.html') && has('talk.js')) kind = 'legacy';
     else throw new RpcError(ErrorCode.NotATalk, `${root} is not a talk folder (expected talk.json, or index.html with talk.js)`);
 
-    this.talk = { root, kind, watcher: null, recorder: new ClaudeTurnRecorder(talkReader(root)), awaiting: new Map() };
+    this.talk = { root, kind, watcher: null, recorder: new ClaudeTurnRecorder(talkReader(root)), awaiting: new Map(), writeLog: new Map() };
     const result: OpenResult = { kind, root, filmURL: pathToFileURL(path.join(root, kind === 'legacy' ? 'index.html' : 'build/index.html')).href };
     if (kind === 'beatFormat') {
       const loaded = await this.load(); // NotATalk if talk.json is unusable
@@ -223,8 +224,13 @@ export class Session {
     // A write whose PostToolUse never ran cannot prove its held external labels were its own.
     for (const [rel, a] of t.awaiting) if (a.held.length) t.recorder.noteOther(rel, 'external');
     t.awaiting = new Map();
-    return t.recorder.finish(talkReader(t.root));
+    const record = t.recorder.finish(talkReader(t.root));
+    t.writeLog = logTurn(t.writeLog, record);
+    return record;
   }
+
+  /** The logged Claude steps for `rel`, oldest first (empty with no talk open). */
+  writeLog(rel: string): readonly LogStep[] { return this.talk?.writeLog.get(rel) ?? []; }
 
   /** PostToolUse for `rel`: held external labels showing other bytes than Claude's came from another writer. */
   private posted(t: OpenTalk, rel: string, content: string | Buffer | null) {
