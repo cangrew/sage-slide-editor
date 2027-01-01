@@ -5,6 +5,7 @@ import type { TalkHooks } from '../src/main/talk/talk-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { CommandRegistry } from '../src/main/commands.ts';
 import { installAnimations } from '../src/main/animations/install.ts';
+import { commandSchema } from '../src/shared/commands.ts';
 
 vi.mock('electron', () => ({}));
 
@@ -18,20 +19,31 @@ const listed = {
   problems: [], notes: [],
 };
 
-function fakeApp(reply: () => Promise<unknown>) {
+function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | undefined) {
+  return {
+    suspended: false,
+    get editable() { return !store.state.playback.playing && !this.suspended; },
+    currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
+    apply: vi.fn(async (_op: unknown) => ({ ok: true })),
+    selectObject: vi.fn(async (_id: string | null) => {}),
+  };
+}
+
+function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
   const hooks: TalkHooks[] = [];
   const calls: string[] = [];
   const client = {
     call: async (method: string, schema: { parse(v: unknown): unknown }) => { calls.push(method); return schema.parse(await reply()); },
   };
+  const store = new Store(initialState);
   const app = {
-    store: new Store(initialState), commands: new CommandRegistry(), window: null,
+    store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds),
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
   } as unknown as App;
   installAnimations(app);
   const emit = (fn: (h: TalkHooks) => void) => hooks.forEach(fn);
-  return { app, calls, emit };
+  return { app, calls, emit, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -118,5 +130,76 @@ describe('animations catalog loading', () => {
     await settle();
     expect(app.store.state.animations).toMatchObject({ loading: false, catalog: [] });
     expect(app.store.state.animations.status).toContain('sidecar gone');
+  });
+});
+
+describe('animations controller edits', () => {
+  const fade = { sel: '#box', preset: 'fade-in', start: 'beat', t: 0 };
+  const pop = { sel: '#title', preset: 'pop', start: 'after', t: 0 };
+  const edit = (builds: unknown[]) => fakeApp(async () => listed, builds);
+  const applied = (e: { apply: { mock: { calls: unknown[][] } } }) => e.apply.mock.calls.map((c) => c[0]);
+  const batch = (title: string, builds: unknown[] | null) =>
+    ({ op: 'batch', args: { title, ops: [{ op: 'setBuilds', args: { ref: 'c.b', builds } }] } });
+
+  it('adds a step as one titled setBuilds edit and reselects its element', async () => {
+    const { app, editing } = edit([fade]);
+    await app.commands.dispatch({ type: 'anim.add', ref: 'c.b', sel: '#box', preset: 'fly-in', params: { from: 'left' } });
+    expect(applied(editing)).toEqual([batch('Add Animation', [fade, { sel: '#box', preset: 'fly-in', params: { from: 'left' }, start: 'after', t: 0 }])]);
+    expect(editing.selectObject).toHaveBeenCalledWith('box');
+  });
+
+  it('removes, moves and sets steps with their own undo titles', async () => {
+    const { app, editing } = edit([fade, pop]);
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 1, to: 0 });
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 1, start: 'with', dur: 2 });
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect(applied(editing)).toEqual([
+      batch('Reorder Animations', [pop, fade]),
+      batch('Effect Options', [fade, { ...pop, start: 'with', dur: 2 }]),
+      batch('Remove Animation', [pop]),
+    ]);
+    expect(editing.selectObject).toHaveBeenLastCalledWith('box');
+  });
+
+  it('writes null when the last step goes', async () => {
+    const { app, editing } = edit([fade]);
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect(applied(editing)).toEqual([batch('Remove Animation', null)]);
+  });
+
+  it('refuses every edit while the film plays', async () => {
+    const { app, editing } = edit([fade]);
+    app.store.patch('playback', { playing: true });
+    await app.commands.dispatch({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in' });
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('Pause the film to change animations.');
+  });
+
+  it('refuses edits while editing is suspended (presenting)', async () => {
+    const { app, editing } = edit([fade]);
+    editing.suspended = true;
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 0 });
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('Animations cannot be changed right now.');
+  });
+
+  it('puts a missing beat or a bad index in status', async () => {
+    const { app, editing } = edit([fade]);
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'x.y', index: 0 });
+    expect(app.store.state.animations.status).toBe('There is no beat x.y.');
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 3 });
+    expect(app.store.state.animations.status).toBe('no build step at index 3');
+    expect(editing.apply).not.toHaveBeenCalled();
+  });
+
+  it('validates the edit commands', () => {
+    const ok = (c: unknown) => commandSchema.safeParse(c).success;
+    expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in' })).toBe(true);
+    expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box' })).toBe(false);
+    expect(ok({ type: 'anim.add', ref: 'c.b', sel: '#box', effect: 'in', preset: 'pop' })).toBe(false);
+    expect(ok({ type: 'anim.move', ref: 'c.b', from: -1, to: 0 })).toBe(false);
+    expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, dur: null, params: { from: 'left', n: null } })).toBe(true);
+    expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, start: 'soon' })).toBe(false);
   });
 });
