@@ -22,13 +22,13 @@ export const CUE_OPTIONS: Readonly<Record<string, CueOptionSpec>> = {
   anim: { args: ['sel', 't', 'dur', 'keyframes', 'opts'], opts: 4, defaults: { ease: 'out', stagger: 0 } },
   in: {
     args: ['sel', 't', 'opts'], opts: 2,
-    defaults: { dur: 1, y: 40, x: 0, scale: 1, blur: 12, stagger: 0, ease: 'out' },
+    defaults: { dur: 1, y: 40, x: 0, scale: 1, blur: 12, stagger: 0, ease: 'out', op: 1 },
   },
   out: {
     args: ['sel', 't', 'opts'], opts: 2,
     defaults: { dur: 0.6, y: -30, x: 0, scale: 1, blur: 10, stagger: 0, ease: 'inOut' },
   },
-  show: { args: ['sel', 't'], defaults: {} },
+  show: { args: ['sel', 't', 'opts'], opts: 2, defaults: { op: 1 } },
   hide: { args: ['sel', 't'], defaults: {} },
   tween: { args: ['t', 'dur', 'fn', 'ease'], argDefaults: { ease: 'out' }, defaults: {} },
   count: { args: ['sel', 't', 'dur', 'to', 'opts'], opts: 4, defaults: { from: 0, format: null } },
