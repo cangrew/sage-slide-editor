@@ -957,6 +957,53 @@ describe('preview (opts.build)', () => {
     await p.close();
   });
 
+  it('a call that cannot animate (bad easing or sub) leaves nothing running and returns false', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const PULSE = { fn: 'anim', at: 0, dur: 5, kf: [{ scale: 1 }, { scale: 2 }], rel: ['scale'] };
+    for (const bad of [{ ...PULSE, ease: 'springy' }, { ...PULSE, ease: 'constructor' }, { ...PULSE, sub: ' >>> x' }]) {
+      expect(await preview(p, 'a', [FADE, bad])).toBe(false);
+      expect(await p.evaluate(() => [(window as any).SageCanvas.previewing, document.getElementById('a')!.getAnimations().length])).toEqual([null, 0]);
+    }
+    expect(await overlayShown(p)).toBe(true);
+    expect((await msgs(p)).filter((m) => m.type === 'preview')).toEqual([]);
+    await p.close();
+  });
+
+  it('rel keeps exact inline values and reads % opacity and turn, rad or z angles', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const first = (key: string, call: unknown) => p.evaluate(([k, c]) => {
+      const C = (window as any).SageCanvas;
+      C.preview(k, [c]);
+      const f = C.previewing.anims[0].effect.getKeyframes()[0];
+      C.stopPreview();
+      return f;
+    }, [key, call] as const);
+    const PULSE = { fn: 'anim', at: 0, dur: 1, kf: [{ scale: 1 }, { scale: 1.05 }, { scale: 1 }], rel: ['scale'] };
+    await p.evaluate(() => { document.getElementById('b')!.style.scale = '0.125'; });
+    expect(String((await first('b', PULSE)).scale)).toBe('0.125');
+    await p.evaluate(() => { document.getElementById('b')!.style.scale = '0.004'; });
+    expect(String((await first('b', PULSE)).scale)).toBe('0.004');
+    for (const [r, deg] of [['15.333deg', 15.333], ['0.25turn', 90], ['1rad', 180 / Math.PI], ['z 15deg', 15]] as const) {
+      await p.evaluate((r) => { document.getElementById('b')!.style.rotate = r; }, r);
+      expect(parseFloat((await first('b', SPIN)).rotate)).toBeCloseTo(deg, 3);
+    }
+    const st = { opacity: '50%', rotate: '', scale: '' };
+    expect(await p.evaluate((st) => (window as any).SageCanvas.relKeyframe({ opacity: 1 }, new Set(['opacity']), st).opacity, st)).toBeCloseTo(0.5);
+    await p.close();
+  });
+
+  it('keeps the selection while a fade-out preview runs and the film renders', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await preview(p, 'b', [{ ...FADE, kf: [{ opacity: 1 }, { opacity: 0 }] }]);
+    expect(+await sample(p, 'b', 'opacity', 999)).toBeLessThan(0.05);
+    await p.evaluate(() => (window as any).SageCanvas.rendered());
+    await p.waitForTimeout(50);
+    expect(await p.evaluate(() => (window as any).SageCanvas.sel)).toBe('b');
+    await stop(p);
+    await p.close();
+  });
+
   it('a pointer press or a key stops it; loop restarts it; without opts.build it does nothing', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await preview(p, 'a', [FADE]);

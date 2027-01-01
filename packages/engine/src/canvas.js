@@ -77,7 +77,10 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
-  const ANGLE = /^-?(?:\d+\.?\d*|\.\d+)deg$/;
+  const ANGLE = /^(?:z\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
+  const DEG = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
+  /** A z rotation in deg (NaN when it is not a plain angle). */
+  const degrees = (v) => { const m = ANGLE.exec(String(v).trim()); return m ? m[1] * DEG[m[2]] : NaN; };
   /** A scale value as numbers ([] when unset, none, or not plain numbers). */
   const scales = (v) => {
     const s = String(v).trim();
@@ -91,16 +94,19 @@
    * which a [data-a] element has at 0), rotate adds to the inline rotate, scale multiplies it.
    */
   const REL = {
-    opacity: (v, st) => { const o = parseFloat(st.opacity); return +v * (Number.isFinite(o) ? o : 1); },
+    opacity: (v, st) => {
+      const o = parseFloat(st.opacity) / (String(st.opacity).trim().endsWith('%') ? 100 : 1);
+      return +v * (Number.isFinite(o) ? o : 1);
+    },
     rotate: (v, st) => {
-      const a = st.rotate.trim(), b = String(v).trim();
-      return ANGLE.test(a) && ANGLE.test(b) ? `${r2(parseFloat(a) + parseFloat(b))}deg` : v;
+      const a = degrees(st.rotate), b = degrees(v);
+      return Number.isFinite(a) && Number.isFinite(b) ? `${a + b}deg` : v;
     },
     scale: (v, st) => {
       const a = scales(st.scale), b = scales(v);
       if (!a.length || !b.length) return v;
       const at = (n, i) => (n.length === 1 && i < 2 ? n[0] : n[i] ?? 1);
-      return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => r2(at(a, i) * at(b, i))).join(' ');
+      return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => at(a, i) * at(b, i)).join(' ');
     },
   };
 
@@ -247,7 +253,7 @@
      * exists and shows, and report its state at the new time; otherwise clear it.
      */
     revalidate() {
-      if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (!this.on || this.suspended || this.previewing || !this.sel || this.editing || this.drag) return;
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
       const msg = this.info(this.sel);
@@ -1023,7 +1029,13 @@
       const el = this.el(key);
       if (!el || !Array.isArray(calls)) return false;
       this.leaveText();
-      const anims = calls.filter((c) => c?.fn === 'anim' && Array.isArray(c.kf)).flatMap((c) => this.previewCall(el, c));
+      const anims = [];
+      try {
+        for (const c of calls) if (c?.fn === 'anim' && Array.isArray(c.kf)) anims.push(...this.previewCall(el, c));
+      } catch { // a bad sub or easing: nothing of this preview may keep running
+        for (const a of anims) a.cancel();
+        return false;
+      }
       if (!anims.length) return false;
       const p = { el, anims, loop: !!loop };
       this.previewing = p;
@@ -1043,7 +1055,7 @@
         duration: Math.max(1, (+call.dur || 0) * 1000),
         delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
         fill: 'none',
-        easing: EASE[call.ease ?? 'out'] ?? call.ease,
+        easing: Object.hasOwn(EASE, call.ease ?? 'out') ? EASE[call.ease ?? 'out'] : call.ease,
       }));
     },
 
@@ -1068,6 +1080,7 @@
       this.previewing = null;
       for (const a of p.anims) a.cancel();
       this.update();
+      this.revalidate();
       this.post({ type: 'preview', state: 'stopped' });
       return true;
     },
