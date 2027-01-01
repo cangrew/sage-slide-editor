@@ -1,0 +1,94 @@
+// tests/rpc/presets/*.json, the same files packages/sidecar/test/presets-protocol.test.ts checks:
+// each read payload must round-trip through its typed schema.
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import { decodeMessage, encodeLine } from '../src/rpc.ts';
+import type { JSONValue } from '../src/json.ts';
+import * as P from '../src/preset-protocol.ts';
+import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
+
+const dir = join(rpcDir, 'presets');
+const names = fixtureNames(dir);
+
+const requestSchemas: Record<string, z.ZodType> = {
+  [P.PresetMethod.get]: P.getParamsSchema,
+  [P.PresetMethod.expand]: P.expandParamsSchema,
+};
+const resultSchemas: Record<string, z.ZodType> = {
+  [P.PresetMethod.list]: P.listResultSchema,
+  [P.PresetMethod.get]: P.getResultSchema,
+  [P.PresetMethod.expand]: P.expandResultSchema,
+};
+
+describe('preset fixtures', () => {
+  it('are present', () => {
+    expect(names.length).toBeGreaterThanOrEqual(9);
+  });
+
+  it.each(names)('%s round-trips through RPCMessage and its typed schema', (name) => {
+    const raw = fixtureText(name, dir);
+    const message = decodeMessage(raw);
+    expect(JSON.parse(encodeLine(message))).toStrictEqual(JSON.parse(raw));
+    const { method, kind } = parseFixtureName(name)!;
+    if (kind === 'request' && method === P.PresetMethod.list) {
+      expect(message.params).toBeUndefined();
+    } else if (kind === 'request' || kind === 'response') {
+      const value = kind === 'request' ? message.params : message.result;
+      const schema = (kind === 'request' ? requestSchemas : resultSchemas)[method];
+      expect(schema, `${kind} ${method}`).toBeDefined();
+      expect(schema!.parse(value)).toStrictEqual(value);
+    } else {
+      expect(kind).toBe('error');
+      expect(P.PresetErrorCode.all).toContain(message.error!.code);
+    }
+  });
+
+  it('covers every read method', () => {
+    const parsed = names.map(parseFixtureName);
+    for (const m of P.PresetMethod.all) {
+      expect(parsed.some((p) => p?.method === m && p.kind === 'request'), `${m} request`).toBe(true);
+      expect(parsed.some((p) => p?.method === m && p.kind === 'response'), `${m} response`).toBe(true);
+    }
+  });
+
+  it('rejects a result that is not a preset result', () => {
+    expect(P.listResultSchema.safeParse({ presets: [{ id: 'x', scope: 'elsewhere' }], problems: [], notes: [] }).success).toBe(false);
+    expect(P.getResultSchema.safeParse({ id: 'x', scope: 'builtin', doc: { format: 'sage-preset/2' } }).success).toBe(false);
+    expect(P.expandResultSchema.safeParse({ problems: [] }).success).toBe(false);
+  });
+});
+
+describe('PresetService over a mock client', () => {
+  const result = (name: string) => (fixtureJSON(name, dir) as { result: JSONValue }).result;
+
+  function client(method: string, reply: JSONValue) {
+    const seen: { method: string; params: unknown }[] = [];
+    const c = {
+      call: async <R>(m: string, schema: z.ZodType<R>, params?: unknown) => {
+        seen.push({ method: m, params });
+        expect(m).toBe(method);
+        return schema.parse(reply);
+      },
+    };
+    return { c, seen };
+  }
+
+  it('sends each read method with its params and decodes the result', async () => {
+    const cases: [string, (s: P.PresetService) => Promise<unknown>, unknown, JSONValue][] = [
+      ['presets.list', (s) => s.listPresets(), undefined, result('presets.list.response.json')],
+      ['presets.get', (s) => s.getPreset({ id: 'fly-in', scope: 'builtin' }), { id: 'fly-in', scope: 'builtin' }, result('presets.get.response.json')],
+      ['presets.expand', (s) => s.expandPreset({ id: 'fly-in', scope: 'builtin', dur: 0.8 }), { id: 'fly-in', scope: 'builtin', dur: 0.8 }, result('presets.expand.response.json')],
+    ];
+    for (const [method, run, params, reply] of cases) {
+      const { c, seen } = client(method, reply);
+      await expect(run(P.presetService(c))).resolves.toStrictEqual(reply);
+      expect(seen).toStrictEqual([{ method, params }]);
+    }
+  });
+
+  it('rejects a result that does not decode', async () => {
+    const { c } = client('presets.list', { presets: 'none' });
+    await expect(P.presetService(c).listPresets()).rejects.toThrow();
+  });
+});
