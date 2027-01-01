@@ -1427,7 +1427,7 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
 export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
   'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
     ...strs(v, ['scene', 'root', 'html'], 'result'),
-    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a non-empty id`)),
     ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
     ...checkList(v.builds, 'result.builds', checkElementBuild),
   ]),
