@@ -1,9 +1,8 @@
 // The element context menu the canvas's right-click asks for (modelled on thumbs/beat-menu.ts).
 // Pure: it says what the menu holds; install.ts pops it up. Later areas add their items through
 // registerContextItems, so this file need not change for them.
-import { CONTEXT_ID_RE } from '@sage/app-core/claude-protocol';
 import type { CanvasMessage } from '@sage/app-core/inspector-canvas';
-import type { Command } from '../../shared/commands.ts';
+import { commandSchema, type Command } from '../../shared/commands.ts';
 import type { ARRANGE_DIRECTIONS } from '../../shared/commands/build.ts';
 import type { AppState, CanvasObject } from '../../shared/state.ts';
 import { canArrange, canDuplicate } from './menu.ts';
@@ -35,8 +34,9 @@ const ARRANGE: readonly [string, (typeof ARRANGE_DIRECTIONS)[number]][] = [
   ['Bring to Front', 'front'], ['Bring Forward', 'forward'], ['Send Backward', 'backward'], ['Send to Back', 'back'],
 ];
 
+// The selection id comes from the canvas page, so every command is re-checked against its schema.
 const action = (label: string, command: Command | undefined, enabled: boolean): ContextMenuItem =>
-  ({ kind: 'action', label, command, enabled: enabled && command !== undefined });
+  ({ kind: 'action', label, command, enabled: enabled && commandSchema.safeParse(command).success });
 
 export type ProviderErrorHandler = (err: unknown) => void;
 const logProviderError: ProviderErrorHandler = (err) => { console.error('a context menu items provider failed:', err); };
@@ -54,7 +54,7 @@ export function contextMenuItems(s: AppState, hasClip: boolean, onProviderError 
   const object = canDuplicate(s);
   const arrange = canArrange(s);
   const id = selection?.id;
-  const ask: Command | undefined = id && CONTEXT_ID_RE.test(id) ? { type: 'claude.askAbout', id, topic: 'element' } : undefined;
+  const ask: Command | undefined = id ? { type: 'claude.askAbout', id, topic: 'element' } : undefined;
   const extras = extraItems({ selection, state: s }, onProviderError)
     .map((i) => action(i.label, i.command, i.enabled));
   return [

@@ -1,9 +1,18 @@
 // The element context menu: its items and their enablement, the menu message check, and the
 // extra-items hook later areas register with.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MenuItemConstructorOptions } from 'electron';
+import type { App } from '../src/main/app.ts';
+import { installBuild } from '../src/main/build/install.ts';
+import { Store } from '../src/main/state/store.ts';
 import { contextMenuItems, menuShown, registerContextItems, type ContextMenuItem } from '../src/main/build/context-menu.ts';
 import { CANVAS_OPTIONS } from '../src/main/canvas/canvas-script.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
+
+const popped = vi.hoisted(() => ({ template: [] as MenuItemConstructorOptions[] }));
+vi.mock('electron', () => ({
+  Menu: { buildFromTemplate: (t: MenuItemConstructorOptions[]) => { popped.template = t; return { popup() {} }; } },
+}));
 
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
 
@@ -87,6 +96,38 @@ describe('element context menu', () => {
       expect(l).toContain('Cut');
       expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'boom' }));
     } finally { failing(); }
+  });
+
+  it.each(['#x', 'a'.repeat(600)])('leaves Ask Claude disabled for a selection id the command schema rejects (%s)', (id) => {
+    const s = { ...state(true), editing: { ...state(true).editing, selection: { ...SELECTED, id } } };
+    const ask = contextMenuItems(s, true).find((i) => i.kind === 'action' && i.label === 'Ask Claude about this');
+    expect(ask).toMatchObject({ enabled: false });
+  });
+
+  it("disables a provider's item whose command the schema rejects", () => {
+    unregister = registerContextItems(() => [{ label: 'Bad', command: { type: 'claude.askAbout', id: '#x', topic: 'element' }, enabled: true }]);
+    expect(enablement(contextMenuItems(state(true), true)).Bad).toBe(false);
+  });
+
+  it('a menu item does nothing once the selection has moved to another element', () => {
+    const store = new Store<AppState>(state(true));
+    let onMenu: ((msg: { type: 'menu'; id?: string; x: number; y: number }) => void) | undefined;
+    const dispatched: unknown[] = [];
+    const commands = { on() { return commands; } };
+    const app = {
+      store, window: {}, commands, opts: {}, sidecar: {}, canvas: {},
+      editing: { onDelete() {}, onMenu(l: typeof onMenu) { onMenu = l; } },
+      dispatch: async (c: unknown) => { dispatched.push(c); },
+    } as unknown as App;
+    installBuild(app);
+    onMenu?.({ type: 'menu', id: 'c5-eye', x: 1, y: 2 });
+    const del = popped.template.find((i) => i.label === 'Delete');
+    store.update((s) => ({ ...s, editing: { ...s.editing, selection: { ...SELECTED, id: 'c5-title' } } }));
+    (del?.click as () => void)();
+    expect(dispatched).toEqual([]);
+    store.update((s) => ({ ...s, editing: { ...s.editing, selection: SELECTED } }));
+    (del?.click as () => void)();
+    expect(dispatched).toEqual([{ type: 'build.delete' }]);
   });
 
   it('turns on the canvas right-click', () => {

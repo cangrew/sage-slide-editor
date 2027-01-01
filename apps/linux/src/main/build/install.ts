@@ -3,6 +3,7 @@
 import { compose, element } from '@sage/app-core/build-protocol';
 import { Menu, type MenuItemConstructorOptions } from 'electron';
 import type { App } from '../app.ts';
+import type { Command } from '../../shared/commands.ts';
 import { contextMenuItems, menuShown, type ContextMenuItem } from './context-menu.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
 import { BuildController } from './controller.ts';
@@ -43,7 +44,9 @@ export function installBuild(app: App): void {
   app.editing.onMenu((msg) => {
     const s = app.store.state;
     if (!app.window || !menuShown(msg, s)) return;
-    Menu.buildFromTemplate(contextMenuItems(s, clipboard.get() !== null).map((i) => menuItem(app, i))).popup({ window: app.window });
+    // The popup does not block, so each click checks again that the selection is still the one shown.
+    const run = (cmd: Command) => { if (menuShown(msg, app.store.state)) void app.dispatch(cmd); };
+    Menu.buildFromTemplate(contextMenuItems(s, clipboard.get() !== null).map((i) => menuItem(run, i))).popup({ window: app.window });
   });
 
   app.commands
@@ -59,13 +62,13 @@ export function installBuild(app: App): void {
     .on('edit.paste', async () => { await build.paste(); });
 }
 
-function menuItem(app: App, item: ContextMenuItem): MenuItemConstructorOptions {
+function menuItem(run: (cmd: Command) => void, item: ContextMenuItem): MenuItemConstructorOptions {
   switch (item.kind) {
     case 'separator': return { type: 'separator' };
-    case 'submenu': return { label: item.label, submenu: item.items.map((i) => menuItem(app, i)) };
+    case 'submenu': return { label: item.label, submenu: item.items.map((i) => menuItem(run, i)) };
     case 'action': {
       const cmd = item.command;
-      return { label: item.label, enabled: item.enabled, click: () => { if (cmd) void app.dispatch(cmd); } };
+      return { label: item.label, enabled: item.enabled, click: () => { if (cmd) run(cmd); } };
     }
   }
 }
