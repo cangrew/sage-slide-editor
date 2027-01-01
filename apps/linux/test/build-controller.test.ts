@@ -363,6 +363,31 @@ function editing() {
   return { store, ctl, asked };
 }
 
+describe('the canvas drop message', () => {
+  it('goes to the drop listener unparsed, with no edit or selection change', () => {
+    // Arrange
+    const { store, ctl } = editing();
+    store.patch('editing', { selection: SELECTED });
+    const got: unknown[] = [];
+    ctl.onDrop((raw) => { got.push(raw); });
+    const raw = { kind: 'canvas', type: 'drop', name: 'x.html', data: '', x: Number.NaN, y: 0 };
+    const before = store.state.editing;
+    // Act
+    ctl.canvasMessage(raw);
+    // Assert
+    expect(got).toEqual([raw]);
+    expect(got[0]).toBe(raw);
+    expect(store.state.editing).toBe(before);
+  });
+
+  it('is ignored without a listener', () => {
+    // Arrange
+    const { ctl } = editing();
+    // Act and Assert
+    expect(() => ctl.canvasMessage({ kind: 'canvas', type: 'drop' })).not.toThrow();
+  });
+});
+
 describe('the canvas delete message', () => {
   it('is routed when its id is the selection', () => {
     // Arrange

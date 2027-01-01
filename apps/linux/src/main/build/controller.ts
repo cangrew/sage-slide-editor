@@ -9,7 +9,7 @@ import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
-import { addedImage, checkDrop, replaceEdit, DROP_REFUSED_STATUS, type AddedImage } from './images.ts';
+import { addedImage, checkDrop, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage } from './images.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
 
 export interface BuildControllerOptions {
@@ -52,6 +52,8 @@ export const NO_IMAGE_STATUS = 'Select an image to replace.';
 export const NO_ID_STATUS = 'Give the object an id to copy or duplicate it.';
 export const TEXT_DUPLICATE_STATUS = 'Finish editing the text before duplicating the object.';
 export const NO_SCENE_STATUS = 'Show a scene to paste into.';
+export const PASTE_TOO_LARGE_STATUS = 'The clipboard image was ignored: it is over 20 MB.';
+export const BUSY_IMAGE_STATUS = 'An image is still being added; try again when it is in.';
 
 /** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
@@ -88,6 +90,9 @@ export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): s
 }
 
 export class BuildController {
+  /** A dropped or pasted image is being added, so another (talk JS can post drops) is refused. */
+  private addingImage = false;
+
   constructor(private readonly opts: BuildControllerOptions) {}
 
   /** Whether a build action may run now; when not, the status line says why. */
@@ -208,11 +213,23 @@ export class BuildController {
       this.opts.store.set('error', `Could not read the clipboard: ${(e as Error).message}`);
       return false;
     }
-    return png ? this.insertBytes('pasted.png', Buffer.from(png).toString('base64')) : false;
+    if (!png) return false;
+    if (png.byteLength > MAX_IMAGE_BYTES) return this.refuse(PASTE_TOO_LARGE_STATUS);
+    return this.insertBytes('pasted.png', Buffer.from(png).toString('base64'));
   }
 
   /** Adds an image's bytes with assets.add, then inserts it (at `at`, else centred) as one undo step. */
   private async insertBytes(name: string, data: string, at?: { x: number; y: number }): Promise<boolean> {
+    if (this.addingImage) return this.refuse(BUSY_IMAGE_STATUS);
+    this.addingImage = true;
+    try {
+      return await this.addAndInsert(name, data, at);
+    } finally {
+      this.addingImage = false;
+    }
+  }
+
+  private async addAndInsert(name: string, data: string, at?: { x: number; y: number }): Promise<boolean> {
     await this.opts.saveText();
     if (!selectedBeat(this.opts.store.state)) return this.refuse(NO_BEAT_STATUS);
     let image: AddedImage;

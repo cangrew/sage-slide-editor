@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssetsAddParams, ComposeParams } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { ObjectClipboard } from '../src/main/build/clipboard.ts';
-import { BuildController, NO_IMAGE_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, BUSY_IMAGE_STATUS, NO_IMAGE_STATUS, PASTE_TOO_LARGE_STATUS } from '../src/main/build/controller.ts';
 import { checkDrop, chooseImage, clampToStage, openImage, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage, type ImageFiles } from '../src/main/build/images.ts';
 import { altCommit, altEdit } from '../src/shared/commands/build.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
@@ -311,6 +311,29 @@ describe('image drop and system clipboard paste', () => {
     expect(calls).toEqual(['add', 'compose']);
     expect(added).toEqual([{ name: 'pasted.png', data: 'AQID' }]);
     expect(composed[0]).toMatchObject({ intent: 'insert', kind: 'image', src: ADDED.src });
+  });
+
+  it('refuses a system clipboard image over 20 MB before sending it to assets.add', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(undefined, async () => new Uint8Array(MAX_IMAGE_BYTES + 1));
+    // Act
+    const ok = await ctl.paste();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(PASTE_TOO_LARGE_STATUS);
+  });
+
+  it('adds only one of two overlapping drops', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup();
+    // Act
+    const [a, b] = await Promise.all([ctl.drop(drop()), ctl.drop(drop({ name: 'dog.png' }))]);
+    // Assert
+    expect([a, b]).toEqual([true, false]);
+    expect(calls).toEqual(['add', 'compose']);
+    expect(store.state.status).toBe(BUSY_IMAGE_STATUS);
+    expect(await ctl.drop(drop())).toBe(true);
   });
 
   it('does nothing on Paste when both clipboards are empty', async () => {
