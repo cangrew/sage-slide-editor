@@ -30,8 +30,10 @@ export interface AnimationsState {
   /** Why the last load or action failed, or what it did. */
   status: string | null;
   previewing: AnimationPreviewView | null;
+  /** Bumped by animations.show; the talk window switches to the Animation tab when it changes. */
+  shown: number;
 }
 
 export const initialAnimations: AnimationsState = {
-  catalog: [], selectedId: null, loading: false, status: null, previewing: null,
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0,
 };
