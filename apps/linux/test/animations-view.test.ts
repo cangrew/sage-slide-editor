@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
+import type { JsRow } from '@sage/app-core/animation-model';
+import type { Cue } from '@sage/app-core/cues-protocol';
+import type { Hold } from '@sage/app-core/talk-folder';
+import { commandSchema } from '../src/shared/commands.ts';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { animTarget, beatRowCount, knownPresets, paneRows, rowView } from '../src/renderer/src/animations/animations-view.ts';
+import {
+  animTarget, askClaude, beatRowCount, knownPresets, lockReason, paneBars, paneRows, rowActions, rowView,
+} from '../src/renderer/src/animations/animations-view.ts';
 
 const { chapters } = SpineSnapshot.parse(JSON.stringify({
   chapters: [{
@@ -66,5 +72,83 @@ describe('animations view', () => {
     expect(animTarget(null)).toBeNull();
     for (const id of ['1box', 'hero.title', 'a b']) expect(animTarget({ id })).toBeNull();
     expect(animTarget({ id: '_hero-2' })).toBe('_hero-2');
+  });
+});
+
+const jsCue = (over: Partial<Cue>): Cue => ({
+  beat: 'line.end', origin: 'js', method: 'pulse', sel: '#box', key: { method: 'pulse', sel: '#box', nth: 0, text: "B.pulse('#box')" },
+  file: 'beats/end.js', range: [4, 20], count: 1, calls: 1, start: 0, end: 4, targets: ['#box'],
+  lock: 'helper', editable: [], opts: {}, t: 0, dur: 4, opacity: false, loc: { file: 'beats/end.js', line: 3, col: 1 }, ...over,
+});
+const holds: Hold[] = [
+  { index: 1, at: 2, label: 'Title', backup: false, beat: 'line.title' },
+  { index: 2, at: 5, label: 'End', backup: false, beat: 'line.end' },
+];
+const endRows = (cues: Cue[]) => paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog, cues });
+const jsRowOf = (cue: Cue): JsRow => {
+  const row = endRows([cue]).find((r) => r.origin === 'js');
+  if (!row || row.origin !== 'js') throw new Error('no JS row');
+  return row;
+};
+
+describe('row timeline bars', () => {
+  it('places each bar as a share of its beat timeline', () => {
+    const rows = endRows([jsCue({})]);
+    const bars = paneBars(rows, [jsCue({})]);
+    expect(rows.map((r) => bars.get(rowView(r).key))).toStrictEqual([
+      { left: 0, width: 100, start: 0, exact: true },
+      { left: 25, width: 25, start: 1, exact: false },
+    ]);
+  });
+
+  it('gives no bar to a step core drops, and a short one a visible minimum width', () => {
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, cues: [] });
+    const bars = paneBars(rows, []);
+    expect(bars.get('build:line.title:0')).toStrictEqual({ left: 0, width: 100 / 2.6, start: 0, exact: false });
+    expect([bars.get('build:line.title:2'), bars.get('build:line.title:4')]).toStrictEqual([undefined, undefined]);
+    const short = [jsCue({ end: 0.01 })];
+    expect(paneBars(endRows(short), short).get(rowView(endRows(short)[0]!).key)).toMatchObject({ left: 0, width: 2 });
+  });
+
+  it('spans one beat per timeline in element mode', () => {
+    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog, cues: [] });
+    expect(paneBars(rows, []).get('build:line.end:0')).toMatchObject({ left: 50, width: 50 });
+  });
+});
+
+describe('row actions', () => {
+  it('moves, removes and plays a build step from its start', () => {
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, cues: [] });
+    const first = rowActions(rows[0]!, { chapters, holds, start: 0 });
+    expect(first).toStrictEqual({
+      up: null,
+      down: { type: 'anim.move', ref: 'line.title', from: 0, to: 1 },
+      remove: { type: 'anim.remove', ref: 'line.title', index: 0 },
+      play: [{ type: 'film.seek', t: 0 }, { type: 'film.next' }],
+    });
+    const last = rowActions(rows[4]!, { chapters, holds, start: 0 });
+    expect([last?.up, last?.down]).toStrictEqual([{ type: 'anim.move', ref: 'line.title', from: 4, to: 3 }, null]);
+    const [end] = endRows([]);
+    expect(rowActions(end!, { chapters, holds, start: 1 })?.play).toStrictEqual([{ type: 'film.seek', t: 3 }, { type: 'film.next' }]);
+  });
+
+  it('gives locked JS rows no actions, only their lock reason', () => {
+    const js = jsRowOf(jsCue({}));
+    expect(rowView(js).locked).toBe(true);
+    expect(rowActions(js, { chapters, holds, start: 0 })).toBeNull();
+    expect(lockReason(js)).toBe('Made by a helper function in beats/end.js');
+    expect(lockReason(jsRowOf(jsCue({ lock: null })))).toBe('Written in beats/end.js');
+  });
+
+  it('asks Claude about a JS row with its cue', () => {
+    const cmd = askClaude(jsRowOf(jsCue({})));
+    expect(cmd).toStrictEqual({
+      type: 'claude.askAbout', topic: 'cue', beat: 'line.end', id: 'box',
+      cue: { beat: 'line.end', method: 'pulse', sel: '#box', reason: 'Made by a helper function in beats/end.js', file: 'beats/end.js', line: 3 },
+    });
+    expect(commandSchema.parse(cmd)).toStrictEqual(cmd);
+    const listed = askClaude(jsRowOf(jsCue({ sel: '.dots', loc: undefined })));
+    expect(listed).not.toHaveProperty('id');
+    expect(listed.cue).toStrictEqual({ beat: 'line.end', method: 'pulse', sel: '.dots', reason: 'Made by a helper function in beats/end.js', file: 'beats/end.js' });
   });
 });
