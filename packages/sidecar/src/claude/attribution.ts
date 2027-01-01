@@ -11,7 +11,13 @@
 // reported on its own. A duplicated id compares all its occurrences together, and only its
 // first occurrence leaves a marker, so adding or removing a copy reports the id alone.
 // Slices are compared as structured values, so no source text can forge a marker.
+//
+// Beats (F4.5): a motion file's beat owns the trimmed source from its Talk.beat registration
+// to the next one (text before the first registration belongs to no beat), and a talk.json
+// beat is its whole JSON value, builds and presets included. A repeated beat compares all its
+// occurrences together. attribute() names the beat each changed element belongs to.
 import { sceneElements, type SceneElement } from '@sage/core';
+import { beatRegistrations } from './beat-locator.ts';
 
 export type SceneChangeKind = 'added' | 'removed' | 'changed';
 
@@ -155,4 +161,116 @@ export function sceneChanges(before: string, after: string): SceneChange[] {
     .filter(([id]) => !now.has(id))
     .map(([id, o]) => ({ id, change: 'removed' as const, made: o.made }));
   return [...touched, ...removed];
+}
+
+export interface BeatChange {
+  /** The beat's `chapter.beat` id. */
+  beat: string;
+  change: SceneChangeKind;
+}
+
+/** Every occurrence of a beat, keyed internally so distinct beats never collide. */
+type Keyed = Map<string, { beat: string; bodies: string[] }>;
+
+/** Groups [key, beat, body] entries, so a repeated key compares all its occurrences together. */
+const grouped = (entries: readonly (readonly [string, string, string])[]): Keyed =>
+  entries.reduce((out, [key, beat, body]) => out.set(key, { beat, bodies: [...(out.get(key)?.bodies ?? []), body] }), new Map() as Keyed);
+
+/** Added and changed keys in the order of `after`, then removed keys in the order of `before`. */
+function diffKeyed(before: Keyed, after: Keyed): BeatChange[] {
+  const touched = [...after].flatMap(([key, { beat, bodies }]): BeatChange[] => {
+    const old = before.get(key);
+    if (old === undefined) return [{ beat, change: 'added' }];
+    return JSON.stringify(old.bodies) === JSON.stringify(bodies) ? [] : [{ beat, change: 'changed' }];
+  });
+  const removed = [...before].filter(([key]) => !after.has(key)).map(([, { beat }]) => ({ beat, change: 'removed' as const }));
+  return [...touched, ...removed];
+}
+
+/** Each registration's trimmed body [at, nextAt), every registration of a repeated id included. */
+function motionBodies(src: string): Keyed {
+  const regs = beatRegistrations(src);
+  return grouped(regs.map((r, k) => [r.id, r.id, src.slice(r.at, regs[k + 1]?.at ?? src.length).trim()] as const));
+}
+
+/** The beats of a motion file whose registration was added, removed or edited. */
+export function motionChanges(before: string, after: string): BeatChange[] {
+  return diffKeyed(motionBodies(before), motionBodies(after));
+}
+
+interface BeatLike {
+  id: string;
+  builds?: readonly { sel?: unknown }[];
+}
+
+interface ChapterLike {
+  id: string;
+  beats?: readonly BeatLike[];
+}
+
+interface SpineJson {
+  chapters?: readonly ChapterLike[];
+  public?: { id?: string; beats?: readonly BeatLike[] };
+}
+
+function parseSpineJson(text: string, side: string): SpineJson {
+  let spine: unknown;
+  try {
+    spine = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`talk.json ${side} the turn is not valid JSON: ${(e as Error).message}`);
+  }
+  if (typeof spine !== 'object' || spine === null || Array.isArray(spine)) throw new Error(`talk.json ${side} the turn is not a JSON object`);
+  return spine as SpineJson;
+}
+
+/** The entries of `v` that are objects with a string id; anything else (a half-edited spine) is skipped. */
+const withIds = <T extends { id: string }>(v: unknown): T[] =>
+  (Array.isArray(v) ? v : []).filter((e): e is T => typeof e === 'object' && e !== null && typeof (e as { id?: unknown }).id === 'string');
+
+/** Every beat's JSON keyed by its (chapter, beat) pair, the public cut included when it has an id. */
+function spineBeats(spine: SpineJson): Keyed {
+  const pub = withIds<ChapterLike>([spine.public]);
+  const chapters = [...withIds<ChapterLike>(spine.chapters), ...pub];
+  return grouped(chapters.flatMap((c) => withIds<BeatLike>(c.beats).map((b) => [JSON.stringify([c.id, b.id]), `${c.id}.${b.id}`, JSON.stringify(b)] as const)));
+}
+
+/** The beats of talk.json whose JSON (notes, builds, presets and all) differs. */
+export function spineChanges(before: string, after: string): BeatChange[] {
+  return diffKeyed(spineBeats(parseSpineJson(before, 'before')), spineBeats(parseSpineJson(after, 'after')));
+}
+
+export interface AttributedChange extends SceneChange {
+  /** The `chapter.beat` the element belongs to, or null when the chapter has no beats. */
+  beat: string | null;
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+const mentionRe = (id: string): RegExp => new RegExp(`#${escapeRe(id)}(?![\\w-])`, 'g');
+
+/** Whether one of the beat's builds (skipping malformed ones) selects with `re`. */
+const builds = (b: BeatLike, re: RegExp): boolean =>
+  (Array.isArray(b.builds) ? b.builds : []).some((s: unknown) => {
+    const sel = typeof s === 'object' && s !== null ? (s as { sel?: unknown }).sel : undefined;
+    re.lastIndex = 0;
+    return typeof sel === 'string' && re.test(sel);
+  });
+
+/** The beat whose builds select `#id`, else the registration whose body first mentions it. */
+function beatOf(chapterId: string, beats: readonly BeatLike[], motion: string | null, id: string): string | undefined {
+  const re = mentionRe(id);
+  const built = beats.find((b) => builds(b, re));
+  if (built) return `${chapterId}.${built.id}`;
+  const regs = motion === null ? [] : beatRegistrations(motion);
+  if (regs.length === 0) return undefined;
+  re.lastIndex = regs[0]!.at;
+  const hit = re.exec(motion!);
+  return hit ? regs.filter((r) => r.at <= hit.index).at(-1)!.id : undefined;
+}
+
+/** Each scene change with its beat: builds sel first, then #id mentions, then the chapter's first beat. */
+export function attribute(chapter: ChapterLike, motion: string | null, changes: readonly SceneChange[]): AttributedChange[] {
+  const beats = withIds<BeatLike>(chapter.beats);
+  const first = beats[0] ? `${chapter.id}.${beats[0].id}` : null;
+  return changes.map((c) => ({ ...c, beat: (c.id === null ? undefined : beatOf(chapter.id, beats, motion, c.id)) ?? first }));
 }
