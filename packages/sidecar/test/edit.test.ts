@@ -174,6 +174,9 @@ describe('talk.revert rebases across logged Claude edits', () => {
   it('refuses when Claude overlapped the undone bytes', async () => {
     const r = await holdThen((text) => claudeWrites(text.replace('"hold": 5.5', '"hold": 6')));
     const now = read();
+    const last = s.writeLog('talk.json').at(-1);
+    expect(last?.from).toBe(r.inverse.digests['talk.json']);
+    expect(last?.to).toBe(sha256(now));
     await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
     expect(read()).toBe(now);
   }, 30_000);
