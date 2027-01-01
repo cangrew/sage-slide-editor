@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { BUILTIN_PRESETS, PRESET_ID, parsePreset, presetCatalog, type Preset } from '@sage/core';
 import { platformDirs } from '../platform-dirs.ts';
-import type { PresetWireScope } from '../protocol.ts';
+import { MAX_PRESET_ID, type PresetWireScope } from '../protocol.ts';
 
 export const PRESET_EXT = '.sagepreset';
 export const MAX_PRESET_BYTES = 64 * 1024;
@@ -216,7 +216,8 @@ export class PresetLibrary {
     return { id: preset.id, scope: 'library', doc: preset, path: file };
   }
 
-  /** Imports preset text into the library (capped like a library file); a clashing id becomes id-2, id-3 and so on. */
+  /** Imports preset text into the library (capped like a library file); a clashing id becomes id-2, id-3 and so on,
+   * refused when that rename would pass MAX_PRESET_ID, since list and get could not then reach it. */
   importText(text: string): PresetEntry {
     if (Buffer.byteLength(text, 'utf8') > MAX_PRESET_BYTES) throw new PresetWriteError('the preset is larger than 64 KB');
     const doc = parseDoc(text);
@@ -225,6 +226,7 @@ export class PresetLibrary {
     for (let n = 1; ; n++) {
       const id = n === 1 ? doc.id : `${doc.id}-${n}`;
       if (taken.has(id)) continue;
+      if (n > 1 && id.length > MAX_PRESET_ID) throw new PresetWriteError(`the preset id "${id}" is too long`);
       try { return this.save({ ...doc, id }, false); } catch (e) {
         if (!(e instanceof IdTakenError)) throw e;
       }

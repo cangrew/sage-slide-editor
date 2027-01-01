@@ -529,7 +529,8 @@ interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; nam
   `replace: false` refuses an id already in the library or built in. `import` takes the file's
   text, never a path: the main process reads the file the user picked. A taken id becomes
   `id-2`, `id-3` and so on. `export` gives the canonical text and a `filename` for the main
-  process to write where the user chose. An id over 128 characters is refused.
+  process to write where the user chose. An id over 128 characters is refused, and so is an
+  import whose renamed id would be.
 
 | Code | Name | Meaning |
 |---|---|---|

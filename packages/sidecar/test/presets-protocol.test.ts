@@ -251,6 +251,15 @@ describe('presets.* handlers', () => {
     expect(ids(await ok('presets.list'))).toContain('library:fly-in-2');
   });
 
+  it('refuses an import whose renamed id would pass 128 characters, writing nothing', async () => {
+    const id = 'a'.repeat(128);
+    await ok('presets.save', { doc: talkDoc(id, {}), replace: false });
+    const before = fs.readdirSync(lib).sort();
+    const { error } = await call('presets.import', { text: JSON.stringify(talkDoc(id, {})) });
+    expect(error?.code).toBe(PresetErrorCode.PresetInvalid);
+    expect(fs.readdirSync(lib).sort()).toEqual(before);
+  });
+
   it('answers an invalid preset with PresetInvalid and over-size import text with InvalidParams', async () => {
     for (const [method, params] of [['presets.save', { doc: { format: 'sage-preset/1' }, replace: false }], ['presets.import', { text: '{"format": "sage-preset/1"}' }], ['presets.import', { text: 'not json' }], ['presets.export', { id: 'nope', scope: 'library' }]] as const) {
       const { error } = await call(method, params);
