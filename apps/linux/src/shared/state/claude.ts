@@ -19,8 +19,17 @@ export interface ToolRowView {
   readonly beat?: string;
 }
 
+/** The hidden context a message carries (app-core's SendContext): the chip above the composer. */
+export interface ContextView {
+  readonly selection: readonly string[];
+  readonly beat?: string;
+  readonly hold?: number;
+  readonly label?: string;
+  readonly topic?: string;
+}
+
 export type ChatEntryView =
-  | { readonly kind: 'user'; readonly id: number; readonly text: string }
+  | { readonly kind: 'user'; readonly id: number; readonly text: string; readonly context?: ContextView }
   | { readonly kind: 'assistant'; readonly id: number; readonly text: string }
   | { readonly kind: 'tool'; readonly row: ToolRowView }
   | { readonly kind: 'notice'; readonly id: number; readonly text: string; readonly isError: boolean };
@@ -88,6 +97,10 @@ export interface ClaudeState {
   /** talk.json's materials (the Materials tab). */
   readonly materials: readonly MaterialEntryView[];
   readonly preview: MaterialPreview | null;
+  /** The context the next message carries, or none (no chip). Filled by the main process. */
+  readonly context?: ContextView;
+  /** True when Ask Claude pinned the context, so the selection does not replace it. */
+  readonly contextPinned?: boolean;
 }
 
 export const initialClaude: ClaudeState = {

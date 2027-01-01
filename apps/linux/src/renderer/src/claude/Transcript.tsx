@@ -1,14 +1,20 @@
 // The Claude pane's transcript rows (ClaudePane.swift ChatEntryView, ToolRowView, PermissionCard).
 import { useEffect } from 'react';
 import { send } from '../store.ts';
-import type { ChatEntryView, PermissionView, ToolRowView } from '../../../shared/state/claude.ts';
+import type { ChatEntryView, ContextView, PermissionView, ToolRowView } from '../../../shared/state/claude.ts';
 import { Icon } from './Icon.tsx';
 import { Markdown } from './Markdown.tsx';
-import { TOOL_STATUS_LABEL, toolIcon, toolTitle } from './pane-text.ts';
+import { TOOL_STATUS_LABEL, contextChipLabel, toolIcon, toolTitle } from './pane-text.ts';
 
 export function EntryView({ entry, expanded }: { entry: ChatEntryView; expanded: boolean }) {
   switch (entry.kind) {
-    case 'user': return <div className="chat-user"><div className="bubble">{entry.text}</div></div>;
+    case 'user':
+      return (
+        <div className="chat-user">
+          <div className="bubble">{entry.text}</div>
+          <ContextChip context={entry.context} />
+        </div>
+      );
     case 'assistant': return <Markdown text={entry.text} />;
     case 'tool': return <ToolRow row={entry.row} expanded={expanded} />;
     case 'notice':
@@ -18,6 +24,21 @@ export function EntryView({ entry, expanded }: { entry: ChatEntryView; expanded:
         </div>
       );
   }
+}
+
+/** The context a message carried or the next one carries; nothing without a context. */
+export function ContextChip({ context, title, onRemove }: { context: ContextView | undefined; title?: string; onRemove?: () => void }) {
+  const label = contextChipLabel(context);
+  if (label === undefined) return null;
+  return (
+    <span className="chip context-chip" title={title ?? label} data-testid="claude.context">
+      <Icon name="scope" size={11} /><span className="chip-name">{label}</span>
+      {onRemove && (
+        <button type="button" className="icon-button" aria-label="Remove context" title="Remove context"
+          onClick={onRemove}><Icon name="cross" size={10} /></button>
+      )}
+    </span>
+  );
 }
 
 function ToolStatusIcon({ status }: { status: ToolRowView['status'] }) {
