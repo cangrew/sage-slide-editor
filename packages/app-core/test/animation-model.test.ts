@@ -148,6 +148,7 @@ describe('edit transforms', () => {
     expect(removeStep(removeStep(builds(), 0), 0)).toStrictEqual([{ sel: '#p', preset: 'fade-out', start: 'beat', t: 1 }]);
     expect(moveStep(builds(), 2, 0)[0]).toMatchObject({ preset: 'fade-out', start: 'beat', t: 1 });
     expect(moveStep(builds(), 0, 1)[0]).toMatchObject({ preset: 'pulse', start: 'after' });
+    expect(removeStep([{ sel: '#a', effect: 'in', t: 0 }, { sel: '#b', effect: 'in', start: 'with' }], 0)).toStrictEqual([{ sel: '#b', effect: 'in', start: 'beat', t: 0 }]);
     expect(setStart(builds(), 0, 'with')[0]).toMatchObject({ start: 'beat' });
   });
 

@@ -139,11 +139,11 @@ function checkIndex(builds: Builds, index: number, end = builds.length - 1): voi
   if (!Number.isInteger(index) || index < 0 || index > end) throw new RangeError(`no build step at index ${index}`);
 }
 
-/** A with step anchors at the beat when it is first, so the first row says beat instead. */
+/** A with step anchors at the beat when it is first, so the first row says beat (with a t, as core needs). */
 function resetFirst(builds: readonly unknown[]): unknown[] {
   const [first, ...rest] = builds;
   if (!isRecord(first) || first.start !== 'with') return [...builds];
-  return [{ ...first, start: 'beat' }, ...rest];
+  return [{ ...first, start: 'beat', ...(typeof first.t === 'number' ? {} : { t: 0 }) }, ...rest];
 }
 
 function updateStep(builds: Builds, index: number, update: (step: Step) => Step): unknown[] {
