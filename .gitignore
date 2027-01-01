@@ -3,6 +3,8 @@ node_modules/
 *.bak
 .sage/
 build/
+!tests/rpc/build/
+!packages/sidecar/src/build/
 tests/out/
 spikes/**/out/
 DerivedData/
