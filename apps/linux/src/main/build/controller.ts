@@ -4,7 +4,7 @@
 // arrive in later steps, so for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
-import type { AppState } from '../../shared/state.ts';
+import { selectedBeat, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
 
@@ -43,10 +43,8 @@ function insertShape(kind: InsertKind): Pick<InsertParams, 'kind' | 'head' | 'te
   return kind === 'text' ? { kind, text: NEW_TEXT } : { kind };
 }
 
-/** The beat of the selected hold, where an insert lands (undefined when no hold with a beat is selected). */
-export function selectedBeat(s: AppState): string | undefined {
-  return s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
-}
+// Kept here for the existing importers; it lives in shared/state.ts beside canInsert.
+export { selectedBeat };
 
 /** The refs named in the status line; the rest are counted. */
 export const MAX_LISTED_JS_REFS = 3;

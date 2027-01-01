@@ -116,3 +116,13 @@ export const initialState: AppState = {
 export function canBuild(s: Pick<AppState, 'editing' | 'playback' | 'present'>): boolean {
   return s.editing.canEdit && !s.playback.playing && !s.present.running;
 }
+
+/** The beat of the selected hold, where an insert goes. */
+export function selectedBeat(s: Pick<AppState, 'document' | 'playback'>): string | undefined {
+  return s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
+}
+
+/** An insert can run now: direct building may run and the selected hold has a beat. The menu and the toolbar share it. */
+export function canInsert(s: Pick<AppState, 'editing' | 'playback' | 'present' | 'document'>): boolean {
+  return canBuild(s) && !!selectedBeat(s);
+}

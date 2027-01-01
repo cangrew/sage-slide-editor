@@ -3,7 +3,7 @@
 // Insert menu item; the main process checks again before it runs.
 import type { ReactNode } from 'react';
 import type { Command } from '../../../shared/commands.ts';
-import { canBuild } from '../../../shared/state.ts';
+import { canInsert } from '../../../shared/state.ts';
 import { send, useAppState } from '../store.ts';
 
 export interface BuildTool {
@@ -27,7 +27,7 @@ export const BUILD_TOOLS: readonly BuildTool[] = [
 export const buildToolTestId = (id: string): string => `build.tool.${id}`;
 
 export function BuildToolbar({ extraTools }: { extraTools?: ReactNode }) {
-  const enabled = canBuild(useAppState());
+  const enabled = canInsert(useAppState());
   return (
     <div className="build-toolbar" role="toolbar" aria-label="Insert" data-testid="build.toolbar"
       onMouseDown={(e) => e.preventDefault()}>

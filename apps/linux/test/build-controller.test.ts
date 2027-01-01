@@ -318,11 +318,12 @@ describe('BuildController.insert', () => {
 
 describe('the Insert menu', () => {
   const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
-  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null }): AppState => ({
+  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null; presenting?: boolean }): AppState => ({
     ...initialState,
     document: { ...initialState.document, holds: [D4C] },
     editing: { ...initialState.editing, canEdit: p.canEdit ?? true },
     playback: { ...initialState.playback, playing: p.playing ?? false, selectedHold: p.hold === undefined ? 7 : p.hold },
+    present: { ...initialState.present, running: p.presenting ?? false },
   });
 
   const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
@@ -348,6 +349,7 @@ describe('the Insert menu', () => {
     [{ canEdit: false }, false],
     [{ playing: true }, false],
     [{ hold: null }, false],
+    [{ presenting: true }, false],
   ])('enablement at %j is %s', (p, enabled) => {
     // Act
     const items = insertMenu(host, at(p)).insert ?? [];
@@ -582,11 +584,12 @@ describe('canvas keys', () => {
 });
 
 /** The state with the three parts of the build flag set. */
-function buildState(canEdit: boolean, playing: boolean, presenting: boolean): AppState {
+function buildState(canEdit: boolean, playing: boolean, presenting: boolean, hold: number | null = 7): AppState {
   return {
     ...initialState,
+    document: { ...initialState.document, holds: [D4C] },
     editing: { ...initialState.editing, canEdit },
-    playback: { ...initialState.playback, playing },
+    playback: { ...initialState.playback, playing, selectedHold: hold },
     present: { ...initialState.present, running: presenting },
   };
 }
@@ -600,6 +603,15 @@ describe('canBuild', () => {
   ])('canEdit %s, playing %s, presenting %s gives %s', (canEdit, playing, presenting, expected) => {
     // Act, Assert
     expect(canBuild(buildState(canEdit, playing, presenting))).toBe(expected);
+  });
+
+  it('is wider than canInsert only by the selected beat', () => {
+    // Arrange
+    const noBeat = buildState(true, false, false, null);
+    // Act, Assert
+    expect(canBuild(noBeat)).toBe(true);
+    expect(canInsert(noBeat)).toBe(false);
+    expect(canInsert(buildState(true, false, false))).toBe(true);
   });
 });
 
@@ -633,6 +645,15 @@ describe('the BuildToolbar selftest hook', () => {
       { type: 'build.insert', kind: 'ellipse' }, { type: 'build.insertImage' },
     ]);
     for (const t of BUILD_TOOLS) expect(commandSchema.safeParse(t.command).success).toBe(true);
+  });
+
+  it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, false, null);
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
   });
 
   it('disables every tool while the flag is off and shows the extra tools', () => {
