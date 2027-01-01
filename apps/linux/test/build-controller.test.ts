@@ -24,7 +24,7 @@ import type { MenuHost } from '../src/main/menu-types.ts';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
-import type { EditOp } from '@sage/app-core/edit-protocol';
+import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 
@@ -432,12 +432,13 @@ describe('the canvas arrow message', () => {
   const ARR = { ...SELECTED, id: 'arr', tag: 'svg' };
   const MSG = { kind: 'canvas', type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } };
   const settle = () => new Promise((r) => setTimeout(r, 0));
-  function arrowEditing(refuse?: string) {
+  function arrowEditing(refuse?: string, edit?: () => Promise<EditResult>) {
     const e = editing();
     const sent: EditOp[] = [];
     e.ctl.edits.service = {
       edit: async (op) => {
         sent.push(op);
+        if (edit) return edit();
         if (refuse) throw new SidecarError({ kind: 'remote', error: { code: ErrorCode.editFailed, message: refuse, data: { code: 'arrow-edited' } } });
         return { ok: true, diagnostics: [], changed: ['s.html'], inverse: { patches: [{ file: 's.html', range: [0, 1], newText: 'a' }], digests: {} } }; },
       revert: async () => { throw new Error('unused'); },
@@ -485,6 +486,33 @@ describe('the canvas arrow message', () => {
     expect(store.state.status).toBe('Cannot edit: #arr was edited by hand; edit its markup instead');
     expect(store.state.error).toBeNull();
     expect(ctl.edits.undoStack).toEqual([]);
+  });
+
+  it('keeps no pending selection after a setArrow that changed nothing (no reload follows)', async () => {
+    // Arrange
+    const unchanged = async (): Promise<EditResult> => ({ ok: true, diagnostics: [], changed: [], inverse: { patches: [], digests: {} } });
+    const { store, ctl, calls, bridge } = arrowEditing(undefined, unchanged);
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    store.patch('editing', { selection: { ...SELECTED, id: 'b' } }); // then box #b is clicked
+    ctl.booted(bridge); // a later edit's reload
+    await settle();
+    // Assert
+    expect(ctl.edits.undoStack).toEqual([]);
+    expect(calls).toEqual([['enable', 'b']]);
+  });
+
+  it('puts a setArrow failure that is not a refusal in the error field', async () => {
+    // Arrange
+    const died = async (): Promise<EditResult> => { throw new Error('the sidecar exited'); };
+    const { store, ctl } = arrowEditing(undefined, died);
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    // Assert
+    expect(store.state.error).toBe('the sidecar exited');
+    expect(store.state.status).not.toBe('the sidecar exited');
   });
 });
 

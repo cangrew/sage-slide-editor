@@ -67,9 +67,9 @@
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
 // (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
-// A selected free arrow (svg.x-arrow) moves as a box and
-// shows two round endpoint handles in place of the box handles; dragging one previews the new
-// shaft (Shift: 45 degree steps about the other end; the noSnapKey: no smart guides).
+// A selected free arrow (svg.x-arrow) moves as a box and shows two round endpoint handles in
+// place of the box handles; dragging one previews the new shaft (Shift: 45 degree steps about
+// the other end; the noSnapKey: no smart guides).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
