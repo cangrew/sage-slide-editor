@@ -54,6 +54,26 @@ describe('assets.add', () => {
     expect((await refusal(addAsset(session, { name: 'big.png', data: big }))).code).toBe(ErrorCode.InvalidParams);
   });
 
+  it('never overwrites a same-named file holding other bytes', async () => {
+    const taken = path.join(t.root, `assets/seed-${sha8(PNG)}.png`);
+    fs.writeFileSync(taken, 'edited in place');
+    const r = await addAsset(session, { name: 'seed.png', data: PNG });
+    expect(r).toMatchObject({ path: `assets/seed-${sha8(PNG)}-2.png`, existed: false });
+    expect(fs.readFileSync(taken, 'utf8')).toBe('edited in place');
+    expect(await addAsset(session, { name: 'seed.png', data: PNG })).toEqual({ ...r, existed: true });
+  });
+
+  it('slugs a dotted name into assets/', async () => {
+    const r = await addAsset(session, { name: '..odd..png', data: PNG });
+    expect(r.path).toMatch(/^assets\/[a-z0-9-]+-[0-9a-f]{8}\.png$/);
+  });
+
+  it('refuses before anything else on a talk that is not beat format', async () => {
+    const host = { root: t.root, kind: 'legacy' as const, computedEdit: () => { throw new Error('no write'); } };
+    const e = await refusal(addAsset(host as never, { name: 'x.png', data: JPEG }));
+    expect(e.code).toBe(ErrorCode.UnsupportedForKind);
+  });
+
   it('refuses bytes that are not the type the name says', async () => {
     const e = await refusal(addAsset(session, { name: 'photo.png', data: JPEG }));
     expect([e.code, e.data]).toEqual([ErrorCode.EditFailed, { code: 'unsupported-image' }]);
@@ -68,7 +88,7 @@ describe('assets.add', () => {
     }
   });
 
-  it('refuses a symlinked assets/ or target', async () => {
+  it('refuses a symlinked or non-folder assets/, or a symlinked target', async () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-outside-'));
     const dir = path.join(t.root, 'assets');
     const moved = path.join(t.root, 'assets-real');
@@ -78,6 +98,14 @@ describe('assets.add', () => {
       const e = await refusal(addAsset(session, { name: 'x.png', data: PNG }));
       expect(e.data).toEqual({ code: 'unsafe-asset-dir' });
       expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(dir);
+      fs.renameSync(moved, dir);
+    }
+    fs.renameSync(dir, moved);
+    fs.writeFileSync(dir, '');
+    try {
+      expect((await refusal(addAsset(session, { name: 'x.png', data: PNG }))).data).toEqual({ code: 'unsafe-asset-dir' });
     } finally {
       fs.rmSync(dir);
       fs.renameSync(moved, dir);
