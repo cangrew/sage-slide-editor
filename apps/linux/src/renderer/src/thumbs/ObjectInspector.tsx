@@ -5,7 +5,7 @@ import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { fillBorderFromPaint, fillBorderOp, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
+import { fillBorderFromPaint, fillBorderOp, inlineFillToken, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
 import { FillBorderSection } from './FillBorderSection.tsx';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
@@ -47,6 +47,7 @@ export function ObjectInspector() {
       {/* An arrow's stroke and heads belong to its own section (A9.6). */}
       {o.paint && o.tag !== 'x-arrow' && (
         <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)}
+          activeToken={s.editing.element ? inlineFillToken(s.editing.element.html) : undefined}
           opacityAllowed={s.editing.element !== null && opacityAllowed({ id: o.id, html: s.editing.element.html }, s.editing.element.builds)}
           onCommit={(change) => commitFillBorder([o.id], change)} />
       )}

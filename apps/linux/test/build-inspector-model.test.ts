@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import {
-  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, opacityAllowed, tokenOf,
+  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken, opacityAllowed, tokenOf, withVisibleBorder,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -92,6 +92,37 @@ describe('fillBorderOp', () => {
   it('has nothing to do without ids', () => {
     // Act, Assert
     expect(fillBorderOp([], { opacity: 0.5 })).toBeUndefined();
+  });
+});
+
+describe('inlineFillToken', () => {
+  it('reads the token from the element\'s own inline background', () => {
+    // Act, Assert
+    expect(inlineFillToken('<div id="x" style="left: 4px; background: var(--a1)"><p style="background: var(--a2)"></p></div>')?.name).toBe('--a1');
+    expect(inlineFillToken("<div style='background-color:var(--ink)'>")?.name).toBe('--ink');
+  });
+
+  it('has no token for a literal colour, no style or a child\'s style', () => {
+    // Act, Assert
+    expect(inlineFillToken('<div style="background: #3b82f6">')).toBeUndefined();
+    expect(inlineFillToken('<div><p style="background: var(--a1)"></p></div>')).toBeUndefined();
+    expect(inlineFillToken('<div data-style="background: var(--a1)">')).toBeUndefined();
+  });
+});
+
+describe('withVisibleBorder', () => {
+  const none = { fill: null, borderWidth: 0, borderStyle: 'none', borderColor: null, radius: 0, opacity: 1 } as const;
+
+  it('adds a solid style when a width or colour is set on a borderless element', () => {
+    // Act, Assert
+    expect(withVisibleBorder(none, { borderWidth: 2 })).toStrictEqual({ borderWidth: 2, borderStyle: 'solid' });
+    expect(withVisibleBorder(none, { borderColor: '#ff0000' })).toStrictEqual({ borderColor: '#ff0000', borderStyle: 'solid' });
+  });
+
+  it('leaves a zero width or an existing style alone', () => {
+    // Act, Assert
+    expect(withVisibleBorder(none, { borderWidth: 0 })).toStrictEqual({ borderWidth: 0 });
+    expect(withVisibleBorder({ ...none, borderStyle: 'dashed' }, { borderWidth: 2 })).toStrictEqual({ borderWidth: 2 });
   });
 });
 

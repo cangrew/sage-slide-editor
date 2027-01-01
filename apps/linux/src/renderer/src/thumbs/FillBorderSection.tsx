@@ -3,7 +3,7 @@
 // the same section serves one element now and a multi-selection later.
 import { useEffect, useRef, useState } from 'react';
 import { Hint, NumberField, Row, Section } from './inspector-controls.tsx';
-import { BORDER_STYLES, THEME_TOKENS, tokenOf, type BorderStyle, type FillBorder } from './inspector-model.ts';
+import { BORDER_STYLES, THEME_TOKENS, withVisibleBorder, type BorderStyle, type FillBorder, type ThemeToken } from './inspector-model.ts';
 
 /** How long a dragged colour or slider rests before it commits, so a drag is one undo step. */
 const DEBOUNCE_MS = 300;
@@ -15,6 +15,8 @@ export interface FillBorderSectionProps {
   values: FillBorder;
   /** Whether an inline opacity is safe (inspector-model opacityAllowed). */
   opacityAllowed: boolean;
+  /** The token the inline fill names (inspector-model inlineFillToken); the canvas only reports computed colours. */
+  activeToken?: ThemeToken;
   onCommit: (change: Partial<FillBorder>) => void;
 }
 
@@ -57,8 +59,8 @@ function OpacitySlider({ value, allowed, onCommit }: { value: number; allowed: b
   );
 }
 
-export function FillBorderSection({ ids, values, opacityAllowed, onCommit }: FillBorderSectionProps) {
-  const token = values.fill === null ? undefined : tokenOf(values.fill);
+export function FillBorderSection({ ids, values, opacityAllowed, activeToken: token, onCommit }: FillBorderSectionProps) {
+  const border = (change: Partial<FillBorder>) => onCommit(withVisibleBorder(values, change));
   const many = ids.length > 1;
   return (
     <Section title="Fill & Border" detail={many ? `${ids.length} objects` : undefined}>
@@ -73,12 +75,12 @@ export function FillBorderSection({ ids, values, opacityAllowed, onCommit }: Fil
         <button type="button" title="Clear the inline fill" onClick={() => onCommit({ fill: null })}>None</button>
       </Row>
       <Row label="Border">
-        <NumberField label="px" value={values.borderWidth ?? 0} id="border-width" onCommit={(v) => onCommit({ borderWidth: v })} />
+        <NumberField label="px" value={values.borderWidth ?? 0} id="border-width" onCommit={(v) => border({ borderWidth: v })} />
         <select aria-label="Border style" data-id="inspector.border-style" value={values.borderStyle ?? 'none'}
           onChange={(e) => onCommit({ borderStyle: e.target.value as BorderStyle })}>
           {BORDER_STYLES.map((b) => <option key={b} value={b}>{b}</option>)}
         </select>
-        <ColorInput label="Border colour" value={values.borderColor} id="border-color" onCommit={(v) => onCommit({ borderColor: v })} />
+        <ColorInput label="Border colour" value={values.borderColor} id="border-color" onCommit={(v) => border({ borderColor: v })} />
       </Row>
       <Row label="Radius">
         <NumberField label="px" value={values.radius ?? 0} id="radius" onCommit={(v) => onCommit({ radius: v })} />

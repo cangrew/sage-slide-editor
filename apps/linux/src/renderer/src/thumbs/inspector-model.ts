@@ -114,6 +114,13 @@ export function fillBorderOp(ids: readonly string[], change: Partial<FillBorder>
   return { op: 'batch', args: { title: styleTitle(style), ops } };
 }
 
+/** A border width or colour shows nothing while the style is none, so such a commit also sets solid. */
+export function withVisibleBorder(values: FillBorder, change: Partial<FillBorder>): Partial<FillBorder> {
+  const hidden = (values.borderStyle ?? 'none') === 'none';
+  const shown = (change.borderWidth ?? 0) > 0 || change.borderColor != null;
+  return hidden && shown && change.borderStyle === undefined ? { ...change, borderStyle: 'solid' } : change;
+}
+
 const isBorderStyle = (v: unknown): v is BorderStyle => (BORDER_STYLES as readonly unknown[]).includes(v);
 
 /** Whether a setStyle value fits the field's type (null clears it). */
@@ -141,9 +148,21 @@ export function fillBorderFromPaint(paint: CanvasPaint): FillBorder {
  * The tag ends at the first '>' outside a quoted value, and quoted values are blanked so text
  * inside them is not read as an attribute.
  */
+const openTagOf = (html: string): string => /^<(?:[^>"']|"[^"]*"|'[^']*')*/.exec(html)?.[0] ?? '';
+
 function hasDataA(html: string): boolean {
-  const openTag = /^<(?:[^>"']|"[^"]*"|'[^']*')*/.exec(html)?.[0] ?? '';
-  return /\sdata-a(?=[\s=/]|$)/i.test(openTag.replace(/"[^"]*"|'[^']*'/g, '""'));
+  return /\sdata-a(?=[\s=/]|$)/i.test(openTagOf(html).replace(/"[^"]*"|'[^']*'/g, '""'));
+}
+
+/**
+ * The theme token the element's own inline style fills with, if any. The canvas reports the
+ * computed colour ('#3b82f6'), so the applied token is read from the source instead.
+ */
+export function inlineFillToken(html: string): ThemeToken | undefined {
+  const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(openTagOf(html));
+  const decls = (style?.[1] ?? style?.[2] ?? '').split(';').map((d) => d.split(':'));
+  const fill = decls.filter(([k]) => /^\s*background(?:-color)?\s*$/i.test(k ?? '')).at(-1);
+  return fill ? tokenOf(fill.slice(1).join(':')) : undefined;
 }
 
 /** The build effects that reveal the element they name (packages/core record.ts: 'entrance'). */
