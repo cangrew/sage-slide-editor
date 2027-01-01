@@ -1,9 +1,12 @@
 // Direct building (insert, delete, duplicate, arrange, images, the object clipboard). Every action
 // first checks that the canvas is editable now. Delete runs (talk.compose, then talk.edit as one
-// undo step), as does Insert (talk.compose insert at the selected hold's beat); the other actions
-// arrive in later steps, so for now each one only answers whether it would have run.
+// undo step), as does Insert (talk.compose insert at the selected hold's beat), and Arrange
+// (stackPlan over the siblings the canvas reports); the other actions arrive in later steps, so
+// for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
+import { stackPlan, type StackSibling } from '@sage/app-core/stack-plan';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
@@ -18,6 +21,8 @@ export interface BuildControllerOptions {
   composeInsert: (p: Extract<ComposeParams, { intent: 'insert' }>) => Promise<ComposeResult>;
   /** The id of the scene the canvas shows, or null (then the sidecar picks the beat's only root). */
   activeRoot: () => Promise<string | null>;
+  /** The element siblings of `id` as the canvas reports them (null when it cannot). */
+  stack: (id: string) => Promise<CanvasStackEntry[] | null>;
   /** Saves text being edited in place (its save may reload the canvas, so it runs before an insert). */
   saveText: () => Promise<void>;
   /** Selects the new object once the canvas reloads, with the caret in it for a text box; returns its cancel. */
@@ -31,6 +36,7 @@ export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, edi
 export const TEXT_EDITING_STATUS = 'Finish editing the text before deleting the object.';
 export const NO_SELECTION_STATUS = 'Select an object to delete.';
 export const NO_BEAT_STATUS = 'Select a hold of the talk to insert at.';
+export const NO_ARRANGE_SELECTION_STATUS = 'Select an object to arrange.';
 
 /** The text a new text box starts with (selected, so typing replaces it). */
 export const NEW_TEXT = 'Text';
@@ -59,6 +65,14 @@ export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): s
   const listed = refs.slice(0, MAX_LISTED_JS_REFS).map(describeRef).join(', ');
   const more = refs.length > MAX_LISTED_JS_REFS ? `, and ${refs.length - MAX_LISTED_JS_REFS} more` : '';
   return `Deleted #${id}; JS still refers to it: ${listed}${more}`;
+}
+
+/**
+ * The canvas's siblings as stackPlan takes them. One without a key gets a placeholder so the plan
+ * can still step over it by index; a placeholder that equals a real id is refused as a repeated id.
+ */
+export function stackSiblings(entries: readonly CanvasStackEntry[]): StackSibling[] {
+  return entries.map((e, i) => ({ id: e.id ?? `(sibling ${i + 1})`, z: e.z, positioned: e.position !== 'static' }));
 }
 
 export class BuildController {
@@ -113,7 +127,23 @@ export class BuildController {
     return true;
   }
   async duplicate(): Promise<boolean> { return this.ready(); }
-  async arrange(_to: ArrangeDirection): Promise<boolean> { return this.ready(); }
+  /** Restacks the selection among its siblings (with a z-index change when one paints by it), as one undo step. */
+  async arrange(to: ArrangeDirection): Promise<boolean> {
+    if (!this.ready()) return false;
+    if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_EDITING_STATUS);
+    const id = this.opts.store.state.editing.selection?.id;
+    if (!id) return this.refuse(NO_ARRANGE_SELECTION_STATUS);
+    const entries = await this.opts.stack(id);
+    const plan = entries ? stackPlan(stackSiblings(entries), id, to) : { ok: false as const, reason: 'the canvas did not report its siblings' };
+    if (!plan.ok) return this.refuse(`Could not arrange #${id}: ${plan.reason}`);
+    if (!this.ready()) return false;
+    // The edit reloads the canvas: select the element again once it shows its new place. An
+    // address names another element after the move, so the reload keeps the adopted selection.
+    const cancel = id.includes('>') ? () => {} : this.opts.selectAfterReload(id, false);
+    if (await this.opts.apply(plan.op)) return true;
+    cancel();
+    return false;
+  }
   async insertImage(): Promise<boolean> { return this.ready(); }
   async replaceImage(): Promise<boolean> { return this.ready(); }
   async cut(): Promise<boolean> { return this.ready(); }
