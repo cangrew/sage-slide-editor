@@ -41,3 +41,13 @@ export const SELECT_JS = `return !!SageCanvas.select(id);`;
 
 /** True when #id exists and shows at the current time. */
 export const VISIBLE_JS = `const el = document.getElementById(id); return !!el && SageCanvas.visible(el);`;
+
+/**
+ * 'yes' when the film's engine runs declarative builds (A3.8 adds runBuilds to talk-layout.js),
+ * 'no' when it does not, 'unknown' when the engine script cannot be read.
+ */
+export const BUILDS_PLAY_JS = `const s = document.querySelector('script[src$="talk-layout.js"]');
+try {
+  const r = await fetch(s.src);
+  return !r.ok ? 'unknown' : /\\brunBuilds\\b/.test(await r.text()) ? 'yes' : 'no';
+} catch { return 'unknown'; }`;
