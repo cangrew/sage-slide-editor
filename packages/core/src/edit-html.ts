@@ -209,6 +209,9 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
 // the first class when it is a plain name (letters, digits, `_`, `-`), and `:n` when it is the
 // n-th (0-based, n > 0) sibling with that tag and class. `>` cannot appear in the ids the app
 // writes, so an id containing it is an address. canvas.js computes the same addresses.
+// Steps are always lowercase; a step matches a tag case-insensitively, so `foreignobject` and
+// `lineargradient` name the camelCase SVG elements parse5 reports as foreignObject and
+// linearGradient (and the browser as the same, before canvas.js lowercases them).
 
 export interface AddressStep { tag: string; cls: string; n: number }
 
@@ -250,7 +253,7 @@ export function resolveAddress(scene: SourceFile, address: string): { el: SceneE
   const key = ['#' + a.base];
   for (const s of a.steps) {
     const kids = els.flatMap((e, i) => (e.parent === cur ? [i] : []));
-    const same = kids.filter((i) => els[i]!.tag === s.tag && stepClass(els[i]!.attrs.get('class')) === s.cls);
+    const same = kids.filter((i) => els[i]!.tag.toLowerCase() === s.tag && stepClass(els[i]!.attrs.get('class')) === s.cls);
     const next = same[s.n];
     if (next === undefined) {
       throw new EditError('stale-path', `${address} is not in ${scene.path} (the film may have generated it, or the source changed); give it an id in the scene to edit it`);
