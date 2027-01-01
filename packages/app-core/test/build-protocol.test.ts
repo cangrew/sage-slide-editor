@@ -16,6 +16,7 @@ const message = (name: string) => decodeMessage(fixtureText(name, dir));
 const schemas: Record<string, { request: z.ZodType; response: z.ZodType }> = {
   [B.Method.element]: { request: B.elementParamsSchema, response: B.elementResultSchema },
   [B.Method.addAsset]: { request: B.assetsAddParamsSchema, response: B.assetsAddResultSchema },
+  [B.Method.compose]: { request: B.composeParamsSchema, response: B.composeResultSchema },
 };
 
 describe('build fixtures', () => {
@@ -40,6 +41,15 @@ describe('build fixtures', () => {
     const { width: _, ...rest } = message('assets.add.response.json').result as Record<string, unknown>;
     expect(() => B.assetsAddResultSchema.parse(rest)).toThrow();
   });
+
+  it('refuses compose params the sidecar refuses', () => {
+    const insert = { intent: 'insert', kind: 'box', beat: 'a.b' } as const;
+    for (const bad of [{ from: { x: 0, y: 0 } }, { src: 'assets/x.png' }, { root: 'a b' }, { extra: 1 }]) {
+      expect(B.composeParamsSchema.safeParse({ ...insert, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(B.composeParamsSchema.safeParse({ ...insert, kind: 'image' }).success).toBe(false);
+    expect(B.composeParamsSchema.parse({ ...insert, kind: 'image', src: 'assets/x.png' })).toEqual({ ...insert, kind: 'image', src: 'assets/x.png' });
+  });
 });
 
 describe('build client calls', () => {
@@ -59,5 +69,10 @@ describe('build client calls', () => {
     const added = await B.addAsset(client, { name: 'logo.png', data: 'AAAA' });
     expect(f.sent.at(-1)).toMatchObject({ method: 'assets.add', params: { name: 'logo.png', data: 'AAAA' } });
     expect(added).toStrictEqual({ path: 'assets/sage-logo-5c1e2f0a.png', width: 1, height: 1, existed: false });
+
+    fixture = 'talk.compose.response.json';
+    const composed = await B.compose(client, { intent: 'insert', kind: 'text', beat: 'tools.d4c' });
+    expect(f.sent.at(-1)).toMatchObject({ method: 'talk.compose', params: { intent: 'insert', beat: 'tools.d4c' } });
+    expect(composed.ids).toEqual(['c5-x-text-3a7f']);
   });
 });
