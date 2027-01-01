@@ -1,10 +1,12 @@
 // element-tools.ts: the app tools that read and change scene elements (F5a). They run the same
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
-// talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
-import { loadTalk, recordTalk, talkCues, type TalkCue } from '@sage/core';
+// talkCues rows that animate the element; talk_delete_element runs compose delete, then talk.edit
+// as Claude. editReport is the shared report of an element or spine edit.
+import { loadTalk, parseAddress, recordTalk, talkCues, type TalkCue } from '@sage/core';
 import { z } from 'zod';
+import { composeAt } from '../build/compose.ts';
 import { elementInfo } from '../build/elements.ts';
-import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
+import { isElementId, RpcError, type ComposeDeleteResult, type EditParams, type EditResult, type ElementBuild, type JsRef } from '../protocol.ts';
 import { truncate } from './paths.ts';
 import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
 
@@ -12,6 +14,7 @@ const MAX_DIAGNOSTICS = 10;
 /** Characters of an element's outerHTML (and of its id list) that one talk_element call returns. */
 const MAX_HTML = 4000;
 const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
+const BAD_KEY = 'id: expected an element id or address, such as c5-eye or tin>div.issue';
 
 /** What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading. */
 export function editReport(head: string, r: EditResult, beat?: string): string {
@@ -64,6 +67,29 @@ function errorText(e: unknown): string {
   return dup ? `${msg.replace(/; name the scene$/, '')}. Read those scene files, or rename one of the ids.` : msg;
 }
 
+const jsRefLine = (j: JsRef) => `${j.beat}\t${j.file}@${j.range[0]}-${j.range[1]}\t${j.method}${j.sel ? ` ${j.sel}` : ''}`;
+
+/** The beats a delete touches: those whose builds it rewrote, whose JS still names it, or whose steps it left. */
+function affectedBeats(d: ComposeDeleteResult): string[] {
+  const ops = d.op.op === 'batch' ? d.op.args.ops : [];
+  const built = ops.flatMap((o) => (o.op === 'setBuilds' ? [(o.args as { ref: string }).ref] : []));
+  return [...new Set([...built, ...d.jsRefs.map((j) => j.beat), ...(d.stepRefs ?? []).map((x) => x.beat)])];
+}
+
+/** The head names the first affected beat (for the canvas to follow), then the refs the author must still fix. */
+function deleteReport(key: string, d: ComposeDeleteResult, r: EditResult): string {
+  const beats = affectedBeats(d);
+  const n = d.jsRefs.length;
+  const refs = n ? `${n} JS ref${n === 1 ? '' : 's'} remain${n === 1 ? 's' : ''}` : 'no JS refs remain';
+  const head = `Deleted #${key}${beats.length ? ` at beat ${beats[0]}` : ''}; ${refs}.`;
+  const lines = [
+    beats.length ? `Affected beats: ${beats.join(', ')}.` : 'Affected beats: none.',
+    ...(n ? ['JS refs still naming it (edit them out). Columns: beat, source, method and selector.', ...d.jsRefs.map(jsRefLine)] : []),
+    ...(d.stepRefs?.length ? ['Build steps that may still name it:', ...d.stepRefs.map((x) => `${x.beat}\tstep ${x.index}\t${x.sel}`)] : []),
+  ];
+  return editReport([head, ...lines].join('\n'), r, beats[0]);
+}
+
 export function elementTools(ctx: ToolContext): TalkTool[] {
   return [
     {
@@ -75,6 +101,23 @@ export function elementTools(ctx: ToolContext): TalkTool[] {
         if (!isElementId(id)) return text(BAD_ID, true);
         try {
           return text(describeElement(ctx.talkRoot, id));
+        } catch (e) {
+          return text(errorText(e), true);
+        }
+      },
+    },
+    {
+      name: 'talk_delete_element',
+      writes: true,
+      description: 'Deletes one element (by id, or by address for an id-less one) from its scene file the way the app\'s Delete does: the talk.json build steps naming it or an element inside go too, in one undoable edit written as Claude. Reports the affected beats and the JS motion calls that still name it, which you then edit out.',
+      shape: { id: z.string().describe('The element id, such as c5-eye, or an address such as tin>div.issue') },
+      handler: async (args) => {
+        const key = String(args.id ?? '').trim().replace(/^#/, '');
+        if (!isElementId(key) && !parseAddress(key)) return text(BAD_KEY, true);
+        if (!ctx.edit) return text('Element edits are not available here.', true);
+        try {
+          const d = composeAt(ctx.talkRoot, { intent: 'delete', ids: [key] }) as ComposeDeleteResult;
+          return text(deleteReport(key, d, await ctx.edit(d.op as EditParams)));
         } catch (e) {
           return text(errorText(e), true);
         }
