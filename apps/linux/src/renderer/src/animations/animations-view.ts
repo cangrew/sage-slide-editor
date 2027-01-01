@@ -86,15 +86,24 @@ export interface BarGeometry { left: number; width: number; start: number; exact
 const MIN_BAR_WIDTH = 2;
 const percent = (v: number, end: number): number => (end > 0 ? (v / end) * 100 : 0);
 
-/** Each row's bar by row key, one timeline per beat the rows span; a row that does not play has none. */
-export function paneBars(rows: readonly AnimationRow[], cues: readonly Cue[]): ReadonlyMap<string, BarGeometry> {
+/** Each listed row's bar by row key. A beat's timeline spans all of its rows, so an element's step
+ *  anchors and scales as it does in beat mode; a row that does not play has none. */
+export function paneBars(rows: readonly AnimationRow[], { chapters, catalog, cues = [] }: Pick<PaneInput, 'chapters' | 'catalog' | 'cues'>): ReadonlyMap<string, BarGeometry> {
+  if (!chapters) return new Map();
+  const spine = new SpineSnapshot(chapters);
+  const known = knownPresets(catalog);
   const result = cuesResult(cues);
+  const listed = new Set(rows.map((r) => rowView(r).key));
   const beats = [...new Set(rows.map((r) => r.beat))];
   return new Map(beats.flatMap((beat) => {
-    const { bars, end } = timelineFor(beat, rows, result);
-    return bars.map((b) => [rowView(b.row).key, {
-      left: percent(b.start, end), width: Math.max(MIN_BAR_WIDTH, percent(b.end - b.start, end)), start: b.start, exact: b.exact,
-    }] as const);
+    const { bars, end } = timelineFor(beat, rowsForBeat(spine, result, beat, known), result);
+    return bars.flatMap((b) => {
+      const key = rowView(b.row).key;
+      if (!listed.has(key)) return [];
+      return [[key, {
+        left: percent(b.start, end), width: Math.max(MIN_BAR_WIDTH, percent(b.end - b.start, end)), start: b.start, exact: b.exact,
+      }] as const];
+    });
   }));
 }
 

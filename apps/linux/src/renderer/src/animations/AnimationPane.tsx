@@ -19,8 +19,9 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
   const hasUnnamed = !!s.editing.selection && !elementId;
   const chapters = s.thumbs.spine;
   const cues = s.motion.cues;
-  const rows = paneRows({ mode, chapters, ref, elementId, catalog: s.animations.catalog, cues });
-  const bars = paneBars(rows, cues);
+  const input = { mode, chapters, ref, elementId, catalog: s.animations.catalog, cues };
+  const rows = paneRows(input);
+  const bars = paneBars(rows, input);
   // Until the gallery (B6.6) lands, Add Animation adds an Appear step for the element on this beat.
   const add = ref && elementId ? () => send({ type: 'anim.add', ref, sel: `#${elementId}`, effect: 'in' }) : undefined;
   return (

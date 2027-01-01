@@ -94,7 +94,7 @@ const jsRowOf = (cue: Cue): JsRow => {
 describe('row timeline bars', () => {
   it('places each bar as a share of its beat timeline', () => {
     const rows = endRows([jsCue({})]);
-    const bars = paneBars(rows, [jsCue({})]);
+    const bars = paneBars(rows, { chapters, catalog, cues: [jsCue({})] });
     expect(rows.map((r) => bars.get(rowView(r).key))).toStrictEqual([
       { left: 0, width: 100, start: 0, exact: true },
       { left: 25, width: 25, start: 1, exact: false },
@@ -103,16 +103,30 @@ describe('row timeline bars', () => {
 
   it('gives no bar to a step core drops, and a short one a visible minimum width', () => {
     const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, cues: [] });
-    const bars = paneBars(rows, []);
+    const bars = paneBars(rows, { chapters, catalog });
     expect(bars.get('build:line.title:0')).toStrictEqual({ left: 0, width: 100 / 2.6, start: 0, exact: false });
     expect([bars.get('build:line.title:2'), bars.get('build:line.title:4')]).toStrictEqual([undefined, undefined]);
     const short = [jsCue({ end: 0.01 })];
-    expect(paneBars(endRows(short), short).get(rowView(endRows(short)[0]!).key)).toMatchObject({ left: 0, width: 2 });
+    expect(paneBars(endRows(short), { chapters, catalog, cues: short }).get(rowView(endRows(short)[0]!).key)).toMatchObject({ left: 0, width: 2 });
   });
 
   it('spans one beat per timeline in element mode', () => {
     const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog, cues: [] });
-    expect(paneBars(rows, []).get('build:line.end:0')).toMatchObject({ left: 50, width: 50 });
+    expect(paneBars(rows, { chapters, catalog }).get('build:line.end:0')).toMatchObject({ left: 50, width: 50 });
+  });
+
+  it('anchors and scales an element row on its whole beat, as in beat mode', () => {
+    const { chapters: mixed } = SpineSnapshot.parse(JSON.stringify({
+      chapters: [{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds: [{ sel: '#a', effect: 'in', t: 0 }, { sel: '#box', effect: 'in', start: 'after' }] }] }],
+    }));
+    const input = { chapters: mixed, catalog, ref: 'c.b', elementId: 'box' };
+    const beat = paneRows({ ...input, mode: 'beat' });
+    const element = paneRows({ ...input, mode: 'element' });
+    expect(element.map((r) => rowView(r).key)).toStrictEqual(['build:c.b:1']);
+    const inBeat = paneBars(beat, input).get('build:c.b:1');
+    expect(inBeat).toMatchObject({ left: 50, width: 50, start: 1 });
+    const inElement = paneBars(element, input);
+    expect([...inElement]).toStrictEqual([['build:c.b:1', inBeat]]);
   });
 });
 
