@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": 101,
+  "method": "talk.edit",
+  "params": {
+    "op": "reorderElement",
+    "args": {
+      "id": "tc-rr",
+      "to": {
+        "index": 0
+      },
+      "scene": "scenes/tools.html"
+    }
+  }
+}

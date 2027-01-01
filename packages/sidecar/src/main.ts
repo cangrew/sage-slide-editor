@@ -21,9 +21,10 @@ import { checkSetup, installBrowser } from './setup.ts';
 import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './protocol.ts';
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
-import { buildParamCheckers, type BuildMethodName, type ElementParams } from './protocol.ts';
+import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams, type ElementParams } from './protocol.ts';
 import { loadTalk } from '@sage/core';
 import { elementInfo } from './build/elements.ts';
+import { composeAt } from './build/compose.ts';
 
 const VERSION = '0.0.0';
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
@@ -188,6 +189,12 @@ function buildMethod<M extends BuildMethodName>(name: M, fn: (params: never) => 
   });
 }
 buildMethod('talk.element', (p: ElementParams) => elementInfo(loadTalk(buildRoot('talk.element')), p.id));
+buildMethod('talk.compose', ({ made: _made, ...intent }: ComposeParams) => {
+  const root = session.root;
+  if (!root) throw new RpcError(ErrorCode.NoTalkOpen, 'no talk is open');
+  if (session.kind !== 'beatFormat') throw new RpcError(ErrorCode.UnsupportedForKind, 'talk.compose works on sage-talk/1 talks', { kind: session.kind });
+  return composeAt(root, intent as ComposeIntent);
+});
 
 // --- Setup (Phase 6): the onboarding sheet's checks; no talk needed -----------------------
 function setupMethod<M extends SetupMethodName>(name: M, fn: (params: never) => unknown) {
