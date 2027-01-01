@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import type {
-  AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
+  AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult, SelectedObject,
 } from '../protocol.ts';
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
@@ -102,6 +102,20 @@ function editReport(head: string, r: EditResult, beat?: string): string {
   return lines.join('\n');
 }
 
+/** Untrusted names on the one-line header: control characters become spaces so they cannot start a line. */
+const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, ' ');
+/** An empty scene means the producer could not tell (no root outside build mode), not that there is none. */
+const describeSelected = (o: SelectedObject) => `#${oneLine(o.id)} (${oneLine(o.tag)}${o.scene ? ` in scenes/${oneLine(o.scene)}.html` : ', scene unknown'})`;
+
+/** talk_state's first line: what is selected, where the canvas is, and the inspector's hold when it differs. */
+export function stateHeader(st: AppStateResult): string {
+  const what = st.selected?.length ? `Selected: ${st.selected.map(describeSelected).join(', ')}`
+    : st.selection.length ? `Selected: ${st.selection.map((id) => `#${oneLine(id)}`).join(', ')}` : 'Nothing selected';
+  const beat = st.beat ? `beat ${oneLine(st.beat)} (hold ${st.hold ?? '?'}, ${JSON.stringify(st.label ?? '')}), ` : '';
+  const inspector = st.selectedHold !== undefined && st.selectedHold !== st.hold ? `; the inspector shows hold ${st.selectedHold}` : '';
+  return `${what} at ${beat}t = ${r3(st.t)} s${inspector}.`;
+}
+
 const frameName = (t: number, hold?: Hold) => `${hold && Math.abs(hold.at - t) < 1e-6 ? hold.beat.replace(/[^\w.-]/g, '_') + '-' : ''}t${t.toFixed(3)}.png`;
 
 export function talkTools(ctx: ToolContext): TalkTool[] {
@@ -112,11 +126,11 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
   return [
     {
       name: 'talk_state',
-      description: 'What the user is looking at in the SAGE app: canvas time, the hold and beat on screen, whether it is playing, the selected objects, and whether the user pinned the canvas.',
+      description: 'What the user is looking at in the SAGE app: canvas time, the hold and beat on screen, whether it is playing, the selected objects (id, tag, scene, root, box, text, provenance, builds), the hold the inspector shows, and whether the user pinned the canvas. A one-line summary comes first, then the JSON.',
       shape: {},
       handler: async () => {
         const st = await ctx.app.state();
-        return text(JSON.stringify(st));
+        return text(`${stateHeader(st)}\n${JSON.stringify(st)}`);
       },
     },
     {
