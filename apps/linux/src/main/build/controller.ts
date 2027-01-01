@@ -68,8 +68,8 @@ export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): s
 }
 
 /**
- * The canvas's siblings as stackPlan takes them. One without a key gets a placeholder that no id
- * or address can equal, so the plan can still step over it by index.
+ * The canvas's siblings as stackPlan takes them. One without a key gets a placeholder so the plan
+ * can still step over it by index; a placeholder that equals a real id is refused as a repeated id.
  */
 export function stackSiblings(entries: readonly CanvasStackEntry[]): StackSibling[] {
   return entries.map((e, i) => ({ id: e.id ?? `(sibling ${i + 1})`, z: e.z, positioned: e.position !== 'static' }));
@@ -130,6 +130,7 @@ export class BuildController {
   /** Restacks the selection among its siblings (with a z-index change when one paints by it), as one undo step. */
   async arrange(to: ArrangeDirection): Promise<boolean> {
     if (!this.ready()) return false;
+    if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_EDITING_STATUS);
     const id = this.opts.store.state.editing.selection?.id;
     if (!id) return this.refuse(NO_ARRANGE_SELECTION_STATUS);
     const entries = await this.opts.stack(id);

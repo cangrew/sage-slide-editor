@@ -39,7 +39,7 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
     // Disabled until the image insert step lands (its handler does nothing yet).
     { label: 'Image…', enabled: false, click: run(host, { type: 'build.insertImage' }) },
   ];
-  return { insert, format: [{ label: 'Arrange', submenu: arrangeMenu(host, s) }] };
+  return { insert, format: [{ type: 'separator' }, { label: 'Arrange', submenu: arrangeMenu(host, s) }] };
 }
 
 /** The parts of the state the menu depends on (it is rebuilt when they change). */

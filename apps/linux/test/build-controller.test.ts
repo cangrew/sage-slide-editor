@@ -357,6 +357,33 @@ describe('BuildController.arrange', () => {
     expect(store.state.status).toBe('Could not arrange #bugchip: #bugchip is already there');
   });
 
+  it('applies a move of an address selection without reselecting the stale address', async () => {
+    // Arrange: after the move the address names another element, so nothing is reselected.
+    const addr = 'c5>div:nth-child(2)';
+    const { store, ctl, calls, applied, pending } = arranging([abs('c2'), abs(addr)]);
+    store.patch('editing', { selection: { ...SELECTED, id: addr } });
+    // Act
+    const done = await ctl.arrange('back');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).not.toContain('select');
+    expect(pending).toEqual([]);
+    expect(applied).toEqual([{ op: 'reorderElement', args: { id: addr, to: 'back' } }]);
+  });
+
+  it('refuses while text is being edited, as the menu does', async () => {
+    // Arrange
+    const { store, ctl, calls, applied } = arranging([abs('bugchip'), abs('c2')]);
+    store.patch('editing', { textEditing: 'c4-h' });
+    // Act
+    const done = await ctl.arrange('front');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe(TEXT_EDITING_STATUS);
+  });
+
   it('refuses when the canvas cannot report the siblings', async () => {
     // Arrange
     const { store, ctl, applied } = arranging(null);
@@ -391,7 +418,10 @@ describe('the Arrange submenu', () => {
     // Act
     const format = menuTemplate(host, at(true)).find((m) => m.label === 'F&ormat');
     // Assert
-    expect((format?.submenu as MenuItemConstructorOptions[]).map((i) => i.label)).toContain('Arrange');
+    const items = format?.submenu as MenuItemConstructorOptions[];
+    const arrange = items.findIndex((i) => i.label === 'Arrange');
+    expect(arrange).toBeGreaterThan(0);
+    expect(items[arrange - 1]?.type).toBe('separator');
   });
 });
 
