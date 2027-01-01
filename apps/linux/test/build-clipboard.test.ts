@@ -146,7 +146,7 @@ function objects(root: string | null = 'c5', element = async (_id: string): Prom
     saveText: async () => {},
     selectAfterReload: (id) => { selected.push(id); return () => {}; },
     apply: async (op) => { calls.push('apply'); applied.push(op); return { ok: true } as never; },
-    chooseImage: async () => undefined,
+    chooseImage: async () => undefined, addAsset: async () => { throw new Error('no assets here'); }, systemImage: async () => undefined,
   });
   return { store, clipboard, ctl, calls, composed, applied, selected };
 }

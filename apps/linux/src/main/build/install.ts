@@ -2,7 +2,7 @@
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
 import { addAsset, compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
-import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
+import { ObjectClipboard, objectsHaveFocus, systemClipboardPng } from './clipboard.ts';
 import { BuildController } from './controller.ts';
 import { chooseImage, electronImageFiles } from './images.ts';
 
@@ -35,9 +35,12 @@ export function installBuild(app: App): void {
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
     chooseImage: (title) => chooseImage(files, (p) => addAsset(sidecar(), p), title),
+    addAsset: (p) => addAsset(sidecar(), p),
+    systemImage: systemClipboardPng,
   });
   features.set(app, build);
   app.editing.onDelete((id) => { void build.delete(id); });
+  app.editing.onDrop((raw) => { void build.drop(raw); });
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })

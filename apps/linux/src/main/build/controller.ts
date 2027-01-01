@@ -4,12 +4,12 @@
 // file is added with assets.add), Replace Image, Duplicate and Paste (talk.compose duplicate) and
 // Cut (talk.element, Delete, then the clipboard); the other actions arrive in later steps, so for
 // now each one only answers whether it would have run.
-import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
+import type { AssetsAddParams, AssetsAddResult, ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
-import { replaceEdit, type AddedImage } from './images.ts';
+import { addedImage, checkDrop, replaceEdit, DROP_REFUSED_STATUS, type AddedImage } from './images.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
 
 export interface BuildControllerOptions {
@@ -36,6 +36,10 @@ export interface BuildControllerOptions {
   apply: (op: EditOp) => Promise<EditResult | undefined>;
   /** Asks for an image and adds it to assets/ (undefined when cancelled; throws when refused). */
   chooseImage: (title: string) => Promise<AddedImage | undefined>;
+  /** assets.add on the open talk's sidecar, for a dropped or pasted image (throws when it refuses). */
+  addAsset: (p: AssetsAddParams) => Promise<AssetsAddResult>;
+  /** The system clipboard's image as PNG bytes, or undefined when it holds none. */
+  systemImage: () => Promise<Uint8Array | undefined>;
 }
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
@@ -57,7 +61,7 @@ export const isElementId = (id: string): boolean => ELEMENT_ID.test(id);
 export const NEW_TEXT = 'Text';
 
 type InsertParams = Extract<ComposeParams, { intent: 'insert' }>;
-type InsertShape = Pick<InsertParams, 'kind' | 'head' | 'text' | 'src' | 'natural'>;
+type InsertShape = Pick<InsertParams, 'kind' | 'head' | 'text' | 'src' | 'natural' | 'at'>;
 
 /** What talk.compose is asked for each Insert kind (a line is an arrow without heads). */
 function insertShape(kind: InsertKind): InsertShape {
@@ -179,12 +183,47 @@ export class BuildController {
   async paste(): Promise<boolean> {
     if (!this.ready()) return false;
     const clip = this.opts.clipboard.get();
-    if (!clip) return false;
+    if (!clip) return this.pasteImage();
     await this.opts.saveText();
     // clip.root may be a scene the canvas does not show (or another talk's), so no fallback to it.
     const root = await this.opts.activeRoot();
     if (!root) return this.refuse(NO_SCENE_STATUS);
     return this.place('paste', false, () => this.opts.composeDuplicate({ intent: 'duplicate', html: clip.html, root }));
+  }
+
+  /** Inserts an image dropped on the canvas, centred at the drop point, once main has checked the message. */
+  async drop(raw: unknown): Promise<boolean> {
+    if (!this.ready()) return false;
+    const d = checkDrop(raw);
+    if (!d) return this.refuse(DROP_REFUSED_STATUS);
+    return this.insertBytes(d.name, d.data, d.at);
+  }
+
+  /** Paste with an empty object clipboard: the system clipboard's image, if any, as a PNG. */
+  private async pasteImage(): Promise<boolean> {
+    let png: Uint8Array | undefined;
+    try {
+      png = await this.opts.systemImage();
+    } catch (e) {
+      this.opts.store.set('error', `Could not read the clipboard: ${(e as Error).message}`);
+      return false;
+    }
+    return png ? this.insertBytes('pasted.png', Buffer.from(png).toString('base64')) : false;
+  }
+
+  /** Adds an image's bytes with assets.add, then inserts it (at `at`, else centred) as one undo step. */
+  private async insertBytes(name: string, data: string, at?: { x: number; y: number }): Promise<boolean> {
+    await this.opts.saveText();
+    if (!selectedBeat(this.opts.store.state)) return this.refuse(NO_BEAT_STATUS);
+    let image: AddedImage;
+    try {
+      image = addedImage(await this.opts.addAsset({ name, data }));
+    } catch (e) {
+      this.opts.store.set('error', `Could not add the image: ${(e as Error).message}`);
+      return false;
+    }
+    if (!this.ready()) return false;
+    return this.insertComposed({ kind: 'image', src: image.src, natural: image.natural, ...(at ? { at } : {}) }, 'image');
   }
 
   /** Composes a new object, applies it as one undo step and selects it once the canvas reloads. */

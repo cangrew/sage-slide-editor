@@ -1,7 +1,9 @@
 // Routes Edit > Cut, Copy and Paste. Text with the focus (a field in the window, or canvas text
 // with the caret) keeps the native clipboard; otherwise a registered object handler takes the
 // command, and with none registered it still goes to the focused web contents. Object Copy fills
-// the in-app ObjectClipboard from talk.element; Paste hands its html to talk.compose duplicate.
+// the in-app ObjectClipboard from talk.element; Paste hands its html to talk.compose duplicate,
+// or with the ObjectClipboard empty inserts the system clipboard's image.
+import { clipboard } from 'electron';
 import type { ElementBuild } from '@sage/app-core/build-protocol';
 
 export const EDIT_COMMANDS = ['cut', 'copy', 'paste'] as const;
@@ -40,6 +42,13 @@ export class ObjectClipboard {
   get(): ObjectClip | null { return this.clip; }
   set(clip: ObjectClip): void { this.clip = clip; }
 }
+
+/** The system clipboard's image as PNG bytes, or undefined when it holds none (Electron 45 has no readImage). */
+export async function systemClipboardPng(): Promise<Uint8Array | undefined> {
+  const item = (await clipboard.read()).find((i) => i.types.includes(PNG));
+  return item && new Uint8Array(await (await item.getType(PNG)).arrayBuffer());
+}
+const PNG = 'image/png';
 
 // The App registers one at startup, so the menu reaches the edit.cut, edit.copy and edit.paste commands.
 let objectHandler: ObjectEditHandler | null = null;

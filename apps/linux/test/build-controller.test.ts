@@ -55,7 +55,7 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
   const ctl = new BuildController({
     store, editable: () => gate.editable, compose, composeInsert, apply, clipboard: new ObjectClipboard(),
     composeDuplicate: async () => { throw new Error('no duplicate here'); }, element: async () => { throw new Error('no element here'); },
-    activeRoot: async () => gate.root, chooseImage: async () => undefined,
+    activeRoot: async () => gate.root, chooseImage: async () => undefined, addAsset: async () => { throw new Error('no assets here'); }, systemImage: async () => undefined,
     selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
   });

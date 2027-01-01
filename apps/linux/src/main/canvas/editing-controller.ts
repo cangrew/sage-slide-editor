@@ -43,6 +43,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((id: string) => void) | undefined;
+  private dropListener: ((raw: Record<string, unknown>) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
   private pendingSelection: { id: string; text: boolean } | undefined;
 
@@ -75,6 +76,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears the overlay's Delete or Backspace on the selected object (the build feature deletes it). */
   onDelete(listener: (id: string) => void): void {
     this.deleteListener = listener;
+  }
+
+  /** Hears the overlay's image drops as they came, since the page runs talk JS (the build feature checks them). */
+  onDrop(listener: (raw: Record<string, unknown>) => void): void {
+    this.dropListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -152,6 +158,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
+    if (raw.type === 'drop') { this.dropListener?.(raw); return; }
     const msg = parseCanvasMessage(raw);
     if (msg) this.handle(msg);
   }
