@@ -2,7 +2,7 @@
 // each read payload must round-trip through its typed schema.
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { decodeMessage, encodeLine } from '../src/rpc.ts';
 import type { JSONValue } from '../src/json.ts';
 import * as P from '../src/preset-protocol.ts';
@@ -41,6 +41,7 @@ describe('preset fixtures', () => {
     } else {
       expect(kind).toBe('error');
       expect(P.PresetErrorCode.all).toContain(message.error!.code);
+      expect(z.object({ problems: z.array(z.string()) }).strict().parse(message.error!.data)).toStrictEqual(message.error!.data);
     }
   });
 

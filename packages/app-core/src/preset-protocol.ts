@@ -77,6 +77,7 @@ export const expandParamsSchema = z.object({
   id: opt(str), scope: opt(presetScopeSchema), doc: opt(z.unknown()),
   params: opt(z.record(str, z.unknown())), dur: opt(num),
 }) satisfies z.ZodType<ExpandParams>;
+/** Shape only: ease, kf values, sub, at and dur are trusted because the sidecar ran checkLoweredCall. */
 export const loweredCallSchema = z.object({
   fn: z.enum(['anim', 'draw', 'type', 'in', 'out', 'show', 'hide', 'set']),
   sub: opt(str), at: num, dur: num, kf: z.array(keyframeSchema), ease: opt(str), stagger: opt(num),
