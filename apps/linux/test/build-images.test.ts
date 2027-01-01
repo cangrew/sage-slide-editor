@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AssetsAddParams, ComposeParams } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
-import { BuildController, NO_IMAGE_STATUS } from '../src/main/build/controller.ts';
-import { chooseImage, openImage, replaceEdit, MAX_IMAGE_BYTES, type AddedImage, type ImageFiles } from '../src/main/build/images.ts';
+import { ObjectClipboard } from '../src/main/build/clipboard.ts';
+import { BuildController, BUSY_IMAGE_STATUS, NO_ASSETS_MESSAGE, NO_IMAGE_STATUS, PASTE_TOO_LARGE_STATUS } from '../src/main/build/controller.ts';
+import { checkDrop, chooseImage, clampToStage, openImage, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage, type ImageFiles } from '../src/main/build/images.ts';
 import { altCommit, altEdit } from '../src/shared/commands/build.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -34,7 +35,10 @@ function fakeFiles(file: string | undefined, size = 10, opts: { isFile?: boolean
   return { files, add, calls, added };
 }
 
-function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED) {
+/** A controller over one hold; `hasImageHooks` false builds it without addAsset and systemImage. */
+function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED, systemImage: () => Promise<Uint8Array | undefined> = async () => undefined, hasImageHooks = true) {
+  const calls: string[] = [];
+  const added: AssetsAddParams[] = [];
   const store = new Store<AppState>(initialState);
   store.patch('document', { holds: [HOLD] });
   store.patch('playback', { selectedHold: 7 });
@@ -43,12 +47,17 @@ function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED
   const ctl = new BuildController({
     store, editable: () => true,
     compose: async () => { throw new Error('unused'); },
-    composeInsert: async (p) => { composed.push(p); return { op: { op: 'batch', args: { title: 'Insert Image', ops: [{ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-x-image-0a1b' } }] } }, ids: ['c5-x-image-0a1b'] }; },
+    composeInsert: async (p) => { calls.push('compose'); composed.push(p); return { op: { op: 'batch', args: { title: 'Insert Image', ops: [{ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-x-image-0a1b' } }] } }, ids: ['c5-x-image-0a1b'] }; },
     activeRoot: async () => 'c5', saveText: async () => {}, selectAfterReload: () => () => {},
     apply: async (op) => { applied.push(op); return { ok: true } as never; },
-    chooseImage: choose,
+    chooseImage: choose, clipboard: new ObjectClipboard(),
+    ...(hasImageHooks ? {
+      systemImage,
+      addAsset: async (p: AssetsAddParams) => { calls.push('add'); added.push(p); return { path: ADDED.src, width: 800, height: 200, existed: false }; },
+    } : {}),
+    composeDuplicate: async () => { throw new Error('unused'); }, element: async () => { throw new Error('unused'); },
   });
-  return { store, ctl, composed, applied };
+  return { store, ctl, composed, applied, calls, added };
 }
 
 describe('chooseImage', () => {
@@ -252,5 +261,107 @@ describe('image edits', () => {
     expect(missing).toEqual(altEdit(IMG.id, ''));
     expect(same).toBeUndefined();
     expect(changed).toEqual(altEdit(IMG.id, 'A cat'));
+  });
+});
+
+describe('image drop and system clipboard paste', () => {
+  const drop = (over: Record<string, unknown> = {}) => ({ type: 'drop', name: 'cat.png', mime: 'image/png', data: 'AQID', x: 300, y: 200, ...over });
+
+  it('clamps the drop point to the stage', () => {
+    // Act
+    const got = checkDrop(drop({ x: 5000, y: -20 }));
+    // Assert
+    expect(got).toEqual({ name: 'cat.png', data: 'AQID', at: { x: 1920, y: 0 } });
+    expect(clampToStage({ x: 12.5, y: 2000 })).toEqual({ x: 12.5, y: 1080 });
+  });
+
+  it('ignores an oversize payload, a .html name and a NaN point, with a status line', async () => {
+    // Arrange: 20 MB and 3 bytes of base64 decode to one byte over the cap.
+    const big = 'A'.repeat(Math.ceil((MAX_IMAGE_BYTES + 1) / 3) * 4);
+    const forged = [drop({ data: big }), drop({ name: 'page.html' }), drop({ x: Number.NaN }), drop({ name: 'x.png.html' })];
+    const { store, ctl, calls } = setup();
+    for (const raw of forged) {
+      store.set('status', '');
+      // Act
+      const ok = await ctl.drop(raw);
+      // Assert
+      expect(checkDrop(raw)).toBeUndefined();
+      expect(ok).toBe(false);
+      expect(store.state.status).toBe(DROP_REFUSED_STATUS);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('adds a valid drop with assets.add, then inserts it with one compose centred at the point', async () => {
+    // Arrange
+    const { ctl, calls, added, composed, applied } = setup();
+    // Act
+    const ok = await ctl.drop(drop());
+    // Assert
+    expect(ok).toBe(true);
+    expect(calls).toEqual(['add', 'compose']);
+    expect(added).toEqual([{ name: 'cat.png', data: 'AQID' }]);
+    expect(composed).toEqual([{ intent: 'insert', kind: 'image', beat: 'tools.d4c', root: 'c5', src: ADDED.src, natural: ADDED.natural, at: { x: 300, y: 200 } }]);
+    expect(applied).toHaveLength(1);
+  });
+
+  it('pastes a system clipboard image as PNG bytes when the object clipboard is empty', async () => {
+    // Arrange
+    const { ctl, calls, added, composed } = setup(undefined, async () => new Uint8Array([1, 2, 3]));
+    // Act
+    const ok = await ctl.paste();
+    // Assert
+    expect(ok).toBe(true);
+    expect(calls).toEqual(['add', 'compose']);
+    expect(added).toEqual([{ name: 'pasted.png', data: 'AQID' }]);
+    expect(composed[0]).toMatchObject({ intent: 'insert', kind: 'image', src: ADDED.src });
+  });
+
+  it('refuses a system clipboard image over 20 MB before sending it to assets.add', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(undefined, async () => new Uint8Array(MAX_IMAGE_BYTES + 1));
+    // Act
+    const ok = await ctl.paste();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(PASTE_TOO_LARGE_STATUS);
+  });
+
+  it('adds only one of two overlapping drops', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup();
+    // Act
+    const [a, b] = await Promise.all([ctl.drop(drop()), ctl.drop(drop({ name: 'dog.png' }))]);
+    // Assert
+    expect([a, b]).toEqual([true, false]);
+    expect(calls).toEqual(['add', 'compose']);
+    expect(store.state.status).toBe(BUSY_IMAGE_STATUS);
+    expect(await ctl.drop(drop())).toBe(true);
+  });
+
+  it('refuses a drop and ignores Paste on a controller built without addAsset and systemImage', async () => {
+    // Arrange: other building steps construct the controller without the image hooks.
+    const { store, ctl, calls } = setup(undefined, undefined, false);
+    // Act
+    const pasted = await ctl.paste();
+    const dropped = await ctl.drop(drop());
+    // Assert
+    expect(pasted).toBe(false);
+    expect(dropped).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.error).toBe(`Could not add the image: ${NO_ASSETS_MESSAGE}`);
+  });
+
+  it('does nothing on Paste when both clipboards are empty', async () => {
+    // Arrange
+    const { store, ctl, calls, applied } = setup();
+    // Act
+    const ok = await ctl.paste();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(applied).toEqual([]);
+    expect(store.state.error).toBeFalsy();
   });
 });

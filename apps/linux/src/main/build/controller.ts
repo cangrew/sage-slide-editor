@@ -1,14 +1,16 @@
 // Direct building (insert, delete, duplicate, arrange, images, the object clipboard). Every action
 // first checks that the canvas is editable now. Delete runs (talk.compose, then talk.edit as one
-// undo step), as does Insert (talk.compose insert at the selected hold's beat, an image after its
-// file is added with assets.add) and Replace Image; the other actions arrive in later steps, so for
+// undo step), as do Insert (talk.compose insert at the selected hold's beat, an image after its
+// file is added with assets.add), Replace Image, Duplicate and Paste (talk.compose duplicate) and
+// Cut (talk.element, Delete, then the clipboard); the other actions arrive in later steps, so for
 // now each one only answers whether it would have run.
-import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
+import type { AssetsAddParams, AssetsAddResult, ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
-import { replaceEdit, type AddedImage } from './images.ts';
+import { addedImage, checkDrop, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage } from './images.ts';
+import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
 
 export interface BuildControllerOptions {
   store: Store<AppState>;
@@ -18,6 +20,12 @@ export interface BuildControllerOptions {
   compose: (p: Extract<ComposeParams, { intent: 'delete' }>) => Promise<ComposeDeleteResult>;
   /** talk.compose for an insert (throws when it refuses, as in a chapter with no scene). */
   composeInsert: (p: Extract<ComposeParams, { intent: 'insert' }>) => Promise<ComposeResult>;
+  /** talk.compose for a duplicate of ids, or a paste of html into a root. */
+  composeDuplicate: (p: Extract<ComposeParams, { intent: 'duplicate' }>) => Promise<ComposeResult>;
+  /** talk.element: the element's html, root and build steps (throws when it refuses). */
+  element: (id: string) => Promise<ElementResult>;
+  /** Where object Copy and Cut put the element, and Paste reads it. */
+  clipboard: ObjectClipboard;
   /** The id of the scene the canvas shows, or null (then the sidecar picks the beat's only root). */
   activeRoot: () => Promise<string | null>;
   /** Saves text being edited in place (its save may reload the canvas, so it runs before an insert). */
@@ -28,20 +36,38 @@ export interface BuildControllerOptions {
   apply: (op: EditOp) => Promise<EditResult | undefined>;
   /** Asks for an image and adds it to assets/ (undefined when cancelled; throws when refused). */
   chooseImage: (title: string) => Promise<AddedImage | undefined>;
+  /**
+   * assets.add on the open talk's sidecar, for a dropped or pasted image (throws when it refuses).
+   * Optional so a controller built for other actions need not stub it; without it a drop is refused.
+   */
+  addAsset?: (p: AssetsAddParams) => Promise<AssetsAddResult>;
+  /** The system clipboard's image as PNG bytes, or undefined when it holds none (or is absent). */
+  systemImage?: () => Promise<Uint8Array | undefined>;
 }
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
 export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, editable talk.';
 export const TEXT_EDITING_STATUS = 'Finish editing the text before deleting the object.';
 export const NO_SELECTION_STATUS = 'Select an object to delete.';
+export const NO_OBJECT_STATUS = 'Select an object first.';
 export const NO_BEAT_STATUS = 'Select a hold of the talk to insert at.';
 export const NO_IMAGE_STATUS = 'Select an image to replace.';
+export const NO_ID_STATUS = 'Give the object an id to copy or duplicate it.';
+export const TEXT_DUPLICATE_STATUS = 'Finish editing the text before duplicating the object.';
+export const NO_SCENE_STATUS = 'Show a scene to paste into.';
+export const PASTE_TOO_LARGE_STATUS = 'The clipboard image was ignored: it is over 20 MB.';
+export const BUSY_IMAGE_STATUS = 'An image is still being added; try again when it is in.';
+export const NO_ASSETS_MESSAGE = 'adding images is not available here';
+
+/** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
+const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+export const isElementId = (id: string): boolean => ELEMENT_ID.test(id);
 
 /** The text a new text box starts with (selected, so typing replaces it). */
 export const NEW_TEXT = 'Text';
 
 type InsertParams = Extract<ComposeParams, { intent: 'insert' }>;
-type InsertShape = Pick<InsertParams, 'kind' | 'head' | 'text' | 'src' | 'natural'>;
+type InsertShape = Pick<InsertParams, 'kind' | 'head' | 'text' | 'src' | 'natural' | 'at'>;
 
 /** What talk.compose is asked for each Insert kind (a line is an arrow without heads). */
 function insertShape(kind: InsertKind): InsertShape {
@@ -68,6 +94,9 @@ export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): s
 }
 
 export class BuildController {
+  /** A dropped or pasted image is being added, so another (talk JS can post drops) is refused. */
+  private addingImage = false;
+
   constructor(private readonly opts: BuildControllerOptions) {}
 
   /** Whether a build action may run now; when not, the status line says why. */
@@ -89,20 +118,8 @@ export class BuildController {
     const beat = selectedBeat(this.opts.store.state);
     if (!beat) return this.refuse(NO_BEAT_STATUS);
     const root = await this.opts.activeRoot();
-    let composed: ComposeResult;
-    try {
-      composed = await this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) });
-      if (!composed.op || !composed.ids[0]) throw new Error('talk.compose returned no edit');
-    } catch (e) {
-      this.opts.store.set('error', `Could not insert ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label}: ${(e as Error).message}`);
-      return false;
-    }
-    // Play or a suspended overlay during the compose must still keep the edit out.
-    if (!this.ready()) return false;
-    const cancel = this.opts.selectAfterReload(composed.ids[0], shape.kind === 'text');
-    if (await this.opts.apply(composed.op)) return true;
-    cancel(); // the reload that drops the failed edit restores the previous selection
-    return false;
+    const what = `insert ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label}`;
+    return this.place(what, shape.kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) }));
   }
   /** Deletes `id` (default: the selection) and what it holds, with its build steps, as one undo step. */
   async delete(id = this.opts.store.state.editing.selection?.id): Promise<boolean> {
@@ -121,7 +138,15 @@ export class BuildController {
     if (status) this.opts.store.set('status', status);
     return true;
   }
-  async duplicate(): Promise<boolean> { return this.ready(); }
+  /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the copy. */
+  async duplicate(): Promise<boolean> {
+    if (!this.ready()) return false;
+    // Ctrl+D with the caret in canvas text stays with the text, as Cut, Copy and Paste do.
+    if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_DUPLICATE_STATUS);
+    const id = this.selectedId();
+    if (!id) return false;
+    return this.place(`duplicate #${id}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids: [id] }));
+  }
   async arrange(_to: ArrangeDirection): Promise<boolean> { return this.ready(); }
   /** Inserts an image from the open dialog at its natural aspect (compose fits it to the stage). */
   async insertImage(): Promise<boolean> {
@@ -143,11 +168,121 @@ export class BuildController {
     if (o?.tag !== 'img' || o.id !== before.id) return this.refuse(NO_IMAGE_STATUS);
     return !!(await this.opts.apply(replaceEdit(o.id, o.width, image)));
   }
-  async cut(): Promise<boolean> { return this.ready(); }
-  // Copying changes nothing, so the step that implements it may want a lighter gate
-  // (a selection and not playing) than the editable check the mutating actions need.
-  async copy(): Promise<boolean> { return this.ready(); }
-  async paste(): Promise<boolean> { return this.ready(); }
+  /** Copies the selection, then deletes it (and its steps) as one undo step; a failed delete leaves the clipboard alone. */
+  async cut(): Promise<boolean> {
+    const id = this.ready() && this.selectedId();
+    const clip = id && (await this.read(id));
+    if (!id || !clip || !(await this.delete(id))) return false;
+    this.opts.clipboard.set(clip);
+    return true;
+  }
+  /** Puts the selection's html, steps and root on the object clipboard; the talk is unchanged. */
+  async copy(): Promise<boolean> {
+    const id = this.ready() && this.selectedId();
+    const clip = id && (await this.read(id));
+    if (!clip) return false;
+    this.opts.clipboard.set(clip);
+    return true;
+  }
+  /**
+   * Pastes the object clipboard into the shown scene as one undo step; an empty clipboard does nothing.
+   * Only the html goes to compose duplicate (its intent takes no steps), so the sidecar copies build
+   * steps only for ids still in the scene: after a Cut the pasted object has none.
+   */
+  async paste(): Promise<boolean> {
+    if (!this.ready()) return false;
+    const clip = this.opts.clipboard.get();
+    if (!clip) return this.pasteImage();
+    await this.opts.saveText();
+    // clip.root may be a scene the canvas does not show (or another talk's), so no fallback to it.
+    const root = await this.opts.activeRoot();
+    if (!root) return this.refuse(NO_SCENE_STATUS);
+    return this.place('paste', false, () => this.opts.composeDuplicate({ intent: 'duplicate', html: clip.html, root }));
+  }
+
+  /** Inserts an image dropped on the canvas, centred at the drop point, once main has checked the message. */
+  async drop(raw: unknown): Promise<boolean> {
+    if (!this.ready()) return false;
+    const d = checkDrop(raw);
+    if (!d) return this.refuse(DROP_REFUSED_STATUS);
+    return this.insertBytes(d.name, d.data, d.at);
+  }
+
+  /** Paste with an empty object clipboard: the system clipboard's image, if any, as a PNG. */
+  private async pasteImage(): Promise<boolean> {
+    let png: Uint8Array | undefined;
+    try {
+      png = await this.opts.systemImage?.();
+    } catch (e) {
+      this.opts.store.set('error', `Could not read the clipboard: ${(e as Error).message}`);
+      return false;
+    }
+    if (!png) return false;
+    if (png.byteLength > MAX_IMAGE_BYTES) return this.refuse(PASTE_TOO_LARGE_STATUS);
+    return this.insertBytes('pasted.png', Buffer.from(png).toString('base64'));
+  }
+
+  /** Adds an image's bytes with assets.add, then inserts it (at `at`, else centred) as one undo step. */
+  private async insertBytes(name: string, data: string, at?: { x: number; y: number }): Promise<boolean> {
+    if (this.addingImage) return this.refuse(BUSY_IMAGE_STATUS);
+    this.addingImage = true;
+    try {
+      return await this.addAndInsert(name, data, at);
+    } finally {
+      this.addingImage = false;
+    }
+  }
+
+  private async addAndInsert(name: string, data: string, at?: { x: number; y: number }): Promise<boolean> {
+    await this.opts.saveText();
+    if (!selectedBeat(this.opts.store.state)) return this.refuse(NO_BEAT_STATUS);
+    let image: AddedImage;
+    try {
+      if (!this.opts.addAsset) throw new Error(NO_ASSETS_MESSAGE);
+      image = addedImage(await this.opts.addAsset({ name, data }));
+    } catch (e) {
+      this.opts.store.set('error', `Could not add the image: ${(e as Error).message}`);
+      return false;
+    }
+    if (!this.ready()) return false;
+    return this.insertComposed({ kind: 'image', src: image.src, natural: image.natural, ...(at ? { at } : {}) }, 'image');
+  }
+
+  /** Composes a new object, applies it as one undo step and selects it once the canvas reloads. */
+  private async place(what: string, text: boolean, composeNew: () => Promise<ComposeResult>): Promise<boolean> {
+    let composed: ComposeResult;
+    try {
+      composed = await composeNew();
+      if (!composed.op || !composed.ids[0]) throw new Error('talk.compose returned no edit');
+    } catch (e) {
+      this.opts.store.set('error', `Could not ${what}: ${(e as Error).message}`);
+      return false;
+    }
+    // Play or a suspended overlay during the compose must still keep the edit out.
+    if (!this.ready()) return false;
+    const cancel = this.opts.selectAfterReload(composed.ids[0], text);
+    if (await this.opts.apply(composed.op)) return true;
+    cancel(); // the reload that drops the failed edit restores the previous selection
+    return false;
+  }
+
+  /** The selection's element id, or false (with a status) when nothing or only an address is selected. */
+  private selectedId(): string | false {
+    const id = this.opts.store.state.editing.selection?.id;
+    if (!id) return this.refuse(NO_OBJECT_STATUS);
+    return isElementId(id) ? id : this.refuse(NO_ID_STATUS);
+  }
+
+  /** What Copy keeps of `id`, from talk.element (null when it refuses; the error is shown). */
+  private async read(id: string): Promise<ObjectClip | null> {
+    try {
+      const e = await this.opts.element(id);
+      return { html: e.html, steps: e.builds, root: e.root };
+    } catch (e) {
+      this.opts.store.set('error', `Could not copy #${id}: ${(e as Error).message}`);
+      return null;
+    }
+  }
 
   /** The chosen image in assets/, or undefined when cancelled or refused (the error is shown). */
   private async pick(title: string): Promise<AddedImage | undefined> {

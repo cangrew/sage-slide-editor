@@ -632,8 +632,17 @@ function checkedPaste(id: string, raw: string): { html: string; els: SceneElemen
  * (null when it had none) becomes `id`, and each descendant id d becomes `${id}-${d}`. Throws the
  * EditError pasteElement throws for the same id and fragment.
  */
-export function pasteIds(id: string, html: string): [string | null, string][] {
+export function pasteIdPairs(id: string, html: string): [string | null, string][] {
   return checkedPaste(id, html).map;
+}
+
+/**
+ * The ids a paste of `html` as `id` would give: the root's, then each descendant's `${id}-${d}`.
+ * Throws unsafe-html (or duplicate-id) exactly as pasteElement does, so a caller checking these ids
+ * against other scenes sees the same refusal first and reads the same parse.
+ */
+export function pasteIds(html: string, id: string): string[] {
+  return pasteIdPairs(id, html).map(([, n]) => n);
 }
 
 /**

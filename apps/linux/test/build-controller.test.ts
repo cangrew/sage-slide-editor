@@ -20,6 +20,7 @@ import type { MenuHost } from '../src/main/menu-types.ts';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
+import { ObjectClipboard } from '../src/main/build/clipboard.ts';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
@@ -52,8 +53,9 @@ function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refu
   const pending: [string, boolean][] = [];
   const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return gate.applyOk ? { ok: true } as never : undefined; };
   const ctl = new BuildController({
-    store, editable: () => gate.editable, compose, composeInsert, apply,
-    activeRoot: async () => gate.root, chooseImage: async () => undefined,
+    store, editable: () => gate.editable, compose, composeInsert, apply, clipboard: new ObjectClipboard(),
+    composeDuplicate: async () => { throw new Error('no duplicate here'); }, element: async () => { throw new Error('no element here'); },
+    activeRoot: async () => gate.root, chooseImage: async () => undefined, addAsset: async () => { throw new Error('no assets here'); }, systemImage: async () => undefined,
     selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
     saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
   });
@@ -360,6 +362,31 @@ function editing() {
   ctl.onDelete((id) => { asked.push(id); });
   return { store, ctl, asked };
 }
+
+describe('the canvas drop message', () => {
+  it('goes to the drop listener unparsed, with no edit or selection change', () => {
+    // Arrange
+    const { store, ctl } = editing();
+    store.patch('editing', { selection: SELECTED });
+    const got: unknown[] = [];
+    ctl.onDrop((raw) => { got.push(raw); });
+    const raw = { kind: 'canvas', type: 'drop', name: 'x.html', data: '', x: Number.NaN, y: 0 };
+    const before = store.state.editing;
+    // Act
+    ctl.canvasMessage(raw);
+    // Assert
+    expect(got).toEqual([raw]);
+    expect(got[0]).toBe(raw);
+    expect(store.state.editing).toBe(before);
+  });
+
+  it('is ignored without a listener', () => {
+    // Arrange
+    const { ctl } = editing();
+    // Act and Assert
+    expect(() => ctl.canvasMessage({ kind: 'canvas', type: 'drop' })).not.toThrow();
+  });
+});
 
 describe('the canvas delete message', () => {
   it('is routed when its id is the selection', () => {

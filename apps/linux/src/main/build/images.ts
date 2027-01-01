@@ -1,11 +1,13 @@
 // Images for Insert Image and Replace Image: the open dialog, the checks main makes before it
-// reads a file (its type and the 20 MB cap assets.add also keeps), and the Replace edit.
+// reads a file (its type and the 20 MB cap assets.add also keeps), and the Replace edit. A drop
+// comes from a page that runs talk JS, so main checks it again here before anything is added.
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { dialog, type BrowserWindow } from 'electron';
 import type { AssetsAddParams, AssetsAddResult } from '@sage/app-core/build-protocol';
 import { styleArgsPx, type EditOp } from '@sage/app-core/edit-protocol';
+import { parseCanvasMessage } from '@sage/app-core/inspector-canvas';
 
 /** The sidecar's cap on one image (assets.add refuses larger ones too). */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -40,13 +42,40 @@ export async function chooseImage(
   const file = await files.choose(title);
   if (!file) return undefined;
   const name = basename(file);
-  const ext = extname(name).slice(1).toLowerCase();
-  if (!(IMAGE_EXTENSIONS as readonly string[]).includes(ext)) {
-    throw new Error(`unsupported-image: ${name} is not a PNG, JPEG, GIF, WebP or SVG image`);
-  }
+  if (!isImageName(name)) throw new Error(`unsupported-image: ${name} is not a PNG, JPEG, GIF, WebP or SVG image`);
   const data = Buffer.from(await readImage(files, file, name)).toString('base64');
-  const added = await add({ name, data });
-  return { src: added.path, natural: { w: added.width, h: added.height } };
+  return addedImage(await add({ name, data }));
+}
+
+/** What assets.add answers, as the src and natural size an insert takes. */
+export const addedImage = (a: AssetsAddResult): AddedImage => ({ src: a.path, natural: { w: a.width, h: a.height } });
+
+/** Whether the name's extension is one assets.add takes. */
+const isImageName = (name: string): boolean => (IMAGE_EXTENSIONS as readonly string[]).includes(extname(name).slice(1).toLowerCase());
+
+/** The stage in CSS px (canvas.js posts drop points in it). */
+const STAGE = { w: 1920, h: 1080 } as const;
+export const DROP_REFUSED_STATUS = 'The dropped file was ignored: drop a PNG, JPEG, GIF, WebP or SVG image of at most 20 MB.';
+
+/** A drop main believes: an image name, base64 bytes within the cap, and a point on the stage. */
+export interface DroppedImage {
+  name: string;
+  data: string;
+  at: { x: number; y: number };
+}
+
+export const clampToStage = (p: { x: number; y: number }): { x: number; y: number } => ({
+  x: Math.min(STAGE.w, Math.max(0, p.x)), y: Math.min(STAGE.h, Math.max(0, p.y)),
+});
+
+/** The bytes a base64 string decodes to. */
+const decodedSize = (b64: string): number => Math.floor((b64.length * 3) / 4) - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+
+/** Re-checks a raw drop message from the canvas page (undefined when it is forged or too large). */
+export function checkDrop(raw: unknown): DroppedImage | undefined {
+  const m = parseCanvasMessage(raw);
+  if (m?.type !== 'drop' || !isImageName(m.name) || decodedSize(m.data) > MAX_IMAGE_BYTES) return undefined;
+  return { name: m.name, data: m.data, at: clampToStage(m) };
 }
 
 /** A regular file's bytes, refused before reading when it is over the cap, and again if it grew. */
