@@ -26,14 +26,14 @@ export function installBuild(app: App): void {
   const build = new BuildController({
     store: app.store,
     editable: () => app.editing.editable,
-    compose: async (p) => compose(sidecar(), p),
-    composeInsert: async (p) => compose(sidecar(), p),
-    composeDuplicate: async (p) => compose(sidecar(), p),
     element: (id) => {
       const client = app.sidecar.current?.client;
       return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
     },
     log: app.opts.log,
+    compose: async (p) => compose(sidecar(), p),
+    composeInsert: async (p) => compose(sidecar(), p),
+    composeDuplicate: async (p) => compose(sidecar(), p),
     clipboard: new ObjectClipboard(),
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
@@ -43,6 +43,7 @@ export function installBuild(app: App): void {
     chooseImage: (title) => chooseImage(files, (p) => addAsset(sidecar(), p), title),
   });
   features.set(app, build);
+  build.watchSelection();
   app.editing.onDelete((id) => { void build.delete(id); });
   build.watchSelection();
 

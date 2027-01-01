@@ -44,6 +44,8 @@ function setup(choose: () => Promise<AddedImage | undefined> = async () => ADDED
     store, editable: () => true,
     compose: async () => { throw new Error('unused'); },
     composeInsert: async (p) => { composed.push(p); return { op: { op: 'batch', args: { title: 'Insert Image', ops: [{ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-x-image-0a1b' } }] } }, ids: ['c5-x-image-0a1b'] }; },
+    composeDuplicate: async () => { throw new Error('unused'); }, element: async () => { throw new Error('unused'); },
+    clipboard: undefined as never, stack: async () => null,
     activeRoot: async () => 'c5', saveText: async () => {}, selectAfterReload: () => () => {},
     apply: async (op) => { applied.push(op); return { ok: true } as never; },
     chooseImage: choose,

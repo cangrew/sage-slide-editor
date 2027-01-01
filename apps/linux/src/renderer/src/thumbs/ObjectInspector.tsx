@@ -1,5 +1,5 @@
 // The inspector's Object tab (ObjectInspector in InspectorView.swift): the selected object's
-// position and size, text style, size, alignment and font, its content, and an image's source.
+// position and size, text style, size, alignment and font, its content, an image's source, and an arrow's style.
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
@@ -8,6 +8,7 @@ import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { fillBorderFromPaint, fillBorderOp, inlineFillToken, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
 import { FillBorderSection } from './FillBorderSection.tsx';
+import { ArrowSection, isArrow } from './ArrowSection.tsx';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
@@ -70,7 +71,7 @@ export function ObjectInspector() {
           opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null}
           onCommit={(change) => commitFillBorder([o.id], change)} />
       )}
-      <TextSection o={o} />
+      {isArrow(o) ? <ArrowSection o={o} /> : <TextSection o={o} />}
       {o.tag === 'img' && (
         <Section title="Image">
           <TextCommitField title="Source" value={o.src ?? ''} id="src" onCommit={(v) => applyEdit({ op: 'setAttr', args: { id: o.id, name: 'src', value: v } })} />
