@@ -884,4 +884,32 @@ describe('layers snapshot probe', () => {
     expect(out).toEqual({ err: 'boom', probing: false, same: true });
     await p.close();
   });
+
+  it('skips empty ids, caps names, snippets and rows by code point, and waits out a drag (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    const out = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, src = document.getElementById('src1')!;
+      src.insertAdjacentHTML('beforeend', '<span id=""><i id="kid">k</i></span><span id="emo"></span>');
+      document.getElementById('emo')!.textContent = 'x'.repeat(79) + '\u{1F600}y';
+      src.setAttribute('data-name', 'n'.repeat(200));
+      const a = C.layers([5]);
+      C.drag = {};
+      const dragging = C.layers([5]);
+      C.drag = null;
+      const many = document.createElement('div');
+      many.innerHTML = Array.from({ length: 2100 }, (_, i) => `<b id="m${i}"></b>`).join('');
+      src.append(many);
+      const b = C.layers([5]);
+      return { rows: a.rows, dragging, count: b.rows.length };
+    });
+    const row = (id: string) => out.rows.find((x: any) => x.id === id);
+    expect(out.rows.some((x: any) => x.id === '')).toBe(false);
+    expect(row('kid').parent).toBe('src1');
+    expect(row('emo').snippet).toBe('x'.repeat(79) + '\u{1F600}');
+    expect(row('src1').name).toBe('n'.repeat(80));
+    expect(out.dragging).toBeNull();
+    expect(out.count).toBe(2000);
+    await p.close();
+  });
 });

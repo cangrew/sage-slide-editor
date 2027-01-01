@@ -70,7 +70,15 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const SNIPPET_MAX = 80; // chars of an element's text in a layers row
   const PROBE_TIMES_MAX = 500; // times one layers probe renders
+  const LAYER_ROWS_MAX = 2000; // rows in one layers snapshot (main's schema allows no more)
+  const SNIPPET_SCAN = SNIPPET_MAX * 8; // raw chars read before collapsing whitespace
   const MADE = new Set(['app', 'claude']);
+
+  /** Text with its whitespace collapsed, cut to SNIPPET_MAX code points (no lone surrogate). */
+  function capText(s) {
+    const head = s.slice(0, SNIPPET_SCAN).replace(/[\uD800-\uDBFF]$/, '').replace(/\s+/g, ' ').trim();
+    return Array.from(head).slice(0, SNIPPET_MAX).join('');
+  }
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -491,14 +499,15 @@
      * shows at each of `times` ('1' or '0' per time in bits). The film is rendered at each time
      * with the render hooks silenced and then put back at T.t, so nothing paints and nothing is
      * posted. Plain JSON the host must validate, since it comes from the page. Null when the
-     * film is missing or playing, or `times` is not a list of numbers.
+     * film is missing or playing, text is being edited or dragged (a render would rewrite typed
+     * text), or `times` is not a list of numbers. Snippets are read at the current playhead.
      */
     layers(times) {
       const T = window.T, stage = this.stage || document.querySelector('.stage');
-      if (!T || typeof T.render !== 'function' || T.playing || !stage) return null;
+      if (!T || typeof T.render !== 'function' || T.playing || !stage || this.editing || this.drag) return null;
       if (!Array.isArray(times) || times.length > PROBE_TIMES_MAX || !times.every(Number.isFinite)) return null;
       const roots = [...stage.children].filter((r) => r.id && r.id !== 'slideno' && !r.classList.contains('sage-canvas-overlay'));
-      const els = roots.flatMap((r) => [r, ...r.querySelectorAll('[id]')]);
+      const els = roots.flatMap((r) => [r, ...r.querySelectorAll('[id]:not([id=""])')]).slice(0, LAYER_ROWS_MAX);
       const rows = els.map((el) => this.layerRow(el, stage));
       const bits = this.probe(T, times, els);
       return { times: [...times], rows: rows.map((row, i) => ({ ...row, bits: bits[i] })) };
@@ -530,7 +539,8 @@
 
     /** One element's layers row, without the bits. */
     layerRow(el, stage) {
-      const up = el.parentElement?.closest('[id]');
+      let up = el.parentElement;
+      while (up && !up.id) up = up.parentElement;
       let root = el;
       while (root.parentElement && root.parentElement !== stage) root = root.parentElement;
       const made = el.getAttribute('data-made');
@@ -538,8 +548,8 @@
       return {
         id: el.id, parent: up && stage.contains(up) && up !== stage ? up.id : null,
         tag: el.tagName.toLowerCase(), kind: this.kindOf(el),
-        name: el.getAttribute('data-name'),
-        snippet: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, SNIPPET_MAX),
+        name: el.hasAttribute('data-name') ? capText(el.getAttribute('data-name')) : null,
+        snippet: capText(el.textContent || ''),
         made: MADE.has(made) ? made : null, locked: el.hasAttribute('data-locked'),
         z: Number.isFinite(z) ? z : null, root: root.id,
       };
