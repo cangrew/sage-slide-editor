@@ -2,13 +2,23 @@ import Foundation
 
 /// Names one motion cue site in a beat's JS: the method, its selector, the selector's ordinal
 /// among same-method calls, and the call's source text (core staticCues' CueKey).
+/// `sel` is nil for tween sites and non-literal selectors, and is always sent (as null).
 public struct CueKey: Codable, Equatable, Sendable {
     public var method: String
-    public var sel: String
+    public var sel: String?
     public var nth: Int
     public var text: String
-    public init(method: String, sel: String, nth: Int, text: String) {
+    public init(method: String, sel: String?, nth: Int, text: String) {
         self.method = method; self.sel = sel; self.nth = nth; self.text = text
+    }
+    private enum CodingKeys: String, CodingKey { case method, sel, nth, text }
+    /// Writes `sel` explicitly, so a nil selector goes out as null rather than being omitted.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(method, forKey: .method)
+        try c.encode(sel, forKey: .sel)
+        try c.encode(nth, forKey: .nth)
+        try c.encode(text, forKey: .text)
     }
 }
 

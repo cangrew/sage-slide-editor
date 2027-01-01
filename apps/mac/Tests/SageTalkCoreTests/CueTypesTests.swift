@@ -46,4 +46,13 @@ import Testing
         #expect(try roundTrip(key) == key)
         #expect(try json(key)["nth"] as? Int == 0)
     }
+
+    @Test func nullSelCueKeyKeepsExplicitNull() throws {
+        let wire = Data(#"{"method":"tween","sel":null,"nth":0,"text":"B.tween(x, 1)"}"#.utf8)
+        let key = try JSONDecoder().decode(CueKey.self, from: wire)
+        #expect(key == CueKey(method: "tween", sel: nil, nth: 0, text: "B.tween(x, 1)"))
+        let o = try json(key)
+        #expect(o["sel"] is NSNull)
+        #expect(try roundTrip(key) == key)
+    }
 }
