@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 73,
+  "method": "talk.compose",
+  "params": {
+    "intent": "duplicate",
+    "ids": [
+      "c5-eye",
+      "c5-ph"
+    ]
+  }
+}

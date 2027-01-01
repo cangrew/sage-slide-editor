@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "id": 64,
+  "method": "talk.edit",
+  "params": {
+    "op": "insertElement",
+    "args": {
+      "kind": "arrow",
+      "root": "c5",
+      "id": "c5-arrow",
+      "arrow": {
+        "from": {
+          "x": 200,
+          "y": 300
+        },
+        "to": {
+          "x": 600,
+          "y": 300
+        },
+        "head": "both",
+        "width": 4
+      },
+      "made": "claude"
+    }
+  }
+}
