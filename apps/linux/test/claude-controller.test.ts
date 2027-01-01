@@ -12,6 +12,7 @@ import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { FilmRoots } from '../src/main/films/film-roots.ts';
 import { ClaudeController } from '../src/main/claude/claude-controller.ts';
+import { commandSchema } from '../src/shared/commands.ts';
 import { canvasStateResult, contextFor, plainText } from '../src/main/claude/chat-view.ts';
 import { listedPaths, looksLikeText, previewKind } from '../src/main/claude/materials-access.ts';
 
@@ -296,6 +297,101 @@ describe('context chip', () => {
     ctl.chat.setDraft('hi');
     store.flush();
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('ask about', () => {
+  const selected = () => {
+    const r = setup();
+    r.store.patch('editing', { selection: eye });
+    r.store.flush();
+    return r;
+  };
+  const lock = { beat: 'line.title', method: 'B.in', sel: '#c5-eye', reason: 'a JS helper', file: 'beats/line.js', line: 42 };
+
+  test('each topic prefills its draft', () => {
+    const { ctl, store } = selected();
+    const draftFor = (p: Parameters<ClaudeController['askAbout']>[0]) => { ctl.askAbout(p); return store.state.claude.draft; };
+    expect(draftFor({})).toBe('Change #c5-eye in line.two so that ');
+    expect(draftFor({ topic: 'beat', beat: 'line.title' })).toBe('Change the beat line.title so that ');
+    expect(draftFor({ topic: 'turn' })).toBe('You changed #c5-eye in line.two. About that change: ');
+    expect(draftFor({ topic: 'motion' })).toBe('Change the motion of #c5-eye in line.two so that ');
+    expect(draftFor({ topic: 'cue', cue: lock }))
+      .toBe('The B.in cue on #c5-eye in line.title (beats/line.js:42) is locked: a JS helper. Change it so that ');
+    expect(draftFor({ topic: 'preset' })).toBe('Create an animation preset that ');
+    expect(draftFor({ topic: 'preset', id: 'c5-eye' })).toBe('Create an animation preset for #c5-eye that ');
+  });
+
+  test('a preset draft names the category', () => {
+    const { ctl, store } = setup();
+    ctl.askAbout({ topic: 'preset', category: 'entrance' });
+    expect(store.state.claude.draft).toBe('Create a preset in the entrance category that ');
+    expect(store.state.claude.context).toEqual({ selection: [], topic: 'preset' });
+  });
+
+  test('a passed draft overrides the default', () => {
+    const { ctl, store } = selected();
+    ctl.askAbout({ topic: 'preset', category: 'exit', draft: 'Create a exit preset that fades' });
+    expect(store.state.claude.draft).toBe('Create a exit preset that fades');
+  });
+
+  test('the context is pinned with the id, beat, hold and topic and outlives a new selection', async () => {
+    const { ctl, store, calls } = selected();
+    ctl.askAbout({ id: 'c5-lid', topic: 'cue', cue: lock });
+    store.patch('editing', { selection: { ...eye, id: 'other' } });
+    store.flush();
+    const pinned = { selection: ['c5-lid'], beat: 'line.title', hold: 1, label: 'Title', topic: 'cue' };
+    expect(store.state.claude.context).toEqual(pinned);
+    expect(store.state.claude.contextPinned).toBe(true);
+    await ctl.chat.send();
+    expect(calls[0]?.params).toMatchObject({ context: pinned });
+  });
+
+  test('focusRequest increments on every ask', () => {
+    const { ctl, store } = setup();
+    expect(store.state.claude.focusRequest).toBe(0);
+    ctl.askAbout({ beat: 'line.two' });
+    ctl.askAbout({ beat: 'line.two' });
+    expect(store.state.claude.focusRequest).toBe(2);
+  });
+
+  test('a beat from the chip keeps the hold the chip showed, even a later hold of that beat', () => {
+    const { ctl, store } = selected();
+    store.patch('document', { holds: [...holds, { index: 3, at: 16, label: 'Third', backup: false, beat: 'line.two' }] });
+    store.patch('playback', { selectedHold: 3 });
+    store.flush();
+    ctl.askAbout({});
+    expect(store.state.claude.context).toEqual({ selection: ['c5-eye'], beat: 'line.two', hold: 3, label: 'Third', topic: 'element' });
+  });
+
+  test('a beat ask leaves the selected element out of the context and the draft', () => {
+    const { ctl, store } = selected();
+    ctl.askAbout({ topic: 'beat', beat: 'line.title' });
+    expect(store.state.claude.context).toEqual({ selection: [], beat: 'line.title', hold: 1, label: 'Title', topic: 'beat' });
+    ctl.askAbout({ beat: 'line.title' });
+    expect(store.state.claude.context?.topic).toBe('beat');
+    expect(store.state.claude.draft).toBe('Change the beat line.title so that ');
+  });
+});
+
+describe('ask about command', () => {
+  const parse = (p: Record<string, unknown>) => commandSchema.safeParse({ type: 'claude.askAbout', ...p }).success;
+  const cue = { beat: 'line.title', method: 'B.in', sel: '#c5-eye', reason: 'a JS helper', file: 'beats/line.js', line: 42 };
+
+  test('a full payload is accepted', () => {
+    expect(parse({ id: 'c5-eye', beat: 'line.two', topic: 'cue', cue, category: 'entrance', draft: 'Hi' })).toBe(true);
+  });
+
+  test('an unknown cue key, a bad topic and a line without its file are refused', () => {
+    expect(parse({ cue: { ...cue, kind: 'js' } })).toBe(false);
+    expect(parse({ topic: 'slide' })).toBe(false);
+    expect(parse({ cue: { method: 'B.in', sel: '#x', line: 42 } })).toBe(false);
+  });
+
+  test('an id the context would drop is refused, as is a selector-style id', () => {
+    expect(parse({ id: 'a b' })).toBe(false);
+    expect(parse({ id: 'a>b' })).toBe(false);
+    expect(parse({ id: '#c5-eye' })).toBe(false);
   });
 });
 
