@@ -36,14 +36,22 @@ describe('rowsForBeat', () => {
     expect(rows.map((r) => [r.origin, r.start, r.origin === 'build' ? r.index : -1])).toStrictEqual([['build', 3, 0], ['build', null, 1]]);
   });
 
-  it('labels preset rows with their category and flags an unknown preset', () => {
-    const s = spine({ glow: { category: 'emphasis' } }, { x: [
-      { sel: '#p', preset: 'glow', t: 0 }, { sel: '#p', preset: 'fade', t: 1 }, { sel: '#p', preset: 'nope', t: 2 }, 7,
+  it('labels preset rows from the resolved catalog and flags unknown presets and invalid steps', () => {
+    const s = spine({ nope: 5, fade: 'oops' }, { x: [
+      { sel: '#p', preset: 'glow', t: 0 }, { sel: '#p', preset: 'fade', t: 1 }, { sel: '#p', preset: 'nope', t: 2 },
+      { sel: '#p', effect: 'fade', t: 3 }, { sel: '#p', preset: 7, t: 4 }, 7,
     ] });
-    const rows = rowsForBeat(s, cuesOf(), 'a.x', new Map([['fade', 'entrance']]));
-    expect(rows.map((r) => r.origin === 'build' && [r.label, r.index, r.category, r.unknownPreset])).toStrictEqual([
-      ['glow', 0, 'emphasis', false], ['fade', 1, 'entrance', false], ['nope', 2, undefined, true],
+    const rows = rowsForBeat(s, cuesOf(), 'a.x', new Map([['glow', 'emphasis'], ['fade', 'entrance']]));
+    expect(rows.map((r) => r.origin === 'build' && [r.label, r.index, r.category, r.unknownPreset, r.invalid])).toStrictEqual([
+      ['glow', 0, 'emphasis', false, false], ['fade', 1, 'entrance', false, false], ['nope', 2, undefined, true, false],
+      ['fade', 3, undefined, false, true], ['Invalid step', 4, undefined, false, true], ['Invalid step', 5, undefined, false, true],
     ]);
+  });
+
+  it('keeps a JS entrance editable only when every option is a build effect option', () => {
+    const cues = cuesOf(jsCue({ opts: { dur: 1, y: 4 } }), jsCue({ opts: { op: 0.5 } }), jsCue({ method: 'show', opts: { op: 0.4 } }));
+    const rows = rowsForBeat(spine({}, { x: [] }), cues, 'a.x');
+    expect(rows.map((r) => r.origin === 'js' && r.editable)).toStrictEqual([true, false, false]);
   });
 
   it('marks the cues fixture JS rows locked or editable', () => {
@@ -66,7 +74,7 @@ describe('rowsForElement', () => {
   });
 
   it('collects the element rows across beats in talk order', () => {
-    const rows = rowsForElement(s, cuesOf(jsCue({ beat: 'a.y', start: 0 }), jsCue({ targets: ['#q'] })), 'p');
+    const rows = rowsForElement(s, cuesOf(jsCue({ beat: 'a.y', start: 0 }), jsCue({ sel: '#q', targets: ['#q'] })), 'p');
     expect(rows.map((r) => [r.beat, r.origin, r.label])).toStrictEqual([
       ['a.x', 'build', 'Appear'], ['a.y', 'js', 'in'], ['a.y', 'build', 'Disappear'],
     ]);
@@ -75,5 +83,19 @@ describe('rowsForElement', () => {
   it("does not match '#id .w' or a sub-element target", () => {
     const rows = rowsForElement(s, cuesOf(jsCue({ targets: ['#p/1'], sel: '#p .w' })), 'p');
     expect(rows.filter((r) => r.beat === 'a.x').map((r) => r.origin === 'build' && r.index)).toStrictEqual([0]);
+  });
+
+  it('matches a JS row that did not run by its sel', () => {
+    const cue = jsCue({ sel: '#p', targets: [], lock: 'conditional', start: null });
+    expect(rowsForElement(spine({}, { x: [] }), cuesOf(cue), 'p').map((r) => r.origin === 'js' && r.lock)).toStrictEqual(['conditional']);
+  });
+
+  it('matches a list selector build step and JS row alike through their cue targets', () => {
+    const list = spine({}, { x: [{ sel: '#p, #q', effect: 'in', t: 0 }] });
+    const { key, file, range, ...js } = jsCue({ origin: 'build', sel: '#p, #q', targets: ['#p', '#q'] });
+    void [key, file, range];
+    const cues = cuesOf({ ...js, build: 0 }, jsCue({ sel: '#p, #q', targets: ['#p', '#q'], start: 1 }));
+    expect(rowsForElement(list, cues, 'q').map((r) => r.origin)).toStrictEqual(['build', 'js']);
+    expect(rowsForElement(list, cuesOf(), 'q')).toStrictEqual([]);
   });
 });

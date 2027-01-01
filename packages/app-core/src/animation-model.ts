@@ -2,6 +2,7 @@
 // the beat's build steps (talk.json, via SpineSnapshot) and the talk.cues JS rows in start order.
 // The Timing section (A9.3) and the Animation pane (B6) read these rows. Pure: nothing is mutated.
 
+import type { BUILD_EFFECTS } from '../../core/src/builds.ts';
 import type { Preset } from '../../core/src/presets/schema.ts';
 import type { Cue, CuesResult } from './cues-protocol.ts';
 import type { SpineSnapshot } from './inspector.ts';
@@ -22,9 +23,13 @@ export interface BuildRow {
   label: string;
   preset?: string;
   category?: PresetCategory;
-  /** A preset step naming a preset neither the talk nor the known catalog has. */
+  /** A preset step naming a preset the resolved catalog does not have. */
   unknownPreset: boolean;
-  step: Readonly<Record<string, unknown>>;
+  /** A step with neither a known effect nor a string preset, kept so the pane can show and remove it. */
+  invalid: boolean;
+  step: unknown;
+  /** The recorded build cue of this step, when the recorder ran it. */
+  cue: Cue | null;
 }
 
 /** A recorded JS motion call (talk.cues origin 'js'). */
@@ -44,47 +49,52 @@ export interface JsRow {
 
 export type AnimationRow = BuildRow | JsRow;
 
-/** Known presets outside the talk's own presets member (built-ins, the library), by name. */
+/**
+ * The resolved preset catalog by name: core's presetCatalog (valid talk presets over the built-ins),
+ * so an invalid talk entry is already dropped and a built-in of the same name shows through.
+ */
 export type KnownPresets = ReadonlyMap<string, PresetCategory>;
 
 const EFFECT_LABELS: Readonly<Record<string, string>> = { in: 'Appear', show: 'Appear', out: 'Disappear', hide: 'Disappear' };
-const CONVERTIBLE_METHODS: readonly string[] = Object.keys(EFFECT_LABELS);
-const CATEGORIES: readonly string[] = ['entrance', 'emphasis', 'exit', 'path'] satisfies readonly PresetCategory[];
+const MOVE_KEYS = ['dur', 'x', 'y', 'scale', 'blur', 'ease', 'stagger'] as const;
+/** Mirrors core's BUILD_EFFECTS (checked at type level): the options each build effect carries. */
+const EFFECT_KEYS = { in: MOVE_KEYS, out: MOVE_KEYS, show: [], hide: [] } as const satisfies typeof BUILD_EFFECTS;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-function talkCategory(spine: SpineSnapshot, name: string): PresetCategory | undefined {
-  const doc = spine.presets[name];
-  return isRecord(doc) && CATEGORIES.includes(doc.category as string) ? doc.category as PresetCategory : undefined;
-}
-
-function presetFields(spine: SpineSnapshot, known: KnownPresets, name: string) {
-  const inTalk = Object.hasOwn(spine.presets, name);
-  const category = inTalk ? talkCategory(spine, name) : known.get(name);
-  return { preset: name, ...(category ? { category } : {}), unknownPreset: !inTalk && !known.has(name) };
-}
-
 /** The recorded start of a build step, else its t when it starts at the beat. */
-function buildStart(step: Record<string, unknown>, cue: Cue | undefined): number | null {
+function buildStart(step: Record<string, unknown>, cue: Cue | null): number | null {
   if (cue?.start != null) return cue.start;
   const atBeat = step.start === undefined || step.start === 'beat';
   return atBeat && typeof step.t === 'number' ? step.t : null;
 }
 
-function buildRow(spine: SpineSnapshot, known: KnownPresets, beat: string, index: number, step: unknown, cues: readonly Cue[]): BuildRow[] {
-  if (!isRecord(step)) return [];
-  const cue = cues.find((c) => c.origin === 'build' && c.beat === beat && c.build === index);
-  const base = { origin: 'build' as const, beat, index, sel: typeof step.sel === 'string' ? step.sel : null, start: buildStart(step, cue), step };
-  const effect = typeof step.effect === 'string' && Object.hasOwn(EFFECT_LABELS, step.effect) ? EFFECT_LABELS[step.effect] : undefined;
-  if (effect) return [{ ...base, label: effect, unknownPreset: false }];
-  if (typeof step.preset === 'string') return [{ ...base, label: step.preset, ...presetFields(spine, known, step.preset) }];
-  return [];
+function buildRow(known: KnownPresets, beat: string, index: number, step: unknown, cues: readonly Cue[]): BuildRow {
+  const cue = cues.find((c) => c.origin === 'build' && c.beat === beat && c.build === index) ?? null;
+  const fields = isRecord(step) ? step : {};
+  const { sel, effect, preset } = fields;
+  const start = buildStart(fields, cue);
+  const base = { origin: 'build' as const, beat, index, sel: typeof sel === 'string' ? sel : null, start, step, cue, unknownPreset: false, invalid: false };
+  const label = typeof effect === 'string' && Object.hasOwn(EFFECT_LABELS, effect) ? EFFECT_LABELS[effect] : undefined;
+  if (label) return { ...base, label };
+  if (typeof preset === 'string' && effect === undefined) {
+    const category = known.get(preset);
+    return { ...base, label: preset, preset, ...(category ? { category } : {}), unknownPreset: !known.has(preset) };
+  }
+  return { ...base, label: typeof effect === 'string' ? effect : 'Invalid step', invalid: true };
+}
+
+/** An unlocked in/out/show/hide call whose options all fit the matching build effect. */
+function isConvertible(cue: Cue): boolean {
+  if (cue.lock !== null || !Object.hasOwn(EFFECT_KEYS, cue.method)) return false;
+  const keys: readonly string[] = EFFECT_KEYS[cue.method as keyof typeof EFFECT_KEYS];
+  return Object.keys(cue.opts).every((k) => keys.includes(k));
 }
 
 function jsRow(cue: Cue): JsRow {
   return {
     origin: 'js', beat: cue.beat, sel: cue.sel, method: cue.method, start: cue.start, label: cue.method,
-    lock: cue.lock, editable: cue.lock === null && CONVERTIBLE_METHODS.includes(cue.method), cue,
+    lock: cue.lock, editable: isConvertible(cue), cue,
   };
 }
 
@@ -95,14 +105,17 @@ const byStart = (rows: readonly AnimationRow[]): AnimationRow[] =>
 /** Every row of one beat (`chapter.beat` ref), in start order. */
 export function rowsForBeat(spine: SpineSnapshot, cues: CuesResult, ref: string, known: KnownPresets = new Map()): AnimationRow[] {
   const builds = spine.locate(ref)?.beat.builds ?? [];
-  const steps = builds.flatMap((step, i) => buildRow(spine, known, ref, i, step, cues.cues));
+  const steps = builds.map((step, i) => buildRow(known, ref, i, step, cues.cues));
   const js = cues.cues.filter((c) => c.origin === 'js' && c.beat === ref).map(jsRow);
   return byStart([...steps, ...js]);
 }
 
-/** The rows that animate element `id` (exact '#id' sel or target), beat by beat in talk order. */
+/**
+ * The rows that animate element `id`, beat by beat in talk order. One rule for both kinds: the row's
+ * sel is exactly '#id', or its recorded cue targets '#id' (a list or class selector that ran).
+ */
 export function rowsForElement(spine: SpineSnapshot, cues: CuesResult, id: string, known: KnownPresets = new Map()): AnimationRow[] {
   const sel = `#${id}`;
-  const matches = (r: AnimationRow) => (r.origin === 'build' ? r.sel === sel : r.cue.targets.includes(sel));
+  const matches = (r: AnimationRow) => r.sel === sel || (r.cue?.targets.includes(sel) ?? false);
   return spine.refs.flatMap((ref) => rowsForBeat(spine, cues, ref, known).filter(matches));
 }
