@@ -1,9 +1,28 @@
-// Direct building's menu items, merged into the application menu (main/menu.ts): the Insert menu.
-// Arrow and Line join it with the arrow endpoint edits.
+// Direct building's menu items, merged into the application menu (main/menu.ts): the Insert menu
+// and Format > Arrange. Arrow and Line join Insert with the arrow endpoint edits.
 import type { MenuItemConstructorOptions } from 'electron';
 import type { AppState } from '../../shared/state.ts';
+import type { ArrangeDirection } from '../../shared/commands/build.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 import { selectedBeat } from './controller.ts';
+
+const ARRANGE_ITEMS: readonly [string, string, ArrangeDirection][] = [
+  ['Bring to Front', 'CmdOrCtrl+Shift+]', 'front'],
+  ['Bring Forward', 'CmdOrCtrl+]', 'forward'],
+  ['Send Backward', 'CmdOrCtrl+[', 'backward'],
+  ['Send to Back', 'CmdOrCtrl+Shift+[', 'back'],
+];
+
+/** Arrange can run now: an editable, paused canvas with an object selected and no text being edited. */
+export function canArrange(s: AppState): boolean {
+  return s.editing.canEdit && !s.playback.playing && !!s.editing.selection && s.editing.textEditing === null;
+}
+
+/** The Arrange submenu's items. */
+export function arrangeMenu(host: MenuHost, s: AppState): MenuItemConstructorOptions[] {
+  const enabled = canArrange(s);
+  return ARRANGE_ITEMS.map(([label, accelerator, to]) => ({ label, accelerator, enabled, click: run(host, { type: 'build.arrange', to }) }));
+}
 
 /** An insert can run now: an editable, paused canvas at a hold with a beat. */
 export function canInsert(s: AppState): boolean {
@@ -20,10 +39,10 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
     // Disabled until the image insert step lands (its handler does nothing yet).
     { label: 'Image…', enabled: false, click: run(host, { type: 'build.insertImage' }) },
   ];
-  return { insert };
+  return { insert, format: [{ label: 'Arrange', submenu: arrangeMenu(host, s) }] };
 }
 
 /** The parts of the state the menu depends on (it is rebuilt when they change). */
 export function insertMenuKey(s: AppState): unknown {
-  return canInsert(s);
+  return [canInsert(s), canArrange(s)];
 }

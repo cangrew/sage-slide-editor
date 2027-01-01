@@ -25,6 +25,7 @@ export function installBuild(app: App): void {
     compose: async (p) => compose(sidecar(), p),
     composeInsert: async (p) => compose(sidecar(), p),
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
+    stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
