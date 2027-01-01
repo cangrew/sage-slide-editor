@@ -33,6 +33,16 @@ describe('cues protocol', () => {
     const { targets: _targets, ...noTargets } = first;
     expect(() => C.cuesResultSchema.parse(withCue(noTargets))).toThrow();
     expect(() => C.cuesResultSchema.parse({ ...result, digests: { 'beats/tools.js': 'nope' } })).toThrow();
+    const js = result.cues.find((c) => c.origin === 'js')!;
+    const { file: _file, ...jsNoFile } = js;
+    expect(() => C.cuesResultSchema.parse(withCue(jsNoFile))).toThrow(/JS rows need key, file and range/);
+    expect(() => C.cuesResultSchema.parse(withCue({ ...js, build: 0 }))).toThrow(/only build rows/);
+    const asBuild: Record<string, unknown> = { ...js, origin: 'build', build: 0 };
+    expect(() => C.cuesResultSchema.parse(withCue(asBuild))).toThrow(/build rows carry no key, file or range/);
+    const { key: _k, file: _f, range: _r, ...bare } = asBuild;
+    expect(C.cuesResultSchema.parse(withCue(bare)).cues).toHaveLength(1);
+    const { build: _b, ...noStep } = bare;
+    expect(() => C.cuesResultSchema.parse(withCue(noStep))).toThrow(/build rows need a step index/);
   });
 
   it('sends talk.cues through a fake client and decodes the rows', async () => {

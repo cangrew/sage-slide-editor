@@ -47,14 +47,27 @@ export const cueSchema = z.object({
   opacity: z.boolean(),
 }) satisfies z.ZodType<Cue>;
 
+/** The per-origin rules of checkCueRow in the sidecar: JS rows point into source, build rows into a step. */
+function cueRowProblem(c: z.infer<typeof cueSchema>): string | undefined {
+  const hasSource = [c.key, c.file, c.range].map((v) => v !== undefined);
+  if (c.origin === 'js') {
+    if (hasSource.includes(false)) return 'JS rows need key, file and range';
+    return c.build === undefined ? undefined : 'only build rows carry a step index';
+  }
+  if (c.build === undefined) return 'build rows need a step index';
+  return hasSource.includes(true) ? 'build rows carry no key, file or range' : undefined;
+}
+
 export const cuesParamsSchema = z.object({ ref: opt(str), target: opt(str) }) satisfies z.ZodType<CuesParams>;
 
 export const cuesResultSchema = z.object({
   cues: z.array(cueSchema),
   digests: z.record(str, z.string().regex(/^[0-9a-f]{64}$/, 'expected a sha256 hex digest')),
 }).superRefine((r, ctx) => {
-  // Every file a row points into needs a digest, so a later edit can tell the rows are stale.
   r.cues.forEach((c, i) => {
+    const problem = cueRowProblem(c);
+    if (problem !== undefined) ctx.addIssue({ code: 'custom', path: ['cues', i], message: problem });
+    // Every file a row points into needs a digest, so a later edit can tell the rows are stale.
     if (c.file !== undefined && !Object.hasOwn(r.digests, c.file)) {
       ctx.addIssue({ code: 'custom', path: ['cues', i, 'file'], message: `no digest for '${c.file}'` });
     }
