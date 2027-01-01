@@ -32,6 +32,8 @@ export interface MotionCall {
   /** First frame in a talk script (helper calls point into lib/), and the frame in the motion file. */
   loc?: CallLoc | undefined;
   beatLoc?: CallLoc | undefined;
+  /** Every motion-file frame of the call's stack, innermost first (beatLoc is the first). */
+  motionFrames?: CallLoc[] | undefined;
 }
 export interface CallLoc { file: string; line: number; col: number }
 
@@ -202,7 +204,8 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     const prev = Error.stackTraceLimit; Error.stackTraceLimit = MAX_STACK;
     const fs = frames(new Error().stack, scriptFiles);
     Error.stackTraceLimit = prev;
-    return { loc: fs[0], beatLoc: fs.find((f) => motionFiles.has(f.file)) };
+    const motionFrames = fs.filter((f) => motionFiles.has(f.file));
+    return { loc: fs[0], beatLoc: motionFrames[0], motionFrames };
   };
   const els = (sel: unknown): Element[] => {
     if (typeof sel !== 'string') {
@@ -211,10 +214,10 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
     }
     return [...stage.querySelectorAll(sel)];
   };
-  const push = (c: Omit<MotionCall, 'beat' | 'loc' | 'beatLoc'>) => {
+  const push = (c: Omit<MotionCall, 'beat' | 'loc' | 'beatLoc' | 'motionFrames'>) => {
     if (!cur) return;
     const w = where();
-    cur.calls.push({ ...c, beat: cur.id, loc: w.loc, beatLoc: w.beatLoc });
+    cur.calls.push({ ...c, beat: cur.id, loc: w.loc, beatLoc: w.beatLoc, motionFrames: w.motionFrames });
   };
   const selStr = (sel: unknown) => (typeof sel === 'string' ? sel : undefined);
   const kfInfo = (kf: unknown) => {
