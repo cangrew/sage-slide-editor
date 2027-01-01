@@ -1,7 +1,8 @@
 // Direct building: wires the feature into the app (its command handlers, and the overlay's
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
-import { compose } from '@sage/app-core/build-protocol';
+import { compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
+import { ObjectClipboard } from './clipboard.ts';
 import { BuildController } from './controller.ts';
 
 const features = new WeakMap<App, BuildController>();
@@ -24,6 +25,9 @@ export function installBuild(app: App): void {
     editable: () => app.editing.editable,
     compose: async (p) => compose(sidecar(), p),
     composeInsert: async (p) => compose(sidecar(), p),
+    composeDuplicate: async (p) => compose(sidecar(), p),
+    element: async (id) => element(sidecar(), id),
+    clipboard: new ObjectClipboard(),
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),

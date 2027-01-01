@@ -1,6 +1,8 @@
 // Routes Edit > Cut, Copy and Paste. Text with the focus (a field in the window, or canvas text
 // with the caret) keeps the native clipboard; otherwise a registered object handler takes the
-// command, and with none registered it still goes to the focused web contents.
+// command, and with none registered it still goes to the focused web contents. Object Copy fills
+// the in-app ObjectClipboard from talk.element; Paste hands its html to talk.compose duplicate.
+import type { ElementBuild } from '@sage/app-core/build-protocol';
 
 export const EDIT_COMMANDS = ['cut', 'copy', 'paste'] as const;
 export type EditCommand = (typeof EDIT_COMMANDS)[number];
@@ -25,9 +27,21 @@ export interface EditRoute {
 
 export type EditTarget = 'contents' | 'object' | 'none';
 
-// Inert until the App registers one (A8.4b): installBuild is expected to call
-// setObjectEditHandler({ run: (c) => app.dispatch({ type: `edit.${c}` }), textFieldFocused, focusedElsewhere }),
-// so the menu reaches the edit.cut, edit.copy and edit.paste commands A8.1 registers.
+/** What object Copy keeps: the element's outerHTML, its build steps and the root it came from. */
+export interface ObjectClip {
+  html: string;
+  steps: readonly ElementBuild[];
+  root: string;
+}
+
+/** The app's object clipboard (the system clipboard keeps text). Empty until the first Copy or Cut. */
+export class ObjectClipboard {
+  private clip: ObjectClip | null = null;
+  get(): ObjectClip | null { return this.clip; }
+  set(clip: ObjectClip): void { this.clip = clip; }
+}
+
+// The App registers one at startup, so the menu reaches the edit.cut, edit.copy and edit.paste commands.
 let objectHandler: ObjectEditHandler | null = null;
 
 /** Registers (or, with null, removes) the handler that object commands go to. */

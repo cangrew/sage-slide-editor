@@ -1,12 +1,14 @@
 // Direct building (insert, delete, duplicate, arrange, images, the object clipboard). Every action
 // first checks that the canvas is editable now. Delete runs (talk.compose, then talk.edit as one
-// undo step), as does Insert (talk.compose insert at the selected hold's beat); the other actions
-// arrive in later steps, so for now each one only answers whether it would have run.
-import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
+// undo step), as do Insert (talk.compose insert at the selected hold's beat), Duplicate and Paste
+// (talk.compose duplicate) and Cut (Copy, then Delete); the other actions arrive in later steps, so
+// for now each one only answers whether it would have run.
+import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
+import type { ObjectClipboard } from './clipboard.ts';
 
 export interface BuildControllerOptions {
   store: Store<AppState>;
@@ -16,6 +18,12 @@ export interface BuildControllerOptions {
   compose: (p: Extract<ComposeParams, { intent: 'delete' }>) => Promise<ComposeDeleteResult>;
   /** talk.compose for an insert (throws when it refuses, as in a chapter with no scene). */
   composeInsert: (p: Extract<ComposeParams, { intent: 'insert' }>) => Promise<ComposeResult>;
+  /** talk.compose for a duplicate of ids, or a paste of html into a root. */
+  composeDuplicate: (p: Extract<ComposeParams, { intent: 'duplicate' }>) => Promise<ComposeResult>;
+  /** talk.element: the element's html, root and build steps (throws when it refuses). */
+  element: (id: string) => Promise<ElementResult>;
+  /** Where object Copy and Cut put the element, and Paste reads it. */
+  clipboard: ObjectClipboard;
   /** The id of the scene the canvas shows, or null (then the sidecar picks the beat's only root). */
   activeRoot: () => Promise<string | null>;
   /** Saves text being edited in place (its save may reload the canvas, so it runs before an insert). */
@@ -30,6 +38,7 @@ export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
 export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, editable talk.';
 export const TEXT_EDITING_STATUS = 'Finish editing the text before deleting the object.';
 export const NO_SELECTION_STATUS = 'Select an object to delete.';
+export const NO_OBJECT_STATUS = 'Select an object first.';
 export const NO_BEAT_STATUS = 'Select a hold of the talk to insert at.';
 
 /** The text a new text box starts with (selected, so typing replaces it). */
@@ -80,20 +89,8 @@ export class BuildController {
     if (!beat) return this.refuse(NO_BEAT_STATUS);
     const root = await this.opts.activeRoot();
     const shape = insertShape(kind);
-    let composed: ComposeResult;
-    try {
-      composed = await this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) });
-      if (!composed.op || !composed.ids[0]) throw new Error('talk.compose returned no edit');
-    } catch (e) {
-      this.opts.store.set('error', `Could not insert ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}: ${(e as Error).message}`);
-      return false;
-    }
-    // Play or a suspended overlay during the compose must still keep the edit out.
-    if (!this.ready()) return false;
-    const cancel = this.opts.selectAfterReload(composed.ids[0], shape.kind === 'text');
-    if (await this.opts.apply(composed.op)) return true;
-    cancel(); // the reload that drops the failed edit restores the previous selection
-    return false;
+    const what = `insert ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
+    return this.place(what, shape.kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) }));
   }
   /** Deletes `id` (default: the selection) and what it holds, with its build steps, as one undo step. */
   async delete(id = this.opts.store.state.editing.selection?.id): Promise<boolean> {
@@ -112,15 +109,63 @@ export class BuildController {
     if (status) this.opts.store.set('status', status);
     return true;
   }
-  async duplicate(): Promise<boolean> { return this.ready(); }
+  /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the copy. */
+  async duplicate(): Promise<boolean> {
+    if (!this.ready()) return false;
+    await this.opts.saveText();
+    const id = this.opts.store.state.editing.selection?.id;
+    if (!id) return this.refuse(NO_OBJECT_STATUS);
+    return this.place(`duplicate #${id}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids: [id] }));
+  }
   async arrange(_to: ArrangeDirection): Promise<boolean> { return this.ready(); }
   async insertImage(): Promise<boolean> { return this.ready(); }
   async replaceImage(): Promise<boolean> { return this.ready(); }
-  async cut(): Promise<boolean> { return this.ready(); }
-  // Copying changes nothing, so the step that implements it may want a lighter gate
-  // (a selection and not playing) than the editable check the mutating actions need.
-  async copy(): Promise<boolean> { return this.ready(); }
-  async paste(): Promise<boolean> { return this.ready(); }
+  /** Copies the selection, then deletes it (and its steps) as one undo step. */
+  async cut(): Promise<boolean> {
+    const id = this.opts.store.state.editing.selection?.id;
+    return (await this.copy()) && this.delete(id);
+  }
+  /** Puts the selection's html, steps and root on the object clipboard; the talk is unchanged. */
+  async copy(): Promise<boolean> {
+    if (!this.ready()) return false;
+    const id = this.opts.store.state.editing.selection?.id;
+    if (!id) return this.refuse(NO_OBJECT_STATUS);
+    try {
+      const e = await this.opts.element(id);
+      this.opts.clipboard.set({ html: e.html, steps: e.builds, root: e.root });
+      return true;
+    } catch (e) {
+      this.opts.store.set('error', `Could not copy #${id}: ${(e as Error).message}`);
+      return false;
+    }
+  }
+  /** Pastes the object clipboard into the shown scene as one undo step; an empty clipboard does nothing. */
+  async paste(): Promise<boolean> {
+    if (!this.ready()) return false;
+    const clip = this.opts.clipboard.get();
+    if (!clip) return false;
+    await this.opts.saveText();
+    const root = (await this.opts.activeRoot()) ?? clip.root;
+    return this.place('paste', false, () => this.opts.composeDuplicate({ intent: 'duplicate', html: clip.html, root }));
+  }
+
+  /** Composes a new object, applies it as one undo step and selects it once the canvas reloads. */
+  private async place(what: string, text: boolean, composeNew: () => Promise<ComposeResult>): Promise<boolean> {
+    let composed: ComposeResult;
+    try {
+      composed = await composeNew();
+      if (!composed.op || !composed.ids[0]) throw new Error('talk.compose returned no edit');
+    } catch (e) {
+      this.opts.store.set('error', `Could not ${what}: ${(e as Error).message}`);
+      return false;
+    }
+    // Play or a suspended overlay during the compose must still keep the edit out.
+    if (!this.ready()) return false;
+    const cancel = this.opts.selectAfterReload(composed.ids[0], text);
+    if (await this.opts.apply(composed.op)) return true;
+    cancel(); // the reload that drops the failed edit restores the previous selection
+    return false;
+  }
 
   private refuse(status: string): false {
     this.opts.store.set('status', status);

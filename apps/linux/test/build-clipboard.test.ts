@@ -1,6 +1,12 @@
-// Routing Edit > Cut, Copy and Paste: text keeps the native clipboard, objects go to the build feature.
+// Routing Edit > Cut, Copy and Paste: text keeps the native clipboard, objects go to the build feature,
+// whose object clipboard feeds Paste, and Duplicate, through talk.compose duplicate.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EDIT_COMMANDS, routeEditCommand, setObjectEditHandler, type EditCommand } from '../src/main/build/clipboard.ts';
+import type { ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import { EDIT_COMMANDS, ObjectClipboard, routeEditCommand, setObjectEditHandler, type EditCommand } from '../src/main/build/clipboard.ts';
+import { BuildController } from '../src/main/build/controller.ts';
+import { Store } from '../src/main/state/store.ts';
+import { initialState, type AppState } from '../src/shared/state.ts';
 
 function contents() {
   return { cut: vi.fn(), copy: vi.fn(), paste: vi.fn() };
@@ -97,5 +103,97 @@ describe('routeEditCommand', () => {
     expect(to).toBe('contents');
     expect(wc.paste).toHaveBeenCalledOnce();
     expect(h.run).not.toHaveBeenCalled();
+  });
+});
+
+const EYE_HTML = '<div class="eyebrow" id="c5-eye">Eye</div>';
+const EYE: ElementResult = { scene: 'scenes/tools.html', root: 'c5', html: EYE_HTML, ids: ['c5-eye'], made: null, builds: [{ beat: 'tools.d4c', index: 0, step: { sel: '#c5-eye' } }] };
+const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
+
+/** A controller over fakes: talk.element answers EYE, compose duplicate names a copy, apply succeeds. */
+function objects(root: string | null = 'c5', element = async (_id: string): Promise<ElementResult> => EYE) {
+  const store = new Store<AppState>(initialState);
+  store.patch('editing', { selection: SELECTED });
+  const clipboard = new ObjectClipboard();
+  const calls: string[] = [];
+  const composed: ComposeParams[] = [];
+  const applied: EditOp[] = [];
+  const selected: string[] = [];
+  const copyOp = (id: string): NonNullable<ComposeResult['op']> => ({ op: 'batch', args: { title: 'Paste', ops: [{ op: 'pasteElement', args: { id, root: 'c5', html: EYE_HTML, dx: 24, dy: 24 } }] } });
+  const ctl = new BuildController({
+    store, editable: () => true, clipboard,
+    element: async (id) => { const e = await element(id); calls.push(`element ${id}`); return e; },
+    compose: async (p) => { calls.push('delete'); composed.push(p); return { op: { op: 'batch', args: { title: 'Delete', ops: [] } }, jsRefs: [] }; },
+    composeInsert: async () => { throw new Error('no insert here'); },
+    composeDuplicate: async (p) => { calls.push('duplicate'); composed.push(p); return { op: copyOp('c5-x-box-0000'), ids: ['c5-x-box-0000'] }; },
+    activeRoot: async () => root,
+    saveText: async () => {},
+    selectAfterReload: (id) => { selected.push(id); return () => {}; },
+    apply: async (op) => { calls.push('apply'); applied.push(op); return { ok: true } as never; },
+  });
+  return { store, clipboard, ctl, calls, composed, applied, selected };
+}
+
+describe('object clipboard', () => {
+  it('duplicates the selection as one compose duplicate and selects the copy', async () => {
+    // Arrange
+    const { ctl, calls, composed, applied, selected } = objects();
+    // Act
+    const ok = await ctl.duplicate();
+    // Assert
+    expect(ok).toBe(true);
+    expect(composed).toEqual([{ intent: 'duplicate', ids: ['c5-eye'] }]);
+    expect(calls).toEqual(['duplicate', 'apply']);
+    expect(applied).toHaveLength(1);
+    expect(selected).toEqual(['c5-x-box-0000']);
+  });
+
+  it('copies from talk.element and pastes the html into the shown root', async () => {
+    // Arrange: the canvas now shows another scene than the one copied from.
+    const { ctl, clipboard, composed } = objects('c4');
+    // Act
+    await ctl.copy();
+    const ok = await ctl.paste();
+    // Assert
+    expect(clipboard.get()).toEqual({ html: EYE_HTML, steps: EYE.builds, root: 'c5' });
+    expect(ok).toBe(true);
+    expect(composed).toEqual([{ intent: 'duplicate', html: EYE_HTML, root: 'c4' }]);
+  });
+
+  it('cut copies, deletes through compose delete, and paste brings it back', async () => {
+    // Arrange
+    const { ctl, calls, composed } = objects();
+    // Act
+    const cut = await ctl.cut();
+    const pasted = await ctl.paste();
+    // Assert
+    expect(cut).toBe(true);
+    expect(pasted).toBe(true);
+    expect(calls).toEqual(['element c5-eye', 'delete', 'apply', 'duplicate', 'apply']);
+    expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye'] }, { intent: 'duplicate', html: EYE_HTML, root: 'c5' }]);
+  });
+
+  it('paste with an empty object clipboard does nothing', async () => {
+    // Arrange
+    const { ctl, calls, store } = objects();
+    // Act
+    const ok = await ctl.paste();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.error).toBeNull();
+  });
+
+  it('a failed copy leaves the clipboard and the object alone', async () => {
+    // Arrange
+    const { ctl, clipboard, calls, store } = objects('c5', async () => { throw new Error('no such element'); });
+    clipboard.set({ html: '<p id="old">o</p>', steps: [], root: 'c5' });
+    // Act
+    const ok = await ctl.cut();
+    // Assert
+    expect(ok).toBe(false);
+    expect(clipboard.get()?.html).toBe('<p id="old">o</p>');
+    expect(calls).toEqual([]);
+    expect(store.state.error).toBe('Could not copy #c5-eye: no such element');
   });
 });
