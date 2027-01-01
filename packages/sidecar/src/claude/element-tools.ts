@@ -4,10 +4,14 @@
 import { loadTalk, recordTalk, talkCues, type TalkCue } from '@sage/core';
 import { z } from 'zod';
 import { elementInfo } from '../build/elements.ts';
-import type { EditResult, ElementBuild } from '../protocol.ts';
+import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
+import { truncate } from './paths.ts';
 import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
 
 const MAX_DIAGNOSTICS = 10;
+/** Characters of an element's outerHTML (and of its id list) that one talk_element call returns. */
+const MAX_HTML = 4000;
+const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
 
 /** What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading. */
 export function editReport(head: string, r: EditResult, beat?: string): string {
@@ -36,30 +40,43 @@ const buildLine = (b: ElementBuild) => `${b.beat}\tstep ${b.index}\t${JSON.strin
 function describeElement(root: string, id: string): string {
   const talk = loadTalk(root);
   const info = elementInfo(talk, id);
-  const rows = talkCues(talk, recordTalk(talk), { target: `#${id}` });
+  // The builds cover the element and every id inside it, so the motion rows do too.
+  const keys = new Set(info.ids.map((i) => `#${i}`));
+  const animates = (t: string) => keys.has(t) || t.startsWith(`#${id}/`);
+  const rows = talkCues(talk, recordTalk(talk)).filter((r) => r.targets.some(animates));
+  const cut = info.html.length - MAX_HTML;
   const made = info.made ? `made by ${info.made === 'claude' ? 'Claude' : 'the app'}` : 'made by the author';
   return [
     `#${id} in ${info.scene} (root #${info.root}), ${made}.`,
-    `Ids inside: ${info.ids.join(', ')}.`,
-    info.html,
+    `Ids inside: ${truncate(info.ids.join(', '), MAX_HTML)}.`,
+    cut > 0 ? `${info.html.slice(0, MAX_HTML)}\n(${cut} more characters cut; Read ${info.scene} for the rest)` : info.html,
     info.builds.length ? `Builds (${info.builds.length}) naming it or an element inside:` : 'Builds: none.',
     ...info.builds.map(buildLine),
-    rows.length ? `Motion rows (${rows.length}). Columns: beat, origin and method, beat time, source, editability.` : 'Motion rows: none.',
+    rows.length ? `Motion rows (${rows.length}) animating it or an element inside. Columns: beat, origin and method, beat time, source, editability.` : 'Motion rows: none.',
     ...rows.map(cueLine),
   ].join('\n');
+}
+
+/** sceneFor asks for a scene on a duplicate id, which talk_element cannot take: say what Claude can do instead. */
+function errorText(e: unknown): string {
+  const msg = (e as Error).message;
+  const dup = e instanceof RpcError && (e.data as { code?: string } | undefined)?.code === 'duplicate-element';
+  return dup ? `${msg.replace(/; name the scene$/, '')}. Read those scene files, or rename one of the ids.` : msg;
 }
 
 export function elementTools(ctx: ToolContext): TalkTool[] {
   return [
     {
       name: 'talk_element',
-      description: 'One element of the talk\'s scene files by id: its scene, its outerHTML as written, the ids inside it, who made it (data-made), the talk.json build steps that name it, and the JS and build motion rows that animate it (with their beat times and which fields can be edited).',
-      shape: { id: z.string().describe('The element id, without #') },
+      description: 'One element of the talk\'s scene files by id: its scene, its outerHTML as written, the ids inside it, who made it (data-made), the talk.json build steps that name it, and the JS and build motion rows that animate it or an element inside it (with their beat times and which fields can be edited).',
+      shape: { id: z.string().describe('The element id, such as c5-eye') },
       handler: async (args) => {
+        const id = String(args.id ?? '').trim().replace(/^#/, '');
+        if (!isElementId(id)) return text(BAD_ID, true);
         try {
-          return text(describeElement(ctx.talkRoot, String(args.id ?? '').trim()));
+          return text(describeElement(ctx.talkRoot, id));
         } catch (e) {
-          return text((e as Error).message, true);
+          return text(errorText(e), true);
         }
       },
     },

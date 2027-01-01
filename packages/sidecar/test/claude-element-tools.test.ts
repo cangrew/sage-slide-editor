@@ -55,7 +55,24 @@ describe('talk_element', () => {
     fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8').replace(/(<div[^>]* id="[^"]+"[^>]*>)/, '$1<i id="c5-eye"></i>'));
     const r = await elementTool(root)('c5-eye');
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/#c5-eye is in scenes\/\w+\.html and scenes\/\w+\.html; name the scene/);
+    expect(r.text).toMatch(/^#c5-eye is in scenes\/\w+\.html and scenes\/\w+\.html\. Read those scene files, or rename one of the ids\.$/);
+  });
+
+  it('accepts a leading # and rejects what talk.element rejects', async () => {
+    const root = talk();
+    const scene = path.join(root, 'scenes/results.html');
+    fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8').replace(/(<div[^>]* id="[^"]+"[^>]*>)/, '$1<i id=""></i>'));
+    const tool = elementTool(root);
+    expect((await tool('#c5-eye')).text).toContain('#c5-eye in scenes/tools.html');
+    const bad = { isError: true, text: 'id: expected an element id such as c5-eye (letters, digits, _ and -)' };
+    for (const id of ['', '  ', '#', '1a', 'a'.repeat(129)]) expect(await tool(id)).toEqual(bad);
+  });
+
+  it('caps the html of a large element and lists motion on the elements inside it', async () => {
+    const r = await elementTool(talk())('c5');
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toMatch(/\(\d+ more characters cut; Read scenes\/tools\.html for the rest\)/);
+    expect(r.text).toMatch(/tools\.rr\tjs in #c5-eye\t/);
   });
 
   it('summarizes its row as the element id', () => {
