@@ -17,6 +17,9 @@
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
 //    rect, text[, scope]}         text: {bold, italic, underline, color, align, family} (computed);
 //                                 scope (opts.diagram only): the entered drawing's key, or null
+//    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
+//                                 {fill, stroke, strokeWidth, dash, cap}, axisAligned, textEditable,
+//                                 connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -67,6 +70,9 @@
 
   const W = 1920, H = 1080;
   const INLINE = new Set(['SPAN', 'B', 'I', 'EM', 'STRONG', 'SMALL', 'CODE', 'BR', 'U', 'SUB', 'SUP', 'A', 'MARK', 'S']);
+  const SVG_KINDS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'use', 'image']);
+  /** Rotation or skew below this share of the scale counts as none (rounding in the matrix). */
+  const AXIS_EPS = 1e-4;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -492,8 +498,35 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
-        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(),
+        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
+    },
+    /** The select message's svg field: a drawing part's info, only under opts.diagram. */
+    svgField(el) { return this.opts?.diagram && el instanceof SVGElement ? { svg: this.svgInfo(el) } : {}; },
+    /**
+     * A drawing part for the Shape inspector: its kind, its own attributes, its computed
+     * (inherited) paint, whether it maps to the stage without rotation or skew (so geometry rows
+     * apply), and whether its text can be retyped in place (a text with no tspan parts).
+     */
+    svgInfo(el) {
+      const tag = el.tagName.toLowerCase(), cs = getComputedStyle(el);
+      return {
+        kind: SVG_KINDS.has(tag) ? tag : 'other',
+        attrs: Object.fromEntries([...el.attributes].map((a) => [a.name, a.value])),
+        paint: {
+          fill: toHex(cs.fill), stroke: toHex(cs.stroke), strokeWidth: r2(parseFloat(cs.strokeWidth) || 0),
+          dash: cs.strokeDasharray || 'none', cap: cs.strokeLinecap || 'butt',
+        },
+        axisAligned: this.axisAligned(el),
+        textEditable: tag === 'text' && el.children.length === 0,
+        connector: null,
+      };
+    },
+    /** True when the element's screen matrix (CSS transforms of its ancestors included) has no rotation or skew. */
+    axisAligned(el) {
+      const m = el.getScreenCTM?.();
+      if (!m) return false;
+      return Math.abs(m.b) + Math.abs(m.c) <= AXIS_EPS * (Math.abs(m.a) + Math.abs(m.d));
     },
     /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
     scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },

@@ -135,3 +135,47 @@ describe('the drawing scope (C1.3a)', () => {
     await p.close();
   });
 });
+
+describe('svg info in the select message (C1.4)', () => {
+  const info = (p: Page, key: string) => p.evaluate((key) => (window as any).SageCanvas.info(key), key);
+
+  it('reports kind, attrs, paint, axisAligned and textEditable for a drawing part, and nothing without the option', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const c = await at(p, 180, 140);
+    await p.mouse.dblclick(c.x, c.y);
+    const rect = (await msgs(p)).filter((m) => m.type === 'select').pop();
+    expect(rect?.svg).toEqual({
+      kind: 'rect', attrs: { x: '0', y: '0', width: '40', height: '20', fill: '#c33' },
+      paint: { fill: '#cc3333', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
+      axisAligned: true, textEditable: false, connector: null,
+    });
+    expect((await info(p, 'dia>svg>g')).svg).toMatchObject({ kind: 'g', attrs: {}, axisAligned: true });
+    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true });
+    expect((await info(p, 'dia>svg>path')).svg).toMatchObject({ kind: 'path', paint: { fill: 'none', stroke: '#000000', strokeWidth: 2 } });
+    expect((await info(p, 'dia>svg')).svg).toMatchObject({ kind: 'svg' });
+    expect((await info(p, 'dia')).svg).toBeUndefined(); // an HTML object has no svg block
+    // a rotated part, or a part inside a CSS-rotated box, is not axis-aligned; text with tspans is not editable in place
+    await p.evaluate(() => {
+      document.querySelector('#dia svg > text')!.setAttribute('transform', 'rotate(20 5 40)');
+      document.getElementById('bare')!.style.transform = 'rotate(45deg)';
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text x="60" y="48" font-size="4">a<tspan>b</tspan></text>');
+    });
+    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ axisAligned: false, textEditable: true });
+    expect((await info(p, 'bare>rect')).svg.axisAligned).toBe(false);
+    expect((await info(p, 'dia>svg>text:1')).svg).toMatchObject({ kind: 'text', textEditable: false });
+    await p.close();
+    const q = await open(path.join(tmp, 'diagram.html'));
+    expect('svg' in (await info(q, 'dia>svg>g>rect'))).toBe(false);
+    await q.close();
+  });
+
+  it('reports the inherited stroke of a part that sets none itself', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<g stroke="#0000ff" stroke-width="3" stroke-dasharray="4 2" stroke-linecap="round"><line x1="0" y1="49" x2="100" y2="49"/></g>'));
+    const line = (await info(p, 'dia>svg>g:1>line')).svg;
+    expect(line.attrs).toEqual({ x1: '0', y1: '49', x2: '100', y2: '49' });
+    expect(line.paint).toEqual({ fill: '#000000', stroke: '#0000ff', strokeWidth: 3, dash: '4px, 2px', cap: 'round' });
+    await p.close();
+  });
+});
