@@ -62,11 +62,13 @@ fi
 check "the bundled node runs ($("$RES/node/bin/node" --version 2>/dev/null))" "$RES/node/bin/node" -e 0
 check "the sidecar bundle is marked (manifest.json)" grep -q '"format": "sage-sidecar/1"' "$SIDE/manifest.json"
 # The packaged sidecar, run by the bundled node, answers presets.list with the built-in presets.
+# Its raw response line goes to presets-list.log, so an error reply is kept for diagnosis.
 LIST_PRESETS='const p = require("child_process").spawn(process.execPath, [process.argv[1]], { stdio: ["pipe", "pipe", "inherit"] });
 let out = ""; const t = setTimeout(() => { p.kill("SIGKILL"); process.exit(1); }, 20000);
 p.stdout.on("data", (c) => { out += c; if (!out.includes("\n")) return;
-  clearTimeout(t); p.kill("SIGKILL"); const r = JSON.parse(out.split("\n")[0]).result;
-  console.log(r.presets.filter((x) => x.scope === "builtin").map((x) => x.id).join("\n")); });
+  clearTimeout(t); p.kill("SIGKILL"); const line = out.split("\n")[0]; console.error(line);
+  const msg = JSON.parse(line); if (!msg.result) { console.error("no result:", JSON.stringify(msg.error)); process.exit(2); }
+  console.log(msg.result.presets.filter((x) => x.scope === "builtin").map((x) => x.id).join("\n")); });
 p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "presets.list" }) + "\n");'
 "${CLEAN[@]}" "$RES/node/bin/node" -e "$LIST_PRESETS" "$SIDE/dist/main.mjs" >"$OUT/presets-list.txt" 2>"$OUT/presets-list.log" || true
 for ID in fly-in fade-out path-arc; do
