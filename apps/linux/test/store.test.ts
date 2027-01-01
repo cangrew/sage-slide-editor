@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Store } from '../src/main/state/store.ts';
+import { initialState } from '../src/shared/state.ts';
+import { initialAnimations } from '../src/shared/state/animations.ts';
+import { commandSchema } from '../src/shared/commands.ts';
 
 describe('Store', () => {
   it('replaces state immutably and coalesces notifications into one per microtask', async () => {
@@ -36,5 +39,25 @@ describe('Store', () => {
     s.set('n', 3);
     s.flush();
     expect(seen).toEqual([2]);
+  });
+});
+
+describe('animations slice and commands', () => {
+  it('starts with an empty catalog, no status and nothing previewing', () => {
+    expect(initialState.animations).toEqual(initialAnimations);
+    expect(initialAnimations).toEqual({ catalog: [], selectedId: null, loading: false, status: null, previewing: null });
+  });
+
+  it('accepts the animations commands', () => {
+    expect(commandSchema.safeParse({ type: 'animations.show' }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'animations.reload' }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'animations.select', id: 'fly-in' }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'animations.select', id: null }).success).toBe(true);
+  });
+
+  it('refuses malformed animations commands', () => {
+    expect(commandSchema.safeParse({ type: 'animations.unknown' }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'animations.select', id: '' }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'animations.select' }).success).toBe(false);
   });
 });
