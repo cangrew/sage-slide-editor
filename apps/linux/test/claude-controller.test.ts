@@ -12,7 +12,7 @@ import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { FilmRoots } from '../src/main/films/film-roots.ts';
 import { ClaudeController } from '../src/main/claude/claude-controller.ts';
-import { canvasStateResult, plainText } from '../src/main/claude/chat-view.ts';
+import { canvasStateResult, contextFor, plainText } from '../src/main/claude/chat-view.ts';
 import { listedPaths, looksLikeText, previewKind } from '../src/main/claude/materials-access.ts';
 
 const cleanup: (() => void)[] = [];
@@ -228,6 +228,50 @@ describe('talk_state selected', () => {
     });
     const r = await ctl.requestHandler('app.state', undefined) as { selected: { scene: string }[] };
     expect(r.selected[0]?.scene).toBe('line');
+  });
+});
+
+describe('context chip', () => {
+  const select = (store: Store<AppState>, o: CanvasObject | null) => {
+    store.patch('editing', { selection: o });
+    store.flush();
+  };
+
+  test('contextFor names the selection and the inspector hold, and is none without a selection', () => {
+    expect(contextFor(withSelection(eye, 1))).toEqual({ selection: ['c5-eye'], beat: 'line.title', hold: 1, label: 'Title' });
+    expect(contextFor(withSelection(eye, null))).toEqual({ selection: ['c5-eye'], beat: 'line.two', hold: 2, label: 'Second' });
+    expect(contextFor(withSelection(null))).toBeUndefined();
+  });
+
+  test('a selection change updates the chip', () => {
+    const { store } = setup();
+    expect(store.state.claude.context).toBeUndefined();
+    select(store, eye);
+    expect(store.state.claude.context).toEqual({ selection: ['c5-eye'], beat: 'line.two', hold: 2, label: 'Second' });
+    store.patch('playback', { selectedHold: 1 });
+    store.flush();
+    expect(store.state.claude.context?.beat).toBe('line.title');
+    select(store, null);
+    expect(store.state.claude.context).toBeUndefined();
+  });
+
+  test('removing the chip hides it and the next message carries no context', async () => {
+    const { ctl, store, calls } = setup();
+    select(store, eye);
+    ctl.chat.removeContext();
+    expect(store.state.claude.context).toBeUndefined();
+    await ctl.send('Fix it');
+    expect(calls[0]?.params).not.toHaveProperty('context');
+  });
+
+  test('a new selection restores the chip after it was removed', async () => {
+    const { ctl, store, calls } = setup();
+    select(store, eye);
+    ctl.chat.removeContext();
+    select(store, { ...eye, id: 'c5-lid' });
+    expect(store.state.claude.context?.selection).toEqual(['c5-lid']);
+    await ctl.send('Fix it');
+    expect(calls[0]?.params).toMatchObject({ context: { selection: ['c5-lid'], beat: 'line.two' } });
   });
 });
 

@@ -1,7 +1,7 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
 import type { ChatState } from '@sage/app-core/claude-chat';
-import { SELECTED_TEXT_MAX, type SelectedObject, type StateResult } from '@sage/app-core/claude-protocol';
+import { SELECTED_TEXT_MAX, type SelectedObject, type SendContext, type StateResult } from '@sage/app-core/claude-protocol';
 import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
 import type { AppState, Hold } from '../../shared/state.ts';
@@ -27,6 +27,25 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
     chosenModel: c.chosenModel,
     attachments: c.attachments,
     expanded: [...c.expanded],
+    // A removed chip shows nothing, though app-core keeps the context to notice when it changes.
+    ...(c.context && !c.contextDismissed ? { context: c.context } : {}),
+    contextPinned: c.contextPinned,
+  };
+}
+
+/** The context the selection implies (the chip): the selected id and the inspector's hold, else
+ *  the hold at t. None without a selection, so a message never carries a context nobody chose. */
+export function contextFor(s: AppState): SendContext | undefined {
+  const sel = s.editing.selection;
+  if (!sel) return undefined;
+  const { holds, duration } = s.document;
+  const picked = s.playback.selectedHold;
+  const h = (picked !== null ? holds.find((x) => x.index === picked) : undefined)
+    ?? new HoldTimeline(holds, duration).current(s.playback.t);
+  return {
+    selection: [sel.id],
+    ...(h?.beat !== undefined ? { beat: h.beat } : {}),
+    ...(h ? { hold: h.index, label: h.label } : {}),
   };
 }
 

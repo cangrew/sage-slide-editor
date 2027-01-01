@@ -19,7 +19,7 @@ import type { MaterialEntryView, MaterialPreview } from '../../shared/state/clau
 import type { Store } from '../state/store.ts';
 import type { FilmRoots } from '../films/film-roots.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
-import { canvasStateResult, chatView, holdOfBeat } from './chat-view.ts';
+import { canvasStateResult, chatView, contextFor, holdOfBeat } from './chat-view.ts';
 import { listedPaths } from './materials-access.ts';
 import { buildPreview } from './preview.ts';
 
@@ -75,6 +75,9 @@ export class ClaudeController implements TalkHooks {
         return { t: follows ? p.t : opts.store.state.playback.t };
       },
     });
+    // The chip follows the selection and its hold; app-core ignores an unchanged context and a pin.
+    opts.store.subscribe((s) => this.chat.setContext(contextFor(s)));
+    this.chat.setContext(contextFor(opts.store.state));
     this.sync();
   }
 
