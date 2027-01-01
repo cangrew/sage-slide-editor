@@ -69,5 +69,7 @@ describe('installAnimations', () => {
     expect(app.store.state.animations.shown).toBe(1);
     await app.commands.dispatch({ type: 'animations.show', gallery: true });
     expect(app.store.state.animations).toMatchObject({ shown: 2, gallery: true });
+    await app.commands.dispatch({ type: 'animations.show' });
+    expect(app.store.state.animations).toMatchObject({ shown: 3, gallery: false });
   });
 });

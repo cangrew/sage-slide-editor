@@ -7,15 +7,17 @@ import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
 import { PresetGallery } from './PresetGallery.tsx';
+import { galleryRequests } from './gallery-model.ts';
 import { animTarget, paneRows, rowView, type PaneMode } from './animations-view.ts';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
+const takeGalleryRequest = galleryRequests();
 
 export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => ReactNode }) {
   const s = useAppState();
   const [mode, setMode] = useState<PaneMode>('beat');
-  // The pane remounts on each animations.show, so Format > Add Animation... opens the gallery here.
-  const [picking, setPicking] = useState(s.animations.gallery);
+  // The pane remounts on each animations.show (and tab switch); Format > Add Animation... opens the gallery once.
+  const [picking, setPicking] = useState(() => takeGalleryRequest(s.animations));
   const ref = currentBeat(s.document.holds, s.playback.selectedHold, s.thumbs.spine)?.ref ?? null;
   const elementId = animTarget(s.editing.selection);
   const hasUnnamed = !!s.editing.selection && !elementId;

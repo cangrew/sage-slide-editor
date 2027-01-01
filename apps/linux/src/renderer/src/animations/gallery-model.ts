@@ -59,3 +59,13 @@ export function addCommand(card: GalleryCard, ref: string | null, elementId: str
 export function previewCommand(card: GalleryCard, elementId: string | null): CommandOf<'anim.preview'> | null {
   return elementId ? { type: 'anim.preview', target: elementId, preset: card.id, scope: card.scope } : null;
 }
+
+/** Answers once per animations.show that asked for the gallery, so a tab switch (which remounts the pane) does not reopen it. */
+export function galleryRequests(): (a: { gallery: boolean; shown: number }) => boolean {
+  let takenAt = -1;
+  return ({ gallery, shown }) => {
+    if (!gallery || shown === takenAt) return false;
+    takenAt = shown;
+    return true;
+  };
+}

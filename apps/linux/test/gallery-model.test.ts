@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { addCommand, galleryCards, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
+import { addCommand, galleryCards, galleryRequests, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
 
 const catalog: PresetCardView[] = [
   { id: 'swing', name: 'Swing In', category: 'entrance', scope: 'talk', description: 'A gentle swing', made: 'claude' },
@@ -46,5 +46,13 @@ describe('gallery model', () => {
     expect(previewCommand(card!, 'box')).toEqual({ type: 'anim.preview', target: 'box', preset: 'swing', scope: 'talk' });
     expect(addCommand(card!, null, 'box')).toBeNull();
     expect(previewCommand(card!, null)).toBeNull();
+  });
+
+  it('opens the gallery once per animations.show that asks for it', () => {
+    const take = galleryRequests();
+    expect(take({ gallery: true, shown: 1 })).toBe(true);
+    expect(take({ gallery: true, shown: 1 })).toBe(false); // a tab switch remounts the pane
+    expect(take({ gallery: false, shown: 2 })).toBe(false);
+    expect(take({ gallery: true, shown: 3 })).toBe(true);
   });
 });
