@@ -167,11 +167,11 @@ export class Session {
     return this.afterWrite(t, applyComputed(t.root, t.watcher, files, make, binaries, author), author);
   }
 
-  /** talk.revert: apply an inverse unless its files changed since (EditConflict). */
+  /** talk.revert: apply an inverse, rebased across Claude's logged writes; EditConflict when it cannot be. */
   async revert(inv: Inverse): Promise<EditResult> {
     this.requireBeatFormat('talk.revert');
     const t = this.requireTalk();
-    return this.afterWrite(t, applyInverse(t.root, t.watcher, inv));
+    return this.afterWrite(t, applyInverse(t.root, t.watcher, inv, t.writeLog));
   }
 
   private async afterWrite(t: OpenTalk, a: Applied, author: WriteAuthor = 'app'): Promise<EditResult> {
