@@ -65,7 +65,7 @@ export function runtimeTextKeys(talk: LoadedTalk): string[] {
   const keys = new Set<string>();
   for (const b of rec.beats.values()) for (const c of b.calls) {
     const m = c.method.replace(/^T\./, '');
-    if (m === 'count' || m === 'type' || (m === 'set' && c.keys?.includes('text'))) {
+    if (m === 'count' || m === 'type' || c.fn === 'type' || (m === 'set' && c.keys?.includes('text'))) {
       for (const i of c.targets) { const el = rec.elements[i]; if (el) keys.add(el.key); }
     }
   }

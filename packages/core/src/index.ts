@@ -2,6 +2,10 @@
 // compiler, and the source-edit API. See PLAN.md sections 3 and 4.
 export { FORMAT_VERSION, SpineSchema, BeatSchema, ChapterSchema, PublicSchema, DEFAULT_HOLD_PAD, DEFAULT_TAIL, parseSpine } from './schema.ts';
 export type { TalkSpine, ChapterSpec, BeatSpec, BeatInput, PublicSpec } from './schema.ts';
+export {
+  BUILD_EFFECTS, STEP_KEYS, checkBuildStep, lowerStep, resolveAnchors,
+  type BuildEffect, type BuildStepCheck, type LoweredStep, type StepStart,
+} from './builds.ts';
 export { diag, formatDiagnostic, hasErrors, lineCol, type Diagnostic, type Severity } from './diagnostics.ts';
 export { loadTalk, loadTalkFrom, diskHost, memoryHost, motionPath, talkFiles, SPINE_FILE } from './load.ts';
 export type { LoadedTalk, SourceFile, FileHost, ChapterSources } from './load.ts';
@@ -15,8 +19,10 @@ export { publishTalk, renderPublic, publicSpine, publicCut, privateNeedles, PUBL
 export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FrameProbe, type VisibleElement, type RenderValidateOptions } from './talk-render.ts';
 export * from './edit.ts';
 export { walk, numLit, fmtNum, beatParam, callSites, TIME_ARGS, type MotionSite, type SiteKind } from './motionast.ts';
-export { staticCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATION, type CueKey, type CueLock, type StaticCue, type CueOptValue, type CueOptionSpec } from './cues.ts';
+export { staticCues, talkCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATION, type CueKey, type CueLock, type StaticCue, type CueOptValue, type CueOptionSpec, type TalkCue, type TalkCuesOptions } from './cues.ts';
 export { sceneElements, type SceneElement } from './html.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
 export * from './theme.ts';
+export { evaluate, substitute, isCssColour, PresetError, type Scope, type ScopeValue } from './presets/expr.ts';
+export * from './presets/index.ts';
