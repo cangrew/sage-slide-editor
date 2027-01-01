@@ -104,6 +104,9 @@ export function contextChipLabel(c: ContextView | undefined): string | undefined
   return c.topic === undefined ? 'Context' : capitalized(c.topic);
 }
 
+/** The composer chip (the one with an x) is claude.context; chips on sent messages are claude.entryContext. */
+export const contextChipTestId = (removable: boolean): string => (removable ? 'claude.context' : 'claude.entryContext');
+
 /** The composer chip's tooltip. */
 export function contextChipHelp(c: ContextView | undefined, pinned: boolean): string | undefined {
   const label = contextChipLabel(c);

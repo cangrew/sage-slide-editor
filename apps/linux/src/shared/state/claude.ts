@@ -97,7 +97,10 @@ export interface ClaudeState {
   /** talk.json's materials (the Materials tab). */
   readonly materials: readonly MaterialEntryView[];
   readonly preview: MaterialPreview | null;
-  /** The context the next message carries, or none (no chip). Filled by the main process. */
+  /**
+   * The context the next message carries, or none (no chip). Filled by the main process, which
+   * must leave it undefined when app-core reports ChatState.contextDismissed (the user removed it).
+   */
   readonly context?: ContextView;
   /** True when Ask Claude pinned the context, so the selection does not replace it. */
   readonly contextPinned?: boolean;

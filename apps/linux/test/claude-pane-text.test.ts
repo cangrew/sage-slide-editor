@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
-  capitalized, contextChipHelp, contextChipLabel, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
+  capitalized, contextChipHelp, contextChipLabel, contextChipTestId, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
 } from '../src/renderer/src/claude/pane-text.ts';
 import { allFiles, materialRows } from '../src/renderer/src/claude/material-tree.ts';
 import { entryKey } from '../src/renderer/src/claude/drag.ts';
@@ -132,6 +132,11 @@ describe('context chip', () => {
   test('a context with nothing to name falls back to its topic, then to Context', () => {
     expect(contextChipLabel({ selection: [], topic: 'preset' })).toBe('Preset');
     expect(contextChipLabel({ selection: [] })).toBe('Context');
+  });
+
+  test('the composer chip and the chips on sent messages have distinct test ids', () => {
+    expect(contextChipTestId(true)).toBe('claude.context');
+    expect(contextChipTestId(false)).toBe('claude.entryContext');
   });
 
   test('the tooltip says it goes with the next message and notes a pin', () => {

@@ -4,7 +4,7 @@ import { send } from '../store.ts';
 import type { ChatEntryView, ContextView, PermissionView, ToolRowView } from '../../../shared/state/claude.ts';
 import { Icon } from './Icon.tsx';
 import { Markdown } from './Markdown.tsx';
-import { TOOL_STATUS_LABEL, contextChipLabel, toolIcon, toolTitle } from './pane-text.ts';
+import { TOOL_STATUS_LABEL, contextChipLabel, contextChipTestId, toolIcon, toolTitle } from './pane-text.ts';
 
 export function EntryView({ entry, expanded }: { entry: ChatEntryView; expanded: boolean }) {
   switch (entry.kind) {
@@ -31,7 +31,7 @@ export function ContextChip({ context, title, onRemove }: { context: ContextView
   const label = contextChipLabel(context);
   if (label === undefined) return null;
   return (
-    <span className="chip context-chip" title={title ?? label} data-testid="claude.context">
+    <span className="chip context-chip" title={title ?? label} data-testid={contextChipTestId(onRemove !== undefined)}>
       <Icon name="scope" size={11} /><span className="chip-name">{label}</span>
       {onRemove && (
         <button type="button" className="icon-button" aria-label="Remove context" title="Remove context"
