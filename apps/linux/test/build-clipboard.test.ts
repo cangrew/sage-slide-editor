@@ -6,8 +6,12 @@ function contents() {
   return { cut: vi.fn(), copy: vi.fn(), paste: vi.fn() };
 }
 
-function handler(fieldFocused = false) {
-  return { run: vi.fn(async (_cmd: EditCommand) => {}), textFieldFocused: vi.fn(async () => fieldFocused) };
+function handler(fieldFocused = false, elsewhere = false) {
+  return {
+    run: vi.fn(async (_cmd: EditCommand) => {}),
+    textFieldFocused: vi.fn(async () => fieldFocused),
+    focusedElsewhere: vi.fn(() => elsewhere),
+  };
 }
 
 afterEach(() => setObjectEditHandler(null));
@@ -67,5 +71,31 @@ describe('routeEditCommand', () => {
     expect(to).toBe('object');
     expect(h.run).toHaveBeenCalledWith(cmd);
     expect(wc[cmd]).not.toHaveBeenCalled();
+  });
+
+  it.each(EDIT_COMMANDS)('sends %s to webContents while another app window has the focus', async (cmd) => {
+    // Arrange
+    const wc = contents();
+    const h = handler(false, true);
+    setObjectEditHandler(h);
+    // Act
+    const to = await routeEditCommand(cmd, { canvasText: false, contents: () => wc });
+    // Assert
+    expect(to).toBe('contents');
+    expect(wc[cmd]).toHaveBeenCalledOnce();
+    expect(h.run).not.toHaveBeenCalled();
+  });
+
+  it('sends the command to webContents when the text focus query fails', async () => {
+    // Arrange
+    const wc = contents();
+    const h = { ...handler(), textFieldFocused: vi.fn(async () => { throw new Error('window closing'); }) };
+    setObjectEditHandler(h);
+    // Act
+    const to = await routeEditCommand('paste', { canvasText: false, contents: () => wc });
+    // Assert
+    expect(to).toBe('contents');
+    expect(wc.paste).toHaveBeenCalledOnce();
+    expect(h.run).not.toHaveBeenCalled();
   });
 });
