@@ -154,9 +154,31 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     if (bad) throw new Error(`The builds of beat ${bad} are not a list; fix talk.json first.`);
     for (const ref of readable()) if (exitOf(builds(ref), sel, known) >= 0) out.set(ref, removeExit(builds(ref), sel, known));
   } else if (args.leaves) edit(args.leaves, exitOf, 'exit');
-  // Beats are in play order, so [beat, index] orders steps; an exit before the entrance hides the element early.
-  const order = (of: Finder): number[] | undefined => { const at = find(of); return at && [spine.refs.indexOf(at.ref), at.index]; };
-  const [inAt, outAt] = [order(entranceOf), order(exitOf)];
-  if (inAt && outAt && (outAt[0]! - inAt[0]! || outAt[1]! - inAt[1]!) < 0) throw new Error(`${sel} would leave before it appears; choose a later beat for Leaves.`);
+  // Beats are in play order; inside one beat, steps compare by their start in seconds when both
+  // resolve, else by index. An exit before the entrance hides the element early.
+  const [inAt, outAt] = [find(entranceOf), find(exitOf)];
+  if (inAt && outAt && leavesFirst(spine.refs, builds, inAt, outAt)) {
+    const fix = args.leaves && args.leaves !== 'never' ? 'a later beat or time for Leaves' : 'an earlier beat or time for Appears';
+    throw new Error(`${sel} would leave before it appears; choose ${fix}.`);
+  }
   return out;
+}
+
+/** The beat-relative start of step index: t for a beat step, the previous start plus t for with; after is unknown. */
+function stepStart(builds: Builds, index: number): number | undefined {
+  const step = builds[index] as { start?: unknown; t?: unknown } | null;
+  const t = typeof step?.t === 'number' ? step.t : 0;
+  if (step?.start === undefined || step.start === 'beat') return t;
+  if (step.start !== 'with') return undefined;
+  const prev = index === 0 ? 0 : stepStart(builds, index - 1);
+  return prev === undefined ? undefined : prev + t;
+}
+
+/** Whether the exit at outAt plays before the entrance at inAt. */
+function leavesFirst(refs: readonly string[], builds: (ref: string) => Builds, inAt: At, outAt: At): boolean {
+  const beats = refs.indexOf(outAt.ref) - refs.indexOf(inAt.ref);
+  if (beats !== 0) return beats < 0;
+  const [inT, outT] = [stepStart(builds(inAt.ref), inAt.index), stepStart(builds(outAt.ref), outAt.index)];
+  if (inT !== undefined && outT !== undefined && inT !== outT) return outT < inT;
+  return outAt.index < inAt.index;
 }

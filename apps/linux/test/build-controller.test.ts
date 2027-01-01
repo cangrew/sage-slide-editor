@@ -293,12 +293,30 @@ describe('BuildController.timing (second review)', () => {
 
   it.each([
     { name: 'exit in an earlier beat', a: [entrance], b: [{ sel: '#y', effect: 'in', t: 0 }], args: { appears: { beat: 'c1.b' }, leaves: { beat: 'c1.a' } } },
-    { name: 'entrance after the exit in one beat', a: [entrance], b: [{ sel: '#x', effect: 'out', t: 0 }], args: { appears: { beat: 'c1.b' } } },
+    { name: 'an exit timed before the entrance in one beat', a: [entrance], b: [{ sel: '#x', effect: 'out', t: 1 }], args: { appears: { beat: 'c1.b', t: 5 } } },
   ])('refuses a plan where #x leaves before it appears ($name)', async ({ a, b, args }) => {
     const { store, ctl, applied } = setup(true, spineWith(a, b));
     expect(await ctl.timing({ id: 'x', ...args })).toBe(false);
     expect(applied).toEqual([]);
     expect(store.state.status).toMatch(/leave before it appears/);
+  });
+
+  it('names the side the user changed when refusing', async () => {
+    const { store, ctl } = setup(true, spineWith([entrance], [{ sel: '#x', effect: 'out', t: 1 }]));
+    await ctl.timing({ id: 'x', appears: { beat: 'c1.b', t: 5 } });
+    expect(store.state.status).toMatch(/for Appears/);
+  });
+
+  it('moves the entrance into the exit beat when it still starts first', async () => {
+    const exit = { sel: '#x', effect: 'out', start: 'beat', t: 3 };
+    const { ctl, applied } = setup(true, spineWith([{ ...entrance, t: 0 }], [exit]));
+    expect(await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } })).toBe(true);
+    expect(applied).toEqual([{
+      op: 'batch', args: { title: 'Timing', ops: [
+        { op: 'setBuilds', args: { ref: 'c1.a', builds: [] } },
+        { op: 'setBuilds', args: { ref: 'c1.b', builds: [exit, { ...entrance, t: 0 }] } },
+      ] },
+    }]);
   });
 
   it.each(['x,#y', 'x y', '1x', ''])('rejects the element id %j', (id) => {
