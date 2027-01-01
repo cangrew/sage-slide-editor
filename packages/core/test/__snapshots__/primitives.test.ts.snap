@@ -1,0 +1,18 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`arrow > matches the arrow snapshots 1`] = `
+[
+  "<svg class="x-arrow" id="s-end" data-a data-made="app" data-head="end" viewBox="0 0 324 174" style="position:absolute;left:88px;top:88px;width:324px;height:174px;overflow:visible;color:var(--ink)"><line class="shaft" x1="12" y1="12" x2="303.06" y2="157.53" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="head" d="M312 162 L300.82 162 L305.29 153.06 Z" fill="currentColor"/></svg>",
+  "<svg class="x-arrow" id="s-both" data-a data-made="app" data-head="both" viewBox="0 0 324 174" style="position:absolute;left:88px;top:88px;width:324px;height:174px;overflow:visible;color:var(--ink)"><line class="shaft" x1="20.94" y1="16.47" x2="303.06" y2="157.53" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="head" d="M312 162 L300.82 162 L305.29 153.06 Z" fill="currentColor"/><path class="head" d="M12 12 L23.18 12 L18.71 20.94 Z" fill="currentColor"/></svg>",
+  "<svg class="x-arrow" id="s-none" data-a data-made="app" data-head="none" viewBox="0 0 324 174" style="position:absolute;left:88px;top:88px;width:324px;height:174px;overflow:visible;color:var(--ink)"><line class="shaft" x1="12" y1="12" x2="312" y2="162" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>",
+]
+`;
+
+exports[`template > matches the snapshots 1`] = `
+[
+  "<div class="x-text" id="s-text" data-a data-made="app" style="position:absolute;left:120px;top:80px;width:320px;height:180px">Label</div>",
+  "<div class="x-box" id="s-box" data-a data-made="app" style="position:absolute;left:120px;top:80px;width:320px;height:180px;background:var(--panel);border:2px solid var(--line);border-radius:12px"></div>",
+  "<div class="x-ellipse" id="s-ellipse" data-a data-made="app" style="position:absolute;left:120px;top:80px;width:320px;height:180px;background:var(--panel);border:2px solid var(--line);border-radius:50%"></div>",
+  "<img class="x-image" id="s-image" data-a data-made="app" src="assets/fig.png" alt="A figure" style="position:absolute;left:120px;top:80px;width:320px;height:180px;object-fit:contain">",
+]
+`;
