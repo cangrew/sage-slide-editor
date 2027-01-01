@@ -2,15 +2,16 @@
 //
 // locateCue finds a cue by its CueKey among the beat's staticCues, guarded by its text (cue-stale).
 // setCue rewrites t, dur and the method within EFFECT_FAMILIES, writing only through literalSource.
+// deleteCue removes a cue whose statement is exactly the call, or empties an expression body.
 import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type StaticCue } from './cues.ts';
 import { assertLiteralCall, literalSource, methodAllowed } from './cuewrite.ts';
 import { locate, type SpineSources } from './edit-spine.ts';
 import type { SourceFile } from './load.ts';
-import { beatParam, callSites, numLit, type N } from './motionast.ts';
+import { beatParam, callSites, numLit, type MotionSite, type N } from './motionast.ts';
 import { parseScript, registrations } from './motionsrc.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
-export interface LocatedCue { file: SourceFile; cue: StaticCue; call: N; bName: string }
+export interface LocatedCue { file: SourceFile; cue: StaticCue; call: N; bName: string; fn: N; site: MotionSite }
 
 /** The cue a key names in beat `ref`; refuses cue-stale when its call text changed. */
 export function locateCue(src: SpineSources, ref: string, key: CueKey): LocatedCue {
@@ -24,9 +25,9 @@ export function locateCue(src: SpineSources, ref: string, key: CueKey): LocatedC
   if (!cue || !bName) throw new EditError('cue-not-found', `no ${key.method} cue #${key.nth} for ${key.sel ?? 'no selector'} in ${ref}`);
   if (cue.key.text !== key.text) throw new EditError('cue-stale', `the ${key.method} cue in ${ref} changed since it was read`);
   // The exact call node: re-parsing from cue.start would read `B.in(...), x` as a sequence.
-  const call = callSites(fn!, bName).find((s) => s.call.start === cue.start && s.call.end === cue.end)?.call;
-  if (!call) throw new EditError('cue-not-found', `the ${key.method} cue in ${ref} has no call node`);
-  return { file, cue, call, bName };
+  const site = callSites(fn!, bName).find((s) => s.call.start === cue.start && s.call.end === cue.end);
+  if (!site) throw new EditError('cue-not-found', `the ${key.method} cue in ${ref} has no call node`);
+  return { file, cue, call: site.call, bName, fn: fn!, site };
 }
 
 const sameKey = (a: CueKey, b: CueKey) => a.method === b.method && a.sel === b.sel && a.nth === b.nth;
@@ -108,10 +109,85 @@ function checked({ file, cue, bName }: LocatedCue, patches: Patch[], written: nu
   const text = applyPatches(file.text, edit.patches, file.path);
   const end = cue.end + text.length - file.text.length;
   assertLiteralCall(text, [cue.start, end], { written, bName });
+  assertParses(text);
+  return edit;
+}
+
+function assertParses(text: string) {
   try {
     parseScript(text);
   } catch (e) {
     throw new EditError('cue-broke-parse', `the patched motion file no longer parses: ${(e as Error).message}`);
   }
+}
+
+/** Locks deleteCue refuses; a computed row is still a plain statement that deletes cleanly. */
+const DELETE_LOCKS = new Set(['loop', 'conditional', 'helper', 'absolute', 'unparsed']);
+
+/** Remove one cue: its whole statement line, or an expression body that is exactly the call. */
+export function deleteCue(src: SpineSources, ref: string, key: CueKey): Edit {
+  const at = locateCue(src, ref, key), { file, cue } = at;
+  if (cue.lock && DELETE_LOCKS.has(cue.lock)) throw new EditError('cue-locked', `this ${cue.key.method} cue cannot be deleted (${cue.lock})`);
+  const patch = at.site.exprBody ? exprBodyPatch(at) : statementPatch(at);
+  const edit = makeEdit({ [file.path]: file.text }, [patch]);
+  assertParses(applyPatches(file.text, edit.patches, file.path));
   return edit;
+}
+
+const unchain = (n: N | null | undefined) => (n?.type === 'ChainExpression' ? n.expression : n);
+const notStatement = (cue: StaticCue, why = 'is part of a larger expression') =>
+  new EditError('cue-not-statement', `this ${cue.key.method} cue ${why}`);
+
+/** `(B) => B.in(...)` becomes `(B) => {}`. */
+function exprBodyPatch({ file, cue, call, fn }: LocatedCue): Patch {
+  if (unchain(fn.body) !== call) throw notStatement(cue);
+  const arrow = file.text.indexOf('=>', (fn.params as N[]).at(-1)?.end ?? fn.start);
+  return { file: file.path, range: [arrow + 2, fn.end], newText: ' {}' };
+}
+
+const BLANK = /^[ \t]*\r?$/;
+const TAIL = /^[ \t]*(\/\/[^\r\n]*)?(\r?\n|$)/;
+
+/** The statement's whole line (same-line comment included) plus at most one neighbouring blank line. */
+function statementPatch({ file, cue, call, fn, site }: LocatedCue): Patch {
+  const stmt = site.stmt, body = fn.body.body as N[];
+  if (!stmt || stmt.type !== 'ExpressionStatement' || unchain(stmt.expression) !== call || !body.includes(stmt)) throw notStatement(cue);
+  const text = file.text;
+  const start = text.lastIndexOf('\n', stmt.start - 1) + 1;
+  const tail = TAIL.exec(text.slice(stmt.end));
+  if (!BLANK.test(text.slice(start, stmt.start)) || !tail) throw notStatement(cue, 'shares its line with other code');
+  if (joinsNeighbours(text, body, stmt)) throw notStatement(cue, 'cannot be removed without joining its neighbours');
+  const end = stmt.end + tail[0].length;
+  const prev = lineBefore(text, start), next = lineAt(text, end);
+  const first = body[0] === stmt, last = body.at(-1) === stmt;
+  if (next && BLANK.test(next.text) && (first || (prev && BLANK.test(prev.text)))) return { file: file.path, range: [start, next.end], newText: '' };
+  if (prev && BLANK.test(prev.text) && last) return { file: file.path, range: [prev.start, end], newText: '' };
+  return { file: file.path, range: [start, end], newText: '' };
+}
+
+/** Statements whose closing `}` always ends them, so no following line can continue them. */
+const SELF_CLOSING = new Set(['FunctionDeclaration', 'ClassDeclaration', 'BlockStatement', 'TryStatement', 'SwitchStatement']);
+/** A line starting with one of these continues an unterminated statement above it. */
+const CONTINUES = /^[([`+\-/]/;
+
+/** True when removing `stmt` would let ASI join its unterminated previous sibling to the next one. */
+function joinsNeighbours(text: string, body: N[], stmt: N): boolean {
+  const i = body.indexOf(stmt), prev = body[i - 1], next = body[i + 1];
+  if (!prev || !next) return false;
+  const closed = text.slice(prev.start, prev.end).trimEnd().endsWith(';') || SELF_CLOSING.has(prev.type);
+  return !closed && CONTINUES.test(text.slice(next.start));
+}
+
+interface Line { text: string; start: number; end: number }
+/** The line starting at `at` (end past its newline); null at the end of the text. */
+function lineAt(text: string, at: number): Line | null {
+  if (at >= text.length) return null;
+  const nl = text.indexOf('\n', at), end = nl < 0 ? text.length : nl + 1;
+  return { text: text.slice(at, nl < 0 ? end : nl), start: at, end };
+}
+/** The line ending just before `at`, a line start; null at the start of the text. */
+function lineBefore(text: string, at: number): Line | null {
+  if (at === 0) return null;
+  const start = text.lastIndexOf('\n', at - 2) + 1;
+  return { text: text.slice(start, at - 1), start, end: at };
 }
