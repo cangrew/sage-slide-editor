@@ -316,7 +316,8 @@ const EASE_FUNCTIONS = [
   /^steps\(\s*\d+\s*(?:,\s*(?:jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/,
 ];
 const isSeconds = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SECONDS);
-const isEase = (v: unknown): boolean => v === undefined || (typeof v === 'string' && (EASE_NAMES.includes(v) || EASE_FUNCTIONS.some((re) => re.test(v))));
+/** Whether v is an ease core accepts (or absent): an EASE name, cubic-bezier() or steps(). */
+export const isEase = (v: unknown): boolean => v === undefined || (typeof v === 'string' && (EASE_NAMES.includes(v) || EASE_FUNCTIONS.some((re) => re.test(v))));
 const isRepeat = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 1);
 const isOption = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v));
 

@@ -1,6 +1,7 @@
 // The Animation pane and the preset catalog (Direct Building B6).
 // This feature's commands (validated by the main process before they run).
 import { z } from 'zod';
+import { isEase } from '@sage/app-core/animation-model';
 import { cmd, id } from './common.ts';
 
 /** A build step's index in its beat's builds array. */
@@ -12,6 +13,10 @@ const params = z.record(paramKey, z.json());
 /** A new step's params: nothing to remove, so no null values. */
 const newParams = z.record(paramKey, z.json().refine((v) => v !== null, 'a new step has no null params'));
 const start = z.enum(['beat', 'with', 'after']);
+/** Core's ease rule, so an unknown ease cannot turn a playing step into an invalid one. */
+const ease = z.string().max(64).refine(isEase, 'not an ease core accepts');
+/** B1.4's repeat range. */
+const repeat = z.number().int().min(1).max(10);
 
 export const animationsCommands = [
   cmd('animations.show'),
@@ -28,7 +33,7 @@ export const animationsCommands = [
   // Changes one step: a null dur, ease, repeat or stagger goes back to the default.
   cmd('anim.set', {
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
-    params: params.optional(), preset: id.optional(), ease: z.string().min(1).max(64).nullable().optional(),
-    repeat: z.number().int().min(1).max(100).nullable().optional(), stagger: seconds.nullable().optional(),
+    params: params.optional(), preset: id.optional(), ease: ease.nullable().optional(),
+    repeat: repeat.nullable().optional(), stagger: seconds.nullable().optional(),
   }),
 ] as const;

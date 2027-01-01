@@ -40,7 +40,7 @@ export function EffectOptions({ row, preset, canEdit }: Props) {
         <Row label="Start"><Choice value={v.start} options={STARTS} id="start" onChange={(s) => commit({ start: s as StepStart })} /></Row>
         <Row label="Delay"><NumberField label="s" value={v.delay} id="anim.delay" onCommit={(t) => commit({ t })} /></Row>
         {v.timed && <Row label="Duration"><NumberField label="s" value={v.duration} id="anim.dur" onCommit={(dur) => commit({ dur })} /></Row>}
-        {v.timed && <Row label="Easing"><Choice value={v.ease ?? ''} options={eases} id="ease" onChange={(e) => commit({ ease: e || null })} /></Row>}
+        {v.eased && <Row label="Easing"><Choice value={v.ease ?? ''} options={eases} id="ease" onChange={(e) => commit({ ease: e || null })} /></Row>}
         {v.repeat !== null && <Row label="Repeat"><NumberField label="times" value={v.repeat} id="anim.repeat" onCommit={(repeat) => commit({ repeat })} /></Row>}
         {v.stagger !== null && <Row label="Stagger"><NumberField label="s" value={v.stagger} id="anim.stagger" onCommit={(stagger) => commit({ stagger })} /></Row>}
       </Section>

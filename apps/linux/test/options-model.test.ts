@@ -9,9 +9,9 @@ const row = (step: Record<string, unknown>, category?: BuildRow['category']): Bu
   ...(typeof step.preset === 'string' ? { preset: step.preset } : {}), ...(category ? { category } : {}),
 });
 
-const call = (fn: 'anim' | 'draw' | 'type') => ({ fn, at: 0, dur: 1, kf: [{ offset: 0 }, { offset: 1 }] });
-const preset = (category: Preset['category'], fns: ('anim' | 'draw' | 'type')[] = ['anim']): Preset => ({
-  format: 'sage-preset/1', id: 'fly-in', name: 'Fly In', category, dur: 0.8, calls: fns.map(call),
+const preset = (category: Preset['category']): Preset => ({
+  format: 'sage-preset/1', id: 'fly-in', name: 'Fly In', category, dur: 0.8,
+  calls: [{ fn: 'anim', at: 0, dur: 1, kf: [{ offset: 0 }, { offset: 1 }] }],
   params: {
     distance: { type: 'number', label: 'Distance', default: 40, min: 0, max: 200, step: 5 },
     from: { type: 'enum', default: 'left', values: { left: { x: -1 }, right: { x: 1 } } },
@@ -36,17 +36,24 @@ describe('effect options model', () => {
     expect(optionsView(row({ sel: '#box', effect: 'show' }), null)).toMatchObject({ timed: false, stagger: null });
   });
 
-  it('shows repeat only on emphasis presets', () => {
-    expect(optionsView(row({ sel: '#box', preset: 'pulse', repeat: 3 }, 'emphasis'), preset('emphasis')).repeat).toBe(3);
-    expect(optionsView(row({ sel: '#box', preset: 'pulse' }, 'emphasis'), preset('emphasis')).repeat).toBe(1);
+  it('hides repeat until core unrolls it (B1.4)', () => {
+    expect(optionsView(row({ sel: '#box', preset: 'pulse', repeat: 3 }, 'emphasis'), preset('emphasis')).repeat).toBeNull();
     expect(optionsView(row({ sel: '#box', preset: 'fly-in' }, 'entrance'), preset('entrance')).repeat).toBeNull();
     expect(optionsView(row({ sel: '#box', effect: 'in' }), null).repeat).toBeNull();
   });
 
-  it('shows stagger only when the step lowers to anim calls', () => {
-    expect(optionsView(row({ sel: '#box', preset: 'fly-in', stagger: 0.1 }, 'entrance'), preset('entrance')).stagger).toBe(0.1);
-    expect(optionsView(row({ sel: '#box', preset: 'fly-in' }, 'entrance'), preset('entrance', ['draw', 'type'])).stagger).toBeNull();
-    expect(optionsView(row({ sel: '#box', effect: 'in' }), null).stagger).toBe(0);
+  it('shows easing and stagger only on in and out effects, which core applies them to', () => {
+    const fly = optionsView(row({ sel: '#box', preset: 'fly-in', ease: 'in', stagger: 0.1 }, 'entrance'), preset('entrance'));
+    expect(fly).toMatchObject({ eased: false, ease: null, stagger: null });
+    expect(optionsView(row({ sel: '#box', effect: 'in', stagger: 0.2 }), null)).toMatchObject({ eased: true, stagger: 0.2 });
+    expect(optionsView(row({ sel: '#box', effect: 'hide' }), null)).toMatchObject({ eased: false, stagger: null });
+  });
+
+  it('refuses an ease core rejects and a repeat over 10', () => {
+    const set = { type: 'anim.set', ref: 'c.b', index: 0 };
+    expect(commandSchema.safeParse({ ...set, ease: 'bouncy' }).success).toBe(false);
+    expect(commandSchema.safeParse({ ...set, ease: 'cubic-bezier(0.2, 0, 0, 1)' }).success).toBe(true);
+    expect(commandSchema.safeParse({ ...set, repeat: 11 }).success).toBe(false);
   });
 
   it('clamps what it commits and builds a valid anim.set', () => {
@@ -55,6 +62,7 @@ describe('effect options model', () => {
     const cmd = setCommand(r, { t: -2, dur: 90, stagger: 61, repeat: 2.6 }, p);
     expect(cmd).toStrictEqual({ type: 'anim.set', ref: 'c.b', index: 1, t: 0, dur: 60, stagger: 60, repeat: 3 });
     expect(setCommand(r, { repeat: 0 }, p).repeat).toBe(1);
+    expect(setCommand(r, { repeat: 40 }, p).repeat).toBe(10);
     expect(setCommand(r, { params: { distance: 500 } }, p).params).toStrictEqual({ distance: 200 });
     expect(setCommand(r, { params: { distance: -5 } }, p).params).toStrictEqual({ distance: 0 });
     expect(setCommand(r, { ease: null, dur: null }, p)).toMatchObject({ ease: null, dur: null });

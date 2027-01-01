@@ -1,6 +1,7 @@
 // The Effect Options panel's view model (Direct Building B6.7): one build step's Start, Delay,
-// Duration, Easing, Repeat (emphasis presets only), Stagger (steps that lower to anim calls only)
-// and a control per preset param, and the clamped anim.set each change commits. Pure.
+// Duration, Easing and Stagger (in and out effects only: core's lowerPresetStep reads only params
+// and dur), Repeat (hidden until core unrolls it, B1.4) and a control per preset param, and the
+// clamped anim.set each change commits. Pure.
 import type { BuildRow, StepStart } from '@sage/app-core/animation-model';
 import type { Preset } from '@sage/app-core/preset-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
@@ -17,9 +18,11 @@ export interface OptionsView {
   delay: number;
   duration: number;
   ease: string | null;
-  /** The step has a dur, ease and stagger (show and hide run instantly). */
+  /** The step has a dur (show and hide run instantly). */
   timed: boolean;
-  /** Null when repeat does not apply. */
+  /** Core applies the step's ease and stagger: an in or out effect. */
+  eased: boolean;
+  /** Null when repeat does not apply, which is always until core unrolls repeat (B1.4). */
   repeat: number | null;
   /** Null when stagger does not apply. */
   stagger: number | null;
@@ -28,15 +31,17 @@ export interface OptionsView {
 
 export type OptionPatch = Omit<CommandOf<'anim.set'>, 'type' | 'ref' | 'index' | 'preset'>;
 
-/** core's MAX_SECONDS and anim.set's repeat cap. */
+/** core's MAX_SECONDS, and B1.4's repeat cap (anim.set's too). */
 const MAX_SECONDS = 60;
-export const MAX_REPEAT = 100;
+export const MAX_REPEAT = 10;
 /** The engine's named eases (core's EASE_NAMES), shown first in the Easing menu. */
 export const EASES = ['out', 'inOut', 'in', 'spring', 'linear'] as const;
 const STARTS: readonly unknown[] = ['beat', 'with', 'after'];
 /** The default dur of each build effect (core's EFFECT_SHAPES). */
 const EFFECT_DURS: Readonly<Record<string, number>> = { in: 1, out: 0.6 };
 const INSTANT_EFFECTS: readonly unknown[] = ['show', 'hide'];
+/** The effects whose ease and stagger core's lowerEffect reads (core's BUILD_EFFECTS). */
+const EASED_EFFECTS: readonly unknown[] = ['in', 'out'];
 
 const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
 const seconds = (v: number): number => clamp(v, 0, MAX_SECONDS);
@@ -56,25 +61,21 @@ function paramControl(key: string, def: ParamDef, value: unknown): ParamControl 
     : { kind: 'color', key, label, value: text };
 }
 
-/** Whether the step lowers to anim calls: an in or out effect, or a preset with an anim call. */
-function staggers(step: Record<string, unknown>, preset: Preset | null): boolean {
-  if (step.effect !== undefined) return step.effect === 'in' || step.effect === 'out';
-  return !!preset?.calls.some((c) => c.fn === 'anim');
-}
-
 export function optionsView(row: BuildRow, preset: Preset | null): OptionsView {
   const step = fields(row);
   const values = typeof step.params === 'object' && step.params !== null ? step.params as Record<string, unknown> : {};
   const fallbackDur = preset?.dur ?? EFFECT_DURS[String(step.effect)] ?? 1;
   const timed = !INSTANT_EFFECTS.includes(step.effect);
+  const eased = EASED_EFFECTS.includes(step.effect);
   return {
     start: (STARTS.includes(step.start) ? step.start : 'beat') as StepStart,
     delay: num(step.t, 0),
     duration: num(step.dur, fallbackDur),
-    ease: typeof step.ease === 'string' ? step.ease : null,
+    ease: eased && typeof step.ease === 'string' ? step.ease : null,
     timed,
-    repeat: row.category === 'emphasis' && preset ? num(step.repeat, 1) : null,
-    stagger: timed && staggers(step, preset) ? num(step.stagger, 0) : null,
+    eased,
+    repeat: null,
+    stagger: eased ? num(step.stagger, 0) : null,
     params: Object.entries(preset?.params ?? {}).map(([key, def]) => paramControl(key, def, values[key])),
   };
 }
