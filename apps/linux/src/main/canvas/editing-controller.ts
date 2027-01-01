@@ -162,7 +162,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.store.patch('playback', { playing: msg.playing });
         return;
       case 'delete':
-        // The page runs talk JS: only a delete of the object selected here is believed.
+        // Only a delete of the object selected here is believed, so a stale or mismatched id is
+        // dropped. Talk JS can still post a select first, as it can post moves and text edits:
+        // the delete is one undo step, the same trust as those.
         if (s.selection?.id === msg.id) this.deleteListener?.(msg.id);
         return;
       case 'rebind':

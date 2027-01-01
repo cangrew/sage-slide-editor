@@ -23,11 +23,17 @@ export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, edi
 export const TEXT_EDITING_STATUS = 'Finish editing the text before deleting the object.';
 export const NO_SELECTION_STATUS = 'Select an object to delete.';
 
+/** The refs named in the status line; the rest are counted. */
+export const MAX_LISTED_JS_REFS = 3;
+
 const describeRef = (r: ComposeDeleteResult['jsRefs'][number]) => `${r.beat} ${r.file} ${r.method}${r.sel === null ? '' : `(${r.sel})`}`;
 
 /** The status after a delete whose element JS still animates (the motion files are left alone). */
 export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): string | null {
-  return refs.length ? `Deleted #${id}; JS still refers to it: ${refs.map(describeRef).join(', ')}` : null;
+  if (!refs.length) return null;
+  const listed = refs.slice(0, MAX_LISTED_JS_REFS).map(describeRef).join(', ');
+  const more = refs.length > MAX_LISTED_JS_REFS ? `, and ${refs.length - MAX_LISTED_JS_REFS} more` : '';
+  return `Deleted #${id}; JS still refers to it: ${listed}${more}`;
 }
 
 export class BuildController {

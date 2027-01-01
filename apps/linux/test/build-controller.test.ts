@@ -4,7 +4,9 @@ import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, MAX_LISTED_JS_REFS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
+import { installBuild } from '../src/main/build/install.ts';
+import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
 import type { ComposeDeleteResult, ComposeParams } from '@sage/app-core/build-protocol';
@@ -13,14 +15,20 @@ import type { EditOp } from '@sage/app-core/edit-protocol';
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
 
-function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = []) {
+type Compose = ConstructorParameters<typeof BuildController>[0]['compose'];
+
+function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refuse?: string) {
   const store = new Store<AppState>(initialState);
   const gate = { editable };
   const calls: string[] = [];
   const composed: ComposeParams[] = [];
   const applied: EditOp[] = [];
   // The fake sidecar composes the delete; the fake editing side applies it.
-  const compose = async (p: ComposeParams & { intent: 'delete' }) => { calls.push('compose'); composed.push(p); return { op: DELETE_OP, jsRefs }; };
+  const compose: Compose = async (p) => {
+    calls.push('compose'); composed.push(p);
+    if (refuse) throw new Error(refuse);
+    return { op: DELETE_OP, jsRefs };
+  };
   const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return { ok: true } as never; };
   const ctl = new BuildController({ store, editable: () => gate.editable, compose, apply });
   return { store, gate, ctl, calls, composed, applied };
@@ -152,15 +160,19 @@ describe('BuildController.delete', () => {
     expect(store.state.status).toBe(TEXT_EDITING_STATUS);
   });
 
+  it('names only the first JS references and counts the rest', async () => {
+    // Arrange
+    const ref = { beat: 'b', file: 'beats/b.js', range: [0, 1] as [number, number], method: 'in', sel: null };
+    const { store, ctl } = setup(true, Array.from({ length: MAX_LISTED_JS_REFS + 2 }, () => ref));
+    // Act
+    await ctl.delete('c5-eye');
+    // Assert
+    expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: b beats/b.js in, b beats/b.js in, b beats/b.js in, and 2 more');
+  });
+
   it('reports a refused compose as an error and applies nothing', async () => {
     // Arrange
-    const store = new Store<AppState>(initialState);
-    const applied: EditOp[] = [];
-    const ctl = new BuildController({
-      store, editable: () => true,
-      compose: async () => { throw new Error('#stage is a scene root'); },
-      apply: async (op) => { applied.push(op); return undefined; },
-    });
+    const { store, ctl, applied } = setup(true, [], '#stage is a scene root');
     // Act
     const done = await ctl.delete('stage');
     // Assert
@@ -170,19 +182,19 @@ describe('BuildController.delete', () => {
   });
 });
 
-describe('the canvas delete message', () => {
-  function editing() {
-    const store = new Store<AppState>(initialState);
-    const opts = {
-      store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} },
-      script: () => undefined, nativeUndo: () => {},
-    } as unknown as EditingOptions;
-    const ctl = new EditingController(opts);
-    const asked: string[] = [];
-    ctl.onDelete((id) => { asked.push(id); });
-    return { store, ctl, asked };
-  }
+function editing() {
+  const store = new Store<AppState>(initialState);
+  const opts = {
+    store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} },
+    script: () => undefined, nativeUndo: () => {},
+  } as unknown as EditingOptions;
+  const ctl = new EditingController(opts);
+  const asked: string[] = [];
+  ctl.onDelete((id) => { asked.push(id); });
+  return { store, ctl, asked };
+}
 
+describe('the canvas delete message', () => {
   it('is routed when its id is the selection', () => {
     // Arrange
     const { store, ctl, asked } = editing();
@@ -204,6 +216,55 @@ describe('the canvas delete message', () => {
     // Assert
     expect(asked).toEqual([]);
   });
+
+  it('is believed after a select of the same id (talk JS can post both; it is one undo step)', () => {
+    // Arrange
+    const { ctl, asked } = editing();
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...SELECTED });
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual(['c5-eye']);
+  });
+});
+
+describe('installBuild', () => {
+  function install(running: boolean) {
+    const { store, ctl: editingCtl } = editing();
+    const sent: unknown[] = [];
+    const applied: EditOp[] = [];
+    const client = { call: async (method: string, _schema: unknown, params: unknown) => { sent.push([method, params]); return { op: DELETE_OP, jsRefs: [] }; } };
+    Object.defineProperty(editingCtl, 'editable', { get: () => true });
+    editingCtl.apply = async (op) => { applied.push(op); return { ok: true } as never; };
+    const commands = { on() { return commands; } };
+    const app = { store, editing: editingCtl, sidecar: { current: running ? { client } : undefined }, commands } as unknown as App;
+    installBuild(app);
+    store.patch('editing', { selection: SELECTED });
+    return { store, editingCtl, sent, applied };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('routes the overlay delete through the sidecar compose, then applies it', async () => {
+    // Arrange
+    const { editingCtl, sent, applied } = install(true);
+    // Act
+    editingCtl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    await settle();
+    // Assert
+    expect(sent).toEqual([['talk.compose', { intent: 'delete', ids: ['c5-eye'] }]]);
+    expect(applied).toEqual([DELETE_OP]);
+  });
+
+  it('shows an error when no sidecar runs', async () => {
+    // Arrange
+    const { store, editingCtl, applied } = install(false);
+    // Act
+    editingCtl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    await settle();
+    // Assert
+    expect(applied).toEqual([]);
+    expect(store.state.error).toBe('Could not delete #c5-eye: the sidecar is not running');
+  });
 });
 
 describe('canvas keys', () => {
@@ -213,12 +274,7 @@ describe('canvas keys', () => {
     // Assert
     expect(parsed.success).toBe(true);
     expect(isCanvasKey(name)).toBe(true);
-  });
-
-  it('does not forward other keys', () => {
-    // Assert
-    expect(isCanvasKey('Tab')).toBe(false);
-    expect(isCanvasKey('a')).toBe(false);
+    expect(isCanvasKey(name.toLowerCase())).toBe(false);
   });
 
   it('forwards Escape to the overlay and never moves the film for it', async () => {
