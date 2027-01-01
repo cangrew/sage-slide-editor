@@ -78,8 +78,13 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
   const ANGLE = /^-?(?:\d+\.?\d*|\.\d+)deg$/;
-  /** A scale value as numbers ([] when not plain numbers). */
-  const scales = (v) => { const n = String(v).trim().split(/\s+/).map(Number); return n.every(Number.isFinite) ? n : []; };
+  /** A scale value as numbers ([] when unset, none, or not plain numbers). */
+  const scales = (v) => {
+    const s = String(v).trim();
+    if (!s || s === 'none') return [];
+    const n = s.split(/\s+/).map(Number);
+    return n.every(Number.isFinite) ? n : [];
+  };
   /**
    * LoweredCall.rel, the runtime's rule (A3.8, A3.9): a keyframe value relative to the element's
    * inline value. Opacity is scaled by the inline opacity (1 when unset: never the computed one,

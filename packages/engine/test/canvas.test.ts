@@ -933,6 +933,17 @@ describe('preview (opts.build)', () => {
     await p.close();
   });
 
+  it('spin on an element with no inline scale keeps the keyframe scale', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.scale = ''; });
+    await preview(p, 'b', [SPIN]);
+    expect(await sample(p, 'b', 'scale', 0)).toBe('1');
+    const last = await p.evaluate(() => (window as any).SageCanvas.previewing.anims[0].effect.getKeyframes().at(-1).scale);
+    expect(String(last)).toBe('1.5');
+    await stop(p);
+    await p.close();
+  });
+
   it('a data-a element before its entrance previews to opacity 1, and the film time is unchanged (compiled ISSTA)', async () => {
     const p = await open(path.join(tmp, 'build/index.html'), { build: true });
     await p.evaluate(() => (window as any).T.seek(0));
