@@ -139,7 +139,11 @@ export class BuildController {
       return false;
     }
   }
-  /** Pastes the object clipboard into the shown scene as one undo step; an empty clipboard does nothing. */
+  /**
+   * Pastes the object clipboard into the shown scene as one undo step; an empty clipboard does nothing.
+   * Only the html goes to compose duplicate (its intent takes no steps), so the sidecar copies build
+   * steps only for ids still in the scene: after a Cut the pasted object has none.
+   */
   async paste(): Promise<boolean> {
     if (!this.ready()) return false;
     const clip = this.opts.clipboard.get();

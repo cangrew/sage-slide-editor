@@ -27,7 +27,7 @@ export interface EditRoute {
 
 export type EditTarget = 'contents' | 'object' | 'none';
 
-/** What object Copy keeps: the element's outerHTML, its build steps and the root it came from. */
+/** What object Copy keeps: the element's outerHTML, its build steps (not yet pasted) and the root it came from. */
 export interface ObjectClip {
   html: string;
   steps: readonly ElementBuild[];
@@ -52,7 +52,7 @@ export function setObjectEditHandler(handler: ObjectEditHandler | null): void {
 /** Runs one edit command where it belongs and says where that was. */
 export async function routeEditCommand(cmd: EditCommand, route: EditRoute): Promise<EditTarget> {
   const handler = objectHandler;
-  if (handler && !route.canvasText && !handler.focusedElsewhere() && !(await textFocused(handler))) {
+  if (handler && !route.canvasText && (await objectsHaveFocus())) {
     await handler.run(cmd);
     return 'object';
   }
@@ -60,6 +60,15 @@ export async function routeEditCommand(cmd: EditCommand, route: EditRoute): Prom
   if (!wc) return 'none';
   wc[cmd]();
   return 'contents';
+}
+
+/**
+ * Whether an object command (Cut, Copy, Paste, Duplicate) may act on the canvas now: no text field
+ * in the talk window and no other app window has the focus. True with no handler registered.
+ */
+export async function objectsHaveFocus(): Promise<boolean> {
+  const handler = objectHandler;
+  return !handler || (!handler.focusedElsewhere() && !(await textFocused(handler)));
 }
 
 /** A failed focus query counts as text focus, so the command falls back to the native clipboard. */

@@ -2,7 +2,7 @@
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
 import { compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
-import { ObjectClipboard } from './clipboard.ts';
+import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
 import { BuildController } from './controller.ts';
 
 const features = new WeakMap<App, BuildController>();
@@ -39,7 +39,8 @@ export function installBuild(app: App): void {
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })
     .on('build.delete', async () => { await build.delete(); })
-    .on('build.duplicate', async () => { await build.duplicate(); })
+    // Ctrl+D is a plain accelerator, so a text field or another window with the focus keeps it.
+    .on('build.duplicate', async () => { if (await objectsHaveFocus()) await build.duplicate(); })
     .on('build.arrange', async (m) => { await build.arrange(m.to); })
     .on('build.insertImage', async () => { await build.insertImage(); })
     .on('build.replaceImage', async () => { await build.replaceImage(); })

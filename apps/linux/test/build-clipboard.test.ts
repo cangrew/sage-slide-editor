@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
-import { EDIT_COMMANDS, ObjectClipboard, routeEditCommand, setObjectEditHandler, type EditCommand } from '../src/main/build/clipboard.ts';
+import { EDIT_COMMANDS, ObjectClipboard, objectsHaveFocus, routeEditCommand, setObjectEditHandler, type EditCommand } from '../src/main/build/clipboard.ts';
 import { BuildController } from '../src/main/build/controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
@@ -106,6 +106,21 @@ describe('routeEditCommand', () => {
   });
 });
 
+describe('objectsHaveFocus (the Duplicate guard)', () => {
+  it.each([[true, false], [false, true]])('is false while a text field (%s) or another window (%s) has the focus', async (field, elsewhere) => {
+    // Arrange
+    setObjectEditHandler(handler(field, elsewhere));
+    // Act and assert
+    expect(await objectsHaveFocus()).toBe(false);
+  });
+
+  it('is true when only the canvas has the focus, or no handler is registered', async () => {
+    expect(await objectsHaveFocus()).toBe(true);
+    setObjectEditHandler(handler());
+    expect(await objectsHaveFocus()).toBe(true);
+  });
+});
+
 const EYE_HTML = '<div class="eyebrow" id="c5-eye">Eye</div>';
 const EYE: ElementResult = { scene: 'scenes/tools.html', root: 'c5', html: EYE_HTML, ids: ['c5-eye'], made: null, builds: [{ beat: 'tools.d4c', index: 0, step: { sel: '#c5-eye' } }] };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
@@ -162,7 +177,7 @@ describe('object clipboard', () => {
 
   it('cut copies, deletes through compose delete, and paste brings it back', async () => {
     // Arrange
-    const { ctl, calls, composed } = objects();
+    const { ctl, calls, composed, clipboard } = objects();
     // Act
     const cut = await ctl.cut();
     const pasted = await ctl.paste();
@@ -171,6 +186,9 @@ describe('object clipboard', () => {
     expect(pasted).toBe(true);
     expect(calls).toEqual(['element c5-eye', 'delete', 'apply', 'duplicate', 'apply']);
     expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye'] }, { intent: 'duplicate', html: EYE_HTML, root: 'c5' }]);
+    // The steps stay on the clipboard but are not pasted, so the pasted object has no builds.
+    expect(clipboard.get()?.steps).toEqual(EYE.builds);
+    expect(composed[1]).not.toHaveProperty('steps');
   });
 
   it('paste with an empty object clipboard does nothing', async () => {
