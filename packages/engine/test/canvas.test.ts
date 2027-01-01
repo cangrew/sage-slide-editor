@@ -951,6 +951,27 @@ describe('context menu and file drop (opts.menu, opts.drop)', () => {
     await p.close();
   });
 
+  it('keeps the text menu while editing, and leaves the letterbox and playback alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, menu: true, drop: true, height: 1200 });
+    const c = await at(p, 1545, 575);
+    await p.mouse.dblclick(c.x, c.y); // editing the card's description
+    await msgs(p);
+    expect(await rightClick(p, 1545, 575)).toBe(false); // the browser's text menu
+    expect(await rightClick(p, 960, 1100)).toBe(false); // the letterbox below the stage
+    expect(await dropFile(p, 960, 1100, 3)).toEqual([true, true]); // taken so the page stays, not posted
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+    const b = await open(path.join(tmp, 'build/index.html'), { build: true, menu: true, drop: true });
+    await b.evaluate(() => (window as any).T.play());
+    await msgs(b);
+    expect(await rightClick(b, 960, 540)).toBe(false);
+    expect(await dropFile(b, 960, 540, 3)).toEqual([false, false]);
+    await settle(b);
+    expect(await msgs(b)).toEqual([]);
+    await b.close();
+  });
+
   it('without opts.drop, or without opts.build, the browser default is untouched', async () => {
     for (const flags of [{ build: true }, { drop: true }]) {
       const p = await open(path.join(tmp, 'synthetic.html'), flags);

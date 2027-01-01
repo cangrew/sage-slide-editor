@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
-  InspectorFormat, parseCanvasMessage, SpineSnapshot,
+  InspectorFormat, MAX_DROP_BYTES, parseCanvasMessage, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
@@ -181,6 +181,10 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(parseCanvasMessage(drop)!)).toBeUndefined();
     expect(parseCanvasMessage({ ...drop, data: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ ...drop, y: undefined })).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, data: 'A'.repeat(Math.ceil(MAX_DROP_BYTES / 3) * 4 + 4) })).toBeUndefined(); // over the cap
+    expect(parseCanvasMessage({ ...drop, data: '<html>' })).toBeUndefined(); // not base64
+    expect(parseCanvasMessage({ ...drop, mime: 'text/html' })).toBeUndefined();
+    for (const name of ['../../.bashrc', 'a\\b.png', 'a\0.png', '', 'x'.repeat(256)]) expect(parseCanvasMessage({ ...drop, name })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();

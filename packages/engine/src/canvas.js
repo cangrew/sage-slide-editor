@@ -702,6 +702,8 @@
       if (!this.takesDrop(e)) return;
       e.preventDefault();
       e.stopPropagation();
+      // A drop off the stage (the letterbox) is still taken, so the browser never opens the file, but not posted.
+      if (!this.inStage(e)) return;
       const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
       if (!file || file.size > MAX_DROP_BYTES) return;
       const p = this.toStage(e.clientX, e.clientY);
@@ -711,6 +713,7 @@
         const data = String(reader.result).replace(/^data:[^,]*,/, '');
         this.post({ type: 'drop', name: file.name, mime: file.type, data, x: round(p.x), y: round(p.y) });
       };
+      reader.onerror = reader.onabort = () => console.warn('SageCanvas: could not read the dropped file', file.name, reader.error);
       reader.readAsDataURL(file);
     },
 
