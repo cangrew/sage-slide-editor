@@ -3,6 +3,7 @@
 // target filter, and a legacy deck is refused.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -50,9 +51,7 @@ describe('Session.cues on issta26', () => {
 
 describe('Session.cues on a legacy deck', () => {
   it('throws UnsupportedForKind', async () => {
-    const t = tempTalk();
-    const legacy = path.join(path.dirname(t.root), 'legacy');
-    fs.mkdirSync(legacy);
+    const legacy = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-legacy-'));
     fs.writeFileSync(path.join(legacy, 'index.html'), '<!doctype html>');
     fs.writeFileSync(path.join(legacy, 'talk.js'), '');
     const s = new Session(noEvents, sageCore, () => {});
@@ -61,8 +60,44 @@ describe('Session.cues on a legacy deck', () => {
       const e = await s.cues({ ref: 'tools.rr' }).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RpcError);
       expect((e as RpcError).code).toBe(ErrorCode.UnsupportedForKind);
-    } finally { await s.close(); t.cleanup(); }
+    } finally { await s.close(); fs.rmSync(legacy, { recursive: true, force: true }); }
   });
+});
+
+describe('Session.cues motion paths', () => {
+  /** A temp issta26 whose tools chapter names `motion`, with tools.js copied there. */
+  async function withMotion(motion: string, place: (root: string) => string) {
+    const t = tempTalk();
+    const spinePath = path.join(t.root, 'talk.json');
+    const spine = JSON.parse(fs.readFileSync(spinePath, 'utf8')) as { chapters: { id: string; motion?: string }[] };
+    const chapters = spine.chapters.map((c) => (c.id === 'tools' ? { ...c, motion } : c));
+    fs.writeFileSync(spinePath, JSON.stringify({ ...spine, chapters }, null, 2));
+    fs.copyFileSync(path.join(t.root, 'beats/tools.js'), place(t.root));
+    const s = new Session(noEvents, sageCore, () => {});
+    await s.open({ path: t.root, watch: false });
+    return { t, s };
+  }
+
+  it('leaves out a motion file outside the talk', async () => {
+    const { t, s } = await withMotion('../outside.js', (root) => path.join(root, '../outside.js'));
+    try {
+      const r = await s.cues(undefined);
+      expect(motionResultCheckers['talk.cues'](r)).toEqual([]);
+      expect(r.cues.length).toBeGreaterThan(0);
+      expect(JSON.stringify(r)).not.toContain('outside.js');
+      expect(Object.keys(r.digests)).not.toContain('../outside.js');
+      expect((await s.cues({ ref: 'tools.rr' })).cues).toEqual([]);
+    } finally { await s.close(); t.cleanup(); }
+  }, 60_000);
+
+  it('leaves out a motion path the edit path would not accept as written', async () => {
+    const { t, s } = await withMotion('./beats/tools2.js', (root) => path.join(root, 'beats/tools2.js'));
+    try {
+      const r = await s.cues(undefined);
+      expect(motionResultCheckers['talk.cues'](r)).toEqual([]);
+      expect(Object.keys(r.digests).some((f) => f.includes('tools2'))).toBe(false);
+    } finally { await s.close(); t.cleanup(); }
+  }, 60_000);
 });
 
 describe('talk.cues through the sidecar', () => {
@@ -74,13 +109,25 @@ describe('talk.cues through the sidecar', () => {
     proc.stdout.on('data', (c: Buffer) => {
       buf += c.toString('utf8');
       for (let nl; (nl = buf.indexOf('\n')) >= 0; buf = buf.slice(nl + 1)) {
-        const m = JSON.parse(buf.slice(0, nl)) as { id?: number; result?: unknown; error?: { code: number } };
-        if (typeof m.id === 'number') replies.set(m.id, m);
+        const line = buf.slice(0, nl);
+        if (!line.startsWith('{')) continue;
+        try {
+          const m = JSON.parse(line) as { id?: number; result?: unknown; error?: { code: number } };
+          if (typeof m.id === 'number') replies.set(m.id, m);
+        } catch { /* not a reply; stderr is reported on exit */ }
       }
     });
+    let stderr = '';
+    let exited: string | null = null;
+    proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+    proc.on('exit', (code, signal) => { exited = `sidecar exited (${code ?? signal})`; });
     const send = async (id: number, method: string, params?: unknown) => {
       proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-      while (!replies.has(id)) await new Promise((r) => setTimeout(r, 25));
+      const end = Date.now() + 30_000;
+      while (!replies.has(id)) {
+        if (exited || Date.now() > end) throw new Error(`${exited ?? `no reply to ${method}`}\n${stderr}`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
       return replies.get(id)!;
     };
     try {
