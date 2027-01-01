@@ -299,6 +299,61 @@ describe('context chip', () => {
   });
 });
 
+describe('ask about', () => {
+  const selected = () => {
+    const r = setup();
+    r.store.patch('editing', { selection: eye });
+    r.store.flush();
+    return r;
+  };
+  const lock = { beat: 'line.title', method: 'B.in', sel: '#c5-eye', reason: 'a JS helper', file: 'beats/line.js', line: 42 };
+
+  test('each topic prefills its draft', () => {
+    const { ctl, store } = selected();
+    const draftFor = (p: Parameters<ClaudeController['askAbout']>[0]) => { ctl.askAbout(p); return store.state.claude.draft; };
+    expect(draftFor({})).toBe('Change #c5-eye in line.two so that ');
+    expect(draftFor({ topic: 'beat', beat: 'line.title' })).toBe('Change the beat line.title so that ');
+    expect(draftFor({ topic: 'turn' })).toBe('You changed #c5-eye in line.two. About that change: ');
+    expect(draftFor({ topic: 'motion' })).toBe('Change the motion of #c5-eye in line.two so that ');
+    expect(draftFor({ topic: 'cue', cue: lock }))
+      .toBe('The B.in cue on #c5-eye in line.title (beats/line.js:42) is locked: a JS helper. Change it so that ');
+    expect(draftFor({ topic: 'preset' })).toBe('Create an animation preset for #c5-eye that ');
+  });
+
+  test('a preset draft names the category', () => {
+    const { ctl, store } = setup();
+    ctl.askAbout({ topic: 'preset', category: 'entrance' });
+    expect(store.state.claude.draft).toBe('Create a preset in the entrance category that ');
+    expect(store.state.claude.context).toEqual({ selection: [], topic: 'preset' });
+  });
+
+  test('a passed draft overrides the default', () => {
+    const { ctl, store } = selected();
+    ctl.askAbout({ topic: 'preset', category: 'exit', draft: 'Create a exit preset that fades' });
+    expect(store.state.claude.draft).toBe('Create a exit preset that fades');
+  });
+
+  test('the context is pinned with the id, beat, hold and topic and outlives a new selection', async () => {
+    const { ctl, store, calls } = selected();
+    ctl.askAbout({ id: 'c5-lid', topic: 'cue', cue: lock });
+    store.patch('editing', { selection: { ...eye, id: 'other' } });
+    store.flush();
+    const pinned = { selection: ['c5-lid'], beat: 'line.title', hold: 1, label: 'Title', topic: 'cue' };
+    expect(store.state.claude.context).toEqual(pinned);
+    expect(store.state.claude.contextPinned).toBe(true);
+    await ctl.chat.send();
+    expect(calls[0]?.params).toMatchObject({ context: pinned });
+  });
+
+  test('focusRequest increments on every ask', () => {
+    const { ctl, store } = setup();
+    expect(store.state.claude.focusRequest).toBe(0);
+    ctl.askAbout({ beat: 'line.two' });
+    ctl.askAbout({ beat: 'line.two' });
+    expect(store.state.claude.focusRequest).toBe(2);
+  });
+});
+
 describe('materials', () => {
   const open = (ctl: ClaudeController, talk: string) =>
     ctl.opened({ root: talk, kind: 'beatFormat' }, { path: join(talk, 'build/index.html'), root: talk, readOnly: false });

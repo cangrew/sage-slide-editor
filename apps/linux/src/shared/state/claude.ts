@@ -104,9 +104,12 @@ export interface ClaudeState {
   readonly context?: ContextView;
   /** True when Ask Claude pinned the context, so the selection does not replace it. */
   readonly contextPinned?: boolean;
+  /** Bumped by every Ask Claude: the renderer shows the pane and focuses the composer. */
+  readonly focusRequest: number;
 }
 
 export const initialClaude: ClaudeState = {
   entries: [], phase: 'idle', sessionCost: 0, permissions: [], followsClaude: true, draft: '',
   effort: 'high', chosenModel: 'claude-opus-5-5', attachments: [], expanded: [], materials: [], preview: null,
+  focusRequest: 0,
 };

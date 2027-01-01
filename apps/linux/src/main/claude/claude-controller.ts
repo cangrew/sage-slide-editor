@@ -19,7 +19,8 @@ import type { MaterialEntryView, MaterialPreview } from '../../shared/state/clau
 import type { Store } from '../state/store.ts';
 import type { FilmRoots } from '../films/film-roots.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
-import { canvasStateResult, chatView, contextFor, holdOfBeat } from './chat-view.ts';
+import { askDraft, canvasStateResult, chatView, contextFor, holdOfBeat } from './chat-view.ts';
+import type { AskAbout } from '../../shared/commands/claude.ts';
 import { listedPaths } from './materials-access.ts';
 import { buildPreview } from './preview.ts';
 
@@ -57,6 +58,8 @@ export class ClaudeController implements TalkHooks {
   private readonly previewRoots = new Map<string, string>();
   /** What the chip was last worked out from (selection, selectedHold, t, holds, duration). */
   private contextInputs: readonly unknown[] | undefined;
+  /** Bumped by every Ask Claude so the renderer focuses the composer (ClaudeState.focusRequest). */
+  private focusRequest = 0;
 
   constructor(private readonly opts: ClaudeControllerOptions) {
     this.chat = new ClaudeChat(opts.settings);
@@ -134,6 +137,24 @@ export class ClaudeController implements TalkHooks {
 
   setEffort(effort: Effort): void { this.chat.setEffort(effort); }
 
+  /** Ask Claude about something: pins its context, prefills the draft and asks for the composer.
+   *  The id and beat default to the cue's beat, then to what the selection's chip names. */
+  askAbout(p: AskAbout): void {
+    const chip = contextFor(this.opts.store.state);
+    const id = p.id ?? chip?.selection[0];
+    const beat = p.beat ?? p.cue?.beat ?? chip?.beat;
+    const topic = p.topic ?? (id ? 'element' : 'beat');
+    const h = beat !== undefined ? holdOfBeat(this.opts.store.state.document.holds, beat) : undefined;
+    this.focusRequest += 1;
+    this.chat.pinContext({
+      selection: id ? [id] : [],
+      ...(beat !== undefined ? { beat } : {}),
+      ...(h ? { hold: h.index, label: h.label } : {}),
+      topic,
+    });
+    this.chat.setDraft(askDraft({ ...p, id, beat, topic }));
+  }
+
   /** Moves the canvas to the hold of a beat Claude edited (the rebuild then reloads it there). */
   private follow(beat: string): void {
     if (!this.chat.state.followsClaude) return;
@@ -201,6 +222,6 @@ export class ClaudeController implements TalkHooks {
   // --- state ---------------------------------------------------------------------------
 
   private sync(): void {
-    this.opts.store.set('claude', { ...chatView(this.chat.state), materials: this.materials, preview: this.preview });
+    this.opts.store.set('claude', { ...chatView(this.chat.state), materials: this.materials, preview: this.preview, focusRequest: this.focusRequest });
   }
 }
