@@ -3,7 +3,7 @@
 // locateCue finds a cue by its CueKey among the beat's staticCues, guarded by its text (cue-stale).
 // setCue rewrites t, dur, the method within EFFECT_FAMILIES and option keys, writing only through literalSource.
 import { parseExpressionAt } from 'acorn';
-import { CUE_OPTIONS, EFFECT_FAMILIES, staticCues, type CueKey, type CueOptionSpec, type StaticCue } from './cues.ts';
+import { CUE_OPTIONS, EFFECT_FAMILIES, literal, staticCues, type CueKey, type CueOptionSpec, type StaticCue } from './cues.ts';
 import { assertLiteralCall, isSafeKey, literalSource, methodAllowed } from './cuewrite.ts';
 import { locate, type SpineSources } from './edit-spine.ts';
 import type { SourceFile } from './load.ts';
@@ -105,6 +105,7 @@ function optsPatch({ file, cue, call }: LocatedCue, opts: CueOptSet, method: str
     if (!known) throw new EditError('cue-bad-field', `"${k}" is not an option of ${method}`);
     // A key only the swapped-to method has is as editable as the swap itself.
     requireEditable(cue, Object.hasOwn(from.defaults, k) ? k : 'method');
+    if (o) requirePlainLiteral(o, k);
     return [k, v === null ? null : optSource(spec, k, v)] as const;
   });
   if (o) {
@@ -115,6 +116,13 @@ function optsPatch({ file, cue, call }: LocatedCue, opts: CueOptSet, method: str
   if (!added.length) return null;
   const end = args.at(-1)!.end as number;
   return { file: file.path, range: [end, end], newText: `, { ${added.map(([k, v]) => `${k}: ${v}`).join(', ')} }` };
+}
+
+/** Refuses cue-locked unless every occurrence of k in the object is a plain `k: literal`. */
+function requirePlainLiteral(o: N, k: string) {
+  const plain = (p: N) => p.kind === 'init' && !p.method && !p.shorthand && !p.computed && literal(p.value) !== undefined;
+  if ((o.properties as N[]).every((p) => propName(p) !== k || plain(p))) return;
+  throw new EditError('cue-locked', `option ${k} of this cue is not a plain literal`);
 }
 
 // Object text edits: s is the source of one object literal of plain properties.

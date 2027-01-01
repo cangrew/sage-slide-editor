@@ -165,6 +165,16 @@ describe('setCue options', () => {
     expect(codeOf(() => setCue(swaps, 'c.x', k, { method, opts }))).toBe(code);
   });
 
+  it.each([
+    ['a method property', "B.out('#h', 1, { op() {} })", 'out', { method: 'in', opts: { op: 5 } }],
+    ['a shorthand property', "B.out('#h', 1, { op })", 'out', { method: 'in', opts: { op: 5 } }],
+    ['a computed value', "B.out('#h', 1, { op: f() })", 'out', { method: 'in', opts: { op: 5 } }],
+    ['an earlier computed occurrence', "B.in('#h', 1, { y: f(), y: 1 })", 'in', { opts: { y: null } }],
+  ])('refuses to write over %s with cue-locked', (_name, call, method, set) => {
+    const s = spineSources(oneChapter([['x', `  ${call};`]], SCENE));
+    expect(codeOf(() => setCue(s, 'c.x', key(method, '#h', call), set))).toBe('cue-locked');
+  });
+
   it('adds an option on issta26 tools.rr and reverts byte-identically', () => {
     const t = loadTalk(ISSTA), texts = textsOf(t);
     const e = setCue(spineSources(t), 'tools.rr', key('in', '#c5-eye', "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })"), { opts: { ease: 'inOut', y: null } });
