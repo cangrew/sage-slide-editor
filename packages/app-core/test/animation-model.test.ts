@@ -107,7 +107,7 @@ describe('timelineFor', () => {
     return { ...js, build };
   };
   const bars = (s: SpineSnapshot, cues: CuesResult, withCues: boolean) =>
-    timelineFor('a.x', rowsForBeat(s, cues, 'a.x'), withCues ? cues : undefined).bars
+    timelineFor('a.x', rowsForBeat(s, cues, 'a.x', new Map([['glow', 'emphasis']])), withCues ? cues : undefined).bars
       .map((b) => [b.row.origin === 'build' ? b.row.index : b.row.label, b.start, b.end, b.exact, b.locked]);
 
   it('approximates chains and overlaps from the step anchors', () => {
@@ -120,6 +120,14 @@ describe('timelineFor', () => {
       [4, 0, 1, false, false], [0, 0.5, 1.5, false, false], [1, 0.75, 2.75, false, false],
       [2, 2.75, 3.25, false, false], [3, 4, 4.01, false, false],
     ]);
+  });
+
+  it('skips a step core drops, so it neither gets a bar nor moves the next anchor', () => {
+    const s = spine({}, { x: [
+      { sel: '#p', effect: 'in', t: 0 }, { sel: '#q', effect: 'bogus', start: 'after', t: 0 },
+      { sel: '#r', preset: 'nope', start: 'after', t: 0 }, { sel: '#s', effect: 'in', start: 'after', t: 0 },
+    ] });
+    expect(bars(s, cuesOf(), false)).toStrictEqual([[0, 0, 1, false, false], [3, 1, 2, false, false]]);
   });
 
   it('anchors a first after step at the end of the JS rows', () => {
