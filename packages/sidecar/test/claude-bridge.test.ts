@@ -333,6 +333,18 @@ describe('contextPreamble', () => {
     expect(even.replace(/…$/, '')).not.toMatch(halfEscape);
     expect(capBody('short', 10)).toBe('short');
   });
+
+  it('never splits a surrogate pair at the field or the block cap', () => {
+    const label = contextPreamble({ selection: [], label: `${'a'.repeat(MAX_CONTEXT_FIELD - 2)}\u{1F600}b` });
+    expect(label).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/); // no lone high surrogate
+    expect(label).toContain(`label: ${'a'.repeat(MAX_CONTEXT_FIELD - 2)}…\n`);
+    expect(capBody(`${'a'.repeat(8)}\u{1F600}b`, 10)).toBe(`${'a'.repeat(8)}…`);
+  });
+
+  it('drops format characters such as bidi overrides and zero-width spaces', () => {
+    const out = contextPreamble({ selection: ['a​b'], label: 'x ‮abc⁦d﻿' });
+    expect(out).toBe('[Context]\nselection: #ab\nlabel: x abcd\n[/Context]\n\n');
+  });
 });
 
 describe('ClaudeBridge context', () => {
