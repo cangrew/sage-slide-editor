@@ -35,3 +35,9 @@ export const OVERLAY_ON_JS = `return !!(window.SageCanvas && SageCanvas.on && do
 
 export const OVERLAY_STATE_JS = `const o = document.querySelector('.sage-canvas-overlay'); if (!window.SageCanvas || !SageCanvas.on || !o) return 'off';
 return SageCanvas.suspended && o.style.display === 'none' ? 'suspended' : !SageCanvas.suspended && o.style.display !== 'none' ? 'shown' : 'mixed';`;
+
+/** Selects #id as a click would (the host hears the select message). */
+export const SELECT_JS = `return !!SageCanvas.select(id);`;
+
+/** True when #id exists and shows at the current time. */
+export const VISIBLE_JS = `const el = document.getElementById(id); return !!el && SageCanvas.visible(el);`;

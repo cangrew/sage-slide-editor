@@ -902,6 +902,15 @@ describe('build info (activeRoot, stack, paint)', () => {
     await p.close();
   });
 
+  it('skips a shown scene whose content is all faded out (stacked scenes, as in issta26)', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000;opacity:0"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('z').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await p.close();
+  });
+
   it('stack reports the siblings with their inline z or auto', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, `document.getElementById('b').style.zIndex = '2'`);

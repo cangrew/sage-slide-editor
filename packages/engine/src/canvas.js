@@ -527,10 +527,14 @@
       return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
     },
 
-    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    /**
+     * Id of the scene the stage shows (the topmost visible one whose content shows, else the topmost
+     * visible one), or null when none shows. Stacked scenes stay opaque once their content fades out.
+     */
     activeRoot() {
       const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
-      return shown.length ? shown[shown.length - 1].id : null;
+      const inked = shown.filter((s) => [...s.querySelectorAll('*')].some((el) => this.paints(el) && this.visible(el)));
+      return (inked.at(-1) ?? shown.at(-1))?.id ?? null;
     },
 
     /**
