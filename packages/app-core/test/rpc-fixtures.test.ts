@@ -110,6 +110,14 @@ describe('RPC fixtures', () => {
     expect(json).not.toContain('width');
     expect(JSON.stringify(editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b', hold: null } }))).toContain('"hold":null');
     expect(() => editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b' } })).toThrow();
+    const builds = editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: null } });
+    expect(JSON.stringify(builds)).toContain('"builds":null');
+    expect(editOpTitle(builds)).toBe('Timing');
+    const step = { sel: '#a', preset: 'rise', t: 1, params: { dy: 40 } };
+    expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } });
+    const after = { sel: '#b', preset: 'fly-in', start: 'after' };
+    expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } });
+    expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
   });
 
   it('text style keys round-trip the fixture', () => {
@@ -122,6 +130,24 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+  });
+
+  it('batch ops carry their title and refuse nesting', () => {
+    const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } } as const;
+    const batch = editOpSchema.parse({ op: 'batch', args: { title: 'Group', ops: [hold] } });
+    expect(editOpTitle(batch)).toBe('Group');
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Outer', ops: [batch] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: 'Empty', ops: [] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
+    expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
+  });
+
+  it('insertElement is titled Insert and refuses an unknown maker', () => {
+    const args = { kind: 'box', root: 'c5', id: 'n1', box: { x: 1, y: 2, w: 3, h: 4 } } as const;
+    expect(editOpTitle(editOpSchema.parse({ op: 'insertElement', args }))).toBe('Insert');
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, made: 'robot' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
   });
 
   it('parse error keeps a null id', () => {
