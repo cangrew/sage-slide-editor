@@ -1,5 +1,6 @@
-// Direct building: wires the feature into the app (its command handlers). Nothing sends these
-// commands yet; the menus, keys and toolbar that do arrive with the later build steps.
+// Direct building: wires the feature into the app (its command handlers, and the overlay's
+// Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
+import { compose } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
 import { BuildController } from './controller.ts';
 
@@ -13,8 +14,23 @@ export function buildFeature(app: App): BuildController {
 }
 
 export function installBuild(app: App): void {
-  const build = new BuildController({ store: app.store, editable: () => app.editing.editable });
+  const sidecar = () => {
+    const client = app.sidecar.current?.client;
+    if (!client) throw new Error('the sidecar is not running');
+    return client;
+  };
+  const build = new BuildController({
+    store: app.store,
+    editable: () => app.editing.editable,
+    compose: async (p) => compose(sidecar(), p),
+    composeInsert: async (p) => compose(sidecar(), p),
+    activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
+    saveText: () => app.editing.saveCanvasText(),
+    selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
+    apply: (op) => app.editing.apply(op),
+  });
   features.set(app, build);
+  app.editing.onDelete((id) => { void build.delete(id); });
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })
