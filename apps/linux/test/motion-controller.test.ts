@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { memoryStore } from '@sage/app-core/platform';
 import type { CuesResult } from '@sage/app-core/cues-protocol';
 import type { SupervisorEvent } from '@sage/app-core/sidecar-supervisor';
-import type { SidecarClient } from '@sage/app-core/sidecar-client';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { initialMotion } from '../src/shared/state/motion.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -57,35 +56,35 @@ function setup() {
     desktop: { chooseTalk: async () => undefined, chooseNewTalk: async () => undefined, confirm: async () => true, reveal: () => {} },
   });
   const notify = (method: string, params: unknown) => listener({ type: 'notification', method, params } as SupervisorEvent);
-  const built = () => notify('talk.built', { trigger: 'change', ok: true, diagnostics: [], ms: 5 });
-  return { store, calls, pending, talk, notify, built, motion: () => store.state.motion };
+  const built = (ok = true) => notify('talk.built', { trigger: 'change', ok, diagnostics: [], ms: 5 });
+  return { store, calls, pending, talk, notify, built, controller: motion, motion: () => store.state.motion };
+}
+
+/** Opens the talk and lands the open's own fetch with one row of `method`. */
+async function openWith(method: string) {
+  const t = setup();
+  await t.talk.open(TALK);
+  t.pending[0]!.resolve(reply(method));
+  await settle();
+  return t;
 }
 
 describe('MotionController', () => {
   it('fetches on opened and rebuilt', async () => {
-    const t = setup();
-    await t.talk.open(TALK);
+    const t = await openWith('fadeIn');
     expect(t.calls).toEqual(['talk.cues']);
-    t.pending[0]!.resolve(reply('fadeIn'));
-    await settle();
-    expect(t.motion().cues.map((c) => c.method)).toEqual(['fadeIn']);
-    expect(t.motion().files).toEqual({ 'beats/intro.js': DIGEST });
-    expect(t.motion().error).toBeNull();
-
+    expect(t.motion()).toMatchObject({ files: { 'beats/intro.js': DIGEST }, error: null });
     t.built();
-    expect(t.calls).toHaveLength(2);
     t.pending[1]!.resolve(reply('slideIn'));
     await settle();
     expect(t.motion().cues.map((c) => c.method)).toEqual(['slideIn']);
   });
 
-  it('refetches after a rebuild caused by a Claude-authored talk.changed', async () => {
-    const t = setup();
-    await t.talk.open(TALK);
-    t.pending[0]!.resolve(reply('fadeIn'));
-    await settle();
+  it('refetches after a Claude-authored talk.changed whose rebuild fails', async () => {
+    const t = await openWith('fadeIn');
     t.notify('talk.changed', { paths: ['beats/intro.js'], source: 'claude' });
-    t.built();
+    expect(t.calls).toHaveLength(1);
+    t.built(false);
     expect(t.calls).toHaveLength(2);
     t.pending[1]!.resolve(reply('drawLine'));
     await settle();
@@ -93,10 +92,7 @@ describe('MotionController', () => {
   });
 
   it('clears on closed', async () => {
-    const t = setup();
-    await t.talk.open(TALK);
-    t.pending[0]!.resolve(reply('fadeIn'));
-    await settle();
+    const t = await openWith('fadeIn');
     await t.talk.close();
     expect(t.motion()).toMatchObject({ cues: [], files: {}, error: null });
     expect(t.motion().generation).toBeGreaterThan(initialMotion.generation);
@@ -111,7 +107,6 @@ describe('MotionController', () => {
     t.pending[0]!.resolve(reply('older'));
     await settle();
     expect(t.motion().cues.map((c) => c.method)).toEqual(['newer']);
-
     t.built();
     await t.talk.close();
     t.pending[2]!.resolve(reply('afterClose'));
@@ -120,10 +115,7 @@ describe('MotionController', () => {
   });
 
   it('a rejected call sets error and drops the last rows', async () => {
-    const t = setup();
-    await t.talk.open(TALK);
-    t.pending[0]!.resolve(reply('fadeIn'));
-    await settle();
+    const t = await openWith('fadeIn');
     t.built();
     t.pending[1]!.reject(new Error('talk.cues failed'));
     await settle();
@@ -131,11 +123,9 @@ describe('MotionController', () => {
   });
 
   it('does not fetch while the talk cannot be edited', async () => {
-    const store = new Store<AppState>(initialState);
-    const calls: string[] = [];
-    const call = async (m: string) => { calls.push(m); return reply('x'); };
-    await new MotionController({ store, client: () => ({ call }) as unknown as Pick<SidecarClient, 'call'> }).refresh();
-    expect(calls).toEqual([]);
-    expect(store.state.motion.cues).toEqual([]);
+    const t = setup();
+    await t.controller.refresh();
+    expect(t.calls).toEqual([]);
+    expect(t.motion().cues).toEqual([]);
   });
 });

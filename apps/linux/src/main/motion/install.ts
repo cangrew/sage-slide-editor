@@ -1,7 +1,7 @@
 // The motion slice (Direct Building E5a): keeps the open talk's talk.cues rows in AppState for
-// the Timing locks, the Animation pane and Claude. Fetches on open, rebuild (Claude's edits
-// rebuild too) and sidecar restart; clears on close. Every fetch and close bumps a generation,
-// and a reply for an older one is dropped.
+// the Timing locks, the Animation pane and Claude. Fetches on open, rebuild, failed or not
+// (Claude's edits rebuild too), and sidecar restart; clears on close. Every fetch and close
+// bumps a generation, and a reply for an older one is dropped.
 import { cues, type CuesResult } from '@sage/app-core/cues-protocol';
 import type { SidecarClient } from '@sage/app-core/sidecar-client';
 import { initialMotion } from '../../shared/state/motion.ts';
@@ -27,6 +27,8 @@ export class MotionController implements TalkHooks {
 
   opened(): void { void this.refresh(); }
   rebuilt(): void { void this.refresh(); }
+  // talk.cues reads the source from disk, so a broken build still gets fresh rows (or an unparsed lock).
+  buildFailed(): void { void this.refresh(); }
   restarted(): void { void this.refresh(); }
   closed(): void { this.clear(++this.generation); }
 
