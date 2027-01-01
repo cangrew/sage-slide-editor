@@ -140,14 +140,37 @@ describe('deleteCue', () => {
     expect(applyToTexts(out, e.inverse)).toEqual(texts);
   });
 
-  it('turns an expression body into {}', () => {
-    const t = oneChapter([['x', '']], SCENE), texts = textsOf(t);
-    const motion = "Talk.beat('c.x', (B) => B.in('#h', 0.5));\n";
-    const lt = loadTalkFrom(memoryHost({ ...texts, 'beats/c.js': motion }));
-    const e = deleteCue(spineSources(lt), 'c.x', key('in', '#h', "B.in('#h', 0.5)"));
+  const delMotion = (motion: string, k: ReturnType<typeof key>) => {
+    const lt = loadTalkFrom(memoryHost({ ...textsOf(oneChapter([['x', '']], SCENE)), 'beats/c.js': motion }));
+    const e = deleteCue(spineSources(lt), 'c.x', k);
     const out = applyToTexts(textsOf(lt), e.patches);
-    expect(out['beats/c.js']).toBe("Talk.beat('c.x', (B) => {});\n");
     expect(applyToTexts(out, e.inverse)).toEqual(textsOf(lt));
+    return out['beats/c.js'];
+  };
+  const inH = key('in', '#h', "B.in('#h', 0.5)");
+
+  it('turns an expression body into {}', () => {
+    expect(delMotion("Talk.beat('c.x', (B) => B.in('#h', 0.5));\n", inH)).toBe("Talk.beat('c.x', (B) => {});\n");
+  });
+
+  it('finds the real arrow when a comment between it and the body contains =>', () => {
+    expect(delMotion("Talk.beat('c.x', (B) => /* => */ B.in('#h', 0.5));\n", inH)).toBe("Talk.beat('c.x', (B) => {});\n");
+    expect(delMotion("Talk.beat('c.x', (B) => // a=>b\n  B.in('#h', 0.5));\n", inH)).toBe("Talk.beat('c.x', (B) => {});\n");
+  });
+
+  it('deletes statements in a CRLF file the same way as in an LF file', () => {
+    const crlf = (s: string) => s.replace(/\n/g, '\r\n');
+    const bare = "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5);\n  B.show('#p', 1);\n});\n";
+    expect(delMotion(crlf(bare), inH)).toBe(crlf("Talk.beat('c.x', (B) => {\n  B.show('#p', 1);\n});\n"));
+    const blank = "Talk.beat('c.x', (B) => {\n  B.in('#h', 0.5); // c\n\n  B.show('#p', 1);\n});\n";
+    expect(delMotion(blank, inH)).toBe("Talk.beat('c.x', (B) => {\n  B.show('#p', 1);\n});\n");
+    expect(delMotion(crlf(blank), inH)).toBe(crlf("Talk.beat('c.x', (B) => {\n  B.show('#p', 1);\n});\n"));
+  });
+
+  it('refuses a statement that shares its line with a distinct message', () => {
+    const lt = loadTalkFrom(memoryHost({ ...textsOf(oneChapter([['x', '']], SCENE)), 'beats/c.js': "Talk.beat('c.x', (B) => { B.in('#h', 0.5); });\n" }));
+    expect(() => deleteCue(spineSources(lt), 'c.x', inH)).toThrow(/shares its line with other code/);
+    expect(codeOf(() => deleteCue(spineSources(lt), 'c.x', inH))).toBe('cue-not-statement');
   });
 
   it('removes the last statement and the blank line above it', () => {

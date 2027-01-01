@@ -135,18 +135,18 @@ export function deleteCue(src: SpineSources, ref: string, key: CueKey): Edit {
 }
 
 const unchain = (n: N | null | undefined) => (n?.type === 'ChainExpression' ? n.expression : n);
-const notStatement = (cue: StaticCue) =>
-  new EditError('cue-not-statement', `this ${cue.key.method} cue is part of a larger expression or shares its line`);
+const notStatement = (cue: StaticCue, why = 'is part of a larger expression') =>
+  new EditError('cue-not-statement', `this ${cue.key.method} cue ${why}`);
 
 /** `(B) => B.in(...)` becomes `(B) => {}`. */
 function exprBodyPatch({ file, cue, call, fn }: LocatedCue): Patch {
   if (unchain(fn.body) !== call) throw notStatement(cue);
-  const arrow = file.text.lastIndexOf('=>', fn.body.start);
+  const arrow = file.text.indexOf('=>', (fn.params as N[]).at(-1)?.end ?? fn.start);
   return { file: file.path, range: [arrow + 2, fn.end], newText: ' {}' };
 }
 
-const BLANK = /^[ \t]*$/;
-const TAIL = /^[ \t]*(\/\/[^\n]*)?(\n|$)/;
+const BLANK = /^[ \t]*\r?$/;
+const TAIL = /^[ \t]*(\/\/[^\r\n]*)?(\r?\n|$)/;
 
 /** The statement's whole line (same-line comment included) plus at most one neighbouring blank line. */
 function statementPatch({ file, cue, call, fn, site }: LocatedCue): Patch {
@@ -155,7 +155,8 @@ function statementPatch({ file, cue, call, fn, site }: LocatedCue): Patch {
   const text = file.text;
   const start = text.lastIndexOf('\n', stmt.start - 1) + 1;
   const tail = TAIL.exec(text.slice(stmt.end));
-  if (!BLANK.test(text.slice(start, stmt.start)) || !tail || joinsNeighbours(text, body, stmt)) throw notStatement(cue);
+  if (!BLANK.test(text.slice(start, stmt.start)) || !tail) throw notStatement(cue, 'shares its line with other code');
+  if (joinsNeighbours(text, body, stmt)) throw notStatement(cue, 'cannot be removed without joining its neighbours');
   const end = stmt.end + tail[0].length;
   const prev = lineBefore(text, start), next = lineAt(text, end);
   const first = body[0] === stmt, last = body.at(-1) === stmt;
