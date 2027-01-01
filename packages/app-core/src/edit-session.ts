@@ -124,10 +124,13 @@ export class EditSession {
 
   /**
    * Someone else changed `paths` (all files when omitted): drops the entries that change
-   * invalidates, after any queued or in-flight edit lands. Resolves with how many were dropped.
+   * invalidates, after any queued or in-flight edit lands. Paths in `rebasable` do not prune:
+   * the sidecar can rebase an inverse over them, and refuses it (EditConflict) when it cannot,
+   * which prunes then. Resolves with how many were dropped.
    */
-  externalChange(paths?: readonly string[]): Promise<number> {
-    return this.serially(async () => this.prune(paths));
+  externalChange(paths?: readonly string[], rebasable: readonly string[] = []): Promise<number> {
+    const pruning = paths?.filter((p) => !rebasable.includes(p));
+    return this.serially(async () => this.prune(pruning));
   }
 
   /**

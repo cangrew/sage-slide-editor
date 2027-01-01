@@ -50,6 +50,14 @@ describe('EditingController undo status', () => {
     expect(store.state.status).toBe('Rebuilt in 30 ms');
   });
 
+  it('passes the change\'s rebasable paths to the prune', async () => {
+    const { ctl } = setup();
+    const calls: unknown[][] = [];
+    ctl.edits.externalChange = (...args) => { calls.push(args); return Promise.resolve(0); };
+    await ctl.changedExternally({ paths: ['talk.json', 'scenes/b.html'], source: 'claude', rebasable: ['talk.json'] });
+    expect(calls).toStrictEqual([[['talk.json', 'scenes/b.html'], ['talk.json']]]);
+  });
+
   it('shows a failed prune as the error instead of rejecting', async () => {
     const { store, ctl } = setup();
     ctl.edits.externalChange = () => Promise.reject(new Error('prune failed'));

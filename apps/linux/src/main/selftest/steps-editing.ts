@@ -5,7 +5,8 @@
 // second line (which gives it an id); set a hold from the inspector's code path; check that
 // playing hides the overlay; then undo all five edits and check every source file is
 // byte-identical to the start. The canvas's own edits must not reload the canvas. Last, edit
-// one scene, let Claude write another, and undo: only the person's edit is undone.
+// one scene, let Claude write another, and undo: only the person's edit is undone. Then set a
+// hold, let Claude write talk.json as rebasable, and check the entry is kept until a conflict.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InspectorFormat } from '@sage/app-core/inspector';
@@ -260,4 +261,32 @@ async function claudeKeepsUndo(e: Editing, ctx: SelfTestContext, copy: string, l
   ctx.check(!!r && restored && claudeKept,
     `edit: undo after Claude's write restored scenes/line.html byte for byte (${restored}) and left ${b} as Claude wrote it (${claudeKept}${r ? '' : `, ${e.edits.lastError ?? 'undo failed'}`})`);
   log.push(`claude: kept ${kept}, restored ${restored}, claude's bytes ${claudeKept}`);
+  await rebasableKept(e, ctx, copy, log);
+}
+
+/**
+ * 9. Set a hold on line.title, then Claude writes another beat of talk.json, reported rebasable:
+ * the hold's entry stays on the undo stack. This write did not come through a logged bridge turn,
+ * so the sidecar has no chain to rebase over and refuses the undo; the refusal prunes the entry
+ * and Claude's bytes stay on disk.
+ */
+async function rebasableKept(e: Editing, ctx: SelfTestContext, copy: string, log: string[]): Promise<void> {
+  const spine = join(copy, 'talk.json');
+  const applied = e.edits.state.applied, ready = e.film.readyCount;
+  void e.app.editing.apply({ op: 'setHold', args: { ref: 'line.title', hold: 6.5 } });
+  const held = await e.waitForEdit(applied + 1, ready);
+  if (!ctx.check(held && e.edits.undoTitle === 'Undo Set Hold', 'edit: setHold line.title before Claude\'s rebasable write')) return;
+  const text = readFileSync(spine, 'utf8'), at = text.lastIndexOf('"notes": "') + '"notes": "'.length;
+  const claudes = Buffer.from(`${text.slice(0, at)}Claude: ${text.slice(at)}`);
+  await claudeWrite(e.app, copy, 'talk.json', claudes, true);
+  const kept = e.edits.undoStack.length === 1 && e.edits.undoTitle === 'Undo Set Hold';
+  ctx.check(kept && (e.s.status ?? '').startsWith('Claude changed: talk.json. Undo history kept.'),
+    `edit: Claude's rebasable write to talk.json kept the Set Hold entry (${e.edits.undoStack.length} entries, status '${e.s.status ?? ''}')`);
+  const r = await e.edits.undo();
+  await waitFor(30, () => !e.edits.state.busy);
+  const claudeKept = readFileSync(spine).equals(claudes);
+  ctx.check(!r && !e.edits.canUndo && claudeKept,
+    `edit: the unlogged write's undo was refused and pruned (undo ${r ? 'applied' : 'refused'}, ${e.edits.undoStack.length} entries left, '${e.edits.lastError ?? ''}') and talk.json kept Claude's bytes (${claudeKept})`);
+  await waitFor(10, () => e.film.readyCount > ready && !e.edits.state.busy); // let the change rebuild land before the copy goes
+  log.push(`rebasable: kept ${kept}, undo ${r ? 'applied' : 'refused'}, claude's bytes ${claudeKept}`);
 }

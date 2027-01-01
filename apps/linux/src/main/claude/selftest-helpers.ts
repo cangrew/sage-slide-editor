@@ -49,10 +49,10 @@ export function transcriptText(c: ChatState): string {
 
 /**
  * A write by Claude to `rel` in the open talk `root`: the bytes go to disk, and the editing
- * hooks hear it as Claude's change (the sidecar labels the bridge's writes so). Resolves
- * once the undo history has been pruned for it.
+ * hooks hear it as Claude's change (the sidecar labels the bridge's writes so), listing `rel`
+ * as rebasable when `rebasable` is set. Resolves once the undo history has been pruned for it.
  */
-export async function claudeWrite(app: App, root: string, rel: string, content: Buffer): Promise<void> {
+export async function claudeWrite(app: App, root: string, rel: string, content: Buffer, rebasable = false): Promise<void> {
   writeFileSync(join(root, rel), content);
-  await app.editing.changedExternally({ paths: [rel], source: 'claude' });
+  await app.editing.changedExternally(rebasable ? { paths: [rel], source: 'claude', rebasable: [rel] } : { paths: [rel], source: 'claude' });
 }

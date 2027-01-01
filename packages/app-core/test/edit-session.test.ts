@@ -159,6 +159,40 @@ describe('EditSession', () => {
     expect(s.state.lastPruned).toBe(0);
   });
 
+  it('rebasable entries are kept: only the paths that are not rebasable prune', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html' };
+    const s = new EditSession(fake);
+    await s.perform(setHold(1));
+    await s.perform(setText('eye', 'x'));
+    await s.undo();
+    expect(await s.externalChange(['talk.json'], ['talk.json'])).toBe(0);
+    expect(titles(s.undoStack)).toStrictEqual(['Set Hold']);
+    expect(titles(s.redoStack)).toStrictEqual(['Edit Text']);
+    expect(s.state.lastPruned).toBe(0);
+    expect(await s.externalChange(['talk.json', 'scenes/c5.html'], ['talk.json'])).toBe(1);
+    expect(titles(s.undoStack)).toStrictEqual(['Set Hold']);
+    expect(s.redoStack).toHaveLength(0);
+    // a rebasable path listed without being in paths changes nothing; no paths still clears
+    expect(await s.externalChange(undefined, ['talk.json'])).toBe(1);
+    expect(s.canUndo).toBe(false);
+  });
+
+  it('a kept rebasable entry that later conflicts is pruned', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setHold(1));
+    expect(await s.externalChange(['talk.json'], ['talk.json'])).toBe(0);
+    fake.conflicting = new Set(['e2']);
+    expect(await s.undo()).toBeUndefined();
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
+    expect(s.state.lastPruned).toBe(1);
+    expect(s.lastError).toContain('cannot be undone. Dropped 1 history entry.');
+    expect(await s.undo()).toBeDefined();
+  });
+
   it('an external change waits for an in-flight edit and prunes it too', async () => {
     const fake = new FakeEditService();
     let release = () => {};

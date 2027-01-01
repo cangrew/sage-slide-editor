@@ -128,7 +128,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   changedExternally(c: ChangedParams): Promise<void> {
     this.awaitingChangeRebuild = true;
     this.undoStatusForRebuild = undefined;
-    const pruned = this.edits.externalChange(c.paths).then((dropped) => {
+    const pruned = this.edits.externalChange(c.paths, c.rebasable).then((dropped) => {
       const status = undoStatusAfterChange(c.source, c.paths, dropped);
       if (this.awaitingChangeRebuild) this.undoStatusForRebuild = status;
       if (status) this.opts.store.set('status', status);
