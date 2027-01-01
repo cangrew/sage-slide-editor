@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { memoryStore } from '@sage/app-core/platform';
 import type { SidecarClient } from '@sage/app-core/sidecar-client';
 import type { Hold } from '@sage/app-core/talk-folder';
@@ -272,6 +272,30 @@ describe('context chip', () => {
     expect(store.state.claude.context?.selection).toEqual(['c5-lid']);
     await ctl.send('Fix it');
     expect(calls[0]?.params).toMatchObject({ context: { selection: ['c5-lid'], beat: 'line.two' } });
+  });
+
+  test('a removed chip stays removed while the selection stays, whatever the hold does', async () => {
+    const { ctl, store, calls } = setup();
+    select(store, eye);
+    ctl.chat.removeContext();
+    store.patch('playback', { selectedHold: 1 });
+    store.flush();
+    store.patch('playback', { selectedHold: null, t: 0 });
+    store.flush();
+    expect(store.state.claude.context).toBeUndefined();
+    await ctl.send('Fix it');
+    expect(calls[0]?.params).not.toHaveProperty('context');
+  });
+
+  test('the chip is not worked out again when none of its inputs moved', () => {
+    const { ctl, store } = setup();
+    select(store, eye);
+    const spy = vi.spyOn(ctl.chat, 'setContext');
+    store.patch('playback', { playing: true });
+    store.flush();
+    ctl.chat.setDraft('hi');
+    store.flush();
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

@@ -55,6 +55,8 @@ export class ClaudeController implements TalkHooks {
   private talkRoot: string | undefined;
   /** Folders registered for previews (real path to root id), released when the talk closes. */
   private readonly previewRoots = new Map<string, string>();
+  /** What the chip was last worked out from (selection, selectedHold, t, holds, duration). */
+  private contextInputs: readonly unknown[] | undefined;
 
   constructor(private readonly opts: ClaudeControllerOptions) {
     this.chat = new ClaudeChat(opts.settings);
@@ -75,10 +77,21 @@ export class ClaudeController implements TalkHooks {
         return { t: follows ? p.t : opts.store.state.playback.t };
       },
     });
-    // The chip follows the selection and its hold; app-core ignores an unchanged context and a pin.
-    opts.store.subscribe((s) => this.chat.setContext(contextFor(s)));
-    this.chat.setContext(contextFor(opts.store.state));
+    opts.store.subscribe((s) => this.followSelection(s));
+    this.followSelection(opts.store.state);
     this.sync();
+  }
+
+  /** The chip follows the selection and its hold; app-core ignores an unchanged context and a pin.
+   *  Runs only when an input moved, and a removed chip comes back only with a new selection. */
+  private followSelection(s: AppState): void {
+    const inputs = [s.editing.selection, s.playback.selectedHold, s.playback.t, s.document.holds, s.document.duration];
+    const last = this.contextInputs;
+    if (last && inputs.every((v, i) => v === last[i])) return;
+    this.contextInputs = inputs;
+    const sameSelection = last !== undefined && s.editing.selection?.id === (last[0] as AppState['editing']['selection'])?.id;
+    if (sameSelection && this.chat.state.contextDismissed) return;
+    this.chat.setContext(contextFor(s));
   }
 
   // --- talk hooks --------------------------------------------------------------------
