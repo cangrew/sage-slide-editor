@@ -1,7 +1,9 @@
 // Direct building: wires the feature into the app (its command handlers, and the overlay's
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
 import { compose, element } from '@sage/app-core/build-protocol';
+import { Menu, type MenuItemConstructorOptions } from 'electron';
 import type { App } from '../app.ts';
+import { contextMenuItems, menuShown, type ContextMenuItem } from './context-menu.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
 import { BuildController } from './controller.ts';
 
@@ -20,6 +22,7 @@ export function installBuild(app: App): void {
     if (!client) throw new Error('the sidecar is not running');
     return client;
   };
+  const clipboard = new ObjectClipboard();
   const build = new BuildController({
     store: app.store,
     editable: () => app.editing.editable,
@@ -27,7 +30,7 @@ export function installBuild(app: App): void {
     composeInsert: async (p) => compose(sidecar(), p),
     composeDuplicate: async (p) => compose(sidecar(), p),
     element: async (id) => element(sidecar(), id),
-    clipboard: new ObjectClipboard(),
+    clipboard,
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
     saveText: () => app.editing.saveCanvasText(),
@@ -36,6 +39,12 @@ export function installBuild(app: App): void {
   });
   features.set(app, build);
   app.editing.onDelete((id) => { void build.delete(id); });
+  // Shown at the pointer, and only for the current selection: talk JS could post a menu for another id.
+  app.editing.onMenu((msg) => {
+    const s = app.store.state;
+    if (!app.window || !menuShown(msg, s)) return;
+    Menu.buildFromTemplate(contextMenuItems(s, clipboard.get() !== null).map((i) => menuItem(app, i))).popup({ window: app.window });
+  });
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })
@@ -48,4 +57,15 @@ export function installBuild(app: App): void {
     .on('edit.cut', async () => { await build.cut(); })
     .on('edit.copy', async () => { await build.copy(); })
     .on('edit.paste', async () => { await build.paste(); });
+}
+
+function menuItem(app: App, item: ContextMenuItem): MenuItemConstructorOptions {
+  switch (item.kind) {
+    case 'separator': return { type: 'separator' };
+    case 'submenu': return { label: item.label, submenu: item.items.map((i) => menuItem(app, i)) };
+    case 'action': {
+      const cmd = item.command;
+      return { label: item.label, enabled: item.enabled, click: () => { if (cmd) void app.dispatch(cmd); } };
+    }
+  }
 }
