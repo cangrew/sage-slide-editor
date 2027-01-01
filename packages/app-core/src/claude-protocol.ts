@@ -97,7 +97,7 @@ const resultParams = z.object({
 }) satisfies z.ZodType<ResultParams>;
 
 /** Mirrors protocol.ts SELECTED_TEXT_MAX. */
-const SELECTED_TEXT_MAX = 200;
+export const SELECTED_TEXT_MAX = 200;
 
 const selectedObject = z.object({
   id: str,
