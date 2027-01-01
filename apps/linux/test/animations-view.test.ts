@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { animationsLinkLabel, beatRowCount, knownPresets, paneRows, rowView } from '../src/renderer/src/animations/animations-view.ts';
+import { animTarget, animationsLinkLabel, beatRowCount, knownPresets, paneRows, rowView } from '../src/renderer/src/animations/animations-view.ts';
 
 const { chapters } = SpineSnapshot.parse(JSON.stringify({
   chapters: [{
@@ -60,5 +60,11 @@ describe('animations view', () => {
   it('keeps only catalog categories the model knows', () => {
     const odd = { ...catalog[0]!, id: 'odd', category: 'sideways' };
     expect([...knownPresets([...catalog, odd])]).toStrictEqual([['fly-in', 'entrance'], ['pulse', 'emphasis']]);
+  });
+
+  it('targets only plain element ids, not addresses of unnamed elements', () => {
+    expect(animTarget({ id: 'box' })).toBe('box');
+    expect(animTarget({ id: 'g1>div.t' })).toBeNull();
+    expect(animTarget(null)).toBeNull();
   });
 });

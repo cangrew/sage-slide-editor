@@ -70,6 +70,14 @@ export function paneRows({ mode, chapters, ref, elementId, catalog }: PaneInput)
   return elementId ? rowsForElement(spine, NO_CUES, elementId, known) : [];
 }
 
+/** A canvas selection's id is an address (`g1>div.t`) when the element has no id of its own. */
+const isAddress = (id: string): boolean => id.includes('>');
+
+/** The element id animations can target: a plain id only, since a step's `sel` is `#id`. */
+export function animTarget(selection: { id: string } | null | undefined): string | null {
+  return selection && !isAddress(selection.id) ? selection.id : null;
+}
+
 export const beatRowCount = (chapters: readonly SpineChapter[] | null, ref: string, catalog: readonly PresetCardView[]): number =>
   paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog }).length;
 
