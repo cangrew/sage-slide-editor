@@ -186,13 +186,22 @@ function appendPatch(file: SourceFile, fn: N, stmt: string): Patch {
     return { file: file.path, range: [body.start, body.end], newText: block };
   }
   const last = (body.body as N[]).at(-1);
-  if (!last) {
-    const base = indentAt(text, body.start);
-    return { file: file.path, range: [body.start + 1, body.end - 1], newText: `\n${base}${INDENT}${stmt}\n${base}` };
-  }
+  if (!last) return emptyBlockPatch(file, body, stmt);
   // After a same-line comment, so it stays with its statement; before a closing brace on that line.
   const nl = text.indexOf('\n', last.end), eol = nl < 0 ? text.length : nl;
   const rest = text.slice(last.end, eol).trim();
   const at = !rest || rest.startsWith('//') ? eol : last.end;
   return { file: file.path, range: [at, at], newText: `\n${indentAt(text, last.start)}${stmt}` };
+}
+
+/** Insert at one point before the closing brace, so comments inside an empty block stay. */
+function emptyBlockPatch(file: SourceFile, body: N, stmt: string): Patch {
+  const text = file.text, base = indentAt(text, body.start), close = body.end - 1;
+  const ls = Math.max(lineStart(text, close), body.start + 1);
+  if (ls > body.start + 1 && !text.slice(ls, close).trim()) {
+    return { file: file.path, range: [ls, ls], newText: `${base}${INDENT}${stmt}\n` };
+  }
+  // Only the blanks before the brace are replaced, so no trailing space is left behind.
+  const from = body.start + 1 + text.slice(body.start + 1, close).trimEnd().length;
+  return { file: file.path, range: [from, close], newText: `\n${base}${INDENT}${stmt}\n${base}` };
 }

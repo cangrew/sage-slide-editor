@@ -139,7 +139,23 @@ describe('insertCue into an existing registration', () => {
   it('inserts into an empty block', () => {
     const lt = oneChapter([['x', '']], SCENE), tx = textsOf(lt);
     const e = insertCue(spineSources(lt), 'c.x', { method: 'hide', sel: '#h', t: 1 });
-    expect(applyToTexts(tx, e.patches)['beats/c.js']).toContain('(B) => {\n  B.hide("#h", 1);\n});');
+    expect(applyToTexts(tx, e.patches)['beats/c.js']).toContain('(B) => {\n\n  B.hide("#h", 1);\n});');
+    expect(applyToTexts(applyToTexts(tx, e.patches), e.inverse)).toEqual(tx);
+  });
+
+  const oneLine = () => {
+    const tx = textsOf(oneChapter([['x', '']], SCENE));
+    return loadTalkFrom(memoryHost({ ...tx, 'beats/c.js': "Talk.beat('c.x', (B) => { /* c */ });\n" }));
+  };
+
+  it.each([
+    ['a block holding only a comment', '  // todo later', '(B) => {\n  // todo later\n  B.hide("#h", 1);\n});'],
+    ['a one-line block with a comment', null, '(B) => { /* c */\n  B.hide("#h", 1);\n});'],
+  ])('keeps the comments of %s', (_, body, want) => {
+    const lt = body === null ? oneLine() : oneChapter([['x', body]], SCENE), tx = textsOf(lt);
+    const e = insertCue(spineSources(lt), 'c.x', { method: 'hide', sel: '#h', t: 1 });
+    expect(applyToTexts(tx, e.patches)['beats/c.js']).toContain(want);
+    expect(applyToTexts(applyToTexts(tx, e.patches), e.inverse)).toEqual(tx);
   });
 
   it.each(['tools.rr', 'tools.ntr'])('insert then delete (the inverse) restores %s byte-identically', (ref) => {
