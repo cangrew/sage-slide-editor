@@ -254,4 +254,36 @@ describe('setPreset (talk.json presets section)', () => {
     const garbage = bare.replace('"chapters": []', '"chapters": [],\n  "presets": []');
     expect(() => setPreset(srcOf(garbage), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
   });
+  it('refuses unsafe keys, unsafe params, bad made, non-finite numbers and over-limit presets', () => {
+    const src = srcOf(bare);
+    const [call] = fly.calls;
+    let deep: unknown = 1;
+    for (let i = 0; i < 20000; i++) deep = [deep];
+    const bad = [
+      { ...fly, calls: [{ ...call, kf: [{ 'opacity:0;background:url(http://e/x)': 1 }, { opacity: 1 }] }] },
+      { ...fly, calls: [{ ...call, kf: [{ '</style><script>alert(1)</script>': 1 }] }] },
+      { ...fly, calls: [{ ...call, kf: [{ Opacity: 1 }] }] },
+      { ...fly, params: { c: { default: 'url(http://evil)' } } }, { ...fly, params: { 'a;b': { default: 1 } } },
+      { ...fly, made: 'evil' }, { ...fly, description: { a: 1 } },
+      { ...fly, dur: Infinity }, { ...fly, dur: 61 }, { ...fly, calls: [{ ...call, kf: [{ opacity: NaN }] }] },
+      { ...fly, calls: [{ ...call, dur: { a: 1 } }] }, { ...fly, calls: [{ ...call, dur: null }] }, { ...fly, calls: [{ ...call, dur: Infinity }] },
+      { ...fly, calls: [{ ...call, kf: [{ opacity: deep }, { opacity: 1 }] }] },
+      { ...fly, calls: Array.from({ length: 9 }, () => call) },
+      { ...fly, calls: [{ ...call, kf: Array.from({ length: 33 }, () => ({ opacity: 1 })) }] },
+      { ...fly, params: { p: { default: 'x'.repeat(70000) } } },
+    ];
+    for (const doc of bad) {
+      expect(() => setPreset(src, 'fly', doc as never)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
+    }
+    expect(() => setPreset(src, 'a'.repeat(100000), fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
+    const ok = { ...fly, made: 'claude', description: 'Fly in', params: { d: { default: 0.5 } }, calls: [{ ...call, dur: 'd * 2' }] };
+    expect(setPreset(src, 'fly', ok).patches).toHaveLength(1);
+  });
+  it('refuses duplicate presets members and duplicate preset ids', () => {
+    const twoRoots = '{\n  "presets": {},\n  "presets": {},\n  "chapters": []\n}\n';
+    expect(() => setPreset(srcOf(twoRoots), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+    const twoIds = '{\n  "presets": { "fly": { "a": 1 }, "fly": { "b": 2 } },\n  "chapters": []\n}\n';
+    expect(() => setPreset(srcOf(twoIds), 'fly', null)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+    expect(() => setPreset(srcOf(twoIds), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+  });
 });
