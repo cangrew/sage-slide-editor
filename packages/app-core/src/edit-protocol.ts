@@ -38,6 +38,11 @@ export const MAX_BATCH_OPS = 200;
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
+/** A JSON object kept exactly as received; z.record would rebuild it and silently drop an own __proto__ key. */
+const presetDocSchema = z.custom<Record<string, unknown>>(
+  (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__'),
+  'a preset object without a __proto__ key',
+);
 const styleValue = z.union([z.number(), z.string()]);
 
 export const styleArgsSchema = z.object({
@@ -65,8 +70,8 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
   // Steps keep every key; the sidecar checks their shape (checkBuildStep).
   op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
-  // The document keeps every key; core setPreset checks it.
-  op('setPreset', z.object({ id: str, preset: z.record(str, z.unknown()).nullable() })),
+  // The document passes through as received (no rebuild, so an own __proto__ key is refused, not dropped); core setPreset checks it.
+  op('setPreset', z.object({ id: str, preset: presetDocSchema.nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({

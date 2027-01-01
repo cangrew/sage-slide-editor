@@ -403,11 +403,14 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
-/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
-const isFiniteJson = (v: unknown): boolean =>
-  typeof v === 'number' ? Number.isFinite(v)
-    : Array.isArray(v) ? v.every(isFiniteJson)
-    : isObj(v) ? Object.values(v).every(isFiniteJson)
+/** Nesting bound for untrusted JSON args, matching core's preset MAX_DEPTH, so the walk below cannot overflow the stack. */
+const MAX_JSON_DEPTH = 32;
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null) and nesting stays within MAX_JSON_DEPTH. */
+const isFiniteJson = (v: unknown, depth = 0): boolean =>
+  depth > MAX_JSON_DEPTH ? false
+    : typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every((x) => isFiniteJson(x, depth + 1))
+    : isObj(v) ? Object.values(v).every((x) => isFiniteJson(x, depth + 1))
     : true;
 // t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
 const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
@@ -428,7 +431,7 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
   setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
   // Core setPreset checks the document itself (sage-preset/1 shape, safe CSS, limits) and refuses with bad-preset.
-  setPreset: { id: [true, isStr, 'a string'], preset: [true, nullable((v) => isObj(v) && isFiniteJson(v)), 'a preset object (finite numbers) or null'] },
+  setPreset: { id: [true, isStr, 'a string'], preset: [true, nullable((v) => isObj(v) && isFiniteJson(v)), `a preset object (finite numbers, nested at most ${MAX_JSON_DEPTH} deep) or null`] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },

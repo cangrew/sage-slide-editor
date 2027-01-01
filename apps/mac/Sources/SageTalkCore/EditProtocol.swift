@@ -266,8 +266,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setNotes(ref: String, notes: String?)
     /// Replaces the beat's builds array (steps as JSON objects); nil removes it, sent as an explicit null.
     case setBuilds(ref: String, builds: [JSONValue]?)
-    /// Adds or replaces the talk-local preset `id` (a sage-preset/1 document); nil removes it, sent as an explicit null.
-    case setPreset(id: String, preset: JSONValue?)
+    /// Adds or replaces the talk-local preset `id` (a sage-preset/1 document, always a JSON object); nil removes it, sent as an explicit null.
+    case setPreset(id: String, preset: [String: JSONValue]?)
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
@@ -335,7 +335,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setHold": self = .setHold(ref: try a.decode(String.self, forKey: .ref), hold: try a.decode(Double?.self, forKey: .hold))
         case "setNotes": self = .setNotes(ref: try a.decode(String.self, forKey: .ref), notes: try a.decode(String?.self, forKey: .notes))
         case "setBuilds": self = .setBuilds(ref: try a.decode(String.self, forKey: .ref), builds: try a.decode([JSONValue]?.self, forKey: .builds))
-        case "setPreset": self = .setPreset(id: try a.decode(String.self, forKey: .id), preset: try a.decode(JSONValue?.self, forKey: .preset))
+        case "setPreset": self = .setPreset(id: try a.decode(String.self, forKey: .id), preset: try a.decode([String: JSONValue]?.self, forKey: .preset))
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))

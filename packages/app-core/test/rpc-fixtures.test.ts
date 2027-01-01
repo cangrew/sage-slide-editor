@@ -123,6 +123,10 @@ describe('RPC fixtures', () => {
     expect(editOpTitle(removal)).toBe('Animation Preset');
     expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in' } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in', preset: [] } })).toThrow();
+    const proto = JSON.parse('{"op":"setPreset","args":{"id":"a","preset":{"__proto__":{"x":1},"id":"a"}}}');
+    expect(() => editOpSchema.parse(proto)).toThrow();
+    const kept = { op: 'setPreset', args: { id: 'a', preset: { id: 'a', calls: [{ fn: 'anim' }] } } };
+    expect(editOpSchema.parse(kept)).toStrictEqual(kept);
   });
 
   it('text style keys round-trip the fixture', () => {

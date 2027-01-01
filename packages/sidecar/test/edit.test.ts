@@ -388,6 +388,12 @@ describe('setPreset', () => {
     expect(check({ id: 'fly' })).toHaveLength(1);
   });
 
+  it('refuses an over-deep preset as a params problem instead of overflowing the stack', () => {
+    const deep = JSON.parse(`{"params":${'['.repeat(200_000)}0${']'.repeat(200_000)}}`);
+    expect(check({ id: 'fly', preset: deep })).toHaveLength(1);
+    expect(editParamCheckers['talk.edit']({ op: 'batch', args: { ops: [{ op: 'setPreset', args: { id: 'fly', preset: deep } }] } })).not.toEqual([]);
+  });
+
   it('add, replace and remove each revert byte for byte', () => {
     const add = computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } });
     const added = applyToTexts(before(), add.patches);
