@@ -65,7 +65,9 @@ function geometry(i: ComposeInsertIntent): Pick<InsertArgs, 'box' | 'arrow'> {
 }
 
 /** A fresh id under root, refused with bad-id when it is longer than the wire carries. */
-B  if (!elementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
+function freshId(talk: LoadedTalk, root: string, kind: ComposeIdIntent['kind'], rand?: () => number, taken = takenIds(talk)): string {
+  const id = placed(() => newElementId(root, kind, taken, rand));
+  if (!elementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
   return id;
 }
 

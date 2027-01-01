@@ -1570,7 +1570,39 @@ const COMPOSE_INSERT: ArgSpec = {
   text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
 };
 const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
-AB
+const isDeleteKey = (v: unknown) => elementId(v) || (isStr(v) && parseAddress(v) !== null);
+const COMPOSE_DELETE: ArgSpec = { intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, ids: [true, Array.isArray, 'an array'] };
+const checkComposeDelete = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DELETE),
+  ...(Array.isArray(v.ids) ? want(v.ids.length > 0, 'params.ids: expected at least one element id or address') : []),
+  ...(Array.isArray(v.ids) ? checkList(v.ids, 'params.ids', (x, at) => want(isDeleteKey(x), `${at}: expected an element id or address`)) : []),
+];
+const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
+const checkJsRef = (x: unknown, at: string) => shape(x, at, ['beat', 'file', 'range', 'method', 'sel'], [], (j) => [
+  ...strs(j, ['beat', 'file', 'method'], at), ...want(isRange(j.range), `${at}.range: expected [start, end]`),
+  ...want(j.sel === null || isStr(j.sel), `${at}.sel: expected a string or null`),
+]);
+const checkStepRef = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'sel'], [], (j) => [
+  ...strs(j, ['beat', 'sel'], at), ...want(isInt(j.index) && j.index >= 0, `${at}.index: expected an index`),
+]);
+const checkComposeDeleteResult = (r: unknown): Problems => shape(r, 'result', ['op', 'jsRefs'], ['stepRefs'], (v) => [
+  ...checkEditOp(v.op, 'result.op'),
+  ...want(isObj(v.op) && (v.op.op === 'batch' || v.op.op === 'deleteElement'), 'result.op: expected a batch or a deleteElement'),
+  ...(isObj(v.op) && v.op.op === 'batch' && isObj(v.op.args) && Array.isArray(v.op.args.ops) ? checkList(v.op.args.ops, 'result.op.args.ops', (o, at) => want(
+    isObj(o) && (o.op === 'setBuilds' || (o.op === 'deleteElement' && isObj(o.args) && elementId(o.args.id))), `${at}: expected a deleteElement by id or a setBuilds`)) : []),
+  ...checkList(v.jsRefs, 'result.jsRefs', checkJsRef),
+  ...(v.stepRefs === undefined ? [] : checkList(v.stepRefs, 'result.stepRefs', checkStepRef)),
+]);
+const COMPOSE_DUPLICATE: ArgSpec = {
+  intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, root: [false, elementId, 'an element id'],
+  ids: [false, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_BATCH_OPS && v.every(elementId), `1 to ${MAX_BATCH_OPS} element ids`],
+  html: [false, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+  dx: [false, isNum, 'a finite number'], dy: [false, isNum, 'a finite number'], steps: [false, isBool, 'a boolean'],
+};
+const checkComposeDuplicate = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DUPLICATE),
+  ...want('ids' in v ? !('html' in v) : 'html' in v && 'root' in v, 'params: a duplicate takes ids or html with a root'),
+];
 const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
   ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
@@ -1610,7 +1642,7 @@ export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Prob
   ]),
   'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
     ...strs(v, ['scene', 'root', 'html'], 'result'),
-    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a non-empty id`)),
     ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
     ...checkList(v.builds, 'result.builds', checkElementBuild),
   ]),

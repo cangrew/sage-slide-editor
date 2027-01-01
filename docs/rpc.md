@@ -533,10 +533,12 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
-  `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
+  `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
+  every element that starts inside `html` (so they may fall outside the `{id}` param pattern);
   `made` is its `data-made` value (null for hand-written markup); `builds` are the talk.json
-  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names the
-  element or a descendant.
+  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names one of
+  `ids` with a `#id` token (CSS escapes decoded; quoted strings and `[...]` attribute
+  selectors are skipped).
 - **assets.add.** The app reads the file the person chose and sends its bytes; the params have
   no path, so the sidecar never reads a path taken from RPC. `name` is used for the slug only
   and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
