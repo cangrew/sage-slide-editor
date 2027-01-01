@@ -26,6 +26,25 @@ export interface CanvasTextInfo {
   family: string;
 }
 
+/** An element's computed paint, as the canvas reports it under opts.build (stage px). */
+export interface CanvasPaint {
+  /** The background colour: "#rrggbb", or the browser's CSS colour when it has transparency. */
+  fill: string;
+  borderWidth: number;
+  borderStyle: string;
+  borderColor: string;
+  /** The top-left corner radius in px; null when the corner is elliptical. */
+  radius: number | null;
+  opacity: number;
+}
+
+/** One element sibling in canvas.js stack(id): its key (null when it has none), z-index and position. */
+export interface CanvasStackEntry {
+  id: string | null;
+  z: number | 'auto';
+  position: string;
+}
+
 /** The selected object as the canvas reports it (stage px). */
 export interface CanvasObject {
   id: string;
@@ -43,6 +62,14 @@ export interface CanvasObject {
   rect?: CanvasRect;
   /** Its computed text formatting. */
   text?: CanvasTextInfo;
+  /** Under opts.build: its class attribute ('' when none). */
+  cls?: string;
+  /** Under opts.build: its data-made ('app' or 'claude'); absent when it has none. */
+  made?: string;
+  /** Under opts.build: its computed paint. */
+  paint?: CanvasPaint;
+  /** Under opts.build: the id of its .scene; absent outside a scene. */
+  root?: string;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -115,10 +142,15 @@ const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.
 const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
 });
+const paintSchema = z.object({
+  fill: z.string(), borderWidth: z.number(), borderStyle: z.string(), borderColor: z.string(), radius: z.number().nullable(), opacity: z.number(),
+});
+const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.number(), z.literal('auto')]), position: z.string() }));
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
+  cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -130,14 +162,24 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, ...rest } = r.data;
   return {
     ...rest,
+    ...(cls != null ? { cls } : {}),
+    ...(made != null ? { made } : {}),
+    ...(paint != null ? { paint } : {}),
+    ...(root != null ? { root } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
     ...(info != null ? { text: info } : {}),
   };
+}
+
+/** Parses canvas.js stack(id)'s result (undefined when it is not one). */
+export function parseCanvasStack(body: unknown): CanvasStackEntry[] | undefined {
+  const r = stackSchema.safeParse(body);
+  return r.success ? r.data : undefined;
 }
 
 /** Parses a `{kind: 'canvas', type, ...}` message body (undefined for anything else). */
