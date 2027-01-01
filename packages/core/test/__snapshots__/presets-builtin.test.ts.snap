@@ -620,7 +620,6 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
     {
       "at": 0,
       "dur": 1.2,
-      "ease": "linear",
       "fn": "type",
       "kf": [
         {
