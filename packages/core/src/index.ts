@@ -3,6 +3,7 @@
 export { FORMAT_VERSION, SpineSchema, BeatSchema, ChapterSchema, PublicSchema, DEFAULT_HOLD_PAD, DEFAULT_TAIL, parseSpine } from './schema.ts';
 export type { TalkSpine, ChapterSpec, BeatSpec, BeatInput, PublicSpec } from './schema.ts';
 export { BUILD_EFFECTS, STEP_KEYS, checkBuildStep, type BuildEffect, type BuildStepCheck } from './builds.ts';
+export { nextChapterStart, findSteps, insertLifetimeOps, removeStepsOps, copyStepsOps, ENTRANCE_PRESET, EXIT_PRESET, LIFETIME_DUR, type BuildsEdit, type FoundStep } from './compose.ts';
 export { diag, formatDiagnostic, hasErrors, lineCol, type Diagnostic, type Severity } from './diagnostics.ts';
 export { loadTalk, loadTalkFrom, diskHost, memoryHost, motionPath, talkFiles, SPINE_FILE } from './load.ts';
 export type { LoadedTalk, SourceFile, FileHost, ChapterSources } from './load.ts';
