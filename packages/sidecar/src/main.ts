@@ -111,7 +111,8 @@ themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
 
 // --- Presets (sage-preset/1) ------------------------------------------------------------------
-// No talk needed: with none open the talk scope is empty. expand skips the queue (the preview).
+// No talk needed: with none open the talk scope is empty. expand skips the queue (the preview);
+// the writes are queued and touch only the library folder.
 const presets = new PresetReader(new PresetLibrary(), async () =>
   session.root && session.kind === 'beatFormat' ? ((await session.spine()) as { presets?: unknown }).presets : undefined);
 function presetMethod<M extends PresetMethodName>(name: M, fn: (params: never) => unknown) {
@@ -125,6 +126,9 @@ function presetMethod<M extends PresetMethodName>(name: M, fn: (params: never) =
 presetMethod('presets.list', () => presets.list());
 presetMethod('presets.get', (p) => presets.get(p));
 presetMethod('presets.expand', (p) => presets.expand(p));
+presetMethod('presets.save', (p) => presets.save(p));
+presetMethod('presets.import', (p) => presets.importText(p));
+presetMethod('presets.export', (p) => presets.exportText(p));
 
 // --- Claude bridge (Phase 4) ---------------------------------------------------------------
 // One bridge per open talk, created on the first claude.* call and closed with the talk.

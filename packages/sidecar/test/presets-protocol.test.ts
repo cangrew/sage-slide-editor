@@ -65,6 +65,15 @@ describe('presets validators reject drift', () => {
     expect(presetParamCheckers['presets.expand']({ id: 'fly-in', scope: 'builtin', params: [1] })).toEqual(['params.params: expected an object']);
     expect(presetParamCheckers['presets.expand']({ id: 'fly-in', scope: 'builtin', dur: 0 })).toEqual(['params.dur: expected seconds in (0, 60]']);
   });
+  it('check the write params', () => {
+    expect(presetParamCheckers['presets.save']({ doc: 'x', replace: false })).toEqual(['params.doc: expected an object']);
+    expect(presetParamCheckers['presets.save']({ doc: doc() })).toEqual(["params: missing 'replace'", 'params.replace: expected a boolean']);
+    expect(presetParamCheckers['presets.import']({ text: 'x'.repeat(64 * 1024 + 1) })).toEqual(['params.text: expected at most 64 KB of text']);
+    expect(presetParamCheckers['presets.import']({ path: '/tmp/x.sagepreset' })).toEqual(["params: missing 'text'", "params: unexpected 'path'", 'params.text: expected a string']);
+    expect(presetParamCheckers['presets.export']({ id: 'fly-in', scope: 'disk' })).toEqual(['params.scope: bad value']);
+    expect(presetResultCheckers['presets.export']({ text: '{}', filename: '../fly-in.sagepreset' })).toEqual(['result.filename: expected <id>.sagepreset']);
+    expect(presetResultCheckers['presets.save']({ id: 'fly-in', scope: 'builtin', doc: doc(), path: '/p/fly-in.sagepreset' })).toEqual(['result.scope: expected library']);
+  });
   it('bad results', () => {
     expect(presetResultCheckers['presets.get']({ id: 'fly-in', scope: 'builtin', doc: { ...doc(), calls: [] } })[0]).toMatch(/^result\.doc\.calls/);
     expect(presetResultCheckers['presets.get']({ id: 'fly-in', scope: 'library', doc: doc(), path: 'fly-in.sagepreset' })).toEqual(['result.path: expected an absolute .sagepreset path']);
@@ -224,5 +233,30 @@ describe('presets.* handlers', () => {
     } finally {
       fs.writeFileSync(file, good);
     }
+  });
+  it('saves a preset that the list then shows, and refuses its id again without replace', async () => {
+    const saved = await ok('presets.save', { doc: talkDoc('bounce', { name: 'Bounce' }), replace: false });
+    expect(saved).toMatchObject({ id: 'bounce', scope: 'library', path: path.join(fs.realpathSync(lib), 'bounce.sagepreset') });
+    expect(ids(await ok('presets.list'))).toContain('library:bounce');
+    const again = await call('presets.save', { doc: talkDoc('bounce', {}), replace: false });
+    expect(again.error?.code).toBe(PresetErrorCode.PresetInvalid);
+    expect(await ok('presets.save', { doc: talkDoc('bounce', { name: 'Bounce 2' }), replace: true })).toMatchObject({ doc: { name: 'Bounce 2' } });
+  });
+
+  it('exports fly-in as the fixture says, and importing it back gives a renamed id', async () => {
+    const exported = await ok('presets.export', { id: 'fly-in', scope: 'builtin' });
+    expect(exported).toEqual((load('presets.export.response.json') as { result: unknown }).result);
+    const imported = await ok('presets.import', { text: exported.text });
+    expect(imported).toMatchObject({ id: 'fly-in-2', scope: 'library', doc: { ...flyIn(), id: 'fly-in-2' } });
+    expect(ids(await ok('presets.list'))).toContain('library:fly-in-2');
+  });
+
+  it('answers an invalid preset with PresetInvalid and over-size import text with InvalidParams', async () => {
+    for (const [method, params] of [['presets.save', { doc: { format: 'sage-preset/1' }, replace: false }], ['presets.import', { text: '{"format": "sage-preset/1"}' }], ['presets.import', { text: 'not json' }], ['presets.export', { id: 'nope', scope: 'library' }]] as const) {
+      const { error } = await call(method, params);
+      expect(error?.code, `${method} ${JSON.stringify(params)}`).toBe(PresetErrorCode.PresetInvalid);
+      expect(error?.data?.problems?.length).toBeGreaterThan(0);
+    }
+    expect((await call('presets.import', { text: 'x'.repeat(64 * 1024 + 1) })).error?.code).toBe(-32602);
   });
 });

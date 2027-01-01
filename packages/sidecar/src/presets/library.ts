@@ -77,7 +77,7 @@ function parseText(text: string, file: string, id: string): string | PresetEntry
 }
 
 /** The canonical file text of a preset: 2-space JSON in schema key order, with a final newline. */
-const canonical = (doc: Preset) => `${JSON.stringify(doc, null, 2)}\n`;
+export const canonical = (doc: Preset) => `${JSON.stringify(doc, null, 2)}\n`;
 
 /** Raised when replace is false and the file appeared after the id check. */
 class IdTakenError extends PresetWriteError {}

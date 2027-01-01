@@ -1,4 +1,5 @@
-// presets/rpc.ts: the presets.* read methods (docs/rpc.md "Presets") over PresetLibrary. The talk's
+// presets/rpc.ts: the presets.* methods (docs/rpc.md "Presets") over PresetLibrary. Writes go only
+// into the library folder; import and export carry text, so the main process owns every other file. The talk's
 // presets member comes from talkPresets, which gives undefined when no talk is open, so list and
 // the built-in and library scopes work without a talk. A talk.json that cannot be read (mid-save,
 // say) counts as no talk presets, with the reason in the list problems.
@@ -6,9 +7,10 @@ import { expandPreset, parsePreset, type Preset } from '@sage/core';
 import {
   MAX_PRESET_ID, PresetErrorCode, RpcError,
   type PresetSummary, type PresetWireScope, type PresetsExpandParams, type PresetsExpandResult,
-  type PresetsGetParams, type PresetsGetResult, type PresetsListResult,
+  type PresetsExportResult, type PresetsGetParams, type PresetsGetResult, type PresetsImportParams,
+  type PresetsListResult, type PresetsSaveParams, type PresetsWriteResult,
 } from '../protocol.ts';
-import type { PresetEntry, PresetLibrary } from './library.ts';
+import { PRESET_EXT, PresetWriteError, canonical, type PresetEntry, type PresetLibrary } from './library.ts';
 
 /** The open talk's raw talk.json presets member, or undefined with no talk open. May throw. */
 export type TalkPresets = () => Promise<unknown>;
@@ -26,6 +28,25 @@ function withinIdLimit(entries: PresetEntry[]): { kept: PresetEntry[]; problems:
 }
 
 const invalid = (field: string, message: string) => new RpcError(PresetErrorCode.PresetInvalid, message, { problems: [`${field}: ${message}`] });
+
+/** Refuses an id over MAX_PRESET_ID before anything is written (list would skip its file). */
+function checkIdLength(raw: unknown): void {
+  const id = typeof raw === 'object' && raw !== null ? (raw as { id?: unknown }).id : undefined;
+  if (typeof id === 'string' && id.length > MAX_PRESET_ID) throw invalid('doc.id', TOO_LONG);
+}
+
+const parsedOrNull = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
+
+/** A refused write as PresetInvalid, with parsePreset's problems when it has them. */
+function written(write: () => PresetEntry): PresetsWriteResult {
+  try {
+    const e = write();
+    return { id: e.id, scope: 'library', doc: e.doc, path: e.path! };
+  } catch (err) {
+    if (!(err instanceof PresetWriteError)) throw err;
+    throw new RpcError(PresetErrorCode.PresetInvalid, err.message, { problems: err.problems.length ? err.problems : [`doc: ${err.message}`] });
+  }
+}
 
 function summary({ id, scope, doc, path }: PresetEntry): PresetSummary {
   const { name, category, dur, description, made } = doc;
@@ -55,6 +76,21 @@ export class PresetReader {
   async expand(p: PresetsExpandParams): Promise<PresetsExpandResult> {
     const doc = p.doc === undefined ? (await this.get({ id: p.id!, scope: p.scope as PresetWireScope })).doc : this.draft(p.doc);
     return expandPreset(doc, { ...(p.params ? { params: p.params } : {}), ...(p.dur === undefined ? {} : { dur: p.dur }) });
+  }
+
+  save({ doc, replace }: PresetsSaveParams): PresetsWriteResult {
+    checkIdLength(doc);
+    return written(() => this.library.save(doc, replace));
+  }
+
+  importText({ text }: PresetsImportParams): PresetsWriteResult {
+    checkIdLength(parsedOrNull(text));
+    return written(() => this.library.importText(text));
+  }
+
+  async exportText(p: PresetsGetParams): Promise<PresetsExportResult> {
+    const { doc } = await this.get(p);
+    return { text: canonical(doc), filename: `${p.id}${PRESET_EXT}` };
   }
 
   private async talk(): Promise<{ raw: unknown; problem?: string }> {
