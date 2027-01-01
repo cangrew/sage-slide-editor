@@ -11,7 +11,10 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import {
+  CATEGORIES, MAX_SECONDS, PRESET_ID, RELATIVE_PROPS, parsePreset, parseTheme,
+  type LoweredCall, type Preset, type PresetScope, type Theme,
+} from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -1341,4 +1344,126 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
     ...strList(f.styles, `${at}.styles`),
     ...fontFiles(f.files, `${at}.files`, 'assets/fonts/'),
   ]))),
+};
+
+// =======================================================================================
+// Presets (sage-preset/1): the built-in, talk and personal library presets the Timing picker
+// offers, one document, and its expansion into the calls the runtime and the preview play.
+// Fixtures: tests/rpc/presets/ (a subfolder: the Mac app has no preset UI), checked by
+// presets-protocol.test.ts and app-core's preset-protocol.ts. Implementation: src/presets/.
+// =======================================================================================
+
+/** Where a preset lives: built into the app, the open talk's presets member, or the personal library. */
+export type PresetWireScope = PresetScope | 'library';
+export const PRESET_SCOPES: readonly PresetWireScope[] = ['builtin', 'talk', 'library'];
+
+export interface PresetSummary {
+  id: string;
+  scope: PresetWireScope;
+  name: string;
+  category: Preset['category'];
+  dur: number;
+  description?: string;
+  made?: 'app' | 'claude';
+  /** Library presets: the absolute .sagepreset file. */
+  path?: string;
+}
+export interface PresetsListResult {
+  /** Built-in, then talk, then library presets; a talk preset shadows a built-in of the same id. */
+  presets: PresetSummary[];
+  /** The talk's presets member: `presets.<id>.field: message` for documents that do not parse. */
+  problems: string[];
+  /** Library files skipped, and why. */
+  notes: string[];
+}
+export interface PresetsGetParams { id: string; scope: PresetWireScope }
+export interface PresetsGetResult { id: string; scope: PresetWireScope; doc: Preset; path?: string }
+export interface PresetsExpandParams {
+  /** A preset by id and scope, or ... */
+  id?: string;
+  scope?: PresetWireScope;
+  /** ... a draft document (the preset editor). Exactly one of id, doc. */
+  doc?: unknown;
+  /** Step overrides; bad values fall back to defaults with a problem. */
+  params?: Record<string, unknown>;
+  dur?: number;
+}
+export interface PresetsExpandResult {
+  /** null when any call fails to evaluate (problems say why). */
+  calls: LoweredCall[] | null;
+  problems: string[];
+}
+
+export interface PresetMethods {
+  /** Works with no talk open (built-in and library presets only). */
+  'presets.list': { params: Empty | undefined; result: PresetsListResult };
+  /** PresetInvalid when no preset has that id in that scope. */
+  'presets.get': { params: PresetsGetParams; result: PresetsGetResult };
+  /** PresetInvalid (data.problems) for an unknown id or a doc that does not parse. */
+  'presets.expand': { params: PresetsExpandParams; result: PresetsExpandResult };
+}
+export type PresetMethodName = keyof PresetMethods;
+export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = ['presets.list', 'presets.get', 'presets.expand'];
+/** The preview expands on every debounced change, so it must not wait behind a build. list and get
+ *  are queued so they see the talk's presets after an earlier edit. */
+export const PRESET_CONCURRENT: readonly PresetMethodName[] = ['presets.expand'];
+
+export const PresetErrorCode = {
+  /** An unknown preset id, or a document that is not valid sage-preset/1. data.problems. */
+  PresetInvalid: -32040,
+} as const;
+
+const presetId = (v: unknown) => typeof v === 'string' && PRESET_ID.test(v);
+const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
+const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
+const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
+  ...want(presetId(v.id), `${at}.id: expected a preset id`),
+  ...oneOf(v.scope, PRESET_SCOPES, `${at}.scope`),
+  ...want(v.path === undefined || presetPath(v.path), `${at}.path: expected an absolute .sagepreset path`),
+];
+const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
+  ...checkScopeAndPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
+  ...oneOf(s.category, CATEGORIES, `${at}.category`),
+  ...want(isNum(s.dur) && s.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(s.made === undefined || s.made === 'app' || s.made === 'claude', `${at}.made: bad value`),
+]);
+const kfValues = (k: unknown) => isObj(k) && Object.values(k).every((x) => isNum(x) || isStr(x));
+const checkLoweredCall = (x: unknown, at: string) => shape(x, at, ['fn', 'at', 'dur', 'kf', 'kind', 'rel'], ['sub', 'ease', 'stagger'], (c) => [
+  ...oneOf(c.fn, ['anim', 'draw', 'type', 'in', 'out', 'show', 'hide', 'set'], `${at}.fn`),
+  ...want(isNum(c.at) && isNum(c.dur), `${at}.at/dur: expected numbers`),
+  ...checkList(c.kf, `${at}.kf`, (k, a) => want(kfValues(k), `${a}: expected numbers and strings`)),
+  ...oneOf(c.kind, CATEGORIES, `${at}.kind`),
+  ...checkList(c.rel, `${at}.rel`, (r, a) => oneOf(r, RELATIVE_PROPS, a)),
+  ...optStrAt(c, 'sub', at), ...optStrAt(c, 'ease', at),
+  ...want(c.stagger === undefined || isNum(c.stagger), `${at}.stagger: expected a number`),
+]);
+
+export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Problems } = {
+  'presets.list': (p) => checkEmpty(p),
+  'presets.get': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
+  'presets.expand': (p) => shape(p, 'params', [], ['id', 'scope', 'doc', 'params', 'dur'], (v) => {
+    if ((v.id === undefined) === (v.doc === undefined)) return ['params: expected exactly one of id, doc'];
+    return [
+      ...(v.doc === undefined ? checkScopeAndPath(v, 'params') : [
+        ...want(isObj(v.doc), 'params.doc: expected an object'),
+        ...want(v.scope === undefined, 'params.scope: only with id'),
+      ]),
+      ...want(v.params === undefined || isObj(v.params), 'params.params: expected an object'),
+      ...want(v.dur === undefined || (isNum(v.dur) && v.dur > 0 && v.dur <= MAX_SECONDS), `params.dur: expected seconds in (0, ${MAX_SECONDS}]`),
+    ];
+  }),
+};
+
+export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Problems } = {
+  'presets.list': (r) => shape(r, 'result', ['presets', 'problems', 'notes'], [], (v) => [
+    ...checkList(v.presets, 'result.presets', checkSummary),
+    ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
+  ]),
+  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], (v) => [
+    ...checkScopeAndPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+  ]),
+  'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
+    ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
+    ...strList(v.problems, 'result.problems'),
+  ]),
 };
