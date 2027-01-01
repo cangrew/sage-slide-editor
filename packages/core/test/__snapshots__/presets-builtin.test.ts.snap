@@ -44,6 +44,61 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       ],
     },
   ],
+  "blur-out": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "blur(12px)",
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "dim": [
+    {
+      "at": 0,
+      "dur": 0.5,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 1,
+        },
+        {
+          "opacity": 0.4,
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "disappear": [
+    {
+      "at": 0,
+      "dur": 0.01,
+      "ease": "steps(1, start)",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
   "draw-line": [
     {
       "at": 0,
@@ -122,6 +177,23 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       ],
     },
   ],
+  "fade-out": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
   "fly-in": [
     {
       "at": 0,
@@ -142,6 +214,213 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       "rel": [
         "opacity",
       ],
+    },
+  ],
+  "fly-out": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "-200px 0px",
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "glow": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "blur(0px)",
+        },
+        {
+          "filter": "blur(0px) drop-shadow(0px 0px 16px #ffd54a)",
+        },
+        {
+          "filter": "blur(0px)",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [],
+    },
+  ],
+  "grow": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "scale": 1,
+        },
+        {
+          "scale": "1.2",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "scale",
+      ],
+    },
+  ],
+  "path-arc": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "translate": "0px 0px",
+        },
+        {
+          "offset": 0.25,
+          "translate": "75px -90px",
+        },
+        {
+          "offset": 0.5,
+          "translate": "150px -120px",
+        },
+        {
+          "offset": 0.75,
+          "translate": "225px -90px",
+        },
+        {
+          "offset": 1,
+          "translate": "300px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-custom": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "translate": "0px 0px",
+        },
+        {
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-line": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "translate": "0px 0px",
+        },
+        {
+          "translate": "200px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-loop": [
+    {
+      "at": 0,
+      "dur": 1.2,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "translate": "0px 0px",
+        },
+        {
+          "offset": 0.125,
+          "translate": "56.568px -23.432px",
+        },
+        {
+          "offset": 0.25,
+          "translate": "80px -80px",
+        },
+        {
+          "offset": 0.375,
+          "translate": "56.568px -136.568px",
+        },
+        {
+          "offset": 0.5,
+          "translate": "0px -160px",
+        },
+        {
+          "offset": 0.625,
+          "translate": "-56.568px -136.568px",
+        },
+        {
+          "offset": 0.75,
+          "translate": "-80px -80px",
+        },
+        {
+          "offset": 0.875,
+          "translate": "-56.568px -23.432px",
+        },
+        {
+          "offset": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
+    },
+  ],
+  "path-zigzag": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "offset": 0,
+          "translate": "0px 0px",
+        },
+        {
+          "offset": 0.25,
+          "translate": "75px -60px",
+        },
+        {
+          "offset": 0.5,
+          "translate": "150px 0px",
+        },
+        {
+          "offset": 0.75,
+          "translate": "225px -60px",
+        },
+        {
+          "offset": 1,
+          "translate": "300px 0px",
+        },
+      ],
+      "kind": "path",
+      "rel": [],
     },
   ],
   "pop": [
@@ -174,6 +453,29 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       ],
     },
   ],
+  "pulse": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "scale": 1,
+        },
+        {
+          "scale": "1.1",
+        },
+        {
+          "scale": 1,
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "scale",
+      ],
+    },
+  ],
   "rise": [
     {
       "at": 0,
@@ -193,6 +495,106 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       "kind": "entrance",
       "rel": [
         "opacity",
+      ],
+    },
+  ],
+  "shake": [
+    {
+      "at": 0,
+      "dur": 0.5,
+      "ease": "linear",
+      "fn": "anim",
+      "kf": [
+        {
+          "translate": "0px 0px",
+        },
+        {
+          "translate": "-10px 0px",
+        },
+        {
+          "translate": "10px 0px",
+        },
+        {
+          "translate": "-10px 0px",
+        },
+        {
+          "translate": "10px 0px",
+        },
+        {
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [],
+    },
+  ],
+  "sink": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "translate": "0px 40px",
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
+  "spin": [
+    {
+      "at": 0,
+      "dur": 1,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "rotate": "0deg",
+        },
+        {
+          "rotate": "360deg",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "rotate",
+      ],
+    },
+  ],
+  "teeter": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "rotate": "0deg",
+        },
+        {
+          "rotate": "-8deg",
+        },
+        {
+          "rotate": "8deg",
+        },
+        {
+          "rotate": "-8deg",
+        },
+        {
+          "rotate": "8deg",
+        },
+        {
+          "rotate": "0deg",
+        },
+      ],
+      "kind": "emphasis",
+      "rel": [
+        "rotate",
       ],
     },
   ],
@@ -259,6 +661,27 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
       ],
     },
   ],
+  "wipe-out": [
+    {
+      "at": 0,
+      "dur": 0.8,
+      "ease": "inOut",
+      "fn": "anim",
+      "kf": [
+        {
+          "clipPath": "inset(0% 0% 0% 0%)",
+        },
+        {
+          "clipPath": "inset(0% 100% 0% 0%)",
+          "opacity": 0,
+        },
+      ],
+      "kind": "exit",
+      "rel": [
+        "opacity",
+      ],
+    },
+  ],
   "words-rise": [
     {
       "at": 0,
@@ -318,6 +741,25 @@ exports[`built-in presets > expands to the same calls as before 1`] = `
         },
       ],
       "kind": "entrance",
+      "rel": [
+        "opacity",
+        "scale",
+      ],
+    },
+  ],
+  "zoom-out": [
+    {
+      "at": 0,
+      "dur": 0.6,
+      "ease": "in",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "scale": "0.5",
+        },
+      ],
+      "kind": "exit",
       "rel": [
         "opacity",
         "scale",

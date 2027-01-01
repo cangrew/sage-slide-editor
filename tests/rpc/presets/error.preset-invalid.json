@@ -3,9 +3,9 @@
   "id": 33,
   "error": {
     "code": -32040,
-    "message": "no builtin preset \"fly-out\"",
+    "message": "no builtin preset \"bounce-out\"",
     "data": {
-      "problems": ["id: no builtin preset \"fly-out\""]
+      "problems": ["id: no builtin preset \"bounce-out\""]
     }
   }
 }
