@@ -1,8 +1,9 @@
-// edit-html.ts — scene edits on source text: setText, setStyle, setAttr. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, setArrow. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit } from './patch.ts';
+import { arrowParts, readArrow, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec } from './primitives.ts';
+import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
@@ -199,6 +200,70 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
   if (loc) return edit(scene, [loc.startOffset, loc.endOffset], `style="${escAttr(next, '"')}"`);
   const at = insertPoint(text, el);
   return edit(scene, [at, at], ` style="${escAttr(next, '"')}"`);
+}
+
+export interface ArrowProps {
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head?: ArrowHead | undefined;
+  width?: number | undefined;
+}
+
+/** The value range of attribute `name` on `el`; an arrow without it was hand edited. */
+function arrowAttrValue(scene: SourceFile, el: SceneElement, name: string): { start: number; end: number } {
+  const loc = el.loc.attrs?.[name];
+  const vr = loc ? attrValueRange(scene.text, loc) : null;
+  if (!vr) throw new EditError('arrow-edited', `#${el.id} has no ${name} value; it was edited by hand`);
+  return vr;
+}
+
+function newArrowParts(from: ArrowPoint, to: ArrowPoint, opts: { head: ArrowHead; width: number }): ArrowParts {
+  try {
+    return arrowParts(from, to, opts);
+  } catch (e) {
+    throw new EditError('bad-arrow', (e as Error).message);
+  }
+}
+
+/**
+ * Move the endpoints of the x-arrow #id (and change its head or width when given), as one
+ * edit: the box through its inline style, viewBox and data-head, and the generated inside.
+ * Every other attribute is kept. Refuses 'not-arrow' and 'arrow-edited' (hand-edited insides).
+ */
+export function setArrow(scene: SourceFile, id: string, props: ArrowProps): Edit {
+  const el = byId(scene, id), text = scene.text;
+  if (!el.attrs.get('class')?.split(/\s+/).includes('x-arrow')) throw new EditError('not-arrow', `#${id} is not an arrow`);
+  const st = el.loc.startTag, et = el.loc.endTag;
+  const cur = st && et ? readArrow(text.slice(st.startOffset, et.endOffset)) : null;
+  if (!st || !et || !cur) throw new EditError('arrow-edited', `#${id} was edited by hand; edit its markup instead`);
+  const head = props.head ?? cur.head;
+  const parts = newArrowParts(props.from, props.to, { head, width: props.width ?? cur.width });
+  const style = arrowAttrValue(scene, el, 'style');
+  const { x, y, w, h } = parts.box;
+  const ranges: [{ start: number; end: number }, string][] = [
+    [arrowAttrValue(scene, el, 'data-head'), head],
+    [arrowAttrValue(scene, el, 'viewbox'), parts.viewBox],
+    [style, patchStyle(text.slice(style.start, style.end), { left: x, top: y, width: w, height: h })],
+    [{ start: st.endOffset, end: et.startOffset }, parts.inner],
+  ];
+  const patches = ranges.map(([r, newText]) => ({ file: scene.path, range: [r.start, r.end] as [number, number], newText }));
+  checkArrowResult(text.slice(st.startOffset, et.endOffset), st.startOffset, patches, { from: props.from, to: props.to, head, width: props.width ?? cur.width });
+  return makeEdit({ [scene.path]: text }, patches);
+}
+
+/**
+ * Refuse 'arrow-edited' unless the patched element reads back as the arrow asked for. patchStyle
+ * edits raw style text (the last declaration of a name) while readArrow reads the decoded style
+ * (the first), so an entity-written or repeated left/top would otherwise leave a misplaced arrow.
+ */
+function checkArrowResult(slice: string, at: number, patches: readonly Patch[], want: ArrowSpec): void {
+  const local = patches.map((p) => ({ ...p, range: [p.range[0] - at, p.range[1] - at] as [number, number] }));
+  const got = readArrow(applyPatches(slice, local));
+  const r = (p: ArrowPoint) => ({ x: Math.round(p.x * 100) / 100 || 0, y: Math.round(p.y * 100) / 100 || 0 });
+  const same = (a: ArrowPoint, b: ArrowPoint) => a.x === b.x && a.y === b.y;
+  if (!got || !same(got.from, r(want.from)) || !same(got.to, r(want.to)) || got.head !== want.head || got.width !== want.width) {
+    throw new EditError('arrow-edited', 'the arrow\'s style was edited by hand; edit its markup instead');
+  }
 }
 
 // ---------------------------------------------------------------------------------------

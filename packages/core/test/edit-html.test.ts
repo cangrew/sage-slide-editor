@@ -2,7 +2,8 @@
 // bytes inside the target range change, and apply-then-inverse restores the original.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
+import { patchStyle, setArrow, setAttr, setStyle, setText } from '../src/edit-html.ts';
+import { readArrow, template } from '../src/primitives.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
 import { applyPatches, type Edit } from '../src/patch.ts';
@@ -152,5 +153,51 @@ describe('setAttr', () => {
     expect(() => setAttr(file('<p id="a">x</p>'), 'a', 'x y', 'v')).toThrow(/bad attribute name/);
     expect(() => setAttr(file('<p id="a" hidden title="hidden" hidden>x</p>'), 'a', 'hidden', null)).toThrow(/repeats the hidden/);
     expect(setAttr(file('<p id="a" hidden title="hidden">x</p>'), 'a', 'hidden', null).patches).toHaveLength(1);
+  });
+});
+
+describe('setArrow', () => {
+  const arrow = template('arrow', { id: 'A', from: { x: 200, y: 300 }, to: { x: 600, y: 300 } })
+    .replace(' style="', ' data-name="Flow" data-locked style="opacity:0.5;')
+    .replace('color:var(--ink)', 'color:#c33');
+  const text = `<div class="scene">\n<p id="o">x</p>${arrow}\n</div>\n`;
+  const read = (t: string) => readArrow(t.slice(t.indexOf('<svg'), t.indexOf('</svg>') + 6));
+  const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+
+  it('moves each endpoint and flips direction, keeping head and width', () => {
+    for (const [from, to] of [[{ x: 250, y: 320 }, { x: 600, y: 300 }], [{ x: 200, y: 300 }, { x: 480, y: 120 }], [{ x: 600, y: 300 }, { x: 200, y: 300 }]]) {
+      const out = applyPatches(text, setArrow(file(text), 'A', { from: from!, to: to! }).patches);
+      expect(read(out)).toEqual({ from, to, head: 'end', width: 2 });
+    }
+  });
+  it('changes head and width only when given', () => {
+    const out = applyPatches(text, setArrow(file(text), 'A', { from: { x: 200, y: 300 }, to: { x: 600, y: 400 }, head: 'both', width: 4 }).patches);
+    expect(read(out)).toMatchObject({ head: 'both', width: 4 });
+    expect(target(out.replace('id="A"', 'id="T"')).attrs.get('data-head')).toBe('both');
+  });
+  it('is one edit whose inverse is exact, and keeps id, data-name, data-locked, colour and opacity', () => {
+    const e = setArrow(file(text), 'A', { from: { x: 100, y: 50 }, to: { x: 700, y: 500 } });
+    const out = applyPatches(text, e.patches);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+    const el = sceneElements(out).find((x) => x.id === 'A')!;
+    expect(el.attrs.get('data-name')).toBe('Flow');
+    expect(el.attrs.has('data-locked')).toBe(true);
+    expect(el.attrs.get('data-made')).toBe('app');
+    expect(el.attrs.get('style')).toMatch(/^opacity:0\.5;position:absolute;left:88px;top:38px;width:624px;height:474px;overflow:visible;color:#c33$/);
+    expect(out.startsWith('<div class="scene">\n<p id="o">x</p>')).toBe(true);
+  });
+  it('refuses a hand-edited arrow and a non-arrow element', () => {
+    const edited = text.replace('stroke-width="2"', 'stroke-width="2" stroke-dasharray="4"');
+    expect(code(() => setArrow(file(edited), 'A', { from: { x: 0, y: 0 }, to: { x: 9, y: 9 } }))).toBe('arrow-edited');
+    expect(code(() => setArrow(file(text), 'o', { from: { x: 0, y: 0 }, to: { x: 9, y: 9 } }))).toBe('not-arrow');
+    expect(code(() => setArrow(file(text), 'A', { from: { x: 5, y: 5 }, to: { x: 5, y: 5 } }))).toBe('bad-arrow');
+  });
+  it('refuses a style whose left or top setArrow could not rewrite where readArrow reads it', () => {
+    const entity = text.replace(';left:188px', ';&#108;eft:188px');
+    const duplicate = text.replace('style="opacity', 'style="left:0px;opacity');
+    for (const t of [entity, duplicate]) {
+      expect(read(t)).not.toBeNull();
+      expect(code(() => setArrow(file(t), 'A', { from: { x: 100, y: 100 }, to: { x: 300, y: 100 } }))).toBe('arrow-edited');
+    }
   });
 });
