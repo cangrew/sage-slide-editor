@@ -18,8 +18,17 @@ const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const count = z.number().int().nonnegative();
 const position = z.number().int().positive();
 const numOrNull = z.number().nullable();
+/** The sidecar's relPath: not empty, not absolute, no '..' segment. */
+const relPath = str.refine(
+  (v) => v.length > 0 && !v.startsWith('/') && !v.split('/').includes('..'), 'expected a talk-relative path');
 
-const cueLocSchema = z.object({ file: str, line: position, col: position }) satisfies z.ZodType<CueLoc>;
+type CueLock = NonNullable<Cue['lock']>;
+const CUE_LOCKS = ['loop', 'conditional', 'helper', 'absolute', 'computed', 'unparsed'] as const satisfies readonly CueLock[];
+/** Fails to compile when core adds a lock kind CUE_LOCKS does not list (the sidecar has the same guard). */
+const locksCovered: Exclude<CueLock, (typeof CUE_LOCKS)[number]> extends never ? true : never = true;
+void locksCovered;
+
+const cueLocSchema = z.object({ file: relPath, line: position, col: position }) satisfies z.ZodType<CueLoc>;
 
 const cueKeySchema = z.object({
   method: str, sel: str.nullable(), nth: count, text: str,
@@ -34,13 +43,13 @@ export const cueSchema = z.object({
   method: str,
   sel: str.nullable(),
   key: opt(cueKeySchema),
-  file: opt(str),
+  file: opt(relPath),
   range: opt(rangeSchema),
   count, calls: count,
   start: numOrNull, end: numOrNull,
   targets: z.array(str),
   loc: opt(cueLocSchema), beatLoc: opt(cueLocSchema),
-  lock: z.enum(['loop', 'conditional', 'helper', 'absolute', 'computed', 'unparsed']).nullable(),
+  lock: z.enum(CUE_LOCKS).nullable(),
   editable: z.array(str),
   opts: z.record(str, z.union([z.number(), str, z.boolean(), z.null()])),
   t: numOrNull, dur: numOrNull,
@@ -62,7 +71,7 @@ export const cuesParamsSchema = z.object({ ref: opt(str), target: opt(str) }) sa
 
 export const cuesResultSchema = z.object({
   cues: z.array(cueSchema),
-  digests: z.record(str, z.string().regex(/^[0-9a-f]{64}$/, 'expected a sha256 hex digest')),
+  digests: z.record(relPath, z.string().regex(/^[0-9a-f]{64}$/, 'expected a sha256 hex digest')),
 }).superRefine((r, ctx) => {
   r.cues.forEach((c, i) => {
     const problem = cueRowProblem(c);

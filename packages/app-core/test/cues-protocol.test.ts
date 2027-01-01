@@ -43,6 +43,21 @@ describe('cues protocol', () => {
     expect(C.cuesResultSchema.parse(withCue(bare)).cues).toHaveLength(1);
     const { build: _b, ...noStep } = bare;
     expect(() => C.cuesResultSchema.parse(withCue(noStep))).toThrow(/build rows need a step index/);
+    expect(() => C.cuesResultSchema.parse({ ...result, digests: {} })).toThrow(/no digest for 'beats\/tools.js'/);
+  });
+
+  it('rejects paths that are not talk-relative', () => {
+    const result = fixtureResult() as { cues: Record<string, unknown>[]; digests: Record<string, string> };
+    const js = result.cues.find((c) => c.origin === 'js')!;
+    const hex = 'a'.repeat(64);
+    const parse = (cue: Record<string, unknown>, digests: Record<string, string> = result.digests) =>
+      C.cuesResultSchema.parse({ cues: [cue], digests });
+    const bad = /expected a talk-relative path/;
+    expect(() => parse({ ...js, file: '../../etc/passwd' }, { '../../etc/passwd': hex })).toThrow(bad);
+    expect(() => parse({ ...js, file: '/abs.js' }, { '/abs.js': hex })).toThrow(bad);
+    expect(() => parse({ ...js, loc: { file: '/abs', line: 1, col: 1 } })).toThrow(bad);
+    expect(() => parse({ ...js, beatLoc: { file: 'a/../../b', line: 1, col: 1 } })).toThrow(bad);
+    expect(() => parse(js, { ...result.digests, '': hex })).toThrow(bad);
   });
 
   it('sends talk.cues through a fake client and decodes the rows', async () => {
