@@ -21,6 +21,16 @@
 //                                  and preset, an unknown effect, a bad start, t, dur, ease...),
 //                                  at the step in talk.json; the step is skipped
 //   build-step-unknown-key (warning)  a build step key no step or its effect reads
+//   preset-invalid (error)         a talk preset (spine presets member) that fails sage-preset/1,
+//                                  at presets.<id>; the preset is left out of the catalog. Also a
+//                                  valid one whose defaults do not expand (its steps then skip
+//                                  preset-param-invalid unless their own params or dur fix it)
+//   preset-shadows-builtin (info)  a talk preset whose id is also a built-in's, at presets.<id>
+//   preset-unknown (error)         a preset step naming no built-in or valid talk preset, at the
+//                                  step; the step is skipped
+//   preset-param-invalid (error/warning)  a preset step's params or dur the preset rejects, at the
+//                                  step: an error when the step is skipped, a warning when the
+//                                  preset fell back to its defaults
 //   asset-missing (error)          a scene/theme reference to a file that does not exist
 //   asset-not-in-build (warning)   a reference outside assets/ (the build copies assets/ only)
 //   notes-missing (warning)
@@ -41,6 +51,7 @@
 //   render-page-error (error)      the compiled film threw in the browser
 import { parse as parseJs } from 'acorn';
 import { checkBuildStep } from './builds.ts';
+import { BUILTIN_PRESETS, expandPreset, lowerPresetStep, presetCatalog, type PresetCatalog } from './presets/index.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { assetRefs, cssUrls, isLocalRef, sceneElements } from './html.ts';
 import { offsetOf } from './jsonast.ts';
@@ -96,12 +107,19 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
   const beatAt = (id: string, key?: string) => ({ ...at([...(beatPaths.get(id) ?? []), ...(key ? [key] : [])]), beat: id });
   const buildAt = (id: string, i: number) => ({ ...stepAt(talk, beatPaths.get(id) ?? [], i), beat: id });
 
+  // ---- talk presets (from the raw member, as record.ts builds its catalog) ----
+  const rawPresets = (talk.raw as { presets?: unknown } | null)?.presets;
+  const catalog = presetCatalog(rawPresets, BUILTIN_PRESETS).catalog;
+  D.push(...talkPresetDiagnostics(rawPresets, (id) => at(['presets', id])));
+
   // ---- build steps (the schema keeps any step object; checkBuildStep says what is wrong) ----
   for (const { id, path: p, builds } of spineBeats(spine)) builds.forEach((step, i) => {
     const where = { ...stepAt(talk, p, i), beat: id };
     const { errors, warnings } = checkBuildStep(step);
     for (const e of errors) D.push(diag('build-step-invalid', 'error', `build step ${i} of ${id}: ${e}`, where));
     for (const w of warnings) D.push(diag('build-step-unknown-key', 'warning', `build step ${i} of ${id}: ${w}`, where));
+    // A step checkBuildStep rejects is already reported and skipped; only a clean one is expanded.
+    if (!errors.length) D.push(...presetStepDiagnostics(step, catalog, `build step ${i} of ${id}`, where));
   });
 
   // ---- element ids across layers + scenes; assets ----
@@ -175,6 +193,36 @@ function spineBeats(spine: TalkSpine): { id: string; path: (string | number)[]; 
   const chapters = spine.chapters.flatMap((ch, ci) => ch.beats.map((b, bi) => ({ id: `${ch.id}.${b.id}`, path: ['chapters', ci, 'beats', bi], builds: b.builds ?? [] })));
   const pub = spine.public?.beats.map((b, bi) => ({ id: `${spine.public!.id ?? 'public'}.${b.id}`, path: ['public', 'beats', bi], builds: b.builds ?? [] })) ?? [];
   return [...chapters, ...pub].filter((b) => b.builds.length);
+}
+
+type Where = { file: string; text: string; offset: number };
+
+/**
+ * preset-invalid and preset-shadows-builtin for each talk preset, at presets.<id>. A non-object
+ * member and the reserved "__proto__" name are schema-ignored already (schema.ts), so skipped here.
+ */
+function talkPresetDiagnostics(raw: unknown, presetAt: (id: string) => Where): Diagnostic[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  return Object.entries(raw).filter(([id]) => id !== '__proto__').flatMap(([id, doc]) => {
+    const { catalog, problems, notes } = presetCatalog({ [id]: doc }, BUILTIN_PRESETS);
+    const entry = catalog.get(id);
+    const defaults = entry?.scope === 'talk' ? expandPreset(entry.doc).problems.map((m) => `presets.${id}: ${m}`) : [];
+    return [
+      ...[...problems, ...defaults].map((m) => diag('preset-invalid', 'error', m, presetAt(id))),
+      ...notes.map((m) => diag('preset-shadows-builtin', 'info', m, presetAt(id))),
+    ];
+  });
+}
+
+/** preset-unknown or preset-param-invalid for one checked preset step, at that step. */
+function presetStepDiagnostics(step: Record<string, unknown>, catalog: PresetCatalog, label: string, where: Where & { beat: string }): Diagnostic[] {
+  if (typeof step.preset !== 'string') return [];
+  if (!catalog.has(step.preset)) return [diag('preset-unknown', 'error', `${label}: "${step.preset}" is not a known preset`, where)];
+  const { calls, problems } = lowerPresetStep({ ...step, sel: String(step.sel ?? ''), preset: step.preset }, catalog);
+  // A preset whose own defaults fail is preset-invalid at presets.<id>; do not blame the step.
+  if (!calls && !expandPreset(catalog.get(step.preset)!.doc).calls) return [];
+  const severity = calls ? 'warning' : 'error';
+  return problems.map((m) => diag('preset-param-invalid', severity, `${label}: preset "${step.preset}": ${m}`, where));
 }
 
 function checkAsset(talk: LoadedTalk, ref: string, where: { file: string; text: string; offset: number }, D: Diagnostic[]) {
