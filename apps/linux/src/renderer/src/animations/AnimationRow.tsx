@@ -1,8 +1,9 @@
 // One row of the Animation pane (Direct Building B6.4, B6.5): the kind icon, the step's label and
 // target, its timeline bar, and up, down, remove and Play-from. A JS row is read-only: it shows
 // why it is locked and offers Ask Claude instead.
-import type { AnimationRow as Row } from '@sage/app-core/animation-model';
+import type { AnimationRow as Row, JsRow } from '@sage/app-core/animation-model';
 import type { Command } from '../../../shared/commands.ts';
+import { rightTabRequests } from '../App.tsx';
 import { send } from '../store.ts';
 import { askClaude, lockReason, rowView, type BarGeometry, type RowActions } from './animations-view.ts';
 
@@ -13,6 +14,12 @@ function Action({ cmds, label, glyph, disabled }: { cmds: readonly Command[] | n
     <button type="button" className="anim-action" aria-label={label} title={label} disabled={disabled || !cmds?.length}
       onClick={() => cmds?.forEach(send)}>{glyph}</button>
   );
+}
+
+/** Ask Claude shares the right pane with this one, so it also brings the Claude tab forward. */
+function askAbout(row: JsRow) {
+  send(askClaude(row));
+  rightTabRequests.dispatchEvent(new CustomEvent('show', { detail: 'claude' }));
 }
 
 export function AnimationRow({ row, bar, actions, canEdit }: Props) {
@@ -37,7 +44,7 @@ export function AnimationRow({ row, bar, actions, canEdit }: Props) {
       {row.origin === 'js' && (
         <span className="anim-lock">
           <span className="anim-lock-reason">{lockReason(row)}</span>
-          <button type="button" className="anim-ask" onClick={() => send(askClaude(row))}>Ask Claude</button>
+          <button type="button" className="anim-ask" onClick={() => askAbout(row)}>Ask Claude</button>
         </span>
       )}
     </li>

@@ -144,6 +144,8 @@ describe('row actions', () => {
     expect([last?.up, last?.down]).toStrictEqual([{ type: 'anim.move', ref: 'line.title', from: 4, to: 3 }, null]);
     const [end] = endRows([]);
     expect(rowActions(end!, { chapters, holds, start: 1 })?.play).toStrictEqual([{ type: 'film.seek', t: 3 }, { type: 'film.next' }]);
+    const tied: Hold[] = [holds[0]!, { ...holds[1]!, beat: 'line.other' }, { index: 3, at: 5, label: 'End', backup: false, beat: 'line.end' }];
+    expect(rowActions(end!, { chapters, holds: tied, start: 1 })?.play).toStrictEqual([{ type: 'film.seek', t: 6 }, { type: 'film.next' }]);
   });
 
   it('gives locked JS rows no actions, only their lock reason', () => {
@@ -164,5 +166,18 @@ describe('row actions', () => {
     const listed = askClaude(jsRowOf(jsCue({ sel: '.dots', loc: undefined })));
     expect(listed).not.toHaveProperty('id');
     expect(listed.cue).toStrictEqual({ beat: 'line.end', method: 'pulse', sel: '.dots', reason: 'Made by a helper function in beats/end.js', file: 'beats/end.js' });
+  });
+
+  it('takes the source line from the motion-file frame when a helper call points into lib/', () => {
+    const lib = { file: 'lib/fx.js', line: 40, col: 3 };
+    const helper = askClaude(jsRowOf(jsCue({ loc: lib, beatLoc: { file: 'beats/end.js', line: 7, col: 5 } })));
+    expect(helper.cue).toMatchObject({ file: 'beats/end.js', line: 7 });
+    const noFrame = askClaude(jsRowOf(jsCue({ loc: lib })));
+    expect(noFrame.cue).not.toHaveProperty('line');
+  });
+
+  it('fits an oversized selector and lock reason into the command schema', () => {
+    const long = askClaude(jsRowOf(jsCue({ sel: `.${'a'.repeat(600)}`, file: `beats/${'d/'.repeat(495)}end.js` })));
+    expect(() => commandSchema.parse(long)).not.toThrow();
   });
 });

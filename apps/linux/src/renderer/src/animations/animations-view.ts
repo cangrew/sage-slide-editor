@@ -122,11 +122,12 @@ export interface ActionContext {
   start: number;
 }
 
-/** The film time a beat starts at: the hold before its own, else 0. */
+/** The film time a beat starts at: the hold before its own in film order (tied times included),
+ *  else 0. */
 function beatStart(holds: readonly Hold[], beat: string): number | null {
-  const own = holds.find((h) => h.beat === beat);
-  if (!own) return null;
-  return Math.max(0, ...holds.filter((h) => h.at < own.at).map((h) => h.at));
+  const own = holds.findIndex((h) => h.beat === beat);
+  if (own < 0) return null;
+  return holds[own - 1]?.at ?? 0;
 }
 
 /** A build row's up, down, remove and Play-from commands; a JS row has none (it is read-only). */
@@ -153,13 +154,21 @@ export function lockReason(row: JsRow): string {
   return row.lock ? `${LOCK_REASONS[row.lock]} in ${where}` : `Written in ${where}`;
 }
 
-/** Ask Claude about a JS row: the cue topic with its beat, call, target, lock reason and source line. */
+/** claude.askAbout's limits on a cue's selector and lock reason. */
+const MAX_ASK_SEL = 512;
+const MAX_ASK_REASON = 1000;
+const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** Ask Claude about a JS row: the cue topic with its beat, call, target, lock reason and source line
+ *  (the call's frame in the motion file; a helper's loc points into lib/). */
 export function askClaude(row: JsRow): CommandOf<'claude.askAbout'> {
-  const { file, loc } = row.cue;
+  const { file, loc, beatLoc } = row.cue;
+  const at = beatLoc ?? loc;
   const id = animTarget(row.sel?.startsWith('#') ? { id: row.sel.slice(1) } : null);
   const cue = {
-    beat: row.beat, method: row.method, sel: row.sel ?? row.cue.targets[0] ?? 'unknown', reason: lockReason(row),
-    ...(file !== undefined ? { file } : {}), ...(file !== undefined && loc ? { line: loc.line } : {}),
+    beat: row.beat, method: row.method, sel: clip(row.sel ?? row.cue.targets[0] ?? 'unknown', MAX_ASK_SEL),
+    reason: clip(lockReason(row), MAX_ASK_REASON),
+    ...(file !== undefined ? { file } : {}), ...(file !== undefined && at?.file === file ? { line: at.line } : {}),
   };
   return { type: 'claude.askAbout', topic: 'cue', beat: row.beat, ...(id ? { id } : {}), cue };
 }
