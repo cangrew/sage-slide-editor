@@ -140,6 +140,15 @@ describe('compose duplicate', () => {
     expect(sceneEl('scenes/dfb.html', 'c4-x-box-0000')?.attrs.get('data-made')).toBe('claude');
   });
 
+  it('a paste into a root in another chapter copies no setBuilds', () => {
+    const { now, id } = inserted('box');
+    const r = compose(now, { intent: 'duplicate', ids: [id], root: 'c4' }, { rand: zero });
+    expect(opsOf(r).map((o) => o.op)).toEqual(['pasteElement']);
+    const html = (opsOf(r)[0]!.args as { html: string }).html;
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c4' })).map((o) => o.op)).toEqual(['pasteElement']);
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c5' })).map((o) => o.op)).toEqual(['pasteElement', 'setBuilds', 'setBuilds']);
+  });
+
   it('duplicating an arrow keeps it an arrow', () => {
     const { now, id } = inserted('arrow');
     const r = compose(now, { intent: 'duplicate', ids: [id] }, { rand: zero });
