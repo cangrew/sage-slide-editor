@@ -1,0 +1,79 @@
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { rowsForBeat, rowsForElement } from '../src/animation-model.ts';
+import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
+import { SpineSnapshot } from '../src/inspector.ts';
+import { fixtureJSON, rpcDir } from './support/fixtures.ts';
+
+const spine = (presets: Record<string, unknown>, beats: Record<string, readonly unknown[]>) =>
+  new SpineSnapshot([{
+    id: 'a', label: 'A',
+    beats: Object.entries(beats).map(([id, builds]) => ({ id, label: id, builds })),
+  }], presets);
+
+const jsCue = (over: Partial<Cue>): Cue => ({
+  beat: 'a.x', origin: 'js', method: 'in', sel: '#p', key: { method: 'in', sel: '#p', nth: 0, text: "B.in('#p')" },
+  file: 'beats/a.js', range: [0, 10], count: 1, calls: 1, start: 0, end: 1, targets: ['#p'],
+  lock: null, editable: ['t', 'method'], opts: {}, t: 0, dur: 1, opacity: true, ...over,
+});
+const cuesOf = (...cues: Cue[]): CuesResult => ({ cues, digests: {} });
+
+describe('rowsForBeat', () => {
+  it('merges build and JS rows in start order', () => {
+    const s = spine({}, { x: [{ sel: '#p', effect: 'out', t: 2 }, { sel: '#q', effect: 'show', t: 0.5 }] });
+    const rows = rowsForBeat(s, cuesOf(jsCue({ start: 1 }), jsCue({ start: 0, method: 'anim' })), 'a.x');
+    expect(rows.map((r) => [r.origin, r.label, r.start])).toStrictEqual([
+      ['js', 'anim', 0], ['build', 'Appear', 0.5], ['js', 'in', 1], ['build', 'Disappear', 2],
+    ]);
+  });
+
+  it('takes a build start from its build cue and puts unknown starts last', () => {
+    const s = spine({}, { x: [{ sel: '#p', effect: 'in', start: 'after', t: 0 }, { sel: '#q', effect: 'in', start: 'with', t: 0 }] });
+    const { key, file, range, ...js } = jsCue({ origin: 'build', start: 3 });
+    void [key, file, range];
+    const buildCue: Cue = { ...js, build: 0 };
+    const rows = rowsForBeat(s, cuesOf(buildCue), 'a.x');
+    expect(rows.map((r) => [r.origin, r.start, r.origin === 'build' ? r.index : -1])).toStrictEqual([['build', 3, 0], ['build', null, 1]]);
+  });
+
+  it('labels preset rows with their category and flags an unknown preset', () => {
+    const s = spine({ glow: { category: 'emphasis' } }, { x: [
+      { sel: '#p', preset: 'glow', t: 0 }, { sel: '#p', preset: 'fade', t: 1 }, { sel: '#p', preset: 'nope', t: 2 }, 7,
+    ] });
+    const rows = rowsForBeat(s, cuesOf(), 'a.x', new Map([['fade', 'entrance']]));
+    expect(rows.map((r) => r.origin === 'build' && [r.label, r.index, r.category, r.unknownPreset])).toStrictEqual([
+      ['glow', 0, 'emphasis', false], ['fade', 1, 'entrance', false], ['nope', 2, undefined, true],
+    ]);
+  });
+
+  it('marks the cues fixture JS rows locked or editable', () => {
+    const result = cuesResultSchema.parse((fixtureJSON('talk.cues.response.json', join(rpcDir, 'motion')) as { result: unknown }).result);
+    const s = new SpineSnapshot([{ id: 'tools', label: 'T', beats: [{ id: 'rr', label: 'RR' }] }]);
+    const rows = rowsForBeat(s, result, 'tools.rr').flatMap((r) => (r.origin === 'js' ? [r] : []));
+    const helper = rows.find((r) => r.method === 'B.lib.tools.tool')!;
+    expect([helper.lock, helper.editable]).toStrictEqual(['helper', false]);
+    const eye = rows.find((r) => r.sel === '#c5-eye')!;
+    expect([eye.lock, eye.editable, eye.label]).toStrictEqual([null, true, 'in']);
+    expect(rows.find((r) => r.sel === '#gl')!.editable).toBe(false);
+    expect(rows.map((r) => r.start)).toStrictEqual([...rows.map((r) => r.start)].sort((a, b) => a! - b!));
+  });
+});
+
+describe('rowsForElement', () => {
+  const s = spine({}, {
+    x: [{ sel: '#p', effect: 'in', t: 0 }, { sel: '#p .w', effect: 'in', t: 0 }, { sel: '#q', effect: 'in', t: 0 }],
+    y: [{ sel: '#p', effect: 'out', t: 1 }],
+  });
+
+  it('collects the element rows across beats in talk order', () => {
+    const rows = rowsForElement(s, cuesOf(jsCue({ beat: 'a.y', start: 0 }), jsCue({ targets: ['#q'] })), 'p');
+    expect(rows.map((r) => [r.beat, r.origin, r.label])).toStrictEqual([
+      ['a.x', 'build', 'Appear'], ['a.y', 'js', 'in'], ['a.y', 'build', 'Disappear'],
+    ]);
+  });
+
+  it("does not match '#id .w' or a sub-element target", () => {
+    const rows = rowsForElement(s, cuesOf(jsCue({ targets: ['#p/1'], sel: '#p .w' })), 'p');
+    expect(rows.filter((r) => r.beat === 'a.x').map((r) => r.origin === 'build' && r.index)).toStrictEqual([0]);
+  });
+});
