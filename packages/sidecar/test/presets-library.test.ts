@@ -189,6 +189,44 @@ describe('PresetLibrary writes', () => {
     expect(fs.existsSync(lib)).toBe(false);
   });
 
+  it('refuses a preset whose canonical file would be over 64 KB, though its text is under', () => {
+    const kf = Array.from({ length: 32 }, () => ({ filter: `blur(${'1'.repeat(210)}px)` }));
+    const text = JSON.stringify(doc('big', { calls: Array.from({ length: 8 }, () => ({ fn: 'anim', dur: 'dur', kf })) }));
+    expect(Buffer.byteLength(text)).toBeLessThan(MAX_PRESET_BYTES);
+    expect(() => library().importText(text)).toThrow(/larger than 64 KB/);
+    expect(() => library().save(JSON.parse(text), true)).toThrow(PresetWriteError);
+    expect(fs.existsSync(lib) ? files() : []).toEqual([]);
+  });
+
+  it('a dangling symlink folder is refused as a symlink', () => {
+    fs.mkdirSync(root, { recursive: true });
+    fs.symlinkSync(path.join(root, 'nowhere'), lib);
+    expect(() => library().save(doc('zoom'), true)).toThrow(PresetWriteError);
+    expect(() => library().save(doc('zoom'), true)).toThrow(/symlink/);
+  });
+
+  it('save with replace false refuses a built-in id', () => {
+    expect(() => library().save(doc('fade'), false)).toThrow(/already exists/);
+  });
+
+  it('a long id writes when its file name fits and is refused cleanly when not', () => {
+    expect(library().importText(JSON.stringify(doc('a'.repeat(240)))).id).toBe('a'.repeat(240));
+    expect(() => library().save(doc('b'.repeat(250)), true)).toThrow(PresetWriteError);
+    expect(files()).toEqual([`${'a'.repeat(240)}.sagepreset`]);
+  });
+
+  it('replace false never overwrites a file that appears after the check', () => {
+    const l = library();
+    l.save(doc('zoom'), false);
+    const spy = vi.spyOn(l as unknown as { takenIds: () => Set<string> }, 'takenIds').mockReturnValue(new Set());
+    try {
+      expect(() => l.save(doc('zoom', { name: 'Other' }), false)).toThrow(/already exists/);
+      expect(l.importText(JSON.stringify(doc('zoom', { name: 'Other' }))).id).toBe('zoom-2');
+    } finally { spy.mockRestore(); }
+    expect(l.get('zoom', 'library')?.doc.name).toBe('Fade');
+    expect(files()).toEqual(['zoom-2.sagepreset', 'zoom.sagepreset']);
+  });
+
   it('exportText returns canonical JSON that imports back to the same preset', () => {
     const l = library();
     const text = l.exportText('fade', 'builtin')!;

@@ -13,6 +13,8 @@ import { platformDirs } from '../platform-dirs.ts';
 export const PRESET_EXT = '.sagepreset';
 export const MAX_PRESET_BYTES = 64 * 1024;
 export const MAX_PRESET_DEPTH = 16;
+/** The longest file name a write attempts (NAME_MAX on common filesystems). */
+const MAX_NAME_BYTES = 255;
 
 export type LibraryScope = PresetScope | 'library';
 export interface PresetEntry { id: string; scope: LibraryScope; doc: Preset; path?: string }
@@ -76,10 +78,14 @@ function parseText(text: string, file: string, id: string): string | PresetEntry
 /** The canonical file text of a preset: 2-space JSON in schema key order, with a final newline. */
 const canonical = (doc: Preset) => `${JSON.stringify(doc, null, 2)}\n`;
 
-/** Writes text to dir/name through a fresh temp file in dir and a rename, so no reader sees a partial file. */
-function writeAtomic(dir: string, name: string, text: string): string {
+/** Raised when replace is false and the file appeared after the id check. */
+class IdTakenError extends PresetWriteError {}
+
+/** Writes text to dir/name through a fresh temp file in dir, so no reader sees a partial file. It is
+ * published by a rename, or with replace false by a link, which fails rather than replace a file. */
+function writeAtomic(dir: string, name: string, text: string, replace: boolean): string {
   const file = path.join(dir, name);
-  const tmp = path.join(dir, `.${name}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  const tmp = path.join(dir, `.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`);
   const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0), 0o644);
   try {
     try {
@@ -87,12 +93,21 @@ function writeAtomic(dir: string, name: string, text: string): string {
       for (let n = 0; n < buf.length;) n += fs.writeSync(fd, buf, n, buf.length - n);
       fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, file);
+    if (replace) fs.renameSync(tmp, file);
+    else publishNew(tmp, file);
     return file;
   } catch (e) {
     fs.rmSync(tmp, { force: true });
     throw e;
   }
+}
+
+function publishNew(tmp: string, file: string): void {
+  try { fs.linkSync(tmp, file); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new IdTakenError(`a library preset "${path.basename(file, PRESET_EXT)}" already exists`);
+    throw e;
+  }
+  fs.rmSync(tmp, { force: true });
 }
 
 /** One library file: lstat for clear notes, then the fd checks in readBounded are authoritative. */
@@ -157,10 +172,25 @@ export class PresetLibrary {
 
   /** The folder's realpath for a write, creating it when missing; a refused folder throws. */
   private writableFolder(): string {
-    if (!fs.existsSync(this.library)) fs.mkdirSync(this.library, { recursive: true });
+    if (!this.exists()) {
+      try { fs.mkdirSync(this.library, { recursive: true }); } catch (e) { throw new PresetWriteError(this.unreadable(e)); }
+    }
     const { dir, notes } = this.folder();
     if (!dir) throw new PresetWriteError(notes[0] ?? `${this.library}: the preset library folder is missing`);
     return dir;
+  }
+
+  /** True when the library path exists as anything, a dangling symlink included. */
+  private exists(): boolean {
+    try { fs.lstatSync(this.library); return true; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw new PresetWriteError(this.unreadable(e));
+    }
+  }
+
+  /** Ids a new preset may not take: the folder's and the built-ins'. */
+  private takenForWrite(dir: string): Set<string> {
+    return new Set([...this.takenIds(dir), ...this.builtins.map((b) => b.id)]);
   }
 
   /** Ids in the folder, lowercased so a case-insensitive disk cannot hide a clash. */
@@ -173,9 +203,13 @@ export class PresetLibrary {
   save(raw: unknown, replace: boolean): PresetEntry {
     const { preset, problems } = parsePreset(raw);
     if (!preset) throw new PresetWriteError(`invalid preset: ${problems.slice(0, 3).join('; ')}`, problems);
+    const text = canonical(preset);
+    if (Buffer.byteLength(text, 'utf8') > MAX_PRESET_BYTES) throw new PresetWriteError('the preset is larger than 64 KB');
+    const name = `${preset.id}${PRESET_EXT}`;
+    if (Buffer.byteLength(name, 'utf8') > MAX_NAME_BYTES) throw new PresetWriteError(`the preset id "${preset.id}" is too long`);
     const dir = this.writableFolder();
-    if (!replace && this.takenIds(dir).has(preset.id)) throw new PresetWriteError(`a library preset "${preset.id}" already exists`);
-    const file = writeAtomic(dir, `${preset.id}${PRESET_EXT}`, canonical(preset));
+    if (!replace && this.takenForWrite(dir).has(preset.id)) throw new PresetWriteError(`a library preset "${preset.id}" already exists`);
+    const file = writeAtomic(dir, name, text, replace);
     return { id: preset.id, scope: 'library', doc: preset, path: file };
   }
 
@@ -184,10 +218,14 @@ export class PresetLibrary {
     if (Buffer.byteLength(text, 'utf8') > MAX_PRESET_BYTES) throw new PresetWriteError('the preset is larger than 64 KB');
     const doc = parseDoc(text);
     if ('why' in doc) throw new PresetWriteError(`invalid preset: ${doc.why}`, doc.problems);
-    const taken = new Set([...this.takenIds(this.writableFolder()), ...this.builtins.map((b) => b.id)]);
-    let id = doc.id;
-    for (let n = 2; taken.has(id); n++) id = `${doc.id}-${n}`;
-    return this.save({ ...doc, id }, false);
+    const taken = this.takenForWrite(this.writableFolder());
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? doc.id : `${doc.id}-${n}`;
+      if (taken.has(id)) continue;
+      try { return this.save({ ...doc, id }, false); } catch (e) {
+        if (!(e instanceof IdTakenError)) throw e;
+      }
+    }
   }
 
   /** The canonical JSON of a preset, or null when there is none with that id and scope. */
