@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FORMAT_VERSION, parseSpine, SpineSchema } from '../src/schema.ts';
 import { parseJsonAst } from '../src/jsonast.ts';
+import { checkBuildStep } from '../src/builds.ts';
 import { ISSTA, spineOf } from './helpers.ts';
 
 describe('schema', () => {
@@ -50,5 +51,111 @@ describe('schema', () => {
     const r = parseSpine({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), colour: 'red' });
     expect(r.spine).not.toBeNull();
     expect(r.diagnostics).toMatchObject([{ code: 'schema-unknown-key', severity: 'warning' }]);
+  });
+
+  describe('presets member', () => {
+    const base = spineOf([{ id: 'c', beats: [{ id: 'a' }] }]);
+
+    it('parses a spine with presets and keeps the member', () => {
+      const presets = { x: { format: 'sage-preset/1', name: 'x', steps: [{ opacity: [0, 1] }] } };
+      const r = parseSpine({ ...base, presets });
+      expect(r.spine).not.toBeNull();
+      expect(r.spine!.presets).toEqual(presets);
+    });
+
+    it('still parses when presets holds garbage', () => {
+      const presets = { bad: 42, worse: null, odd: ['not', 'a', 'preset'], fn: 'function(){}' };
+      const r = parseSpine({ ...base, presets });
+      expect(r.spine).not.toBeNull();
+      expect(r.spine!.presets).toEqual(presets);
+      expect(r.diagnostics.filter((d) => d.code === 'schema-invalid')).toEqual([]);
+    });
+
+    it('gives no schema-unknown-key warning for presets', () => {
+      const r = parseSpine({ ...base, presets: { x: {} } });
+      expect(r.diagnostics.filter((d) => d.code === 'schema-unknown-key')).toEqual([]);
+    });
+
+    it.each([
+      ['an array', []],
+      ['null', null],
+      ['a string', 'x'],
+      ['a number', 7],
+    ])('drops a presets member that is %s with a warning, keeping the spine', (_name, presets) => {
+      const r = parseSpine({ ...base, presets });
+      expect(r.spine).not.toBeNull();
+      expect(r.spine!.presets).toBeUndefined();
+      expect(r.diagnostics).toMatchObject([{ code: 'schema-ignored', severity: 'warning' }]);
+      expect(r.diagnostics[0]!.message).toMatch(/^presets: expected an object/);
+    });
+
+    it('locates the ignored presets member in talk.json', () => {
+      const text = JSON.stringify({ ...base, presets: [] }, null, 2);
+      const r = parseSpine(JSON.parse(text), { file: 'talk.json', text, ast: parseJsonAst(text) });
+      const line = text.split('\n').findIndex((l) => l.includes('"presets"')) + 1;
+      expect(r.diagnostics).toMatchObject([{ code: 'schema-ignored', file: 'talk.json', line }]);
+    });
+
+    it('warns about a __proto__ preset the schema drops, without polluting prototypes', () => {
+      const raw = JSON.parse(JSON.stringify(base).replace(/}$/, ',"presets":{"__proto__":{"polluted":1},"x":{"y":1}}}'));
+      const r = parseSpine(raw);
+      expect(r.spine).not.toBeNull();
+      expect(Object.keys(r.spine!.presets!)).toEqual(['x']);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(r.diagnostics).toMatchObject([{ code: 'schema-ignored', severity: 'warning', message: expect.stringContaining('presets.__proto__') }]);
+    });
+
+    it('gives no schema-ignored warning for an object presets member or an absent one', () => {
+      expect(parseSpine({ ...base, presets: { x: {}, constructor: {} } }).diagnostics).toEqual([]);
+      expect(parseSpine(base).diagnostics).toEqual([]);
+    });
+  });
+
+  describe('build steps', () => {
+    const withBuilds = (builds: unknown[]) => {
+      const spine = spineOf([{ id: 'c', beats: [{ id: 'a' }] }]);
+      return { ...spine, chapters: spine.chapters.map((c) => ({ ...c, beats: c.beats.map((b) => ({ ...b, builds })) })) };
+    };
+    const parses = (builds: unknown[]) => {
+      const r = parseSpine(withBuilds(builds));
+      expect(r.spine).not.toBeNull();
+      expect(r.diagnostics.filter((d) => d.code === 'schema-invalid')).toEqual([]);
+      return r.spine!.chapters[0]!.beats[0]!.builds!;
+    };
+
+    it('parses an effect step and a preset step', () => {
+      const builds = [{ sel: '#a', t: 0, effect: 'in', dur: 0.4 }, { sel: '#b', t: 1, preset: 'pop', params: { k: 1 } }];
+      expect(parses(builds)).toEqual(builds);
+    });
+
+    it('still parses a step with both, a bad start and effect words', () => {
+      const builds = [
+        { sel: '#a', t: 0, effect: 'in', preset: 'pop' },
+        { sel: '#b', t: 0, effect: 'show', start: 'later' },
+        { sel: '#c', t: 0, effect: 'words', dur: '1s', colour: 'red' },
+      ];
+      const parsed = parses(builds);
+      expect(parsed).toEqual(builds);
+      for (const step of parsed) expect(checkBuildStep(step).errors).not.toEqual([]);
+    });
+
+    it('parses a start-anchored step with no t, like the S2 demo step', () => {
+      const builds = [{ sel: '#demo-note', preset: 'fly-in', params: { direction: 'left' }, start: 'after' }];
+      const parsed = parses(builds);
+      expect(parsed).toEqual(builds);
+      expect(checkBuildStep(parsed[0]!)).toEqual({ errors: [], warnings: [] });
+    });
+
+    it('still parses negative numbers and reports them', () => {
+      const builds = [{ sel: '#x', t: -1, effect: 'in', dur: -3, repeat: -2.5, stagger: -1 }];
+      const parsed = parses(builds);
+      expect(parsed).toEqual(builds);
+      expect(checkBuildStep(parsed[0]!).errors).toEqual([
+        't must be a number from 0 to 60',
+        'dur must be a number from 0 to 60',
+        'stagger must be a number from 0 to 60',
+        'repeat must be a whole number of 1 or more',
+      ]);
+    });
   });
 });
