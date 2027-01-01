@@ -94,5 +94,24 @@ schema updated, plus a security.test.ts case for each.
 
 ## Canvas page messages
 
-Placeholder: the messages the canvas page (which runs talk JS) sends to the app are reviewed in
-A11.1b.
+Source: `EditingController.canvasMessage` in `apps/linux/src/main/canvas/editing-controller.ts`,
+`parseCanvasMessage` in `packages/app-core/src/inspector-canvas.ts`, `menuShown` in
+`apps/linux/src/main/build/context-menu.ts`, `checkDrop` in `apps/linux/src/main/build/images.ts`;
+A8.2, A8.8, A8.9, A8.10. The canvas page runs talk JS, so any message it posts may be forged.
+`build-security.test.ts` is `apps/linux/test/build-security.test.ts`, which posts each message
+through `canvasMessage` with the build feature installed over a fake bridge and sidecar; its
+control case shows the same messages for the selected id do reach talk.compose, talk.edit,
+assets.add and the menu.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A forged delete removes an element the person did not select | main acts only when the id equals its own selection | build-security.test.ts "ignores a forged delete message for an unselected id" |
+| A forged arrow message rewrites another element through setArrow | the same selected id check before `editArrow` | "ignores a forged arrow message for an unselected id" |
+| A forged menu runs commands on another element | `menuShown`: the id (or none) must equal the selection, and each click checks again | "ignores a forged menu message", "menu without an id"; build-context-menu.test.ts "a menu item does nothing once the selection has moved" |
+| A huge drop exhausts memory or reaches assets.add | the parser caps base64 at 20 MB; `checkDrop` re-checks the decoded size | "ignores an oversize drop (past the wire cap)", "(one byte past the cap main re-checks)" |
+| A dropped file of another type (HTML, script) is stored as an asset | `checkDrop`: the name must end in png, jpg, jpeg, gif, webp or svg; the parser wants an `image/*` type and a name with no `/`, `\` or NUL; assets.add checks again (above) | "ignores a .html drop name", "with an image type", "a non-image drop type", "a drop name that is a path" |
+| A NaN or infinite drop point reaches the placement math | the parser takes only finite x and y; `checkDrop` clamps the point to the stage | "ignores a NaN drop point", "an infinite drop point" |
+
+Note: talk JS can still post a select for an element and then a delete, menu or arrow for it.
+That is the same trust as the move and text messages the page already posts: each is one undo
+step on an element the talk itself holds.
