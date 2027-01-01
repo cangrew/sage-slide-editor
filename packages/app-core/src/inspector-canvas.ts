@@ -135,7 +135,7 @@ export type CanvasMessage =
   | { type: 'refused'; id: string; reason: string }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
-  /** Building: an arrow endpoint drag ended; from and to are stage px. Hosts ignore it until A8.10. */
+  /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
   | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
