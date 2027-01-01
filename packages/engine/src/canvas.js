@@ -14,7 +14,7 @@
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
-//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
+//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src, alt,
 //    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
@@ -32,6 +32,13 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
+//                                                               #id selected and no text being edited
+//                                                               (once per press; then selects nothing)
+//   {type: 'menu', id, x, y}                                    (opts.build and opts.menu) a right-click at
+//                                                               stage point (x, y) selected #id (null: nothing)
+//   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
+//                                                               (data: base64, at most 20 MB) dropped at (x, y)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -58,6 +65,12 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
+// without them the browser's defaults are untouched.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -67,6 +80,7 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const MAX_DROP_BYTES = 20 * 1024 * 1024;
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -104,8 +118,8 @@
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
-      // snapping (Command on the Mac; the Linux app passes 'ctrlKey').
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey' }, opts);
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). build: building is on.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', build: false, menu: false, drop: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -153,7 +167,8 @@
           [window, 'pointerdown', (e) => this.onDown(e)], [window, 'pointermove', (e) => this.onMove(e)], [window, 'pointerup', (e) => this.onUp(e)],
           [window, 'click', (e) => this.onClick(e)], [window, 'dblclick', (e) => this.onDblClick(e)], [window, 'keydown', (e) => this.onKey(e)],
           [window, 'resize', () => this.update()], [document, 'selectionchange', () => this.onSelectionChange()],
-          [document, 'mouseleave', () => this.setHover(null)],
+          [document, 'mouseleave', () => this.setHover(null)], [window, 'contextmenu', (e) => this.onMenu(e)],
+          [window, 'dragover', (e) => this.onDragOver(e)], [window, 'drop', (e) => this.onDrop(e)],
         ];
       }
       return this._ls;
@@ -456,8 +471,53 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
+        alt: el.tagName === 'IMG' ? el.getAttribute('alt') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
+        ...(this.opts.build ? this.buildInfo(el) : {}),
       };
+    },
+
+    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    buildInfo(el) {
+      const cs = getComputedStyle(el);
+      return {
+        cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
+        paint: {
+          fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
+        },
+        root: el.closest('.scene')?.id || null,
+      };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
+    },
+
+    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    activeRoot() {
+      const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
+      return shown.length ? shown[shown.length - 1].id : null;
+    },
+
+    /**
+     * The element siblings of #id (it included), in document order, each with its key, its
+     * z-index (a number, or 'auto') and its position; null when #id is not there.
+     */
+    stack(id) {
+      const el = this.el(id);
+      if (!el || !el.parentElement) return null;
+      return [...el.parentElement.children].map((c) => {
+        const cs = getComputedStyle(c), z = parseInt(cs.zIndex, 10);
+        return { id: this.keyOf(c), z: Number.isFinite(z) ? z : 'auto', position: cs.position };
+      });
     },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
@@ -658,6 +718,51 @@
       const key = this.keyOf(hit.el);
       if (key !== this.sel) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
+    },
+
+    /** opts.menu: a right-click on the stage selects what is under it, then asks the host for a menu. */
+    onMenu(e) {
+      if (!this.opts.build || !this.opts.menu || this.suspended || !this.inStage(e)) return;
+      if (this.editing && this.overText(this.editing.el, e.clientX, e.clientY)) return; // the text's own menu
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.editing) this.commitText();
+      this.flushNudge();
+      const p = this.toStage(e.clientX, e.clientY);
+      const key = this.keyOf(this.pick(this.chainAt(p.x, p.y)).el);
+      if (key !== this.sel) this.select(key);
+      this.post({ type: 'menu', id: key, x: round(p.x), y: round(p.y) });
+    },
+
+    /** True when building takes file drops and the drag carries files. */
+    takesDrop(e) {
+      return !!(this.opts.build && this.opts.drop && !this.suspended && [...(e.dataTransfer?.types || [])].includes('Files'));
+    },
+
+    onDragOver(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    },
+
+    /** opts.drop: the first image dropped (at most 20 MB) goes to the host as base64 at the drop point. */
+    onDrop(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // A drop off the stage (the letterbox) is still taken, so the browser never opens the file, but not posted.
+      if (!this.inStage(e)) return;
+      const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
+      if (!file || file.size > MAX_DROP_BYTES) return;
+      const p = this.toStage(e.clientX, e.clientY);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!this.on) return;
+        const data = String(reader.result).replace(/^data:[^,]*,/, '');
+        this.post({ type: 'drop', name: file.name, mime: file.type, data, x: round(p.x), y: round(p.y) });
+      };
+      reader.onerror = reader.onabort = () => console.warn('SageCanvas: could not read the dropped file', file.name, reader.error);
+      reader.readAsDataURL(file);
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -884,6 +989,7 @@
         if (cmd && this.sel && this.editable(this.el(this.sel))) { e.preventDefault(); e.stopImmediatePropagation(); this.format(cmd); }
         return; // other app shortcuts
       }
+      if (e.repeat && this.opts.build && !this.editing && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return; } // one delete per press
       if (this.key(e.key, { shift: e.shiftKey, alt: e.altKey })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
@@ -921,12 +1027,23 @@
         return true;
       }
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
+      return true;
+    },
+
+    /** Posts delete for the selection (after any pending move) and clears it; ignored mid-drag. */
+    deleteSelection() {
+      if (this.drag) return true;
+      const id = this.sel;
+      this.flushNudge();
+      this.post({ type: 'delete', id });
+      this.select(null); // a second Delete needs a new selection, not a stale address
       return true;
     },
 

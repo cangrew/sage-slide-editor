@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
-  InspectorFormat, parseCanvasMessage, SpineSnapshot,
+  InspectorFormat, MAX_DROP_BYTES, parseCanvasMessage, parseCanvasStack, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
@@ -169,6 +169,22 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
     expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
+    const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
+    expect(del).toStrictEqual({ type: 'delete', id: 'b' });
+    expect(canvasMessageEditOp(del)).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'menu', id: 'b', x: 750, y: 500 })).toStrictEqual({ type: 'menu', id: 'b', x: 750, y: 500 });
+    expect(parseCanvasMessage({ type: 'menu', id: null, x: 5, y: 6 })).toStrictEqual({ type: 'menu', x: 5, y: 6 });
+    expect(parseCanvasMessage({ type: 'menu', id: 'b', x: Number.NaN, y: 1 })).toBeUndefined();
+    const drop = { type: 'drop', name: 'pic.png', mime: 'image/png', data: 'QUFB', x: 960, y: 540 };
+    expect(parseCanvasMessage(drop)).toStrictEqual(drop);
+    expect(canvasMessageEditOp(parseCanvasMessage(drop)!)).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, data: 1 })).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, y: undefined })).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, data: 'A'.repeat(Math.ceil(MAX_DROP_BYTES / 3) * 4 + 4) })).toBeUndefined(); // over the cap
+    expect(parseCanvasMessage({ ...drop, data: '<html>' })).toBeUndefined(); // not base64
+    expect(parseCanvasMessage({ ...drop, mime: 'text/html' })).toBeUndefined();
+    for (const name of ['../../.bashrc', 'a\\b.png', 'a\0.png', '', 'x'.repeat(256)]) expect(parseCanvasMessage({ ...drop, name })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -177,6 +193,27 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage(null)).toBeUndefined();
     expect(parseCanvasMessage([1])).toBeUndefined();
     expect(canvasMessageNeedsReload(move)).toBe(false);
+  });
+
+  it('parses the build info and stack (opts.build)', () => {
+    const base = { type: 'select', id: 'a', tag: 'div', left: 1, top: 2, width: 3, height: 4, fontSize: 16, movable: true, editable: false };
+    const paint = { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 };
+    expect(parseCanvasMessage({ ...base, cls: 'x-box', made: 'app', paint, root: 's1' })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: 'x-box', made: 'app', paint, root: 's1' }),
+    });
+    // made and root null: left out
+    expect(parseCanvasMessage({ ...base, cls: '', made: null, paint, root: null })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
+    });
+    expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    const elliptical = { ...paint, radius: null };
+    expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
+    });
+    const stack = [{ id: 'a', z: 'auto', position: 'absolute' }, { id: 'b', z: 2, position: 'absolute' }, { id: null, z: 'auto', position: 'static' }];
+    expect(parseCanvasStack(stack)).toStrictEqual(stack);
+    expect(parseCanvasStack([{ id: 'a', z: 'top', position: 'static' }])).toBeUndefined();
+    expect(parseCanvasStack(null)).toBeUndefined();
   });
 
   it('parses the format-bar messages', () => {

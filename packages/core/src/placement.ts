@@ -1,7 +1,7 @@
 // placement.ts: where new elements go and what they are called. Pure, so the GUI (through talk.compose)
 // and Claude's tools (in process) compute the same boxes and ids.
 
-import { pasteIds } from './edit-html.ts';
+import { pasteIdPairs } from './edit-html.ts';
 import { PRIMITIVE_KINDS, type ArrowPoint, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 
 /** The stage in CSS px. */
@@ -54,7 +54,7 @@ export function fitImage(w: number, h: number): PrimitiveBox {
 }
 
 /** The [old id, new id] pairs pasteElement(…, {id, html}) writes; refuses what pasteElement refuses. */
-export const pasteIdMap = pasteIds;
+export const pasteIdMap = pasteIdPairs;
 
 /**
  * A fresh id `${root}-x-${kind}-<4hex>` that is not in `taken`. rand (in [0, 1)) picks the start;

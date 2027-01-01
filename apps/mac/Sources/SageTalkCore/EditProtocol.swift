@@ -118,6 +118,45 @@ public enum AttrValue: Codable, Equatable, Sendable {
     }
 }
 
+/// reorderElement's target: a direction (a JSON string), or the sibling index to take (`{index}`).
+public enum StackTo: Codable, Equatable, Sendable {
+    case front
+    case back
+    case forward
+    case backward
+    case index(Int)
+
+    private enum IndexKey: String, CodingKey { case index }
+    public init(from decoder: Decoder) throws {
+        guard let s = try? decoder.singleValueContainer().decode(String.self) else {
+            self = .index(try decoder.container(keyedBy: IndexKey.self).decode(Int.self, forKey: .index))
+            return
+        }
+        switch s {
+        case "front": self = .front
+        case "back": self = .back
+        case "forward": self = .forward
+        case "backward": self = .backward
+        default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "unknown stacking direction \(s)"))
+        }
+    }
+    public func encode(to encoder: Encoder) throws {
+        let direction: String
+        switch self {
+        case .index(let i):
+            var c = encoder.container(keyedBy: IndexKey.self)
+            try c.encode(i, forKey: .index)
+            return
+        case .front: direction = "front"
+        case .back: direction = "back"
+        case .forward: direction = "forward"
+        case .backward: direction = "backward"
+        }
+        var c = encoder.singleValueContainer()
+        try c.encode(direction)
+    }
+}
+
 public struct StyleArgs: Codable, Equatable, Sendable {
     public var left: Settable<StyleValue>?
     public var top: Settable<StyleValue>?
@@ -236,11 +275,13 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// Who made an inserted or pasted element, its `data-made`: the sidecar accepts only these two.
+public enum MadeBy: String, Codable, Sendable { case app, claude }
+
 /// insertElement args: a new x-<kind> element in the .scene #root. `made` (default app) becomes data-made.
 /// Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
 public struct InsertElementArgs: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case text, box, ellipse, image, arrow }
-    public enum MadeBy: String, Codable, Sendable { case app, claude }
     public struct Box: Codable, Equatable, Sendable {
         public var x: Double
         public var y: Double
@@ -281,6 +322,9 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setAttr(id: String, name: String, value: AttrValue, scene: String? = nil)
     /// Moves the endpoints of the x-arrow #id; `head` ("end", "both" or "none") and `width` (1 to 24) change only when given.
     case setArrow(id: String, from: ArrowPoint, to: ArrowPoint, head: String? = nil, width: Double? = nil, scene: String? = nil)
+    case deleteElement(id: String, scene: String? = nil)
+    /// Restacks #id among its element siblings.
+    case reorderElement(id: String, to: StackTo, scene: String? = nil)
     case insertBeat(chapter: String, index: Int, beat: NewBeat)
     case deleteBeat(ref: String)
     case duplicateBeat(ref: String, newId: String, label: String? = nil)
@@ -293,13 +337,16 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
     case insertElement(InsertElementArgs)
+    /// A copy of one element as the last child of the .scene element #root, moved by dx, dy; its
+    /// id becomes `id` and each descendant id d becomes `id-d`. `made` is "app" (default) or "claude".
+    case pasteElement(id: String, root: String, html: String, dx: Double, dy: Double, made: MadeBy? = nil)
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
 
-    /// The element an element op (setText, setStyle, setAttr, setArrow) edits: an id or an address.
+    /// The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement) edits, an id or an address; insertElement's and pasteElement's new id.
     public var elementId: String? {
         switch self {
-        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setArrow(let id, _, _, _, _, _): id
+        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setArrow(let id, _, _, _, _, _), .deleteElement(let id, _), .reorderElement(let id, _, _), .pasteElement(let id, _, _, _, _, _): id
         case .insertElement(let args): args.id
         default: nil
         }
@@ -311,6 +358,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setStyle: "setStyle"
         case .setAttr: "setAttr"
         case .setArrow: "setArrow"
+        case .deleteElement: "deleteElement"
+        case .reorderElement: "reorderElement"
         case .insertBeat: "insertBeat"
         case .deleteBeat: "deleteBeat"
         case .duplicateBeat: "duplicateBeat"
@@ -322,12 +371,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
         case .insertElement: "insertElement"
+        case .pasteElement: "pasteElement"
         case .batch: "batch"
         }
     }
 
-    public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "batch"]
+    public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
+                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "pasteElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -341,6 +391,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
+        case dx, dy
     }
 
     public init(from decoder: Decoder) throws {
@@ -355,6 +406,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             self = .setArrow(id: try a.decode(String.self, forKey: .id), from: try a.decode(ArrowPoint.self, forKey: .from), to: try a.decode(ArrowPoint.self, forKey: .to),
                              head: try a.decodeIfPresent(String.self, forKey: .head), width: try a.decodeIfPresent(Double.self, forKey: .width),
                              scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "deleteElement": self = .deleteElement(id: try a.decode(String.self, forKey: .id), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "reorderElement": self = .reorderElement(id: try a.decode(String.self, forKey: .id), to: try a.decode(StackTo.self, forKey: .to), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "insertBeat": self = .insertBeat(chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index), beat: try a.decode(NewBeat.self, forKey: .beat))
         case "deleteBeat": self = .deleteBeat(ref: try a.decode(String.self, forKey: .ref))
         case "duplicateBeat": self = .duplicateBeat(ref: try a.decode(String.self, forKey: .ref), newId: try a.decode(String.self, forKey: .newId), label: try a.decodeIfPresent(String.self, forKey: .label))
@@ -371,7 +424,9 @@ public enum EditOp: Codable, Equatable, Sendable {
                 id: try a.decode(String.self, forKey: .id), box: try a.decodeIfPresent(InsertElementArgs.Box.self, forKey: .box),
                 arrow: try a.decodeIfPresent(InsertElementArgs.Arrow.self, forKey: .arrow),
                 text: try a.decodeIfPresent(String.self, forKey: .text), src: try a.decodeIfPresent(String.self, forKey: .src),
-                alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(InsertElementArgs.MadeBy.self, forKey: .made)))
+                alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(MadeBy.self, forKey: .made)))
+        case "pasteElement": self = .pasteElement(id: try a.decode(String.self, forKey: .id), root: try a.decode(String.self, forKey: .root), html: try a.decode(String.self, forKey: .html),
+                                                  dx: try a.decode(Double.self, forKey: .dx), dy: try a.decode(Double.self, forKey: .dy), made: try a.decodeIfPresent(MadeBy.self, forKey: .made))
         case "batch":
             let ops = try a.decode([EditOp].self, forKey: .ops)
             if ops.contains(where: { $0.name == "batch" }) {
@@ -404,6 +459,10 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setArrow(let id, let from, let to, let head, let width, let scene):
             try a.encode(id, forKey: .id); try a.encode(from, forKey: .from); try a.encode(to, forKey: .to)
             try a.encodeIfPresent(head, forKey: .head); try a.encodeIfPresent(width, forKey: .width); try a.encodeIfPresent(scene, forKey: .scene)
+        case .deleteElement(let id, let scene):
+            try a.encode(id, forKey: .id); try a.encodeIfPresent(scene, forKey: .scene)
+        case .reorderElement(let id, let to, let scene):
+            try a.encode(id, forKey: .id); try a.encode(to, forKey: .to); try a.encodeIfPresent(scene, forKey: .scene)
         case .insertBeat(let chapter, let index, let beat):
             try a.encode(chapter, forKey: .chapter); try a.encode(index, forKey: .index); try a.encode(beat, forKey: .beat)
         case .deleteBeat(let ref):
@@ -429,6 +488,9 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
             try a.encodeIfPresent(e.text, forKey: .text); try a.encodeIfPresent(e.src, forKey: .src)
             try a.encodeIfPresent(e.alt, forKey: .alt); try a.encodeIfPresent(e.made, forKey: .made)
+        case .pasteElement(let id, let root, let html, let dx, let dy, let made):
+            try a.encode(id, forKey: .id); try a.encode(root, forKey: .root); try a.encode(html, forKey: .html)
+            try a.encode(dx, forKey: .dx); try a.encode(dy, forKey: .dy); try a.encodeIfPresent(made, forKey: .made)
         case .batch(let title, let ops):
             try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
@@ -441,6 +503,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setStyle(_, let s, _): s.title
         case .setAttr(_, let name, _, _): name == "src" ? "Replace Image" : "Set Attribute"
         case .setArrow: "Edit Arrow"
+        case .deleteElement: "Delete"
+        case .reorderElement: "Arrange"
         case .insertBeat: "Insert Beat"
         case .deleteBeat: "Delete Beat"
         case .duplicateBeat: "Duplicate Beat"
@@ -452,6 +516,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
         case .insertElement: "Insert"
+        case .pasteElement: "Paste"
         case .batch(let title, _): title
         }
     }

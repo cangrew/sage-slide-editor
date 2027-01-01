@@ -22,11 +22,13 @@ import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './pr
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
 import { addAsset } from './build/assets.ts';
-import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams } from './protocol.ts';
 import { composeAt } from './build/compose.ts';
 import { PRESET_CONCURRENT, presetParamCheckers, type PresetMethodName } from './protocol.ts';
 import { PresetLibrary } from './presets/library.ts';
 import { PresetReader } from './presets/rpc.ts';
+import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams, type ElementParams } from './protocol.ts';
+import { loadTalk } from '@sage/core';
+import { elementInfo } from './build/elements.ts';
 
 const VERSION = '0.0.0';
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
@@ -212,6 +214,15 @@ publishMethod('talk.export', (p) => publisher.export(p));
 publishMethod('site.stage', (p) => publisher.stage(p));
 publishMethod('site.commit', (p) => publisher.commit(p));
 publishMethod('talk.qr', (p) => publisher.qr(p));
+
+// --- Build (direct building): reads and adds against the open sage-talk/1 talk ---------------
+function buildRoot(method: BuildMethodName): string {
+  const root = session.root;
+  if (!root) throw new RpcError(ErrorCode.NoTalkOpen, 'no talk is open');
+  if (session.kind !== 'beatFormat') throw new RpcError(ErrorCode.UnsupportedForKind, `${method} is not available for ${session.kind} talks`, { kind: session.kind });
+  return root;
+}
+buildMethod('talk.element', (p: ElementParams) => elementInfo(loadTalk(buildRoot('talk.element')), p.id));
 
 // --- Setup (Phase 6): the onboarding sheet's checks; no talk needed -----------------------
 function setupMethod<M extends SetupMethodName>(name: M, fn: (params: never) => unknown) {

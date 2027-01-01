@@ -28,6 +28,8 @@ import { installClaude } from './claude/install.ts';
 import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
+import { installBuild } from './build/install.ts';
+import { setObjectEditHandler } from './build/clipboard.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -94,6 +96,12 @@ export class App {
     installThemes(this);
     installPublish(this);
     installPresent(this);
+    installBuild(this);
+    setObjectEditHandler({
+      run: (cmd) => this.dispatch({ type: `edit.${cmd}` }),
+      textFieldFocused: () => this.textFieldFocused(),
+      focusedElsewhere: () => this.otherWindowFocused() !== null,
+    });
   }
 
   private registerCommands(): void {
@@ -214,10 +222,16 @@ export class App {
 
   /** Runs native undo in the focused app window when it is not the talk window; true if it did. */
   private undoElsewhere(redo: boolean): boolean {
-    const focused = BrowserWindow.getFocusedWindow();
-    if (!focused || focused === this.window || !focused.isVisible() || ![...this.views.values()].includes(focused)) return false;
+    const focused = this.otherWindowFocused();
+    if (!focused) return false;
     if (redo) focused.webContents.redo(); else focused.webContents.undo();
     return true;
+  }
+
+  /** The focused app window (Themes, Settings, the presenter) when it is not the talk window. */
+  private otherWindowFocused(): BrowserWindow | null {
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused && focused !== this.window && focused.isVisible() && [...this.views.values()].includes(focused) ? focused : null;
   }
 
   private async nativeUndo(target: 'window' | 'canvas', redo: boolean): Promise<void> {

@@ -20,5 +20,9 @@ export function canvasScript(locator: LocatorInput): string | undefined {
   try { return readFileSync(p, 'utf8'); } catch { return undefined; }
 }
 
-/** What canvas.js's enable() gets on Linux: Ctrl (not Super) turns snapping off while dragging. */
-export const CANVAS_OPTIONS = { noSnapKey: 'ctrlKey' } as const;
+/**
+ * What canvas.js's enable() gets on Linux: Ctrl (not Super) turns snapping off while dragging,
+ * build turns on the direct building gestures, and drop posts dropped images (main checks each
+ * one again). The context menu stays off until the app handles its messages.
+ */
+export const CANVAS_OPTIONS = { noSnapKey: 'ctrlKey', build: true, drop: true } as const;
