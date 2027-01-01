@@ -16,6 +16,7 @@ export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FramePr
 export * from './edit.ts';
 export { sceneElements, type SceneElement } from './html.ts';
 export { imageSize, sniff, type ImageKind, type ImageSize } from './image-size.ts';
+export { checkFragment, isSafeUrl, styleDanger, type SafeHtmlMode, type SafeHtmlResult } from './safe-html.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
 export * from './theme.ts';
