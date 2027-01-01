@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController } from '../src/main/build/controller.ts';
+import { BuildController, PLAYING_STATUS } from '../src/main/build/controller.ts';
 
 function setup(editable = true) {
   const store = new Store<AppState>(initialState);
@@ -48,8 +48,8 @@ describe('build commands', () => {
 
 describe('BuildController', () => {
   it('refuses while the film is playing and says why', () => {
-    // Arrange
-    const { store, ctl } = setup(false);
+    // Arrange: the talk is editable, so only playback blocks.
+    const { store, ctl } = setup(true);
     store.patch('playback', { playing: true });
     // Act
     const ready = ctl.ready();
@@ -79,15 +79,21 @@ describe('BuildController', () => {
   });
 
   it('refuses every action while playing', async () => {
-    // Arrange
-    const { store, ctl } = setup(false);
+    // Arrange: the talk is editable, so only playback blocks.
+    const { store, ctl } = setup(true);
     store.patch('playback', { playing: true });
-    // Act
-    const results = await Promise.all([
-      ctl.insert('box'), ctl.delete(), ctl.duplicate(), ctl.arrange('front'),
-      ctl.insertImage(), ctl.replaceImage(), ctl.cut(), ctl.copy(), ctl.paste(),
-    ]);
-    // Assert
-    expect(results.every((r) => r === false)).toBe(true);
+    const actions = [
+      () => ctl.insert('box'), () => ctl.delete(), () => ctl.duplicate(),
+      () => ctl.arrange('front'), () => ctl.insertImage(), () => ctl.replaceImage(),
+      () => ctl.cut(), () => ctl.copy(), () => ctl.paste(),
+    ];
+    for (const action of actions) {
+      store.set('status', null);
+      // Act
+      const result = await action();
+      // Assert
+      expect(result).toBe(false);
+      expect(store.state.status).toBe(PLAYING_STATUS);
+    }
   });
 });

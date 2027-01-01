@@ -31,6 +31,8 @@ export class BuildController {
   async insertImage(): Promise<boolean> { return this.ready(); }
   async replaceImage(): Promise<boolean> { return this.ready(); }
   async cut(): Promise<boolean> { return this.ready(); }
+  // Copying changes nothing, so the step that implements it may want a lighter gate
+  // (a selection and not playing) than the editable check the mutating actions need.
   async copy(): Promise<boolean> { return this.ready(); }
   async paste(): Promise<boolean> { return this.ready(); }
 
