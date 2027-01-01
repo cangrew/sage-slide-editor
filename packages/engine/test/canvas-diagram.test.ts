@@ -178,4 +178,19 @@ describe('svg info in the select message (C1.4)', () => {
     expect(line.paint).toEqual({ fill: '#000000', stroke: '#0000ff', strokeWidth: 3, dash: '4px, 2px', cap: 'round' });
     await p.close();
   });
+
+  it('leaves out an oversized attribute and caps the count, so a long path d keeps the rest of the block', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const d = 'M0 0' + ' L1 1'.repeat(1000); // over 4096 characters
+      const extra = Array.from({ length: 40 }, (_, i) => `data-a${i}="${i}"`).join(' ');
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+        `<path d="${d}" stroke="#0000ff" fill="none"/><rect ${extra} width="1" height="1"/>`);
+    });
+    const path1 = (await info(p, 'dia>svg>path:1')).svg;
+    expect(path1).toMatchObject({ kind: 'path', attrs: { stroke: '#0000ff', fill: 'none' }, paint: { stroke: '#0000ff', fill: 'none' } });
+    expect('d' in path1.attrs).toBe(false);
+    expect(Object.keys((await info(p, 'dia>svg>rect')).svg.attrs)).toHaveLength(32);
+    await p.close();
+  });
 });

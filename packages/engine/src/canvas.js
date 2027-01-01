@@ -73,6 +73,9 @@
   const SVG_KINDS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'use', 'image']);
   /** Rotation or skew below this share of the scale counts as none (rounding in the matrix). */
   const AXIS_EPS = 1e-4;
+  // The svg block's attrs bounds, the same as app-core's select schema: an attribute past them (a
+  // long path d, say) is left out so the rest of the block still arrives.
+  const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -512,7 +515,7 @@
       const tag = el.tagName.toLowerCase(), cs = getComputedStyle(el);
       return {
         kind: SVG_KINDS.has(tag) ? tag : 'other',
-        attrs: Object.fromEntries([...el.attributes].map((a) => [a.name, a.value])),
+        attrs: this.svgAttrs(el),
         paint: {
           fill: toHex(cs.fill), stroke: toHex(cs.stroke), strokeWidth: r2(parseFloat(cs.strokeWidth) || 0),
           dash: cs.strokeDasharray || 'none', cap: cs.strokeLinecap || 'butt',
@@ -521,6 +524,11 @@
         textEditable: tag === 'text' && el.children.length === 0,
         connector: null,
       };
+    },
+    /** The part's own attributes within the select schema's bounds: oversized ones are omitted. */
+    svgAttrs(el) {
+      const fits = (a) => a.name.length <= SVG_MAX_NAME && a.value.length <= SVG_MAX_VALUE;
+      return Object.fromEntries([...el.attributes].filter(fits).slice(0, SVG_MAX_ATTRS).map((a) => [a.name, a.value]));
     },
     /** True when the element's screen matrix (CSS transforms of its ancestors included) has no rotation or skew. */
     axisAligned(el) {
