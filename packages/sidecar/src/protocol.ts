@@ -715,6 +715,21 @@ export interface ClaudeSendParams {
    * `claude-fable-5-1`. A running conversation switches with Query.setModel. Absent: unchanged.
    */
   model?: string;
+  /**
+   * What the message is about (the pane's context chip): the canvas selection and the hold it
+   * sits in. The sidecar puts it in front of the text as a [Context] block. Absent: no context.
+   */
+  context?: ClaudeSendContext;
+}
+export interface ClaudeSendContext {
+  /** Selected element ids, possibly none. */
+  selection: string[];
+  /** The hold's beat, 1-based number and label. */
+  beat?: string;
+  hold?: number;
+  label?: string;
+  /** What Ask Claude was opened on (element, beat, cue, turn, preset, ...). */
+  topic?: string;
 }
 /** The models the pane offers, most capable first (any `claude-` id is accepted). */
 export const CLAUDE_MODELS = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
@@ -820,6 +835,29 @@ export interface AskParams {
 export type AskDecision = 'allow' | 'allowTalk' | 'deny';
 export interface AskResult { decision: AskDecision }
 
+/** A canvas box in CSS px, top-left origin. */
+export interface SelectedBox { x: number; y: number; w: number; h: number }
+/** A beat build step that targets the object (index into the beat's builds). */
+export interface SelectedBuildRef { beat: string; index: number }
+/** The most chars SelectedObject.text may carry (the producer caps it). */
+export const SELECTED_TEXT_MAX = 200;
+/** One selected object as talk_state reports it. */
+export interface SelectedObject {
+  id: string;
+  /** Lower-case tag name, e.g. "img". */
+  tag: string;
+  /** Scene file stem (scenes/<scene>.html). */
+  scene: string;
+  /** Id of the .scene root the object sits under. */
+  root: string;
+  box: SelectedBox;
+  /** Plain text, tags stripped, at most SELECTED_TEXT_MAX chars. */
+  text?: string;
+  /** The raw data-made value (usually 'app' or 'claude', but talk files are hand-editable). Omitted, never null, when absent. */
+  made?: string;
+  builds?: SelectedBuildRef[];
+}
+
 export interface AppStateResult {
   /** Canvas time in seconds. */
   t: number;
@@ -830,6 +868,10 @@ export interface AppStateResult {
   label?: string;
   /** Selected object ids on the canvas (Phase 3). */
   selection: string[];
+  /** The selected objects in detail, in selection order (producers send one per id; not checked here). */
+  selected?: SelectedObject[];
+  /** The 1-based hold the inspector shows, whenever it shows one (it may differ from hold). */
+  selectedHold?: number;
   /** True when the user pinned the canvas (it does not follow Claude). */
   pinned: boolean;
 }
@@ -857,12 +899,26 @@ function shape(v: unknown, at: string, required: string[], optional: string[], b
   return [...keys(v, at, required, optional), ...body(v)];
 }
 
+/** Most element ids one claude.send context may carry. */
+export const MAX_CONTEXT_SELECTION = 64;
+const ELEMENT_ID_RE = /^[^\s>]+$/;
+
+/** Checks shape and ids only; contextPreamble (F2.2) escapes and caps the free text fields. */
+const checkSendContext = (c: unknown, at: string) => shape(c, at, ['selection'], ['beat', 'hold', 'label', 'topic'], (v) => [
+  ...checkList(v.selection, `${at}.selection`, (x, i) => want(typeof x === 'string' && ELEMENT_ID_RE.test(x), `${i}: expected an element id`)),
+  ...want(!Array.isArray(v.selection) || v.selection.length <= MAX_CONTEXT_SELECTION, `${at}.selection: at most ${MAX_CONTEXT_SELECTION} ids`),
+  ...optStrAt(v, 'beat', at), ...optStrAt(v, 'label', at),
+  ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), `${at}.hold: expected a positive integer`),
+  ...want(v.topic === undefined || (typeof v.topic === 'string' && v.topic.length > 0), `${at}.topic: expected a non-empty string`),
+]);
+
 export const claudeParamCheckers: { [M in ClaudeMethodName]: (p: unknown) => Problems } = {
-  'claude.send': (p) => shape(p, 'params', ['text'], ['attachments', 'effort', 'model'], (v) => [
+  'claude.send': (p) => shape(p, 'params', ['text'], ['attachments', 'effort', 'model', 'context'], (v) => [
     ...want(typeof v.text === 'string' && v.text.trim().length > 0, 'params.text: expected a non-empty string'),
     ...(v.model === undefined ? [] : want(typeof v.model === 'string' && /^claude-[a-z0-9.-]+(\[1m\])?$/.test(v.model), 'params.model: expected a Claude model id (claude-...)')),
     ...(v.effort === undefined ? [] : oneOf(v.effort, CLAUDE_EFFORTS, 'params.effort')),
     ...(v.attachments === undefined ? [] : checkList(v.attachments, 'params.attachments', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a path`))),
+    ...(v.context === undefined ? [] : checkSendContext(v.context, 'params.context')),
   ]),
   'claude.interrupt': (p) => checkEmpty(p),
   'claude.reset': (p) => checkEmpty(p),
@@ -916,15 +972,32 @@ export const appRequestParamCheckers: { [M in AppRequestName]: (p: unknown) => P
   ]),
 };
 
+const nonNeg = (v: unknown) => isNum(v) && v >= 0;
+const checkSelectedBox = (b: unknown, at: string) => shape(b, at, ['x', 'y', 'w', 'h'], [], (v) => [
+  ...want(isNum(v.x), `${at}.x: expected a number`), ...want(isNum(v.y), `${at}.y: expected a number`),
+  ...want(nonNeg(v.w), `${at}.w: expected a non-negative number`), ...want(nonNeg(v.h), `${at}.h: expected a non-negative number`),
+]);
+const checkBuildRef = (r: unknown, at: string) => shape(r, at, ['beat', 'index'], [], (v) => [
+  ...strs(v, ['beat'], at), ...want(isInt(v.index) && v.index >= 0, `${at}.index: expected a non-negative integer`),
+]);
+const checkSelectedObject = (o: unknown, at: string) => shape(o, at, ['id', 'tag', 'scene', 'root', 'box'], ['text', 'made', 'builds'], (v) => [
+  ...strs(v, ['id', 'tag', 'scene', 'root'], at), ...checkSelectedBox(v.box, `${at}.box`), ...optStrAt(v, 'text', at),
+  ...want(typeof v.text !== 'string' || v.text.length <= SELECTED_TEXT_MAX, `${at}.text: expected at most ${SELECTED_TEXT_MAX} chars`),
+  ...optStrAt(v, 'made', at),
+  ...(v.builds === undefined ? [] : checkList(v.builds, `${at}.builds`, checkBuildRef)),
+]);
+
 export const appRequestResultCheckers: { [M in AppRequestName]: (r: unknown) => Problems } = {
   'app.ask': (r) => shape(r, 'result', ['decision'], [], (v) => oneOf(v.decision, ['allow', 'allowTalk', 'deny'], 'result.decision')),
-  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label'], (v) => [
+  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label', 'selected', 'selectedHold'], (v) => [
     ...want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number'),
     ...want(typeof v.playing === 'boolean', 'result.playing: expected a boolean'),
     ...want(typeof v.pinned === 'boolean', 'result.pinned: expected a boolean'),
     ...checkList(v.selection, 'result.selection', (x, at) => want(typeof x === 'string', `${at}: expected a string`)),
     ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), 'result.hold: expected a positive integer'),
     ...optStrAt(v, 'beat', 'result'), ...optStrAt(v, 'label', 'result'),
+    ...(v.selected === undefined ? [] : checkList(v.selected, 'result.selected', checkSelectedObject)),
+    ...want(v.selectedHold === undefined || (isInt(v.selectedHold) && v.selectedHold >= 1), 'result.selectedHold: expected a positive integer'),
   ]),
   'app.goto': (r) => shape(r, 'result', ['t'], [], (v) => want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number')),
 };

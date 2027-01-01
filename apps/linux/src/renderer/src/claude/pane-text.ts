@@ -1,6 +1,6 @@
 // The Claude pane's and the Materials tab's words and icon choices (ClaudePane.swift,
 // MaterialsView.swift). Pure, so it is unit-tested.
-import type { ClaudePhase, ToolStatus } from '../../../shared/state/claude.ts';
+import type { ClaudePhase, ContextView, ToolStatus } from '../../../shared/state/claude.ts';
 
 export type IconName =
   | 'doc' | 'pencil' | 'terminal' | 'search' | 'book' | 'globe' | 'photo' | 'arrow' | 'list' | 'scope'
@@ -87,3 +87,30 @@ export function capitalized(key: string): string {
 
 /** The last path component, for attachment chips. */
 export const lastComponent = (p: string): string => p.split('/').filter(Boolean).pop() ?? p;
+
+/** Where the context sits: the beat, else the hold's label, else its number. */
+function contextPlace(c: ContextView): string | undefined {
+  return c.beat ?? c.label ?? (c.hold === undefined ? undefined : `Hold ${c.hold}`);
+}
+
+/** The context chip's words ("#c5-eye · tools.rr", "#a +2 · dfb.needs"); none without a context. */
+export function contextChipLabel(c: ContextView | undefined): string | undefined {
+  if (c === undefined) return undefined;
+  const [first] = c.selection;
+  const rest = c.selection.length - 1;
+  const selection = first === undefined ? undefined : `#${first}${rest > 0 ? ` +${rest}` : ''}`;
+  const parts = [selection, contextPlace(c)].filter((p): p is string => p !== undefined);
+  if (parts.length > 0) return parts.join(' · ');
+  return c.topic === undefined ? 'Context' : capitalized(c.topic);
+}
+
+/** The composer chip (the one with an x) is claude.context; chips on sent messages are claude.entryContext. */
+export const contextChipTestId = (removable: boolean): string => (removable ? 'claude.context' : 'claude.entryContext');
+
+/** The composer chip's tooltip. */
+export function contextChipHelp(c: ContextView | undefined, pinned: boolean): string | undefined {
+  const label = contextChipLabel(c);
+  if (label === undefined) return undefined;
+  const pin = pinned ? ' Pinned by Ask Claude: selecting something else does not replace it.' : '';
+  return `Sent with the next message as context: ${label}.${pin} Click x to remove it.`;
+}

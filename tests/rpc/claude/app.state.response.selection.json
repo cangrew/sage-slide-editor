@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "result": {
+    "t": 41.5,
+    "playing": false,
+    "hold": 7,
+    "beat": "tools.rr",
+    "label": "Record and replay",
+    "selection": ["c5-eye"],
+    "selected": [
+      {
+        "id": "c5-eye",
+        "tag": "img",
+        "scene": "tools",
+        "root": "c5",
+        "box": { "x": 120, "y": 64.5, "w": 320, "h": 180 },
+        "text": "An eye over the replay log",
+        "made": "app",
+        "builds": [{ "beat": "tools.rr", "index": 0 }]
+      }
+    ],
+    "selectedHold": 6,
+    "pinned": true
+  }
+}
