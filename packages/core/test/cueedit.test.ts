@@ -148,6 +148,23 @@ describe('setCue options', () => {
     expect(applyToTexts(out, e.inverse)).toEqual(texts);
   });
 
+  it('removes an option the swapped-to method lacks and reverts byte-identically', () => {
+    const t = oneChapter([['x', "  B.in('#h', 1, { op: 1 });"]], SCENE), texts = textsOf(t);
+    const e = setCue(spineSources(t), 'c.x', key('in', '#h', "B.in('#h', 1, { op: 1 })"), { method: 'out', opts: { op: null } });
+    const out = applyToTexts(texts, e.patches);
+    expect(out['beats/c.js']).toContain("B.out('#h', 1, {});");
+    expect(applyToTexts(out, e.inverse)).toEqual(texts);
+  });
+
+  const swaps = spineSources(oneChapter([['x', "  B.in('#h', 1);\n  B.show('#p', 1);"]], SCENE));
+  it.each([
+    ['an option the swapped-to method lacks', key('in', '#h', "B.in('#h', 1)"), 'words', { op: 0.5 }, 'cue-bad-field'],
+    ['an op on out', key('in', '#h', "B.in('#h', 1)"), 'out', { op: 0.5 }, 'cue-bad-field'],
+    ['options on a swap to hide', key('show', '#p', "B.show('#p', 1)"), 'hide', { op: 0.3 }, 'cue-no-options-slot'],
+  ])('refuses a swap with %s', (_name, k, method, opts, code) => {
+    expect(codeOf(() => setCue(swaps, 'c.x', k, { method, opts }))).toBe(code);
+  });
+
   it('adds an option on issta26 tools.rr and reverts byte-identically', () => {
     const t = loadTalk(ISSTA), texts = textsOf(t);
     const e = setCue(spineSources(t), 'tools.rr', key('in', '#c5-eye', "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })"), { opts: { ease: 'inOut', y: null } });

@@ -48,8 +48,10 @@ export function setCue(src: SpineSources, ref: string, key: CueKey, set: CueSet)
     patches.push(timePatch(at, f, set[f]));
     written.push(spec.args.indexOf(f));
   }
-  if (set.method !== undefined) patches.push(methodPatch(at, set.method));
-  const opts = optionSet(set, spec), op = opts && optsPatch(at, opts);
+  if (set.method !== undefined) patches.push(methodPatch(at, set.method, set.opts));
+  // Option keys are checked against the method the cue ends up with.
+  const target = set.method ?? at.cue.key.method;
+  const opts = optionSet(set, CUE_OPTIONS[target]!), op = opts && optsPatch(at, opts, target);
   // Other option values may be computed, so the options slot is not re-checked as written.
   if (op) patches.push(op);
   return checked(at, patches, written);
@@ -89,17 +91,20 @@ function optSource(spec: CueOptionSpec, k: string, v: unknown): string {
   return literalSource(v);
 }
 
-/** The patch writing option keys: into the options object, or a new options argument. */
-function optsPatch({ file, cue, call }: LocatedCue, opts: CueOptSet): Patch | null {
-  const method = cue.key.method, spec = CUE_OPTIONS[method]!, args = call.arguments as N[];
+/** The patch writing option keys of `method` (the cue's, or the one it swaps to): into the options object, or a new options argument. */
+function optsPatch({ file, cue, call }: LocatedCue, opts: CueOptSet, method: string): Patch | null {
+  const spec = CUE_OPTIONS[method]!, args = call.arguments as N[], from = CUE_OPTIONS[cue.key.method]!;
   const o = spec.opts !== undefined ? args[spec.opts] : undefined;
   if (spec.opts === undefined || args.length < spec.opts || (o && o.type !== 'ObjectExpression')) {
     throw new EditError('cue-no-options-slot', `this ${method} cue has no options object to write`);
   }
   if (o?.properties.some((p: N) => p.type !== 'Property')) throw new EditError('cue-spread', `the options of this ${method} cue spread other keys`);
   const entries = Object.entries(opts).map(([k, v]) => {
-    if (!isSafeKey(method, k)) throw new EditError('cue-bad-field', `"${k}" is not an option of ${method}`);
-    requireEditable(cue, k);
+    // A swap may remove a key only the old method has.
+    const known = isSafeKey(method, k) || (v === null && isSafeKey(cue.key.method, k));
+    if (!known) throw new EditError('cue-bad-field', `"${k}" is not an option of ${method}`);
+    // A key only the swapped-to method has is as editable as the swap itself.
+    requireEditable(cue, Object.hasOwn(from.defaults, k) ? k : 'method');
     return [k, v === null ? null : optSource(spec, k, v)] as const;
   });
   if (o) {
@@ -137,7 +142,7 @@ function removeKey(s: string, k: string): string {
 }
 
 /** The patch swapping the callee's method within its family, when the arguments fit it. */
-function methodPatch({ file, cue, call }: LocatedCue, method: string): Patch {
+function methodPatch({ file, cue, call }: LocatedCue, method: string, opts: CueOptSet | undefined): Patch {
   requireEditable(cue, 'method');
   const from = cue.key.method;
   if (typeof method !== 'string' || !methodAllowed(method) || !EFFECT_FAMILIES.some((f) => f.includes(from) && f.includes(method))) {
@@ -145,7 +150,8 @@ function methodPatch({ file, cue, call }: LocatedCue, method: string): Patch {
   }
   const spec = CUE_OPTIONS[method]!, args = call.arguments as N[];
   const extraArgs = args.length > spec.args.length;
-  const badKeys = optionKeys(call, from).filter((k) => k === null || !Object.hasOwn(spec.defaults, k));
+  const removed = (k: string) => !!opts && Object.hasOwn(opts, k) && opts[k] === null;
+  const badKeys = optionKeys(call, from).filter((k) => k === null || (!Object.hasOwn(spec.defaults, k) && !removed(k)));
   if (extraArgs || badKeys.length) throw new EditError('cue-bad-swap', `the arguments of this ${from} cue do not fit ${method}`);
   const prop = call.callee.property as N;
   return { file: file.path, range: [prop.start, prop.end], newText: method };
