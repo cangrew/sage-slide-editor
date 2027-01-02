@@ -237,6 +237,8 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'text', id: ['a'], html: 'x' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'k'.repeat(CANVAS_MAX_KEY + 1), left: 1, top: 2 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a', left: Infinity, top: 2 })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'move', id: 'a', left: 1, top: 2, position: 'x'.repeat(CANVAS_MAX_KEY + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1, top: 2, width: 3, height: 4, position: 7 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'select', id: 'k'.repeat(CANVAS_MAX_KEY + 1), tag: 'div', left: 0, top: 0, width: 1, height: 1, fontSize: 16, movable: true, editable: false })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'select', id: 'a', tag: 'div', left: 0, top: 0, width: 1, height: Infinity, fontSize: 16, movable: true, editable: false })).toBeUndefined();
   });
@@ -245,12 +247,13 @@ describe('canvas messages', () => {
     const select = { type: 'select', id: 't', tag: 'text', left: 0, top: 0, width: 1, height: 1, fontSize: 8, movable: false, editable: false };
     const svg = {
       kind: 'text', attrs: { x: '5', y: '40' }, paint: { fill: '#000000', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
-      truncated: false, axisAligned: true, textEditable: true, connector: null, text: 'patch',
+      truncated: false, axisAligned: true, textEditable: true, connector: null, text: 'patch', anchor: 'middle',
     };
     const base = canvasObject({ id: 't', tag: 'text', width: 1, height: 1, fontSize: 8, movable: false });
     expect(parseCanvasMessage({ ...select, svg })).toStrictEqual({ type: 'select', object: { ...base, svg } });
     expect(parseCanvasMessage({ ...select, svg: { ...svg, text: 'x'.repeat(4097) } })).toStrictEqual({ type: 'select', object: base });
     expect(parseCanvasMessage({ ...select, svg: { ...svg, text: 1 } })).toStrictEqual({ type: 'select', object: base });
+    expect(parseCanvasMessage({ ...select, svg: { ...svg, anchor: 'x'.repeat(33) } })).toStrictEqual({ type: 'select', object: base });
   });
 
   it('parses the build info and stack (opts.build)', () => {

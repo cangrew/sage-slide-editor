@@ -7,7 +7,8 @@ import { setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
 import { applyPatches } from '../../../packages/core/src/patch.ts';
 import { THEME_TOKENS } from '../src/renderer/src/thumbs/inspector-model.ts';
 import {
-  dashChange, parseDash, shapePaint, shapePaintOp, shapeText, svgTextContentOp, svgTextHtml, svgTextStyleOp, wellPick,
+  dashChange, parseDash, shapePaint, shapePaintOp, shapeText, svgTextContentOp, svgTextHint, svgTextHtml, svgTextStyleOp,
+  svgWeightOption, wellPick,
 } from '../src/renderer/src/thumbs/shape-model.ts';
 
 const SCENE = '<svg id="lines"><path id="nl1" d="M 905 500 L 650 420"/><rect id="r1" x="0" y="0" width="9" height="9" fill="#fff"/></svg>';
@@ -109,6 +110,31 @@ describe('shape text', () => {
       .toStrictEqual({ content: 'patch', size: 12, weight: '300', anchor: 'middle' });
     expect(shapeText(canvasObject({ id: 'lbl', fontSize: 8 }), textSvg({ attrs: { 'text-anchor': 'weird' }, text: undefined })))
       .toStrictEqual({ content: undefined, size: 8, weight: 'normal', anchor: 'start' });
+  });
+
+  it('an inherited or styled anchor reads from the computed anchor; the own attribute wins', () => {
+    const o = canvasObject({ id: 'p', fontSize: 8 });
+    expect(shapeText(o, textSvg({ kind: 'tspan', anchor: 'middle' })).anchor).toBe('middle');
+    expect(shapeText(o, textSvg({ attrs: { 'text-anchor': 'end' }, anchor: 'middle' })).anchor).toBe('end');
+  });
+
+  it('a relative or non-px font-size reads as the computed px size', () => {
+    const o = canvasObject({ id: 'lbl', fontSize: 24 });
+    expect(shapeText(o, textSvg({ attrs: { 'font-size': '1.5em' } })).size).toBe(24);
+    expect(shapeText(o, textSvg({ attrs: { 'font-size': '50%' } })).size).toBe(24);
+    expect(shapeText(o, textSvg({ attrs: { 'font-size': '.5' } })).size).toBe(0.5);
+  });
+
+  it('a weight the Weight row only approximates lets a click on its option write it', () => {
+    expect(svgWeightOption('300')).toStrictEqual({ on: 'normal', exact: false });
+    expect(svgWeightOption('700')).toStrictEqual({ on: 'bold', exact: false });
+    expect(svgWeightOption('bold')).toStrictEqual({ on: 'bold', exact: true });
+    expect(svgWeightOption('normal')).toStrictEqual({ on: 'normal', exact: true });
+  });
+
+  it('the no-Content hint says tspan parts only for a text that holds them', () => {
+    expect(svgTextHint(textSvg({ textEditable: false, text: undefined }))).toMatch(/tspan parts/);
+    expect(svgTextHint(textSvg({ text: undefined }))).toBe('This text is too long to retype here.');
   });
 
   it('anchor and size ops: one setSvgAttrs each, written by core', () => {

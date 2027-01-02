@@ -94,15 +94,34 @@ export function svgTextContentOp(id: string, typed: string, current: string): { 
   return typed === current ? undefined : { op: 'setText', args: { id, html: svgTextHtml(typed) } };
 }
 
+// A font-size the Size field (in px) can show: unitless or px; em, % and the like read as computed.
+const PX_SIZE = /^[+-]?(\d+\.?\d*|\.\d+)(px)?$/;
+
 /** The text section's values: the part's own attributes first, else what the canvas computed. */
 export function shapeText(o: CanvasObject, svg: CanvasSvgInfo): ShapeText {
-  const { attrs } = svg, size = parseFloat(attrs['font-size'] ?? '');
+  const { attrs } = svg, own = attrs['font-size']?.trim() ?? '';
+  const size = PX_SIZE.test(own) ? parseFloat(own) : NaN;
+  const anchor = [attrs['text-anchor'], svg.anchor].find(isAnchor);
   return {
     content: svg.text,
     size: Number.isFinite(size) ? size : o.fontSize,
     weight: attrs['font-weight'] ?? (o.text?.bold ? 'bold' : 'normal'),
-    anchor: isAnchor(attrs['text-anchor']) ? attrs['text-anchor'] : 'start',
+    anchor: anchor ?? 'start',
   };
+}
+
+/** The Weight option shown for a weight, and whether it is exactly what is written (else a click on it writes it). */
+export function svgWeightOption(weight: string): { on: 'normal' | 'bold'; exact: boolean } {
+  const on = weight === 'bold' || Number(weight) >= 600 ? 'bold' : 'normal';
+  return { on, exact: weight === on };
+}
+
+/** Why a text part has no Content field. */
+export function svgTextHint(svg: CanvasSvgInfo): string {
+  if (svg.kind === 'text') {
+    return svg.textEditable ? 'This text is too long to retype here.' : 'This text holds tspan parts: select a part to retype it.';
+  }
+  return 'This part holds nested parts, or is too long to retype here.';
 }
 
 const TEXT_ATTR = { size: 'font-size', weight: 'font-weight', anchor: 'text-anchor' } as const;

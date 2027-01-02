@@ -19,7 +19,7 @@
 //                                 scope (opts.diagram only): the entered drawing's key, or null
 //    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
 //                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
-//                                 axisAligned, textEditable, connector: null}
+//                                 axisAligned, textEditable, connector: null[, text, anchor]}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -560,6 +560,7 @@
         textEditable: tag === 'text' && el.children.length === 0,
         connector: null,
         ...this.svgTextField(el),
+        ...(this.isSvgText(el) ? { anchor: cs.textAnchor } : {}),
       };
     },
     /** A text or tspan with no parts: its shown text for the Content field, left out when over the value cap. */

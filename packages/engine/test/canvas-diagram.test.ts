@@ -364,7 +364,7 @@ describe('svg info in the select message (C1.4)', () => {
       truncated: false, axisAligned: true, textEditable: false, connector: null,
     });
     expect((await info(p, 'dia>svg>g')).svg).toMatchObject({ kind: 'g', attrs: {}, axisAligned: true });
-    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true, text: 'label' });
+    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true, text: 'label', anchor: 'start' });
     expect((await info(p, 'dia>svg>path')).svg).toMatchObject({ kind: 'path', paint: { fill: 'none', stroke: '#000000', strokeWidth: 2 } });
     expect((await info(p, 'dia>svg')).svg).toMatchObject({ kind: 'svg' });
     expect((await info(p, 'dia')).svg).toBeUndefined(); // an HTML object has no svg block
@@ -377,6 +377,9 @@ describe('svg info in the select message (C1.4)', () => {
     expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ axisAligned: false, textEditable: true });
     expect((await info(p, 'bare>rect')).svg.axisAligned).toBe(false);
     expect((await info(p, 'dia>svg>text:1')).svg).toMatchObject({ kind: 'text', textEditable: false });
+    // a text reports its computed anchor, inherited from a group or set in a style
+    await p.evaluate(() => document.querySelector('#dia svg')!.setAttribute('style', 'text-anchor:middle'));
+    expect((await info(p, 'dia>svg>text:1')).svg).toMatchObject({ anchor: 'middle' });
     await p.close();
     const q = await open(path.join(tmp, 'diagram.html'));
     expect('svg' in (await info(q, 'dia>svg>g>rect'))).toBe(false);

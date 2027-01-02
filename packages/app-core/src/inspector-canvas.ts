@@ -54,6 +54,8 @@ export interface CanvasSvgInfo {
   connector: null;
   /** A text or tspan with no parts: its text as the drawing shows it (what the Content field retypes). */
   text?: string | undefined;
+  /** A text or tspan: its computed text-anchor (inherited or styled), as the drawing lays it out. */
+  anchor?: string | undefined;
 }
 
 /** An element's computed paint, as the canvas reports it under opts.build (stage px). */
@@ -179,7 +181,7 @@ export function canvasRefusalStatus(id: string, reason: CanvasRefusal): string {
   }
 }
 
-// The page runs talk JS, so every message key and a text message's html are bounded.
+// The page runs talk JS, so a message's id and position and a text message's html are bounded.
 export const CANVAS_MAX_KEY = 1024;
 export const CANVAS_MAX_HTML = 256 * 1024;
 
@@ -202,6 +204,7 @@ const svgInfoSchema = z.object({
   paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
   truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
   text: z.string().max(SVG_MAX_VALUE).optional(),
+  anchor: z.string().max(SVG_MAX_KIND).optional(),
 });
 /** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
 const attrsFit = (svg: unknown): boolean =>
@@ -258,7 +261,8 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
   // An id over the key cap (or not a string) drops the message rather than reading as absent.
   const id = capped(body.id, CANVAS_MAX_KEY);
   if (body.id != null && id === undefined) return undefined;
-  const position = text(body.position);
+  const position = capped(body.position, CANVAS_MAX_KEY);
+  if (body.position != null && position === undefined) return undefined;
   const withPosition = position === undefined ? {} : { position };
   switch (type) {
     case 'select': {

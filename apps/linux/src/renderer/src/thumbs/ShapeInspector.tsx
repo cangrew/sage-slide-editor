@@ -7,7 +7,8 @@ import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
 import {
-  dashChange, LINE_CAPS, shapePaint, shapePaintOp, shapeText, svgTextContentOp, svgTextStyleOp, TEXT_ANCHORS, wellPick, type ShapePaint,
+  dashChange, LINE_CAPS, shapePaint, shapePaintOp, shapeText, svgTextContentOp, svgTextHint, svgTextStyleOp, svgWeightOption,
+  TEXT_ANCHORS, wellPick, type ShapePaint,
 } from './shape-model.ts';
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -51,11 +52,11 @@ function TextSection({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
   const t = shapeText(o, svg);
   const [rev, reset] = useReducer((n: number) => n + 1, 0);
   const { content } = t;
-  const bold = t.weight === 'bold' || Number(t.weight) >= 600;
+  const weight = svgWeightOption(t.weight);
   return (
     <Section title="Text">
       {content === undefined
-        ? <Hint>This text holds tspan parts: select a part to retype it.</Hint>
+        ? <Hint>{svgTextHint(svg)}</Hint>
         : <TextCommitField title="Content" value={content} id="svgText" onCommit={(typed) => {
             const op = svgTextContentOp(o.id, typed, content);
             if (op) applyEdit(op);
@@ -64,7 +65,7 @@ function TextSection({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
         <NumberField key={rev} label="px" value={t.size} id="fontSize" onCommit={(size) => { if (size > 0) applyEdit(svgTextStyleOp(o.id, { size })); else reset(); }} />
       </Row>
       <Row label="Weight">
-        <Segmented label="Font weight" options={['normal', 'bold']} on={bold ? 'bold' : 'normal'}
+        <Segmented label="Font weight" options={['normal', 'bold']} on={weight.on} exact={weight.exact}
           pick={(weight) => applyEdit(svgTextStyleOp(o.id, { weight }))} />
       </Row>
       <Row label="Anchor">
@@ -74,13 +75,15 @@ function TextSection({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
   );
 }
 
-/** A row of radio buttons; a click on the chosen one does nothing. */
-function Segmented<T extends string>({ label, options, on, pick }: { label: string; options: readonly T[]; on: T; pick: (v: T) => void }) {
+/** A row of radio buttons; a click on the chosen one does nothing, unless it only approximates the value (not exact). */
+function Segmented<T extends string>({ label, options, on, pick, exact = true }: {
+  label: string; options: readonly T[]; on: T; pick: (v: T) => void; exact?: boolean;
+}) {
   return (
     <span className="insp-segmented" role="radiogroup" aria-label={label}>
       {options.map((v) => (
         <button key={v} type="button" role="radio" aria-checked={on === v} className={on === v ? 'on' : ''}
-          onClick={() => { if (on !== v) pick(v); }}>{v[0]!.toUpperCase() + v.slice(1)}</button>
+          onClick={() => { if (on !== v || !exact) pick(v); }}>{v[0]!.toUpperCase() + v.slice(1)}</button>
       ))}
     </span>
   );
