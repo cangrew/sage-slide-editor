@@ -72,6 +72,15 @@ display type; never put `overflow:hidden` on text containers.
 `?t=` frames (`talkc shoot`, `talk_frame`). Do not sample exactly on a `B.set` step time when
 comparing frames: the step applies from its time inclusive.
 
+**Motion on a rotated element.** An inline `rotate` applies before the `transform` the engine
+animates, so `B.in` and `B.out` offsets (`x`, `y`) on a rotated element move along its rotated
+axes: a `y: 40` entrance on a 90deg box slides in sideways. Pick the offset in the element's
+own frame, or wrap it and rotate the child. Presets that animate rotate or scale (spin, teeter,
+grow) compose with the static angle through `rel`, so they start from the element's own
+rotation and end there. Only hand-written JS motion (`B.anim`) should animate `transform`,
+never the `rotate` property: a `rotate` keyframe replaces the static angle, and through
+`fill: both` it does so before the animation starts and after it ends.
+
 **3D in thumbnails.** The app's navigator thumbnails flatten 3D transforms; `talk_frame` and
 `talkc shoot` render with Chromium and show 3D correctly. Judge 3D beats from those.
 
