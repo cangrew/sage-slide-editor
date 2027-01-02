@@ -144,4 +144,19 @@ describe('shape geometry', () => {
     expect(geometryOp('r1', rotated, 'x', 4)).toBeUndefined();
     expect(geometryRows(svg({ kind: 'rect' })).disabled).toBe(false);
   });
+
+  it('refuses a move when a truncated part has no transform to merge into', () => {
+    // Arrange
+    const long = svg({ kind: 'path', attrs: { d: 'M 0 0' }, truncated: true });
+
+    // Act
+    const g = geometryRows(long);
+
+    // Assert
+    expect(g.disabled).toBe(true);
+    expect(g.hint).toMatch(/transform/i);
+    expect(geometryOp('p1', long, 'tx', 4)).toBeUndefined();
+    expect(geometryOp('r1', svg({ kind: 'rect', truncated: true }), 'x', 4)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'r1', attrs: { x: 4 } } });
+    expect(geometryRows(svg({ kind: 'rect', truncated: true })).disabled).toBe(false);
+  });
 });

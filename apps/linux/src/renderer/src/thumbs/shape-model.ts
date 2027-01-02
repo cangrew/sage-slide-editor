@@ -86,6 +86,11 @@ const KIND_ROWS: Record<string, [string, string][]> = {
 };
 const SIZES = new Set(['width', 'height', 'r', 'rx', 'ry']);
 const NOT_ALIGNED = 'Geometry applies to parts without rotation or skew. Move or resize this one on the canvas.';
+const LONG_TRANSFORM = 'This part\'s transform is too long to edit here. Move it on the canvas.';
+
+/** True when the part is placed by transform but its transform was left out of the info as too long. */
+const transformUnread = (svg: CanvasSvgInfo): boolean =>
+  svg.truncated && svg.attrs.transform === undefined && KIND_ROWS[svg.kind] === MOVED;
 
 const NUMBER = /^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)(?:px)?\s*$/i;
 /** A user-unit number, or the text as written when it is not one ("50%", "1 2 3"); absent is 0. */
@@ -114,13 +119,15 @@ export function geometryRows(svg: CanvasSvgInfo): Geometry {
   const [tx, ty] = leadingTranslate(svg.attrs.transform);
   const rows = (KIND_ROWS[svg.kind] ?? []).map(([label, attr]) =>
     ({ label, attr, value: attr === 'tx' ? tx : attr === 'ty' ? ty : userNumber(svg.attrs[attr]) }));
-  return svg.axisAligned ? { rows, disabled: false } : { rows, disabled: true, hint: NOT_ALIGNED };
+  if (!svg.axisAligned) return { rows, disabled: true, hint: NOT_ALIGNED };
+  return transformUnread(svg) ? { rows, disabled: true, hint: LONG_TRANSFORM } : { rows, disabled: false };
 }
 
-/** The setSvgAttrs op a row change sends: undefined on a rotated part or a negative size. */
+/** The setSvgAttrs op a row change sends: undefined on a rotated part, a negative size or an unread transform. */
 export function geometryOp(id: string, svg: CanvasSvgInfo, attr: string, value: number): { op: 'setSvgAttrs'; args: EditArgs<'setSvgAttrs'> } | undefined {
   if (!svg.axisAligned || !Number.isFinite(value) || (SIZES.has(attr) && value < 0)) return undefined;
   if (attr !== 'tx' && attr !== 'ty') return { op: 'setSvgAttrs', args: { id, attrs: { [attr]: value } } };
+  if (svg.truncated && svg.attrs.transform === undefined) return undefined;
   const [tx, ty] = leadingTranslate(svg.attrs.transform);
   const transform = attr === 'tx' ? mergeTranslate(svg.attrs.transform, value, ty) : mergeTranslate(svg.attrs.transform, tx, value);
   return { op: 'setSvgAttrs', args: { id, attrs: { transform } } };
