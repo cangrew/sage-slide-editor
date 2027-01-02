@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { groupElements } from '../src/edit.ts';
 import { sceneElements } from '../src/html.ts';
-import { applyPatches } from '../src/patch.ts';
+import { applyPatches, EditError } from '../src/patch.ts';
 
 const DFB = path.join(import.meta.dirname, '../../../fixtures/issta26/scenes/dfb.html');
 const file = (text: string) => ({ path: 'scenes/s.html', text });
@@ -66,5 +66,34 @@ describe('groupElements', () => {
       children: { a: { left: 0, top: 0 }, b: { left: 0, top: 5 } }, made: 'claude',
     });
     expect(wrapper.attrs.get('data-made')).toBe('claude');
+  });
+
+  const refusal = (text: string, opts: Parameters<typeof groupElements>[1]) => {
+    try { groupElements(file(text), opts, new Set()); } catch (e) { return e instanceof EditError ? e.code : String(e); }
+    return 'accepted';
+  };
+  const two = { left: 0, top: 0 };
+
+  it('refuses a parent whose content model would reparse the wrapper elsewhere', () => {
+    const p = '<div id="root"><p id="s"><span id="a">a</span> <span id="b">b</span></p></div>';
+    expect(refusal(p, { ids: ['a', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { a: two, b: two } })).toBe('bad-parent');
+    const table = '<table id="s"><tr id="a"><td>a</td></tr><tr id="b"><td>b</td></tr></table>';
+    expect(refusal(table, { ids: ['a', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { a: two, b: two } })).toBe('bad-parent');
+  });
+
+  it('refuses a member id that is only an inherited key of children', () => {
+    const text = '<div id="s"><p id="constructor" style="left:5px">a</p><p id="b">b</p></div>';
+    expect(refusal(text, { ids: ['constructor', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { b: two } })).toBe('bad-children');
+  });
+
+  it('refuses a repeated member id', () => {
+    const text = '<div id="s"><p id="a">a</p><p id="b">b</p></div>';
+    expect(refusal(text, { ids: ['a', 'a', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { a: two, b: two } })).toBe('duplicate-member');
+  });
+
+  it('keeps CRLF line endings', () => {
+    const text = '<div id="s">\r\n  <p id="a">a</p>\r\n  <p id="b">b</p>\r\n</div>\r\n';
+    const { out } = groupAndCheck(text, { ids: ['a', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { a: two, b: two } });
+    expect(out.replace(/\r\n/g, '')).not.toContain('\n');
   });
 });
