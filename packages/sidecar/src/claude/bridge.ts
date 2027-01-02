@@ -35,6 +35,7 @@ import { PermissionStore, WRITE_TOOLS, decide, type Decision } from './policy.ts
 import { clearSession, loadSession, planResume, saveSession, type ResumePlan } from './session-store.ts';
 import { talkTools, type TalkTool, type ToolResult } from './tools.ts';
 import type { Themer } from '../themes/index.ts';
+import type { ExpectPhase } from '../watcher.ts';
 import { Translator, summarize, type InitInfo } from './translate.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -72,7 +73,14 @@ export interface BridgeHost {
   addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts (talk_theme_*, talk_fonts_*). */
   themer?: Themer;
-  expectWrite(rel: string, content: string | null, author: 'claude'): void;
+  /** phase defaults to 'pre' (canUseTool); PostToolUse passes 'post'. */
+  expectWrite(rel: string, content: string | null, author: 'claude', phase?: ExpectPhase): void;
+  /** A Claude turn starts (send). */
+  turnBegin?(turn: number): void;
+  /** Claude is about to write `rel` (canUseTool allowed it): capture its before-text now. */
+  claudeWillWrite?(rel: string): void;
+  /** The turn ended (a result, or the process ended without one): flush and finish its record. */
+  turnEnd?(): Promise<unknown>;
   notify<N extends ClaudeNotificationName>(method: N, params: ClaudeNotifications[N]): void;
   /** sidecar -> app request (app.ask, app.state, app.goto). */
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
@@ -156,6 +164,9 @@ export class ClaudeBridge {
   private tools: TalkTool[];
   private closed = false;
   private effortLevel: ClaudeEffort | undefined;
+  private turnOpen = false;
+  /** The last turnEnd; the next turn begins after it, so its record is never cut short. */
+  private turnEnding: Promise<void> = Promise.resolve();
 
   constructor(private host: BridgeHost, private opts: BridgeOptions = {}) {
     this.modelId = opts.model ?? DEFAULT_MODEL;
@@ -214,7 +225,10 @@ export class ClaudeBridge {
     if (p.model) this.modelId = p.model;
     if (this.live && !this.running && this.live.model !== this.modelId) await this.switchModel(this.live);
     const live = await this.ensureLive();
+    if (!this.turnOpen) await this.turnEnding;
     this.turns += 1;
+    // A message sent mid-turn joins the open turn, so its record keeps every write.
+    if (!this.turnOpen) { this.turnOpen = true; this.host.turnBegin?.(this.turns); }
     this.running = true;
     this.sawResult = false;
     this.host.notify('claude.status', { state: 'running' });
@@ -285,13 +299,33 @@ export class ClaudeBridge {
   handleMessage(msg: SDKMessage) {
     this.opts.trace?.({ kind: 'sdk', msg });
     const isResult = (msg as { type?: string }).type === 'result';
-    if (isResult) { this.sawResult = true; this.running = false; }
+    // Queued sends may coalesce into fewer results, so the turn ends when none is waiting.
+    const queued = isResult ? ((msg as { queued_turn_count?: number }).queued_turn_count ?? 0) : 0;
+    if (isResult) { this.sawResult = true; this.running = queued > 0; }
     this.translator.handle(msg);
     if (isResult) {
       if (this.live) this.live.spent += this.translator.lastCost;
       const sid = (msg as { session_id?: string }).session_id;
       if (sid) this.saveSession(sid);
+      if (queued === 0) this.endTurn();
     }
+  }
+
+  /** Ends the open turn once: on its result, or when the process ends without one. */
+  private endTurn() {
+    if (!this.turnOpen) return;
+    this.turnOpen = false;
+    const end = this.host.turnEnd?.() ?? Promise.resolve();
+    this.turnEnding = end.then(() => {}, (e: Error) => this.host.log('warn', `ending the turn failed: ${e.message}`));
+  }
+
+  /** The talk-relative file a write tool targets, or null (not a write, or outside the talk). */
+  private writeTarget(toolName: string | undefined, input: Record<string, unknown> | undefined): { abs: string; rel: string } | null {
+    if (!toolName || !WRITE_TOOLS.has(toolName)) return null;
+    const fp = (input?.file_path ?? input?.notebook_path) as string | undefined;
+    const abs = fp ? absFrom(this.host.root, fp) : null;
+    const rel = abs ? relInside(this.host.root, abs) : null;
+    return abs && rel !== null ? { abs, rel } : null;
   }
 
   private saveSession(sessionId: string) {
@@ -310,13 +344,9 @@ export class ClaudeBridge {
   readonly postToolUse: HookCallback = async (input) => {
     const i = input as unknown as { tool_name?: string; tool_input?: Record<string, unknown> };
     this.opts.trace?.({ kind: 'hook', input: { hook_event_name: 'PostToolUse', tool_name: i.tool_name, tool_input: i.tool_input } });
-    if (i.tool_name && WRITE_TOOLS.has(i.tool_name)) {
-      const fp = (i.tool_input?.file_path ?? i.tool_input?.notebook_path) as string | undefined;
-      const abs = fp ? absFrom(this.host.root, fp) : null;
-      const rel = abs ? relInside(this.host.root, abs) : null;
-      if (abs && rel !== null) {
-        try { this.host.expectWrite(rel, fs.readFileSync(abs, 'utf8'), 'claude'); } catch { /* deleted or unreadable */ }
-      }
+    const target = this.writeTarget(i.tool_name, i.tool_input);
+    if (target) {
+      try { this.host.expectWrite(target.rel, fs.readFileSync(target.abs, 'utf8'), 'claude', 'post'); } catch { /* deleted or unreadable */ }
     }
     return { continue: true };
   };
@@ -339,10 +369,21 @@ export class ClaudeBridge {
     if (!info.skillLoaded) this.host.log('warn', 'the bundled academic-talk-film skill is not listed in init');
   }
 
+  /**
+   * An allowed write: its before-text is captured here, because PostToolUse runs after the
+   * write lands. Writes that never reach canUseTool (Bash) are seen as external.
+   */
+  private allowWrite(toolName: string, input: Record<string, unknown>): PermissionResult {
+    const target = this.writeTarget(toolName, input);
+    if (target) this.host.claudeWillWrite?.(target.rel);
+    return { behavior: 'allow', updatedInput: input };
+  }
+
   private async apply(d: Decision, toolName: string, input: Record<string, unknown>, toolUseID: string, title: string | undefined, signal: AbortSignal): Promise<PermissionResult> {
     if (d.kind === 'allow') {
+      const allowed = this.allowWrite(toolName, input);
       if (d.announce) this.host.expectWrite(d.announce.rel, d.announce.content, 'claude');
-      return { behavior: 'allow', updatedInput: input };
+      return allowed;
     }
     if (d.kind === 'deny') {
       this.translator.denied(toolUseID, toolName, input, d.message);
@@ -368,7 +409,7 @@ export class ClaudeBridge {
       this.host.log('info', `app.ask for ${toolName} ended without approval: ${(e as Error).message}`);
     }
     if (decision === 'allowTalk') this.store.add(d.rule);
-    if (decision === 'allow' || decision === 'allowTalk') return { behavior: 'allow', updatedInput: input };
+    if (decision === 'allow' || decision === 'allowTalk') return this.allowWrite(toolName, input);
     const message = 'The user declined this action in SAGE. Do not retry it; ask in your reply if it is needed.';
     this.translator.denied(toolUseID, toolName, input, message);
     return { behavior: 'deny', message };
@@ -455,6 +496,8 @@ export class ClaudeBridge {
         this.host.log('info', `query ended: ${truncate(msg, 300)}`);
       }
     } finally {
+      // A stale process (already replaced by a newer one) must not end the newer one's turn.
+      if (this.live === live || this.live === null) this.endTurn();
       if (this.live === live) { this.live = null; this.running = false; }
     }
   }
