@@ -6,6 +6,7 @@
 //   file-missing (error)           talk.json or a file it names does not exist
 //   schema-invalid (error)         talk.json fails the sage-talk/1 schema
 //   schema-unknown-key (warning)   a key the schema does not know
+//   schema-ignored (warning)       talk.json content the schema drops (a non-object presets member, a reserved preset name)
 // From record.ts:
 //   record-script-failed (warning) a lib/motion script could not run headless
 //   record-beat-failed (warning)   a beat function threw while recording
@@ -92,6 +93,7 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
     else beatPaths.set(id, ['public', 'beats', bi]);
   });
   const beatAt = (id: string, key?: string) => ({ ...at([...(beatPaths.get(id) ?? []), ...(key ? [key] : [])]), beat: id });
+  const stepAt = (id: string, i: number) => ({ ...at([...(beatPaths.get(id) ?? []), 'builds', i]), beat: id });
 
   // ---- element ids across layers + scenes; assets ----
   const htmlFiles: SourceFile[] = [];
@@ -133,8 +135,11 @@ export function validateTalk(talk: LoadedTalk, rec?: Recording, opts: ValidateOp
     for (const c of b.calls) {
       const loc = c.beatLoc ?? c.loc;
       if (c.sel !== undefined && c.n === 0) {
-        const key = `${loc?.file}:${loc?.line}:${loc?.col}:${c.sel}`;
-        if (!noMatch.has(key)) { noMatch.add(key); D.push(diag('selector-no-match', 'warning', `${c.method}('${c.sel}') matches no element`, { ...callAt(loc), beat: lb.id })); }
+        // Build calls have no script frame: key them on the step and point at it in talk.json.
+        const isBuild = c.origin === 'build';
+        const key = isBuild ? `build:${lb.id}:${c.build}:${c.sel}` : `${loc?.file}:${loc?.line}:${loc?.col}:${c.sel}`;
+        const where = isBuild ? stepAt(lb.id, c.build ?? 0) : { ...callAt(loc), beat: lb.id };
+        if (!noMatch.has(key)) { noMatch.add(key); D.push(diag('selector-no-match', 'warning', `${c.method}('${c.sel}') matches no element`, where)); }
       }
       if (c.kind === 'entrance' && c.n && c.start < b.start - EPS) {
         D.push(diag('ghost-entrance', 'error', `${c.method}('${c.sel}') starts ${+(b.start - c.start).toFixed(3)} s before the beat starts, so it shows at the previous hold`, { ...callAt(loc), beat: lb.id }));

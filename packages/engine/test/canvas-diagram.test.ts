@@ -198,6 +198,118 @@ describe('the drawing scope (C1.3a)', () => {
   });
 });
 
+describe('keyboard navigation in a drawing (C1.3b)', () => {
+  const canvas = (p: Page) => p.evaluate(() => { const c = (window as any).SageCanvas; return { sel: c.sel, scope: c.scope }; });
+  const press = async (p: Page, key: string) => { await p.keyboard.press(key); return canvas(p); };
+  const dbl = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); };
+
+  it('Escape climbs one level, then leaves the scope with the drawing selected, then goes on up', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    expect(await canvas(p)).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' });
+    expect(await press(p, 'Escape')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    await msgs(p);
+    expect(await press(p, 'Escape')).toEqual({ sel: 'dia>svg', scope: null });
+    const left = (await msgs(p)).filter((m) => m.type === 'select');
+    expect(left).toHaveLength(1); // one select per key press, never the object holding it first
+    expect(left[0]).toMatchObject({ id: 'dia>svg', scope: null });
+    expect(await press(p, 'Escape')).toEqual({ sel: 'dia', scope: null });
+    expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
+    await p.close();
+  });
+
+  it('Escape with nothing selected inside the drawing leaves the scope', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('bare'))).toBe(true);
+    expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
+    await p.close();
+  });
+
+  it('Enter on a drawing enters it at its first part, and Enter on a g descends into it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('dia'));
+    expect(await press(p, 'Enter')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    expect(await press(p, 'Enter')).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' });
+    expect(await press(p, 'Enter')).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' }); // a leaf stays
+    await p.evaluate(() => (window as any).SageCanvas.select('bare'));
+    expect(await press(p, 'Enter')).toEqual({ sel: 'bare>rect', scope: 'bare' });
+    await p.close();
+  });
+
+  it('Enter does not enter a drawing without the option', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('bare'));
+    expect(await press(p, 'Enter')).toEqual({ sel: 'bare', scope: null });
+    await p.close();
+  });
+
+  it('Tab and Shift+Tab cycle the parts of the drawing and stay in it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    const order = ['dia>svg>g>circle', 'dia>svg>text', 'dia>svg>path', 'dia>svg>g', 'dia>svg>g>rect'];
+    for (const id of order) expect(await press(p, 'Tab')).toEqual({ sel: id, scope: 'dia>svg' });
+    expect(await press(p, 'Shift+Tab')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    expect(await press(p, 'Shift+Tab')).toEqual({ sel: 'dia>svg>path', scope: 'dia>svg' });
+    await p.close();
+  });
+
+  it('keys are ignored by the drawing while text is being edited', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="t" style="position:absolute;left:1400px;top:600px;font-size:40px">words</div>');
+      const c = (window as any).SageCanvas;
+      c.beginText('t', 'all');
+      c.enterDiagram('dia>svg'); // a selection outside the drawing leaves it, so enter after
+    });
+    expect(await canvas(p)).toEqual({ sel: 't', scope: 'dia>svg' });
+    expect(await press(p, 'Enter')).toEqual({ sel: 't', scope: 'dia>svg' });
+    expect(await p.evaluate(() => (window as any).SageCanvas.editing)).toBe(null);
+    await p.evaluate(() => { const c = (window as any).SageCanvas; c.beginText('t', 'all'); c.enterDiagram('dia>svg'); });
+    expect(await press(p, 'Escape')).toEqual({ sel: 't', scope: 'dia>svg' });
+    await p.close();
+  });
+
+  it('keys on a selection outside the drawing leave the scope and act on objects', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const stray = () => p.evaluate(() => { const c = (window as any).SageCanvas; c.select('bare'); c.enterDiagram('dia>svg'); });
+    await stray();
+    expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
+    await stray();
+    const next = await p.evaluate(() => { const c = (window as any).SageCanvas; const l = c.objects(); return c.keyOf(l[(l.indexOf(c.el('bare')) + 1) % l.length]); });
+    expect(await press(p, 'Tab')).toEqual({ sel: next, scope: null });
+    for (const key of ['Shift', 'ArrowRight']) {
+      await stray();
+      await msgs(p);
+      expect(await press(p, key)).toEqual({ sel: 'bare', scope: null });
+      expect((await msgs(p)).filter((m) => m.type === 'select').pop()).toMatchObject({ id: 'bare', scope: null });
+    }
+    await p.close();
+  });
+
+  it('Enter and Tab skip parts that never render (defs, clip paths, title, style)', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('bare')!.insertAdjacentHTML('afterbegin',
+        '<title id="ttl">Icon</title><style id="st">.x{}</style>' +
+        '<defs><clipPath id="cp"><rect width="10" height="10"/></clipPath><rect width="5" height="5" fill="red"/></defs>');
+      (window as any).SageCanvas.select('bare');
+    });
+    expect(await press(p, 'Enter')).toEqual({ sel: 'bare>rect', scope: 'bare' });
+    expect(await p.evaluate(() => { const c = (window as any).SageCanvas; return c.parts().map((n: Element) => c.keyOf(n)); })).toEqual(['bare>rect']);
+    expect(await press(p, 'Tab')).toEqual({ sel: 'bare>rect', scope: 'bare' });
+    await p.close();
+  });
+
+  it('Tab after the entered drawing is removed leaves the scope instead of throwing', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => (window as any).SageCanvas.enterDiagram('bare'));
+    const handled = await p.evaluate(() => { document.getElementById('bare')!.remove(); return (window as any).SageCanvas.key('Tab'); });
+    expect(handled).toBe(true);
+    expect((await canvas(p)).scope).toBe(null);
+    await p.close();
+  });
+});
+
 describe('svg info in the select message (C1.4)', () => {
   const info = (p: Page, key: string) => p.evaluate((key) => (window as any).SageCanvas.info(key), key);
 
@@ -517,6 +629,106 @@ describe('connector routes, gap and heads (C5.14)', () => {
     const fails = (d: string, size?: unknown) => p.evaluate(([d, size]) => { try { (window as any).SageCanvas.wires.headPath(d, 'to', size); return null; } catch (e) { return String(e); } }, [d, size] as const);
     for (const size of [Number.NaN, -10, 0, '10']) expect(await fails('M 0 0 L 10 0', size)).toMatch(/size must be a positive number/);
     for (const d of ['M 0 0 H 100', 'M 0 0 l 10 0', 'M 0 0 A 5 5 0 0 1 10 0']) expect(await fails(d)).toMatch(/only absolute M, L and C/);
+    await p.close();
+  });
+});
+
+describe('connector tool mode (C5.8)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** Arms the connect tool, presses at stage point a and drags to b holding `keys`; returns the HUD text, the hover and its outline rect before release. */
+  async function press(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
+    await C(p, 'setTool', 'connect');
+    const s = await at(p, ...a), e = await at(p, ...b);
+    for (const k of keys) await p.keyboard.down(k);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
+    await p.mouse.move(e.x, e.y, { steps: 3 });
+    return p.evaluate(() => {
+      const o = document.querySelector('.sage-canvas-overlay')!, hv = o.querySelector<HTMLElement>('.sc-hover')!.style;
+      const outline = hv.display === 'block' ? [hv.left, hv.top, hv.width, hv.height].join(' ') : null;
+      return { hud: o.querySelector('.sc-hud')!.textContent, hover: (window as any).SageCanvas.hover, outline };
+    });
+  }
+  async function release(p: Page, keys: string[] = []) {
+    await p.mouse.up();
+    for (const k of keys) await p.keyboard.up(k);
+  }
+  /** The synthetic page (#a at 100,100 200x100; #b at 600,400 300x200) with snapping off. */
+  const page = async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+    return p;
+  };
+
+  it('posts connect from A to B with auto anchors facing each other and a head at B', async () => {
+    const p = await page();
+    expect(await press(p, [200, 150], [750, 500])).toMatchObject({ hover: 'b', outline: '600px 400px 300px 200px' }); // the band's target is outlined
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', from: 'a', to: 'b', anchors: { from: 'auto', to: 'auto' },
+      d: 'M 278.57 200 L 600 404.55', heads: ['to'] }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await press(p, [150, 120], [250, 180]); // both ends on #a
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'a', reason: 'same-target' }]);
+    await p.close();
+  });
+
+  it('posts connect with one free end at the pointer', async () => {
+    const p = await page();
+    await press(p, [200, 150], [1500, 900]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', from: 'a', anchors: { from: 'auto' }, d: 'M 286.67 200 L 1500 900', heads: ['to'] }]);
+    await press(p, [1500, 200], [750, 500]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', to: 'b', anchors: { to: 'auto' }, d: 'M 1500 200 L 900 440', heads: ['to'] }]);
+    await p.close();
+  });
+
+  it('posts the arrow tool place when both ends are free', async () => {
+    const p = await page();
+    await press(p, [1500, 200], [1200, 300]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 }]);
+    await p.close();
+  });
+
+  it('keeps the free head on the shared 15 degree step with Shift', async () => {
+    const p = await page();
+    expect((await press(p, [200, 150], [1300, 420], ['Shift'])).hud).toBe('L 1133   15°');
+    await release(p, ['Shift']);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'connect', from: 'a' });
+    const [x, y] = String(m!.d).split(' ').slice(-2).map(Number);
+    expect(Math.atan2(y! - 150, x! - 200) * 180 / Math.PI).toBeCloseTo(15, 1);
+    await p.close();
+  });
+
+  it('attaches the Shift-stepped head to the element it lands on, not the one under the cursor', async () => {
+    const p = await page();
+    expect(await press(p, [200, 150], [590, 600], ['Shift'])).toMatchObject({ hover: 'b' }); // the head steps to 45 degrees, inside #b
+    await release(p, ['Shift']);
+    expect(await msgs(p)).toMatchObject([{ type: 'connect', from: 'a', to: 'b' }]);
+    await p.close();
+  });
+
+  it('refuses an end on an id the host cannot take', async () => {
+    const p = await page();
+    await p.evaluate(() => { document.getElementById('b')!.id = 'b c'; });
+    await press(p, [200, 150], [750, 500]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'b c', reason: 'bad-id' }]);
+    await p.close();
+  });
+
+  it('cancels on Escape mid-drag and posts nothing but the disarm', async () => {
+    const p = await page();
+    await press(p, [200, 150], [750, 500]);
+    await p.keyboard.press('Escape');
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.hover)).toBeNull();
     await p.close();
   });
 });
