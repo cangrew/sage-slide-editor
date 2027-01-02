@@ -47,7 +47,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -132,9 +132,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -150,6 +150,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id === null || this.suspended) return;
+    const set = pending?.ids && pending.ids.length > 1 ? await bridge.selectMany(pending.ids, true) : null;
+    if (set) { this.patch({ selection: set.object, multi: multiOf(set.items) }); return; }
     this.patch({ selection: obj });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }

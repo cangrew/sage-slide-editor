@@ -22,4 +22,6 @@ export const layoutCommands = [
   cmd('layout.align', { edge: z.enum(ALIGN_EDGES), to: z.enum(ALIGN_TARGETS) }),
   cmd('layout.distribute', { axis: z.enum(DISTRIBUTE_AXES) }),
   cmd('layout.matchSize', { dimension: z.enum(MATCH_DIMENSIONS) }),
+  cmd('layout.group'),
+  cmd('layout.ungroup'),
 ] as const;
