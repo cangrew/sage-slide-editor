@@ -152,7 +152,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (id === null || this.suspended) return;
     const set = pending?.ids && pending.ids.length > 1 ? await bridge.selectMany(pending.ids, true) : null;
     if (set) { this.patch({ selection: set.object, multi: multiOf(set.items) }); return; }
-    this.patch({ selection: obj });
+    this.patch(pending ? { selection: obj, multi: [] } : { selection: obj }); // a pending selection replaces the set
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
 

@@ -8,6 +8,8 @@ import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
+import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
+import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 
 const obj = (id: string, tag = 'div'): SelectionItem => ({ id, tag, left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true });
 const PLAN = { ok: true, ids: ['need1', 'need2'], box: { left: 420, top: 300, width: 920, height: 260 }, children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } } };
@@ -17,14 +19,18 @@ function stateWith(multi: SelectionItem[], selection: SelectionItem | null = mul
   return { ...initialState, editing: { ...initialState.editing, canEdit: true, selection, multi } };
 }
 
-function setup(s: AppState, plan: unknown, applyOk = true) {
+function setup(s: AppState, plan: unknown, applyOk = true, applyError?: string) {
   const store = new Store<AppState>(s);
   const applied: EditOp[] = [], selected: (readonly string[])[] = [], composed: unknown[] = [];
   const opts: GroupControllerOptions = {
     store, editable: () => true, activeRoot: async () => 'c5',
     planGroup: async () => plan, planUngroup: async () => plan,
     composeId: async (p) => { composed.push(p); return { ids: ['c5-x-group-0001'] }; },
-    apply: async (op) => { applied.push(op); return applyOk ? { ok: true } as never : undefined; },
+    apply: async (op) => {
+      applied.push(op);
+      if (applyError) store.set('error', applyError);
+      return applyOk ? { ok: true } as never : undefined;
+    },
     selectAfterReload: (ids) => { selected.push(ids); return () => { selected.pop(); }; },
   };
   return { store, ctl: new GroupController(opts), applied, selected, composed };
@@ -66,11 +72,17 @@ describe('Group', () => {
   });
 
   it('offers Ask Claude when the sidecar refuses the edit, and cancels the pending selection', async () => {
-    const t = setup(two, PLAN, false);
-    t.store.set('error', 'motion-selection-changed: beats/dfb.js selects #need1');
+    const t = setup(two, PLAN, false, 'motion-selection-changed: beats/dfb.js selects #need1');
     expect(await t.ctl.group()).toBe(false);
     expect(t.store.state.statusAsk?.status).toContain('motion-selection-changed');
     expect(t.selected).toEqual([]);
+  });
+
+  it('does not quote an older, unrelated error when the edit fails without one', async () => {
+    const t = setup(two, PLAN, false);
+    t.store.set('error', 'Build failed after the edit: an earlier problem');
+    expect(await t.ctl.group()).toBe(false);
+    expect(t.store.state.status).toBe('Could not group #need2, #need1: the edit was refused');
   });
 });
 
@@ -109,5 +121,47 @@ describe('enablement, commands and menu', () => {
   it('accepts layout.group and layout.ungroup', () => {
     expect(commandSchema.safeParse({ type: 'layout.group' }).success).toBe(true);
     expect(commandSchema.safeParse({ type: 'layout.ungroup' }).success).toBe(true);
+  });
+});
+
+describe('the reload after Group or Ungroup', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  function boot(selectMany: (ids: readonly string[]) => unknown) {
+    const store = new Store<AppState>(stateWith([obj('need1'), obj('need2')]));
+    const opts = { store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} }, script: () => 'canvas.js', nativeUndo: () => {} } as unknown as EditingOptions;
+    const calls: unknown[] = [];
+    const bridge = {
+      enable: async (_src: string, id: string | null) => (id ? obj(id) : null),
+      selectMany: async (ids: readonly string[], silent: boolean) => { calls.push([ids, silent]); return selectMany(ids); },
+    } as unknown as CanvasBridge;
+    return { store, ctl: new EditingController(opts), bridge, calls };
+  }
+
+  it('selects only the new group, so Ungroup is enabled and Group is not', async () => {
+    const t = boot(() => null);
+    t.ctl.selectAfterReload('c5-x-group-0001', false, ['c5-x-group-0001']);
+    t.ctl.booted(t.bridge);
+    await settle();
+    expect(t.store.state.editing.selection?.id).toBe('c5-x-group-0001');
+    expect(t.store.state.editing.multi).toEqual([]);
+    expect([canUngroup(t.store.state), canGroup(t.store.state)]).toEqual([true, false]);
+  });
+
+  it('reselects the children silently after an ungroup', async () => {
+    const t = boot((ids) => ({ object: obj(ids[0]!), items: ids.map((id) => obj(id)) }));
+    t.ctl.selectAfterReload('a', false, ['a', 'b']);
+    t.ctl.booted(t.bridge);
+    await settle();
+    expect(t.calls).toEqual([[['a', 'b'], true]]);
+    expect(t.store.state.editing.multi.map((o) => o.id)).toEqual(['a', 'b']);
+  });
+
+  it('keeps the single selection from enable when the set cannot be selected', async () => {
+    const t = boot(() => null);
+    t.ctl.selectAfterReload('a', false, ['a', 'b']);
+    t.ctl.booted(t.bridge);
+    await settle();
+    expect(t.store.state.editing.selection?.id).toBe('a');
+    expect(t.store.state.editing.multi).toEqual([]);
   });
 });

@@ -86,6 +86,7 @@ export class GroupController {
   private async run(what: string, about: string, select: readonly string[], op: EditOp): Promise<boolean> {
     if (!this.opts.editable()) return false; // play or presenting began while planning
     const cancel = this.opts.selectAfterReload(select);
+    this.opts.store.set('error', null); // so only this edit's own error can be quoted below
     if (await this.opts.apply(op)) return true;
     cancel();
     return this.refuse(what, about, this.opts.store.state.error ?? 'the edit was refused');
