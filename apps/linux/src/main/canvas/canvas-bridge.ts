@@ -27,7 +27,8 @@ const at = (end) => {
   const t = drop ? (drop.end === end ? document.getElementById(drop.target) : null) : C.objectAt(el, ends[end]);
   return t && { id: t.id, el: t, anchor: drop ? drop.anchor : C.anchorAt(t, ends[end], 0.5, (v) => r(v, 1e4)) };
 };
-const a = { from: at('from'), to: at('to') }, head = el.dataset.head;
+// both ends over one object would join it to itself, so only the to end attaches then
+const f = at('from'), t = at('to'), a = { from: f && t && f.id === t.id ? null : f, to: t }, head = el.dataset.head;
 const [p, q] = ['from', 'to'].map((end) => (a[end] ? C.wires.anchorPoint(a[end].el, a[end].anchor) : ends[end]));
 const plan = { anchors: {}, d: 'M ' + [p.x, p.y].map((v) => r(v, 100)).join(' ') + ' L ' + [q.x, q.y].map((v) => r(v, 100)).join(' '),
   heads: head === 'both' ? ['from', 'to'] : head === 'none' ? [] : ['to'] };
@@ -216,17 +217,19 @@ export class CanvasBridge {
     } catch { return null; }
   }
 
-  /** How free arrow `id` becomes a connector (a dropped end, or each end on the object under it), or null. */
-  async convertPlan(id: string, drop?: ConvertDrop): Promise<ConvertPlan | null> {
+  /** How free arrow `id` becomes a connector (a dropped end, or each end on the object under it), or why not. */
+  async convertPlan(id: string, drop?: ConvertDrop): Promise<ConvertPlan | string> {
     const r = await this.safe(CONVERT_PLAN_JS, { id, drop: drop ?? null });
-    if (typeof r !== 'string') return null;
+    if (typeof r !== 'string') return 'the canvas cannot read it as a free arrow';
     try {
+      const raw = JSON.parse(r) as Record<string, unknown>;
+      if (raw.from === undefined && raw.to === undefined) return 'neither end is over an object with an id';
       // checked as talk.compose would check it, since the page runs talk JS
-      const p = composeParamsSchema.safeParse({ intent: 'arrowToConnector', id, ...(JSON.parse(r) as object) });
-      if (!p.success || p.data.intent !== 'arrowToConnector') return null;
+      const p = composeParamsSchema.safeParse({ intent: 'arrowToConnector', id, ...raw });
+      if (!p.success || p.data.intent !== 'arrowToConnector') return `its plan is not valid (${p.error?.issues[0]?.message ?? 'not a convert'})`;
       const { intent: _, id: _id, made: _made, ...plan } = p.data;
       return plan;
-    } catch { return null; }
+    } catch { return 'the canvas answered with bad JSON'; }
   }
 
   /** The connector attributes that attach plain path `id` where it is drawn (canvas.js attachGuess), or null. */

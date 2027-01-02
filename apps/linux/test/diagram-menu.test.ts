@@ -36,7 +36,8 @@ describe('diagram commands', () => {
     const asked: string[] = [];
     const editing = { enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); }, onConnect: () => {}, onConvert: () => {} };
     // Act
-    installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
+    const off = installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
+    off();
     // Assert
     expect(commands.has('diagram.enterDrawing')).toBe(true);
     expect(commands.has('diagram.leaveDrawing')).toBe(true);
@@ -100,8 +101,8 @@ describe('Convert to Connector', () => {
   const ARROW = { ...SELECTED, id: 'arr', tag: 'svg', cls: 'x-arrow' };
   const PLAN = { to: 'bugchip', anchors: { to: 'left' }, d: 'M 600 300 L 885 500', heads: ['to' as const] };
   const convertItem = (s: AppState) => (diagramMenu(host, s).format ?? []).find((i) => i.label === 'Convert to Connector');
-  /** Deps that record each call; the plan is PLAN, or null (no end can attach). */
-  function deps(state: AppState, plan: typeof PLAN | null = PLAN) {
+  /** Deps that record each call; the plan is PLAN, or the reason there is none. */
+  function deps(state: AppState, plan: typeof PLAN | string = PLAN) {
     const calls: unknown[][] = [], said: string[] = [];
     const op = { op: 'batch' as const, args: { title: 'Convert to Connector', ops: [] } };
     const d = {
@@ -128,7 +129,7 @@ describe('Convert to Connector', () => {
   it('attaches the selected arrow and applies the composed batch as one edit; a drop goes to the plan', async () => {
     // Arrange
     const { d, calls } = deps(withEditing({ selection: ARROW }));
-    const none = deps(withEditing({ selection: ARROW }), null);
+    const none = deps(withEditing({ selection: ARROW }), 'its plan is not valid (too long)');
     // Act
     const ok = await convertArrow(d, 'arr');
     const refused = await convertArrow(none.d, 'arr', { end: 'to', target: 'bugchip', anchor: 'left' });
@@ -137,7 +138,7 @@ describe('Convert to Connector', () => {
     expect(calls.map((c) => c[0])).toEqual(['plan', 'compose', 'select', 'apply']);
     expect(calls[1]).toEqual(['compose', { intent: 'arrowToConnector', id: 'arr', ...PLAN }]);
     expect(none.calls).toEqual([['plan', 'arr', { end: 'to', target: 'bugchip', anchor: 'left' }]]);
-    expect(none.said[0]).toMatch(/#arr cannot become a connector/);
+    expect(none.said[0]).toBe('#arr cannot become a connector: its plan is not valid (too long).');
   });
 
   it('the context menu item is present for x-arrow only', () => {
@@ -146,7 +147,8 @@ describe('Convert to Connector', () => {
     const labels = (s: AppState) => contextMenuItems(s, false).flatMap((i) => (i.kind === 'action' ? [[i.label, i.enabled, i.command]] : []));
     try {
       // Assert
-      expect(labels(withEditing({ selection: ARROW }))).toContainEqual(['Convert to Connector', true, { type: 'diagram.convertArrow', id: 'arr' }]);
+      // exactly once: installDiagram's own registration is removed, so it does not leak in here
+      expect(labels(withEditing({ selection: ARROW })).filter(([l]) => l === 'Convert to Connector')).toEqual([['Convert to Connector', true, { type: 'diagram.convertArrow', id: 'arr' }]]);
       expect(labels(withEditing({ selection: SELECTED })).map(([l]) => l)).not.toContain('Convert to Connector');
     } finally { off(); }
   });

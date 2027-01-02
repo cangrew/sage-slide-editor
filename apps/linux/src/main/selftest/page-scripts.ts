@@ -35,3 +35,7 @@ export const OVERLAY_ON_JS = `return !!(window.SageCanvas && SageCanvas.on && do
 
 export const OVERLAY_STATE_JS = `const o = document.querySelector('.sage-canvas-overlay'); if (!window.SageCanvas || !SageCanvas.on || !o) return 'off';
 return SageCanvas.suspended && o.style.display === 'none' ? 'suspended' : !SageCanvas.suspended && o.style.display !== 'none' ? 'shown' : 'mixed';`;
+
+/** #id's centre in stage pixels (1920 wide). */
+export const CENTER_JS = `const r = document.getElementById(id).getBoundingClientRect(), s = document.querySelector('.stage').getBoundingClientRect();
+const k = s.width / 1920; return [(r.left + r.width / 2 - s.left) / k, (r.top + r.height / 2 - s.top) / k];`;

@@ -11,7 +11,7 @@ import { InspectorFormat } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
-import { KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
+import { CENTER_JS, KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
 import { buildFeature } from '../build/install.ts';
 import { captureRetrying } from '../platform/capture.ts';
@@ -258,10 +258,10 @@ export async function convertArrowStep(app: App, ctx: SelfTestContext, source: s
     const placed = await placing && await e.waitForEdit(1, ready0) && await waitFor(5, () => (e.sel?.cls ?? '').includes('x-arrow'));
     const id = e.sel?.id ?? '';
     if (!ctx.check(placed, `convert: an arrow was inserted and selected (#${id})`)) return;
-    const ready1 = e.film.readyCount, chip = await e.call("const r = document.getElementById('bugchip').getBoundingClientRect(), s = document.querySelector('.stage').getBoundingClientRect(), k = s.width / 1920; return [(r.left + r.width / 2 - s.left) / k, (r.top + r.height / 2 - s.top) / k];") as [number, number];
+    const ready1 = e.film.readyCount, chip = await e.call(CENTER_JS, { id: 'bugchip' }) as [number, number];
     await e.press('.sage-canvas-overlay .sc-end[data-end="to"]', chip[0] - 1250, chip[1] - 330);
     const converted = await e.waitForEdit(2, ready1);
-    const scene = readFileSync(join(copy, 'scenes/dfb.html'), 'utf8'); // #bugchip's scene
+    const scene = [...sources(copy).values()].map(String).find((t) => t.includes('id="bugchip"')) ?? '';
     const path = new RegExp(`<path\\b[^>]*\\bid="${id}"[^>]*>`).exec(scene)?.[0] ?? '';
     ctx.check(converted && path.includes('data-to="bugchip"') && !scene.includes(`class="x-arrow" id="${id}"`) && e.edits.undoTitle === 'Undo Convert to Connector',
       `convert: dropping the head on #bugchip made #${id} a connector to it, one undo step (${path || 'no path'}; undo ${e.edits.undoTitle ?? 'none'})`);

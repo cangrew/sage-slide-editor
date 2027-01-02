@@ -108,8 +108,8 @@ async function head(app: DiagramApp, m: CommandOf<'diagram.head'>): Promise<void
 }
 
 export interface ConvertDeps extends ConnectDeps {
-  /** The overlay's plan for the arrow (canvas-bridge convertPlan), or null when no end can attach. */
-  convertPlan: (id: string, drop?: ConvertDrop) => Promise<ConvertPlan | null>;
+  /** The overlay's plan for the arrow (canvas-bridge convertPlan), or why it has none. */
+  convertPlan: (id: string, drop?: ConvertDrop) => Promise<ConvertPlan | string>;
 }
 
 /** Converts the selected free arrow #id into a connector, one undo step that keeps its id and builds. */
@@ -121,11 +121,12 @@ export async function convertArrow(d: ConvertDeps, id: string, drop?: ConvertDro
   if (!d.editable()) return refuse('status', NOT_EDITABLE_STATUS);
   await d.saveText();
   const plan = await d.convertPlan(id, drop);
-  if (!plan) return refuse('error', `#${id} cannot become a connector: neither end is over an object with an id.`);
+  if (typeof plan === 'string') return refuse('error', `#${id} cannot become a connector: ${plan}.`);
   return applyComposed(d, `convert #${id}`, { intent: 'arrowToConnector', id, ...plan });
 }
 
-export function installDiagram(app: DiagramApp): void {
+/** Installs the feature; returns the removal of its context menu items (tests call it). */
+export function installDiagram(app: DiagramApp): () => void {
   const client = () => {
     const c = app.sidecar.current?.client;
     if (!c) throw new Error('the sidecar is not running');
@@ -138,11 +139,10 @@ export function installDiagram(app: DiagramApp): void {
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
-    convertPlan: async (id, drop) => (await app.canvas.overlay?.convertPlan(id, drop)) ?? null,
+    convertPlan: async (id, drop) => (await app.canvas.overlay?.convertPlan(id, drop)) ?? 'the canvas is not showing',
   };
   app.editing.onConnect((m) => { void connectDrawn(deps, m); });
   app.editing.onConvert((m) => { void convertArrow(deps, m.id, { end: m.end === 'tail' ? 'from' : 'to', target: m.target, anchor: m.anchor }); });
-  registerContextItems(convertContextItems);
   app.commands
     .on('diagram.enterDrawing', () => app.editing.enterDrawing())
     .on('diagram.leaveDrawing', () => app.editing.leaveDrawing())
@@ -150,4 +150,5 @@ export function installDiagram(app: DiagramApp): void {
     .on('diagram.attach', (m) => attach(app, m))
     .on('diagram.head', (m) => head(app, m))
     .on('diagram.convertArrow', async (m) => { await convertArrow(deps, m.id); });
+  return registerContextItems(convertContextItems);
 }

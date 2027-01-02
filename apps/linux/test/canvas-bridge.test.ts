@@ -72,3 +72,29 @@ describe('EditingController.selectMany', () => {
     expect(store.state.editing).toBe(before);
   });
 });
+
+describe('CanvasBridge convertPlan', () => {
+  /** A film that runs the page script against a fake SageCanvas whose every point is over #over. */
+  const page = (over: string) => ({
+    call: async (body: string, args: Record<string, unknown>) => {
+      const chip = { id: over };
+      const C = {
+        on: true, el: () => ({ dataset: {} }), isArrow: () => true, arrowEnds: () => ({ from: { x: 890, y: 480 }, to: { x: 950, y: 500 } }),
+        objectAt: () => chip, anchorAt: () => 'left', wires: { anchorPoint: () => ({ x: 885, y: 490 }) },
+      };
+      const document = { getElementById: () => chip };
+      return new Function('window', 'document', ...Object.keys(args), body)({ SageCanvas: C }, document, ...Object.values(args));
+    },
+  }) as unknown as FilmHost;
+
+  it('attaches only the to end when both ends are over one object', async () => {
+    const plan = await new CanvasBridge(page('bugchip')).convertPlan('arr');
+    expect(plan).toEqual({ to: 'bugchip', anchors: { to: 'left' }, d: 'M 890 480 L 885 490', heads: ['to'] });
+  });
+
+  it('says why there is no plan', async () => {
+    expect(await new CanvasBridge(film(null)).convertPlan('arr')).toBe('the canvas cannot read it as a free arrow');
+    expect(await new CanvasBridge(film(json({ anchors: {}, d: 'M 0 0 L 1 1', heads: [] }))).convertPlan('arr')).toBe('neither end is over an object with an id');
+    expect(await new CanvasBridge(page('a'.repeat(200))).convertPlan('arr', { end: 'to', target: 'a'.repeat(200), anchor: 'left' })).toMatch(/^its plan is not valid/);
+  });
+});
