@@ -71,7 +71,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
     case 'talk_theme_apply': return { summary: s(input.theme) };
     case 'talk_fonts_search': return { summary: `"${truncate(s(input.query), 40)}"${s(input.category) ? ` (${s(input.category)})` : ''}` };
     case 'talk_preset_list': return { summary: s(input.scope) || 'all scopes' };
-    case 'talk_preset_get': return { summary: s(input.id) + (s(input.scope) ? ` (${s(input.scope)})` : '') };
+    case 'talk_preset_get': return { summary: truncate(s(input.id), 40) + (s(input.scope) ? ` (${s(input.scope)})` : '') };
     case 'talk_fonts_add': return { summary: s(input.id) + (Array.isArray(input.weights) ? ` ${input.weights.join(', ')}` : '') };
     default: {
       const first = Object.values(input).find((v) => typeof v === 'string') as string | undefined;

@@ -332,13 +332,17 @@ const SCOPES = ['builtin', 'talk', 'library'] as const satisfies readonly Librar
 /** Without a scope, get looks where a talk's own choice wins: the talk, the library, built-in. */
 const GET_ORDER: readonly LibraryScope[] = ['talk', 'library', 'builtin'];
 
+const CELL_MAX = 300;
+/** One line of untrusted text (names, descriptions, talk.json keys): no tabs or line breaks, capped. */
+const cell = (v: string) => v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').slice(0, CELL_MAX);
 const presetLine = (e: PresetEntry) =>
-  `${e.id}\t${e.scope}\t${e.doc.name}\t${e.doc.category}\t${r3(e.doc.dur)} s\t${e.doc.made === 'claude' ? 'made by Claude' : e.doc.description ?? ''}`;
+  [e.id, e.scope, e.doc.name, e.doc.category, `${r3(e.doc.dur)} s`, e.doc.made === 'claude' ? 'made by Claude' : e.doc.description ?? ''].map(cell).join('\t');
 
 function presetTools(ctx: ToolContext): TalkTool[] {
   const run = (fn: (lib: Pick<PresetLibrary, 'list' | 'get'>, talkRaw: unknown, args: Record<string, unknown>) => ToolResult) => async (args: Record<string, unknown>) => {
     if (!ctx.presets) return text('Presets are not available here.', true);
-    const talkRaw = ctx.spine ? (await ctx.spine()).presets : undefined;
+    // No talk, or an unreadable talk.json, still leaves the built-in and library presets.
+    const talkRaw = (await ctx.spine?.().catch(() => null))?.presets;
     return fn(ctx.presets, talkRaw, args);
   };
   const scope = z.enum(SCOPES).optional();
@@ -351,8 +355,8 @@ function presetTools(ctx: ToolContext): TalkTool[] {
         const { entries, problems, notes } = lib.list(talkRaw);
         const shown = entries.filter((e) => !args.scope || e.scope === args.scope);
         const lines = ['id\tscope\tname\tcategory\tdur\tdescription', ...shown.map(presetLine)];
-        if (problems.length) lines.push('', `Problems in talk.json presets (${problems.length}):`, ...problems.slice(0, 10));
-        if (notes.length) lines.push('', `Library notes (${notes.length}):`, ...notes.slice(0, 10));
+        if (problems.length) lines.push('', `Problems in talk.json presets (${problems.length}):`, ...problems.slice(0, 10).map(cell));
+        if (notes.length) lines.push('', `Library notes (${notes.length}):`, ...notes.slice(0, 10).map(cell));
         return text(lines.join('\n'));
       }),
     },
