@@ -2,7 +2,8 @@
 // element address, with paint precedence (hex as an attribute, a var() token as inline style).
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { setSvgAttrs, type SvgAttrValue } from '../src/edit.ts';
+import { insertSvgElement, setSvgAttrs, type SvgAttrValue } from '../src/edit.ts';
+import { sceneElements } from '../src/html.ts';
 import { applyPatches, type Edit } from '../src/patch.ts';
 
 const NEED = `<div class="needg" id="need1" data-a style="left:420px"><svg viewBox="0 0 160 110"><rect x="34" y="22" width="78"/><rect x="24" y="14"/><rect x="14" y="6" width="78" height="64" rx="8" fill="#fff"/></svg><b>x</b></div>
@@ -92,5 +93,49 @@ describe('setSvgAttrs round trip', () => {
       reverts(e);
       for (const p of e.patches) expect(NEED.slice(p.range[0], p.range[1])).not.toMatch(/[<>]/);
     }), { numRuns: 300 });
+  });
+});
+
+describe('insertSvgElement', () => {
+  const need = { path: 'scenes/c4.html', text: NEED };
+  const INDENTED = '<svg id="w" viewBox="0 0 10 10">\n  <g id="layer">\n    <path id="p1" d="M0 0"/>\n  </g>\n</svg>\n';
+  const ind = { path: 'scenes/w.html', text: INDENTED };
+
+  it('appends a self-closing rect inline to an addressed svg and round trips', () => {
+    const e = insertSvgElement(need, { parent: 'need1>svg', tag: 'rect', attrs: { id: 'nr', x: 1, y: 2, width: 30, fill: '#fff' } });
+    const out = apply(e);
+    expect(out).toContain('fill="#fff"/><rect id="nr" x="1" y="2" width="30" fill="#fff"/></svg><b>');
+    const nr = sceneElements(out).find((x) => x.id === 'nr')!;
+    expect([...nr.attrs.entries()]).toEqual([['id', 'nr'], ['x', '1'], ['y', '2'], ['width', '30'], ['fill', '#fff']]);
+    reverts(e);
+  });
+
+  it('puts a wire layer at index 0 of an indented svg on its own line, and a path into the g', () => {
+    const layer = insertSvgElement(ind, { parent: 'w', tag: 'g', attrs: { id: 'wires', class: 'wire-layer', stroke: 'var(--ink)' }, index: 0 });
+    const out = applyPatches(INDENTED, layer.patches);
+    expect(out).toBe(INDENTED.replace('  <g id="layer">', '  <g id="wires" class="wire-layer" style="stroke:var(--ink)"></g>\n  <g id="layer">'));
+    expect(applyPatches(out, layer.inverse)).toBe(INDENTED);
+    const path = insertSvgElement(ind, { parent: 'layer', tag: 'path', attrs: { d: 'M1 1L2 2' } });
+    expect(applyPatches(INDENTED, path.patches)).toContain('<path id="p1" d="M0 0"/>\n    <path d="M1 1L2 2"/>\n  </g>');
+    const txt = insertSvgElement(ind, { parent: 'layer', tag: 'text', attrs: { x: 1 }, text: 'a<b&c' });
+    expect(applyPatches(INDENTED, txt.patches)).toContain('<text x="1">a&lt;b&amp;c</text>');
+  });
+
+  it('refuses forbidden tags, a nested svg, on* attributes, bad values, duplicate ids and non-svg parents', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const tag of ['script', 'foreignObject', 'a', 'use', 'image', 'animate', 'set', 'style', 'iframe', 'svg', 'div']) {
+      expect(code(() => insertSvgElement(need, { parent: 'lines', tag }))).toBe('bad-tag');
+    }
+    for (const name of ['onclick', 'onload', 'OnMouseOver']) {
+      expect(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { [name]: 'x()' } })).toThrow(/event handler/);
+    }
+    expect(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { href: '#a' } })).toThrow(/not allowed/);
+    expect(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { fill: 'url(#g)' } })).toThrow(/url\(/);
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { id: 'nl1' } }))).toBe('duplicate-id');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { id: 'a b' } }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { class: 'a"b' } }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'need1', tag: 'rect' }))).toBe('not-svg');
+    expect(code(() => insertSvgElement(need, { parent: 'nl1', tag: 'rect' }))).toBe('bad-parent');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', text: 'x' }))).toBe('bad-element');
   });
 });

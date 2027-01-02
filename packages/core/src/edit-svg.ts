@@ -1,7 +1,8 @@
 // edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write. Only allowlisted names
 // with checked values are written (never on*, href or url(...)); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
-import { attrEdit, byId, isAddress, patchStyle, resolveAddress, styleEdit } from './edit-html.ts';
+// insertSvgElement adds one allowlisted shape (or g, text, tspan) inside an svg or g.
+import { attrEdit, byId, insertChildPatch, isAddress, patchStyle, resolveAddress, styleEdit } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
@@ -134,4 +135,52 @@ function joinTouching(patches: readonly Patch[]): Patch[] {
     if (last.range[1] > p.range[0]) throw new EditError('overlap', 'two patches of one edit overlap');
     return [...out.slice(0, -1), { file: p.file, range: [last.range[0], p.range[1]], newText: last.newText + p.newText }];
   }, []);
+}
+
+/** Tags insertSvgElement writes; each other tag (script, foreignObject, a, use, image, animate, set, style, iframe, svg) is refused. */
+const SHAPES = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
+const CONTAINERS = new Set(['g', 'text', 'tspan']);
+const CLASS = /^[\w-]{1,64}(?:\s+[\w-]{1,64}){0,15}$/;
+
+export interface InsertSvgArgs {
+  /** The id or element address of the svg or g the new part goes in (a tspan goes in a text). */
+  parent: string;
+  tag: string;
+  /** C2.1's allowlisted attributes plus id and class; a var() paint becomes inline style. */
+  attrs?: Readonly<Record<string, SvgAttrValue | undefined>>;
+  /** Text content, for text and tspan only. */
+  text?: string;
+  /** Position among the parent's element children (default: last). */
+  index?: number;
+}
+
+/** The markup of the new part: shapes self-close, g, text and tspan carry an explicit end tag. */
+function svgMarkup(scene: SourceFile, tag: string, attrs: InsertSvgArgs['attrs'], text?: string): string {
+  if (!SHAPES.has(tag) && !CONTAINERS.has(tag)) throw new EditError('bad-tag', `<${tag}> cannot be inserted into an SVG`);
+  if (text !== undefined && tag !== 'text' && tag !== 'tspan') throw new EditError('bad-element', `<${tag}> takes no text`);
+  const entries = Object.entries(attrs ?? {}).filter((e): e is [string, string | number] => e[1] !== undefined && e[1] !== null);
+  const out = entries.map(([n, v]) => [n, n === 'id' || n === 'class' ? ownAttr(scene, n, v) : checked(n, v)!] as const);
+  const style = out.filter(([n, v]) => PAINT.has(n) && TOKEN.test(v)).map(([n, v]) => `${n}:${v}`).join(';');
+  const list = out.filter(([n, v]) => !(PAINT.has(n) && TOKEN.test(v))).map(([n, v]) => ` ${n}="${v}"`).join('') + (style ? ` style="${style}"` : '');
+  if (SHAPES.has(tag)) return `<${tag}${list}/>`;
+  const body = (text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<${tag}${list}>${body}</${tag}>`;
+}
+
+/** Checks an id (well formed and unused in the file) or a class list. */
+function ownAttr(scene: SourceFile, name: 'id' | 'class', v: string | number): string {
+  const text = String(v);
+  if (!(name === 'id' ? ID : CLASS).test(text)) throw new EditError('bad-value', `${name}: ${JSON.stringify(text)} is not ${name === 'id' ? 'an id' : 'a class list'}`);
+  if (name === 'id' && sceneElements(scene.text).some((e) => e.id === text)) throw new EditError('duplicate-id', `#${text} already exists in ${scene.path}`);
+  return text;
+}
+
+/** Inserts one SVG part into the svg or g `args.parent` (an id or an element address) in one Edit. */
+export function insertSvgElement(scene: SourceFile, args: InsertSvgArgs): Edit {
+  const tag = args.tag;
+  const html = svgMarkup(scene, tag, args.attrs, args.text);
+  const parent = svgPart(scene, args.parent), ptag = parent.tag.toLowerCase();
+  const fits = tag === 'tspan' ? ptag === 'text' : ptag === 'svg' || ptag === 'g';
+  if (!fits) throw new EditError('bad-parent', `<${tag}> cannot go inside <${parent.tag}>`);
+  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, parent, html, args.index)]);
 }
