@@ -4,7 +4,7 @@
 // ungroupElement removes a wrapper's tags and rebases its children to the wrapper's parent.
 import { sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { parseDecls, patchStyle, setStyle } from './edit-html.ts';
+import { patchStyle, setStyle } from './edit-html.ts';
 import { applyPatches, EditError, makeEdit, type Edit } from './patch.ts';
 
 export interface GroupBox { left: number; top: number; width: number; height: number }
@@ -111,10 +111,28 @@ export interface UngroupOptions {
 const WRAPPER_KEYS = new Set(['position', 'left', 'top', 'width', 'height']);
 const ROTATE_KEYS = new Set(['rotate', 'transform']);
 
+/** A value the app writes for an allowed key: a keyword or a plain number with a unit. */
+const PLAIN_VALUE = /^(?:[a-z]+|-?(?:\d+\.?\d*|\.\d+)[a-z%]*)$/i;
+
+/**
+ * The wrapper's declarations as the browser reads them. Comments are stripped the way CSS
+ * does; any quote, paren, brace or escape left makes a value not plain and so is refused,
+ * which is what keeps this plain split on ';' exact.
+ */
+function wrapperDecls(style: string): { name: string; value: string }[] {
+  return style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').split(';')
+    .map((d) => d.trim()).filter(Boolean)
+    .map((d) => ({ name: d.slice(0, Math.max(d.indexOf(':'), 0)).trim().toLowerCase(), value: d.slice(d.indexOf(':') + 1).trim() }));
+}
+
 function checkWrapperStyle(el: SceneElement): void {
-  for (const { name } of parseDecls(el.attrs.get('style') ?? '')) {
-    if (ROTATE_KEYS.has(name)) throw new EditError('group-rotated', `#${el.id} is rotated or transformed (${name})`);
-    if (!WRAPPER_KEYS.has(name)) throw new EditError('group-styled', `#${el.id} has style ${name}, which its children would lose`);
+  const decls = wrapperDecls(el.attrs.get('style') ?? '');
+  const rotated = decls.find((d) => ROTATE_KEYS.has(d.name));
+  if (rotated) throw new EditError('group-rotated', `#${el.id} is rotated or transformed (${rotated.name})`);
+  for (const { name, value } of decls) {
+    if (!WRAPPER_KEYS.has(name) || !PLAIN_VALUE.test(value)) {
+      throw new EditError('group-styled', `#${el.id} has style ${JSON.stringify(`${name}:${value}`)}, which its children would lose`);
+    }
   }
 }
 
@@ -137,9 +155,10 @@ function checkChildrenMap(children: UngroupOptions['children'], ids: readonly st
 
 /**
  * The text between the children: each gap must be whitespace (no text, no comments). A gap
- * holding a line break becomes a break plus the wrapper's indent; an inline gap is kept.
+ * holding a line break keeps its breaks and its last line takes the wrapper's indent; an
+ * inline gap is kept.
  */
-function gapsOf(text: string, inner: [number, number], kids: readonly { el: SceneElement }[], indent: string, eol: string): string[] {
+function gapsOf(text: string, inner: [number, number], kids: readonly { el: SceneElement }[], indent: string): string[] {
   const bounds = [inner[0], ...kids.flatMap(({ el }) => [el.loc.startOffset, el.loc.endOffset]), inner[1]];
   const gaps = [];
   for (let i = 0; i < bounds.length; i += 2) {
@@ -147,7 +166,20 @@ function gapsOf(text: string, inner: [number, number], kids: readonly { el: Scen
     if (/\S/.test(gap)) throw new EditError('group-text', `the wrapper holds text or a comment: ${JSON.stringify(gap.trim().slice(0, 40))}`);
     gaps.push(gap);
   }
-  return gaps.slice(1, -1).map((g) => (/[\r\n]/.test(g) ? `${eol}${indent}` : g));
+  return gaps.slice(1, -1).map((g) => (/[\r\n]/.test(g) ? g.replace(/[ \t]*$/, indent) : g));
+}
+
+/**
+ * Refuse unless the patched text reparses with the wrapper gone, one element fewer and every
+ * child under the wrapper's old parent (removing a div can let a p or table swallow them).
+ */
+function checkUngroupReparse(text: string, edit: Edit, id: string, ids: readonly string[], parentStart: number): void {
+  const before = sceneElements(text).length;
+  const els = sceneElements(applyPatches(text, edit.patches));
+  const parentAt = (kid: string) => els[els.find((e) => e.id === kid)?.parent ?? -1]?.loc.startOffset ?? -1;
+  if (els.length !== before - 1 || els.some((e) => e.id === id) || ids.some((kid) => parentAt(kid) !== parentStart)) {
+    throw new EditError('bad-parent', `removing #${id} would move its children out of its parent`);
+  }
 }
 
 /** Replace the wrapper with its children, each rebased to the position given in children. */
@@ -159,10 +191,12 @@ export function ungroupElement(scene: SourceFile, opts: UngroupOptions): Edit {
   const { startTag, endTag } = wrapper.loc;
   if (!startTag || !endTag) throw new EditError('bad-parent', `#${opts.id} has no closing tag`);
   const kids = childrenOf(els, wrapper);
-  const indent = indentAt(text, wrapper.loc.startOffset), eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const gaps = gapsOf(text, [startTag.endOffset, endTag.startOffset], kids, indent, eol);
+  const indent = indentAt(text, wrapper.loc.startOffset);
+  const gaps = gapsOf(text, [startTag.endOffset, endTag.startOffset], kids, indent);
   checkChildrenMap(opts.children, kids.map((k) => k.id));
   const moved = kids.map(({ id, el }, i) => (i ? gaps[i - 1] : '') + rebased(scene, el, id, positionOf(opts.children, id)));
   const range: [number, number] = [wrapper.loc.startOffset, wrapper.loc.endOffset];
-  return makeEdit({ [scene.path]: text }, [{ file: scene.path, range, newText: moved.join('') }]);
+  const edit = makeEdit({ [scene.path]: text }, [{ file: scene.path, range, newText: moved.join('') }]);
+  checkUngroupReparse(text, edit, opts.id, kids.map((k) => k.id), els[wrapper.parent]?.loc.startOffset ?? -1);
+  return edit;
 }

@@ -159,6 +159,26 @@ describe('ungroupElement', () => {
     expect(refusal(wrap('transform:rotate(3deg)', ab), { id: 'g', children: pos })).toBe('group-rotated');
   });
 
+  it('refuses wrapper styles that hide a declaration in a comment or an escape', () => {
+    expect(refusal(wrap('left:1px/*(*/;opacity:.5', ab), { id: 'g', children: pos })).toBe('group-styled');
+    expect(refusal(wrap("left:1px/*'*/;rotate:10deg;/*'*/", ab), { id: 'g', children: pos })).toBe('group-rotated');
+    expect(refusal(wrap('left:1px\\(;transform:rotate(3deg)', ab), { id: 'g', children: pos })).toBe('group-rotated');
+    expect(refusal(wrap('left:calc(1px)', ab), { id: 'g', children: pos })).toBe('group-styled');
+    expect(refusal(wrap('ROTATE:10deg', ab), { id: 'g', children: pos })).toBe('group-rotated');
+  });
+
+  it('refuses an ungroup that the parser would move under another parent', () => {
+    const text = '<div id="s"><p id="x">x<div id="g"><span id="a">a</span></div></p></div>';
+    expect(refusal(text, { id: 'g', children: { a: { left: 1, top: 2 } } })).toBe('bad-parent');
+  });
+
+  it('keeps blank lines and each gap\'s own line endings', () => {
+    const text = '<div id="s">\n  <div id="g">\n    <p id="a">a</p>\n\n    <p id="b">b</p>\r\n    <p id="c">c</p>\n  </div>\n</div>';
+    const out = ungroup(text, { id: 'g', children: { ...pos, c: pos.a } });
+    expect(out).toContain('top:2px">a</p>\n\n  <p id="b"');
+    expect(out).toContain('top:2px">b</p>\r\n  <p id="c"');
+  });
+
   it('refuses a children map that does not match the children', () => {
     expect(refusal(wrap('left:1px', ab), { id: 'g', children: { a: pos.a } })).toBe('bad-children');
     expect(refusal(wrap('left:1px', ab), { id: 'g', children: { ...pos, c: pos.a } })).toBe('bad-children');
