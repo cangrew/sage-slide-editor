@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { editReport } from '../src/claude/element-tools.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { talkTools, type ToolContext } from '../src/claude/tools.ts';
-import { summarize } from '../src/claude/translate.ts';
-import type { EditResult } from '../src/protocol.ts';
+import { spineToolBeat, summarize } from '../src/claude/translate.ts';
+import { applyEdit, applyInverse } from '../src/edit.ts';
+import type { EditParams, EditResult, Inverse } from '../src/protocol.ts';
 import { tempTalk } from './helpers.ts';
 
 const noFrames: FrameRenderer = { render: async () => ({ errors: [] }), close: async () => {} };
@@ -125,6 +126,121 @@ describe('talk_element', () => {
     expect(summarize('mcp__talk__talk_element', { id: 'c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
     expect(summarize('mcp__talk__talk_element', { id: ' #c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
     expect(summarize('mcp__talk__talk_element', { id: 'a'.repeat(100) }, '/t').summary).toHaveLength(41);
+  });
+});
+
+/** talk_delete_element over a ToolContext whose edit applies in process as Claude, keeping each inverse. */
+function deleteTool(root: string) {
+  const inverses: Inverse[] = [];
+  const edit = async (p: EditParams): Promise<EditResult> => {
+    const a = applyEdit(root, null, p, 'claude');
+    inverses.push(a.inverse);
+    return { inverse: a.inverse, changed: a.changed, ok: true, diagnostics: [] };
+  };
+  const ctx = { talkRoot: root, edit } as unknown as ToolContext;
+  const tool = talkTools(ctx).find((t) => t.name === 'talk_delete_element')!;
+  const call = async (id: string) => {
+    const r = await tool.handler({ id });
+    return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
+  };
+  return { call, inverses };
+}
+
+describe('talk_delete_element', () => {
+  const read = (root: string, f: string) => fs.readFileSync(path.join(root, f), 'utf8');
+  const FILES = ['talk.json', 'scenes/tools.html'];
+
+  it('delete then applyInverse is identical', async () => {
+    const root = talk();
+    const original = FILES.map((f) => read(root, f));
+    const { call, inverses } = deleteTool(root);
+    const r = await call('#c5-eye');
+    expect(r.isError, r.text).toBe(false);
+    expect(read(root, 'scenes/tools.html')).not.toContain('id="c5-eye"');
+    expect(inverses).toHaveLength(1);
+    applyInverse(root, null, inverses[0]!);
+    expect(FILES.map((f) => read(root, f))).toEqual(original);
+  });
+
+  it('lists the remaining JS refs and the affected beats, and names a beat for the canvas', async () => {
+    const r = await deleteTool(talk()).call('c5-eye');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted #c5-eye at beat tools.rr.\n2 JS refs remain.');
+    expect(spineToolBeat(r.text)).toBe('tools.rr');
+    expect(r.text).toContain('Affected beats: tools.rr, results.rq1, tools.ntr, tools.d4c, tools.cr, tools.oh, tools.pipeline.');
+    expect(r.text).toMatch(/\ntools\.rr\tbeats\/tools\.js@\d+-\d+\tin #c5-eye\n/);
+    expect(r.text).toMatch(/\nresults\.rq1\tbeats\/results\.js@\d+-\d+\tout [^\n]*\n/);
+    expect(r.text).toContain('Changed: scenes/tools.html.');
+  });
+
+  it('a build step naming it goes too, the head names its beat, and applyInverse restores both files', async () => {
+    const root = talk();
+    applyEdit(root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5-eye', preset: 'fade', t: 0 }] } });
+    const original = FILES.map((f) => read(root, f));
+    const { call, inverses } = deleteTool(root);
+    const r = await call('c5-eye');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted #c5-eye at beat tools.d4c.\n2 JS refs remain.');
+    expect(r.text).toContain('Changed: scenes/tools.html, talk.json.');
+    expect(read(root, 'talk.json')).not.toContain('#c5-eye');
+    applyInverse(root, null, inverses[0]!);
+    expect(FILES.map((f) => read(root, f))).toEqual(original);
+  });
+
+  it('an address delete names its scene\'s beats and lists the build steps it leaves', async () => {
+    const root = talk();
+    applyEdit(root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#tin .issue', preset: 'fade', t: 0 }] } });
+    const r = await deleteTool(root).call('tin>div.issue');
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted tin>div.issue at beat tools.d4c.\nNo JS refs remain.');
+    expect(spineToolBeat(r.text)).toBe('tools.d4c');
+    expect(r.text).toContain('Affected beats: tools.d4c, tools.rr, tools.ntr, tools.cr, tools.oh, tools.pipeline.');
+    expect(r.text).toContain('Build steps that may still name it (edit them out):\ntools.d4c\tstep 0\t#tin .issue\n');
+    expect(r.text).toContain('Changed: scenes/tools.html.');
+  });
+
+  it('an element with no builds or JS still names the first beat of its chapter', async () => {
+    const r = await deleteTool(talk()).call('tin>h4');
+    expect(r.isError, r.text).toBe(false);
+    expect(spineToolBeat(r.text)).toBe('tools.rr');
+    expect(r.text).toContain('Affected beats: tools.rr, tools.ntr, tools.d4c, tools.cr, tools.oh, tools.pipeline.');
+  });
+
+  it('keeps the warnings of every affected beat', async () => {
+    const root = talk();
+    const edit = async (p: EditParams): Promise<EditResult> => ({
+      inverse: applyEdit(root, null, p, 'claude').inverse, changed: ['scenes/tools.html'], ok: true,
+      diagnostics: [{ severity: 'warning', code: 'W1', message: 'no match', beat: 'results.rq1' } as never],
+    });
+    const tool = talkTools({ talkRoot: root, edit } as unknown as ToolContext).find((t) => t.name === 'talk_delete_element')!;
+    const r = await tool.handler({ id: 'c5-eye' });
+    expect(r.content.map((c) => c.text).join('\n')).toContain('warning W1: no match (results.rq1)');
+  });
+
+  it('caps the JS ref rows', async () => {
+    const root = talk();
+    const js = path.join(root, 'beats/tools.js');
+    const call = "  B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 });\n";
+    fs.writeFileSync(js, read(root, 'beats/tools.js').replace(call, call.repeat(30)));
+    const r = await deleteTool(root).call('c5-eye');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted #c5-eye at beat tools.rr.\n31 JS refs remain.');
+    expect(r.text.match(/\tbeats\/\w+\.js@/g)).toHaveLength(20);
+    expect(r.text).toContain('(11 more)');
+  });
+
+  it('an unknown id', async () => {
+    const root = talk();
+    const original = FILES.map((f) => read(root, f));
+    const { call, inverses } = deleteTool(root);
+    expect(await call('nope')).toEqual({ isError: true, text: expect.stringMatching(/^no element #nope/) });
+    expect(await call('1a')).toEqual({ isError: true, text: expect.stringMatching(/^id: expected an element id or address/) });
+    expect(inverses).toEqual([]);
+    expect(FILES.map((f) => read(root, f))).toEqual(original);
+  });
+
+  it('summarizes its row as the element id', () => {
+    expect(summarize('mcp__talk__talk_delete_element', { id: 'c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+    expect(summarize('mcp__talk__talk_delete_element', { id: '#c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+    expect(summarize('mcp__talk__talk_delete_element', { id: 'tin>div.issue' }, '/t')).toEqual({ summary: 'tin>div.issue' });
+    expect(summarize('mcp__talk__talk_element', { id: '#c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
   });
 });
 

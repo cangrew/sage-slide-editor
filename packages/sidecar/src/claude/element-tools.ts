@@ -1,18 +1,25 @@
 // element-tools.ts: the app tools that read and change scene elements (F5a). They run the same
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
-// talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
-import { loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
+// talkCues rows that animate the element; talk_delete_element runs compose delete, then talk.edit
+// as Claude. editReport is the shared report of an element or spine edit.
+import { loadTalk, parseAddress, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
 import { z } from 'zod';
+import { composeAt } from '../build/compose.ts';
 import { elementInfo } from '../build/elements.ts';
 import { sceneFiles, sceneFor } from '../edit.ts';
-import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
+import { isElementId, RpcError, type ComposeDeleteResult, type EditParams, type EditResult, type ElementBuild, type JsRef } from '../protocol.ts';
 import { truncate } from './paths.ts';
 import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
+import { elementLabel } from './translate.ts';
 
 const MAX_DIAGNOSTICS = 10;
 /** Characters of an element's outerHTML (and of its id list) that one talk_element call returns. */
 const MAX_HTML = 4000;
+/** JS ref rows (and build step rows) that one talk_delete_element call lists, and the characters of each selector. */
+const MAX_REFS = 20;
+const MAX_SEL = 200;
 const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
+const BAD_KEY = 'id: expected an element id or address, such as c5-eye or tin>div.issue';
 
 /**
  * What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading.
@@ -95,6 +102,48 @@ function errorText(e: unknown): string {
   return dup ? `${msg.replace(/; name the scene$/, '')}. Read those scene files, or rename one of the ids.` : msg;
 }
 
+const sel = (v: string | null) => (v ? ` ${truncate(v, MAX_SEL)}` : '');
+const jsRefLine = (j: JsRef) => `${j.beat}\t${j.file}@${j.range[0]}-${j.range[1]}\t${j.method}${sel(j.sel)}`;
+/** At most MAX_REFS rows, then how many were left out. */
+const capped = <T>(xs: readonly T[], line: (x: T) => string) =>
+  [...xs.slice(0, MAX_REFS).map(line), ...(xs.length > MAX_REFS ? [`(${xs.length - MAX_REFS} more)`] : [])];
+
+/** Every beat of the chapters whose scene file holds the element: they all lose it. */
+function sceneBeats(talk: LoadedTalk, key: string): string[] {
+  const path = sceneFor(talk, parseAddress(key)?.base ?? key).path;
+  const inScene = new Set([...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].filter((c) => c.scene?.path === path).map((c) => c.id));
+  const { chapters, public: pub } = talk.spine!;
+  return [...chapters, ...(pub ? [{ ...pub, id: pub.id ?? 'public' }] : [])]
+    .filter((c) => inScene.has(c.id)).flatMap((c) => c.beats.map((b) => `${c.id}.${b.id}`));
+}
+
+/** The beats a delete touches: those whose builds it rewrote, whose JS still names it, whose steps it left, then those showing it. */
+function affectedBeats(d: ComposeDeleteResult, shown: readonly string[]): string[] {
+  const ops = d.op.op === 'batch' ? d.op.args.ops : [];
+  const built = ops.flatMap((o) => (o.op === 'setBuilds' ? [(o.args as { ref: string }).ref] : []));
+  return [...new Set([...built, ...d.jsRefs.map((j) => j.beat), ...(d.stepRefs ?? []).map((x) => x.beat), ...shown])];
+}
+
+/**
+ * The head ends with the first affected beat (for the canvas to follow, as editReport requires),
+ * then the next line counts the JS refs the author must still fix.
+ */
+function deleteReport(key: string, d: ComposeDeleteResult, shown: readonly string[], r: EditResult): string {
+  const beats = affectedBeats(d, shown);
+  const n = d.jsRefs.length;
+  const refs = n ? `${n} JS ref${n === 1 ? '' : 's'} remain${n === 1 ? 's' : ''}.` : 'No JS refs remain.';
+  const head = `Deleted ${elementLabel(key)}${beats.length ? ` at beat ${beats[0]}` : ''}.`;
+  const steps = d.stepRefs ?? [];
+  const lines = [
+    refs,
+    beats.length ? `Affected beats: ${beats.join(', ')}.` : 'Affected beats: none.',
+    ...(n ? ['JS refs still naming it (edit them out). Columns: beat, source, method and selector.', ...capped(d.jsRefs, jsRefLine)] : []),
+    ...(steps.length ? ['Build steps that may still name it (edit them out):', ...capped(steps, (x) => `${x.beat}\tstep ${x.index}\t${truncate(x.sel, MAX_SEL)}`)] : []),
+  ];
+  // No beat: a delete sets no hold, and the warnings of every affected beat are worth reading.
+  return editReport([head, ...lines].join('\n'), r);
+}
+
 export function elementTools(ctx: ToolContext): TalkTool[] {
   return [
     {
@@ -106,6 +155,24 @@ export function elementTools(ctx: ToolContext): TalkTool[] {
         if (!isElementId(id)) return text(BAD_ID, true);
         try {
           return text(describeElement(ctx.talkRoot, id));
+        } catch (e) {
+          return text(errorText(e), true);
+        }
+      },
+    },
+    {
+      name: 'talk_delete_element',
+      writes: true,
+      description: 'Deletes one element (by id, or by address for an id-less one) from its scene file the way the app\'s Delete does, in one undoable edit written as Claude. By id, the talk.json build steps targeting it or an id inside go too; by address, no steps are removed and the ones that may still name it are listed. Reports the affected beats, the JS motion calls that still name it and those listed steps, which you then edit out.',
+      shape: { id: z.string().describe('The element id, such as c5-eye, or an address such as tin>div.issue') },
+      handler: async (args) => {
+        const key = String(args.id ?? '').trim().replace(/^#/, '');
+        if (!isElementId(key) && !parseAddress(key)) return text(BAD_KEY, true);
+        if (!ctx.edit) return text('Element edits are not available here.', true);
+        try {
+          const d = composeAt(ctx.talkRoot, { intent: 'delete', ids: [key] }) as ComposeDeleteResult;
+          const shown = sceneBeats(loadTalk(ctx.talkRoot), key);
+          return text(deleteReport(key, d, shown, await ctx.edit(d.op as EditParams)));
         } catch (e) {
           return text(errorText(e), true);
         }
