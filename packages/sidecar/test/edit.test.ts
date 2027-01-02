@@ -364,6 +364,14 @@ describe('foldEdits (batch over an overlay host)', () => {
     expect(applyToTexts(applyToTexts(back, toCue.inverse), toBuild.inverse)).toEqual(before);
   });
 
+  it('an Animation Painter batch over two beats is one edit whose inverse restores every byte', () => {
+    const step = (sel: string) => ({ sel, effect: 'in', t: 0.4, start: 'beat', dur: 0.8, y: 14 });
+    const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Animation Painter', ops: [
+      { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [step('#c5'), step('#tin')] } },
+      { op: 'setBuilds', args: { ref: 'tools.rr', builds: [step('#c5'), step('#tin')] } }] } });
+    expect(roundTrip(e)['talk.json']).toContain('"#tin"');
+  });
+
   it('computeEdit runs a batch op as one fold', () => {
     const ops: EditParams[] = [{ op: 'setStyle', args: { id: 'tin', style: { top: 40 } } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }];
     const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Group', ops: ops as LeafEditParams[] } });

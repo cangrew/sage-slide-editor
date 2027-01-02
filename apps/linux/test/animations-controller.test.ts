@@ -308,9 +308,9 @@ describe('Animation Painter', () => {
   });
   const item = (id: string) => ({ id }) as never;
 
-  function painter(cues: unknown[] = []) {
+  function painter(cues: unknown[] = [], current: SpineSnapshot = spine) {
     const f = fakeApp(async () => ({ cues, digests: { 'beats/c.js': 'a'.repeat(64) } }));
-    (f.editing as { currentSpine: unknown }).currentSpine = spine;
+    (f.editing as { currentSpine: unknown }).currentSpine = current;
     const select = async (...ids: string[]) => {
       f.app.store.patch('editing', { canEdit: true, selection: ids.length ? item(ids[0]!) : null, multi: ids.length > 1 ? ids.map(item) : [] });
       await settle();
@@ -417,6 +417,44 @@ describe('Animation Painter', () => {
     const painted = batchOf(editing.apply.mock.calls[0]).ops[0]?.args.builds;
     expect(painted).toEqual([builds[0], { ...builds[0], sel: '#need2' }, builds[1], { sel: '#need2', effect: 'out', t: 2, start: 'beat' }]);
     expect(app.store.state.animations.status).toBeNull();
+  });
+
+  it('replaces the targets\' own steps in a beat the source animates only from JS', async () => {
+    const old = [{ sel: '#need2', effect: 'in', t: 0, dur: 1 }, { sel: '#other', effect: 'in', start: 'with', t: 0 }];
+    const withOld = new SpineSnapshot([{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds }, { id: 'd', label: 'D', builds: old }] }]);
+    const { app, editing, select } = painter([flyIn], withOld);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2');
+    const d = batchOf(editing.apply.mock.calls[0]).ops.find((o) => o.args.ref === 'c.d')?.args.builds;
+    expect(d).toEqual([{ sel: '#other', effect: 'in', start: 'beat', t: 0 }, { sel: '#need2', effect: 'in', t: 0.5, start: 'beat', dur: 0.8, y: 14 }]);
+  });
+
+  it('skips a target whose own JS in that beat would run before the painted step', async () => {
+    const own = jsCue(null, {
+      beat: 'c.d', method: 'out', sel: '#need2', key: { method: 'out', sel: '#need2', nth: 0, text: "B.out('#need2', 2)" },
+      range: [70, 90], t: 2, targets: ['#need2'],
+    });
+    const { app, editing, select } = painter([flyIn, own]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2', 'need3');
+    const d = batchOf(editing.apply.mock.calls[0]).ops.find((o) => o.args.ref === 'c.d')?.args.builds;
+    expect(d?.map((b) => b.sel)).toEqual(['#need3']);
+    expect(app.store.state.animations.status).toBe(
+      "1 JS animation not copied: in on c.d (for #need2, a later out on #need2 in this beat would run before the build (B.out('#need2', 2))).");
+  });
+
+  it('copies a JS exit to both targets and reports an entrance whose options a build cannot carry', async () => {
+    const odd = { ...flyIn, opts: { dur: 0.8, ease: 'wobbly' } };
+    const exit = jsCue(null, { beat: 'c.d', method: 'out', key: { method: 'out', sel: '#need1', nth: 1, text: "B.out('#need1', 3)" }, range: [62, 80], t: 3 });
+    const { app, editing, select } = painter([odd, exit]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2', 'need3');
+    const d = batchOf(editing.apply.mock.calls[0]).ops.find((o) => o.args.ref === 'c.d')?.args.builds;
+    expect(d).toEqual(['#need2', '#need3'].map((sel) => ({ sel, effect: 'out', t: 3, start: 'beat' })));
+    expect(app.store.state.animations.status).toBe('1 JS animation not copied: in on c.d (options a build step cannot express).');
   });
 
   it('does nothing when the selection is only the source', async () => {
