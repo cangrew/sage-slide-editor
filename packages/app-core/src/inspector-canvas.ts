@@ -187,14 +187,18 @@ const textStateSchema = z.object({
 const CONNECT_MAX_KEY = 256;
 const CONNECT_MAX_ANCHOR = 64;
 const CONNECT_NUMBER = String.raw`(?: -?\d{1,9}(?:\.\d{1,6})?)`;
-const CONNECT_D = new RegExp(`^M${CONNECT_NUMBER}{2}(?: [LC](?:${CONNECT_NUMBER}{2})+)*$`);
-const connectKey = z.string().min(1).max(CONNECT_MAX_KEY);
-const connectAnchor = z.string().min(1).max(CONNECT_MAX_ANCHOR);
+const CONNECT_D = new RegExp(`^M${CONNECT_NUMBER}{2}(?: L(?:${CONNECT_NUMBER}{2})+| C(?:${CONNECT_NUMBER}{6})+)*$`);
+// Ids the engine can resolve (no whitespace, no '>' address), and its anchor grammar (wires.parseAnchor).
+const CONNECT_ID = /^[A-Za-z_][\w:.-]*$/;
+const CONNECT_FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+const CONNECT_ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${CONNECT_FRACTION}\\s*,\\s*${CONNECT_FRACTION})$`);
+const connectKey = z.string().max(CONNECT_MAX_KEY).regex(CONNECT_ID);
+const connectAnchor = z.string().max(CONNECT_MAX_ANCHOR).regex(CONNECT_ANCHOR);
 const connectSchema = z.object({
   root: connectKey, from: connectKey.exactOptional(), to: connectKey.exactOptional(),
   anchors: z.strictObject({ from: connectAnchor.exactOptional(), to: connectAnchor.exactOptional() }),
   d: z.string().max(SVG_MAX_VALUE).regex(CONNECT_D),
-  heads: z.array(z.enum(['from', 'to'])).max(2),
+  heads: z.array(z.enum(['from', 'to'])).max(2).refine((h) => new Set(h).size === h.length, 'each end once'),
 }).refine((c) => (c.from !== undefined || c.to !== undefined) &&
   (c.from !== undefined) === (c.anchors.from !== undefined) && (c.to !== undefined) === (c.anchors.to !== undefined), 'an anchor for each attached end');
 

@@ -505,6 +505,23 @@ describe('connector tool mode (C5.8)', () => {
     await p.close();
   });
 
+  it('attaches the Shift-stepped head to the element it lands on, not the one under the cursor', async () => {
+    const p = await page();
+    expect(await press(p, [200, 150], [590, 600], ['Shift'])).toMatchObject({ hover: 'b' }); // the head steps to 45 degrees, inside #b
+    await release(p, ['Shift']);
+    expect(await msgs(p)).toMatchObject([{ type: 'connect', from: 'a', to: 'b' }]);
+    await p.close();
+  });
+
+  it('refuses an end on an id the host cannot take', async () => {
+    const p = await page();
+    await p.evaluate(() => { document.getElementById('b')!.id = 'b c'; });
+    await press(p, [200, 150], [750, 500]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'b c', reason: 'bad-id' }]);
+    await p.close();
+  });
+
   it('cancels on Escape mid-drag and posts nothing but the disarm', async () => {
     const p = await page();
     await press(p, [200, 150], [750, 500]);

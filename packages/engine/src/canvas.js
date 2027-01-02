@@ -61,6 +61,7 @@
 //                                                               d the straight route in stage px, heads
 //                                                               the ends with an arrowhead (['to'])
 //   {type: 'refused', id, reason: 'same-target'}                a connect draw began and ended on #id
+//   {type: 'refused', id, reason: 'bad-id'}                     a connect end is on an id the host cannot take
 //   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
@@ -127,6 +128,7 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
+  const CONNECT_ID = /^[A-Za-z_][\w:.-]{0,255}$/; // ids app-core accepts on connect
   const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
 
   const round = (v) => Math.round(v);
@@ -1360,7 +1362,7 @@
     pressDraw(e) {
       const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
-      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, pa: p, x0: e.clientX, y0: e.clientY, moved: false };
+      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false };
     },
 
     /** The drawn box (stage px) from press corner a to pointer b: Shift squares it, Alt centres it on a. */
@@ -1416,8 +1418,7 @@
       const p = this.toStage(e.clientX, e.clientY);
       const b = e.shiftKey ? this.stepHead(d.a, p) : this.snapPoint(p, !e[this.opts.noSnapKey]);
       d.b = b;
-      d.pb = p;
-      if (d.kind === 'connect') this.setHover(this.connectTarget(p)?.id ?? null); // the rubber band's target
+      if (d.kind === 'connect') this.setHover(this.connectTarget(b)?.id ?? null); // the target under the drawn head
       this.guides(b.gx, b.gy);
       this.drawLine(d.a, b);
       const len = Math.hypot(b.x - d.a.x, b.y - d.a.y), deg = (Math.atan2(b.y - d.a.y, b.x - d.a.x) * 180) / Math.PI;
@@ -1446,9 +1447,11 @@
 
     /** A connect draw ended: an end on an element posts connect (straight, head at the release); none posts the arrow's place. */
     placeConnect(d) {
-      const [from, to] = [d.pa, d.pb ?? d.pa].map((p) => this.connectTarget(p));
+      const [from, to] = [d.a, d.b].map((p) => this.connectTarget(p));
       if (!from && !to) return this.placeLine({ ...d, kind: 'arrow' });
       if (from === to) return this.post({ type: 'refused', id: from.id, reason: 'same-target' });
+      const bad = [from, to].find((n) => n && !CONNECT_ID.test(n.id)); // the host drops ids it cannot resolve
+      if (bad) return this.post({ type: 'refused', id: bad.id, reason: 'bad-id' });
       const free = (q) => ({ free: { x: r2(q.x), y: r2(q.y) } });
       const [a, b] = wires.endPoints([from ? { el: from } : free(d.a), to ? { el: to } : free(d.b)]);
       const ids = { ...(from ? { from: from.id } : {}), ...(to ? { to: to.id } : {}) };

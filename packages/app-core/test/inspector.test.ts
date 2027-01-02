@@ -191,12 +191,16 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(m)).toBeUndefined();
     const oneEnd = { type: 'connect', root: 's1', to: 'b', anchors: { to: '0.5,0' }, d: 'M 1500 200 L 900 440', heads: [] };
     expect(parseCanvasMessage(oneEnd)).toStrictEqual(oneEnd);
+    const named = { ...oneEnd, anchors: { to: 'top-left' }, d: 'M 1 2 C 3 4 5 6 7 8 L 9 0' };
+    expect(parseCanvasMessage(named)).toStrictEqual(named);
     const bad: Record<string, unknown>[] = [
       { from: undefined, to: undefined, anchors: {} }, // no attached end
       { root: 'x'.repeat(257) }, { from: 'x'.repeat(257) }, // key length
       { anchors: { from: 'x'.repeat(65), to: 'auto' } }, { anchors: { from: 'auto' } }, { anchors: { from: 'auto', to: 'auto', via: 'auto' } },
       { d: 'M 1 2' + ' L 3 4'.repeat(700) }, { d: 'M NaN 2 L 3 4' }, { d: 'M 1e999 2 L 3 4' }, { d: 'M 1 2 Z' }, { d: 7 },
-      { heads: ['to', 'nope'] }, { heads: 'to' }, { root: 5 },
+      { heads: ['to', 'nope'] }, { heads: 'to' }, { heads: ['to', 'to'] }, { root: 5 },
+      { d: 'M 1 2 C 3 4' }, { d: 'M 1 2 L 3 4 5' }, { anchors: { from: 'auto', to: '" onmouseover="x' } }, { anchors: { from: 'auto', to: '2,0' } },
+      { root: '' }, { from: 'a>b' }, { to: 'a b' }, { to: '1a' },
     ];
     for (const b of bad) expect(parseCanvasMessage({ ...connect, ...b })).toBeUndefined();
   });
