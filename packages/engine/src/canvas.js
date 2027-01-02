@@ -70,7 +70,8 @@
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
-// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// (the id of the enclosing .scene, or null) and rotate (its own computed rotate in degrees, 0
+// when none, about another axis or without effect). activeRoot() and stack(id) answer the host's queries.
 // Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
@@ -95,10 +96,27 @@
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const TURN = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
-  /** A computed rotate ('none', '30deg', or an axis and an angle) in degrees, from its angle. */
+  /** A computed rotate in degrees: a bare angle or one about z; 0 for 'none' or another axis (no 2D turn). */
   const degrees = (v) => {
-    const m = /(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)$/.exec((v || '').trim());
+    const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)$/.exec((v || '').trim());
     return m ? parseFloat(m[1]) * TURN[m[2]] : 0;
+  };
+  const REPLACED = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'INPUT']);
+  /** False for a box CSS transforms skip: display:contents, or a non-replaced inline. */
+  const transformable = (n, cs) => cs.display !== 'contents' && !(cs.display === 'inline' && n instanceof HTMLElement && !REPLACED.has(n.tagName));
+  /** A computed transform as a DOMMatrix (identity for 'none'). */
+  const matrixOf = (cs) => (cs.transform === 'none' ? new DOMMatrix() : new DOMMatrix(cs.transform));
+  /** A node's own 2D turn in degrees: its rotate key and its transform's. */
+  const ownAngle = (n, cs) => {
+    if (!transformable(n, cs)) return 0;
+    const m = matrixOf(cs);
+    return degrees(cs.rotate) + (Math.atan2(m.b, m.a) * 180) / Math.PI;
+  };
+  /** An element's own x and y scale: its scale key times its transform's. */
+  const ownScale = (n, cs) => {
+    if (!transformable(n, cs)) return [1, 1];
+    const [sx, sy = sx] = cs.scale === 'none' ? [1] : cs.scale.split(/\s+/).map(parseFloat), m = matrixOf(cs);
+    return [sx * Math.hypot(m.a, m.b), sy * Math.hypot(m.c, m.d)];
   };
   /** p turned about o to the nearest ANGLE_STEP, keeping its distance. */
   const snapAngle = (o, p) => {
@@ -292,20 +310,21 @@
       const t = (this.angleOf(el) * Math.PI) / 180;
       return w * Math.abs(Math.cos(t)) + h * Math.abs(Math.sin(t));
     },
-    /** Degrees the element is turned on the stage: its computed rotate and its ancestors' summed. */
+    /** Degrees the element is turned on the stage: its own turn and its ancestors' summed. */
     angleOf(el) {
       let a = 0;
-      for (let n = el; n && n !== this.stage; n = n.parentElement) a += degrees(getComputedStyle(n).rotate);
+      for (let n = el; n && n !== this.stage; n = n.parentElement) a += ownAngle(n, getComputedStyle(n));
       return a;
     },
     /**
      * The element's unturned box in stage px: its centre (that of its bounding rect, whatever the
-     * transform-origin), its width and height, and its angle.
+     * transform-origin), its width and height (its own scale included), and its angle.
      */
     frameOf(el) {
-      const r = this.rectOf(el), u = this.unit(el), cs = getComputedStyle(el);
-      const b = el instanceof SVGSVGElement ? { width: parseFloat(cs.width), height: parseFloat(cs.height) } : this.box(el);
-      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * u, h: b.height * u, angle: this.angleOf(el) };
+      const r = this.rectOf(el), u = this.unit(el), cs = getComputedStyle(el), isSvg = el instanceof SVGSVGElement;
+      const b = isSvg ? { width: parseFloat(cs.width), height: parseFloat(cs.height) } : this.box(el);
+      const [sx, sy] = isSvg ? [1, 1] : ownScale(el, cs); // an svg's unit already holds its own scale
+      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * u * sx, h: b.height * u * sy, angle: this.angleOf(el) };
     },
     /**
      * True when the element is drawn turned. An x-arrow never is (its endpoint handles stand in),
@@ -569,7 +588,7 @@
           fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
-        root: el.closest('.scene')?.id || null, rotate: r2(degrees(cs.rotate)),
+        root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? degrees(cs.rotate) : 0),
       };
     },
 

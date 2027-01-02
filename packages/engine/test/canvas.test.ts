@@ -1325,4 +1325,37 @@ describe('rotated frames (opts.build)', () => {
     expect(await at(3)).toEqual({ rotate: '30deg', moving: false, info: 30 });
     await p.close();
   });
+
+  it('folds the element\'s own scale into the frame: mid B.in with scale, a scale key, a transform', async () => {
+    const html = SYNTHETIC.replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
+      .replace('<script>', `<script src="${path.join(SRC, 'talk.js')}"></script><script>window.T = new Talk({ duration: 3 }); T.in('#a', 0.5, { dur: 1, scale: 0.3 });`);
+    fs.writeFileSync(path.join(tmp, 'rotated-scale.html'), html);
+    const p = await open(path.join(tmp, 'rotated-scale.html'), { build: true });
+    await p.evaluate(() => { (window as any).T.seek(0.8); (window as any).SageCanvas.select('a'); });
+    near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#a'));
+    for (const css of ['scale:1.5', 'transform:scale(0.5)']) {
+      await p.evaluate((css) => { (window as any).T.seek(3); document.getElementById('b')!.style.cssText += `;rotate:30deg;${css}`; (window as any).SageCanvas.select('b'); }, css);
+      near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#b'));
+    }
+    await p.close();
+  });
+
+  it('turns with an ancestor transform rotate, and ignores rotate where it has no effect', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div style="position:absolute;left:1000px;top:500px;transform:rotate(20deg)"><div id="anc" style="position:absolute;left:0;top:0;width:200px;height:100px;rotate:10deg"></div></div>'
+      + '<p style="position:absolute;left:100px;top:600px;font-size:40px">word <span id="sp" style="rotate:30deg">inline</span> more</p><div id="x3" style="position:absolute;left:100px;top:800px;width:200px;height:100px;rotate:x 60deg"></div>'));
+    await p.evaluate(() => (window as any).SageCanvas.select('anc'));
+    near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#anc'));
+    for (const id of ['sp', 'x3']) {
+      const r = await p.evaluate((id) => {
+        const C = (window as any).SageCanvas, box = document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-box')!;
+        C.select(id);
+        const a = box.getBoundingClientRect(), b = document.getElementById(id)!.getBoundingClientRect();
+        return { transform: box.style.transform, rotate: C.info(id).rotate, d: Math.max(Math.abs(a.left - b.left), Math.abs(a.width - b.width), Math.abs(a.height - b.height)) };
+      }, id);
+      expect(r).toEqual({ transform: '', rotate: 0, d: expect.any(Number) });
+      expect(r.d).toBeLessThan(0.5);
+    }
+    await p.close();
+  });
 });
