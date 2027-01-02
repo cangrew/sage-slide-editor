@@ -116,6 +116,11 @@ describe('skill v2 files', () => {
     const gotchas = read('references/gotchas.md');
     expect(gotchas).toMatch(/never target an? `?\.?x-group`? wrapper/i);
     expect(gotchas).toMatch(/never (?:remove `data-locked`|unlock)[^.]*rename/i);
+    expect(gotchas).toMatch(/do not remove `data-locked`, change a locked element's `data-name`, or move or delete a locked\s+element unless the person explicitly asks/i);
+    expect(gotchas).not.toMatch(/asks for that element by name/);
+    expect(api).toMatch(/`x-group` is reserved for the\s+app's Group command/);
+    expect(api).not.toMatch(/Ctrl\+G\)/);
+    expect(api).not.toMatch(/the app refuses to\s+delete it/);
   });
 
   it('keeps v1 available under legacy/', () => {
