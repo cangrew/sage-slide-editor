@@ -5,6 +5,8 @@ import type { Diagnostic } from '@sage/app-core/sidecar-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasObject, CanvasTextState, CanvasToolKind } from '@sage/app-core/inspector-canvas';
 
+import type { ArmableTool } from './commands/layout.ts';
+
 export type { CanvasObject, CanvasTextState, CanvasToolKind, Diagnostic, Hold };
 import { initialThumbs, type ThumbsState } from './state/thumbs.ts';
 import { initialClaude, type ClaudeState } from './state/claude.ts';
@@ -68,8 +70,8 @@ export interface EditingState {
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
   textState: CanvasTextState | null;
-  /** The armed draw-to-place tool, else null. */
-  tool: CanvasToolKind | null;
+  /** The armed draw-to-place tool or connector, else null. */
+  tool: ArmableTool | null;
   canUndo: boolean;
   canRedo: boolean;
   undoTitle: string;

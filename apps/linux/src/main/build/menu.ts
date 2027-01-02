@@ -4,8 +4,7 @@
 // A line is an arrow without heads (the controller asks talk.compose for head none).
 import type { MenuItemConstructorOptions } from 'electron';
 import { canInsert, type AppState } from '../../shared/state.ts';
-import type { CanvasToolKind } from '@sage/app-core/inspector-canvas';
-import { toolCommand } from '../../shared/commands/layout.ts';
+import { toolCommand, type ArmableTool } from '../../shared/commands/layout.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 import { isElementId } from './controller.ts';
 
@@ -15,17 +14,23 @@ export function canDuplicate(s: AppState): boolean {
   return s.editing.canEdit && !s.playback.playing && !!id && isElementId(id) && s.editing.textEditing === null;
 }
 
-export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
-  const enabled = canInsert(s);
-  // Each shape arms its draw-to-place tool (checked while armed; choosing it again disarms, so the
-  // armed one stays enabled). Electron flips the check before the click runs, and an arm that did
-  // nothing leaves the state (and so the menu) as it was: put the mark back from the state after.
-  const tool = (label: string, kind: CanvasToolKind): MenuItemConstructorOptions => ({
-    label, type: 'checkbox', checked: s.editing.tool === kind, enabled: enabled || s.editing.tool === kind,
+/**
+ * An Insert item that arms a tool (checked while armed; choosing it again disarms, so the armed
+ * one stays enabled). Electron flips the check before the click runs, and an arm that did nothing
+ * leaves the state (and so the menu) as it was: put the mark back from the state after.
+ */
+export function toolItem(host: MenuHost, s: AppState, label: string, kind: ArmableTool): MenuItemConstructorOptions {
+  return {
+    label, type: 'checkbox', checked: s.editing.tool === kind, enabled: canInsert(s) || s.editing.tool === kind,
     click: (item) => {
       void host.dispatch(toolCommand(s.editing.tool, kind)).finally(() => { item.checked = host.store.state.editing.tool === kind; });
     },
-  });
+  };
+}
+
+export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
+  const enabled = canInsert(s);
+  const tool = (label: string, kind: ArmableTool) => toolItem(host, s, label, kind);
   const insert: MenuItemConstructorOptions[] = [
     tool('Text', 'text'), tool('Box', 'box'), tool('Ellipse', 'ellipse'),
     { label: 'Arrow', enabled, click: run(host, { type: 'build.insert', kind: 'arrow' }) },

@@ -1908,7 +1908,8 @@
       const [a, b] = wires.endPoints([from ? { el: from } : free(d.a), to ? { el: to } : free(d.b)]);
       const ids = { ...(from ? { from: from.id } : {}), ...(to ? { to: to.id } : {}) };
       const anchors = Object.fromEntries(Object.keys(ids).map((k) => [k, 'auto']));
-      this.post({ type: 'connect', root: d.root, ...ids, anchors, d: ROUTES.straight(a, b), heads: ['to'] });
+      const root = (from ?? to).closest('.scene[id]')?.id ?? d.root; // the scene holding an attached end, not one drawn over it
+      this.post({ type: 'connect', root, ...ids, anchors, d: dOf(ROUTES.straight(a, b)), heads: ['to'] });
     },
 
     endDraw(d) {

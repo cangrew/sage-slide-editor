@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
 import type { WebviewElement } from '../env.d.ts';
 import { send, useAppState } from '../store.ts';
-import { BuildToolbar } from './BuildToolbar.tsx';
+import { BuildToolbar, ConnectorTool } from './BuildToolbar.tsx';
 import { FormatBar } from './FormatBar.tsx';
 
 export function CanvasHost() {
@@ -29,7 +29,7 @@ export function CanvasHost() {
   return (
     <div className="canvas-host">
       <webview ref={ref} className="canvas-film" src="about:blank" partition="film" />
-      {s.editing.canEdit && <BuildToolbar />}
+      {s.editing.canEdit && <BuildToolbar extraTools={<ConnectorTool />} />}
       {showBar && sel?.rect && <FormatBar rect={sel.rect} host={ref} />}
       {scope !== null && (
         <div className="scope-pill" role="status">
