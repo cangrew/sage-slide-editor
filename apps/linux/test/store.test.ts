@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MAX_CANVAS_ITEMS } from '@sage/app-core/inspector-canvas';
 import { Store } from '../src/main/state/store.ts';
 import { commandSchema } from '../src/shared/commands.ts';
-import { emptyEditing, selectedIds, type EditingState } from '../src/shared/state.ts';
+import { emptyEditing, initialState, selectedIds, type EditingState } from '../src/shared/state.ts';
+import { initialLayers } from '../src/shared/state/layers.ts';
 
 describe('Store', () => {
   it('replaces state immutably and coalesces notifications into one per microtask', async () => {
@@ -72,6 +73,38 @@ describe('canvas.selectMany', () => {
     { type: 'canvas.selectMany', ids: [''] },
     { type: 'canvas.selectMany', ids: [1] },
     { type: 'canvas.selectMany', ids: Array.from({ length: MAX_CANVAS_ITEMS + 1 }, (_, i) => `o${i}`) },
+  ])('rejects %j', (cmd) => {
+    expect(commandSchema.safeParse(cmd).success).toBe(false);
+  });
+});
+
+describe('the layers slice', () => {
+  it('starts empty: no chapter, no rows, nothing hidden', () => {
+    expect(initialLayers).toEqual({ chapter: null, rows: [], hidden: [] });
+    expect(initialState.layers).toBe(initialLayers);
+  });
+});
+
+describe('layers commands', () => {
+  it.each([
+    { type: 'layers.refresh' },
+    { type: 'layers.select', id: 'fifty-n' },
+    { type: 'layers.select', id: 'src1', additive: true },
+    { type: 'layers.toggleHidden', id: 'stations' },
+  ])('accepts %j', (cmd) => {
+    expect(commandSchema.safeParse(cmd).success).toBe(true);
+  });
+
+  it.each([
+    { type: 'layers.select' },
+    { type: 'layers.select', id: '' },
+    { type: 'layers.select', id: 'a b' },
+    { type: 'layers.select', id: '#c4' },
+    { type: 'layers.select', id: 'x'.repeat(129) },
+    { type: 'layers.select', id: 'a', additive: 'yes' },
+    { type: 'layers.toggleHidden' },
+    { type: 'layers.toggleHidden', id: 7 },
+    { type: 'layers.toggleHidden', id: '1a' },
   ])('rejects %j', (cmd) => {
     expect(commandSchema.safeParse(cmd).success).toBe(false);
   });
