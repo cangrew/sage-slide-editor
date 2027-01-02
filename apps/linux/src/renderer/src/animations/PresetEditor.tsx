@@ -18,8 +18,12 @@ const CATEGORIES = ['entrance', 'emphasis', 'exit', 'path'] as const;
 const FNS = ['anim', 'draw', 'type'] as const;
 const NEW_PARAM: Param = { type: 'number', default: 0 };
 
-/** A time field holds seconds or an expression such as "dur". */
-const numOrText = (s: string): number | string => (s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : s);
+/** A time field holds seconds or an expression such as "dur". Text becomes a number only when it
+ *  round-trips exactly, so a half-typed "1." or "1.50" keeps its dot and zeros while typing. */
+const numOrText = (s: string): number | string => {
+  const t = s.trim();
+  return t !== '' && String(Number(t)) === t ? Number(t) : s;
+};
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const freshName = (params: Preset['params']): string => {
   let n = 1;
