@@ -41,12 +41,12 @@
 //                                                               selected; id is the primary, items
 //                                                               [{id, left, top, width, height, movable}]
 //   Under opts.build a select message with an id also carries ids: [id].
-//   {type: 'place', kind, root, box}                            a draw with the armed tool ended; root
+//   {type: 'place', tool, root, box}                            a draw with the armed tool ended; root
 //                                                               is the visible .scene under the press,
 //                                                               box {left, top, width, height} in stage
 //                                                               px (a click, or a side drawn to 0:
 //                                                               width and height 0)
-//   {type: 'tool', kind: null}                                  Escape or a text edit disarmed the tool
+//   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -74,7 +74,10 @@
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
-// the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
 // object replaces the members inside it, and one inside a member is refused.
@@ -496,7 +499,51 @@
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
+        ...(this.opts.build ? this.buildInfo(el) : {}),
       };
+    },
+
+    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    buildInfo(el) {
+      const cs = getComputedStyle(el);
+      return {
+        cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
+        paint: {
+          fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
+        },
+        root: el.closest('.scene')?.id || null,
+      };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
+    },
+
+    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    activeRoot() {
+      const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
+      return shown.length ? shown[shown.length - 1].id : null;
+    },
+
+    /**
+     * The element siblings of #id (it included), in document order, each with its key, its
+     * z-index (a number, or 'auto') and its position; null when #id is not there.
+     */
+    stack(id) {
+      const el = this.el(id);
+      if (!el || !el.parentElement) return null;
+      return [...el.parentElement.children].map((c) => {
+        const cs = getComputedStyle(c), z = parseInt(cs.zIndex, 10);
+        return { id: this.keyOf(c), z: Number.isFinite(z) ? z : 'auto', position: cs.position };
+      });
     },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
@@ -1066,7 +1113,7 @@
       this.setTool(null);
       if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
       const b = d.result, flat = !b.width || !b.height;
-      this.post({ type: 'place', kind: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
+      this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
     },
 
     // --- keyboard -------------------------------------------------------------------------
@@ -1097,7 +1144,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
-      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', kind: null }); return true; }
+      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', tool: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -1175,7 +1222,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
-      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', kind: null }); }
+      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', tool: null }); }
       if (id !== this.sel) this.select(id);
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));

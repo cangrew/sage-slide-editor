@@ -5,12 +5,12 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
 import type { BuiltParams, ChangedParams } from '@sage/app-core/sidecar-protocol';
-import { emptyEditing, type AppState, type EditingState } from '../../shared/state.ts';
+import { emptyEditing, selectedIds, type AppState, type EditingState, type SelectionItem } from '../../shared/state.ts';
 import type { Store } from '../state/store.ts';
 import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
@@ -31,6 +31,14 @@ export interface EditingOptions {
 
 const COLOR_DEBOUNCE_MS = 250;
 
+/** A draw the armed tool finished: what to insert, in which scene, in which box. */
+export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
+
+export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
+
+/** The canvas's items as EditingState.multi: a set only when two or more are selected. */
+const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
+
 export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
   private spine: SpineSnapshot | undefined;
@@ -42,6 +50,12 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  private deleteListener: ((ids: readonly string[]) => void) | undefined;
+  private placeListener: ((place: PlaceMessage) => void) | undefined;
+  /** The object an insert made, selected (with the caret for text) once the reload shows it. */
+  private pendingSelection: { id: string; text: boolean } | undefined;
+  /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
+  private selectionGeneration = 0;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -67,6 +81,16 @@ export class EditingController implements CanvasListener, TalkHooks {
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
     this.spineListener = listener;
     listener(this.spine);
+  }
+
+  /** Hears the overlay's Delete or Backspace on the selection, with every selected id (the build feature deletes them). */
+  onDelete(listener: (ids: readonly string[]) => void): void {
+    this.deleteListener = listener;
+  }
+
+  /** Hears a draw the armed tool finished (the build feature composes the insert). */
+  onPlace(listener: (place: PlaceMessage) => void): void {
+    this.placeListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -105,6 +129,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   // --- canvas listener ---------------------------------------------------------------
 
   reset(): void {
+    this.pendingSelection = undefined;
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
@@ -120,14 +145,42 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
+  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean): () => void {
+    const pending = { id, text };
+    this.pendingSelection = pending;
+    return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
+  }
+
   private async restore(bridge: CanvasBridge): Promise<void> {
+    // The next boot uses up the pending selection even when it cannot select, so it never goes stale.
+    const pending = this.pendingSelection;
+    this.pendingSelection = undefined;
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.state.selection?.id ?? null;
-    this.patch({ textEditing: null, textState: null }); // a reload ends text editing
-    const obj = await bridge.enable(src, id);
-    if (id !== null && !this.suspended) this.patch({ selection: obj });
+    const ids = pending ? [pending.id] : this.restoreIds();
+    this.patch({ textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
+    const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
+    if (!ids.length || this.suspended) return;
+    if (ids.length > 1) { await this.restoreSet(bridge, ids); return; }
+    this.patch({ selection: obj, multi: [] });
+    if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
+  }
+
+  /** The ids to reselect after a reload: the set with its primary first, else the one selection. */
+  private restoreIds(): string[] {
+    const s = this.state, primary = s.selection?.id;
+    const ids = selectedIds(s);
+    return primary && ids.includes(primary) ? [primary, ...ids.filter((i) => i !== primary)] : ids;
+  }
+
+  /** Reselects the set silently; members gone from the page drop out (one left is a plain selection). */
+  private async restoreSet(bridge: CanvasBridge, ids: readonly string[]): Promise<void> {
+    const generation = ++this.selectionGeneration;
+    const r = await bridge.selectMany(ids, true);
+    if (this.suspended || generation !== this.selectionGeneration) return; // a newer selection won
+    this.patch({ selection: r?.object ?? null, multi: multiOf(r?.items ?? []) });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -139,10 +192,14 @@ export class EditingController implements CanvasListener, TalkHooks {
     const s = this.state;
     switch (msg.type) {
       case 'select': {
+        this.selectionGeneration += 1;
         const obj = msg.object ?? null;
-        this.patch(obj?.id !== s.textEditing ? { selection: obj, textEditing: null, textState: null } : { selection: obj });
+        this.patch(obj?.id !== s.textEditing ? { selection: obj, multi: [], textEditing: null, textState: null } : { selection: obj, multi: [] });
         return;
       }
+      case 'selection':
+        void this.adoptPageSelection(msg.ids);
+        return;
       case 'rect':
         if (s.selection?.id === msg.id) this.patch({ selection: { ...s.selection, rect: msg.rect } });
         return;
@@ -155,6 +212,25 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
         return;
+      case 'delete':
+        // Only a delete of the object selected here is believed, so a stale or mismatched id is
+        // dropped. Talk JS can still post a select first, as it can post moves and text edits:
+        // the delete is one undo step, the same trust as those.
+        if (s.selection?.id === msg.id) this.deleteListener?.(selectedIds(s));
+        return;
+      case 'tool':
+        this.patch({ tool: msg.tool });
+        return;
+      case 'place':
+        // Only a place with the tool armed here is believed, like delete above.
+        if (s.tool !== msg.tool) return;
+        this.patch({ tool: null }); // the overlay disarmed itself
+        this.placeListener?.(msg);
+        return;
+      case 'placeRefused':
+        this.patch({ tool: null }); // the overlay disarmed itself
+        this.opts.store.set('status', NO_SCENE_STATUS);
+        return;
       case 'rebind':
         this.opts.canvas.reload();
         return;
@@ -166,6 +242,15 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (op) void this.applyNow(op, !canvasMessageNeedsReload(msg));
       }
     }
+  }
+
+  /** The page selected a set (or cleared it): its primary and members' boxes are asked for. */
+  private async adoptPageSelection(ids: readonly string[]): Promise<void> {
+    const generation = ++this.selectionGeneration;
+    if (ids.length < 2) { this.patch({ multi: [] }); return; }
+    const r = await this.bridge?.selected();
+    if (!r || generation !== this.selectionGeneration) return;
+    this.patch({ selection: r.object, multi: multiOf(r.items), textEditing: null, textState: null });
   }
 
   // --- applying edits ----------------------------------------------------------------
@@ -191,13 +276,24 @@ export class EditingController implements CanvasListener, TalkHooks {
       return undefined;
     }
     await this.adoptAssigned(op, r);
-    // No reload brings the selection's new box: read it back for the inspector.
-    const sel = this.state.selection?.id;
-    if (fromCanvas && sel && this.bridge) {
-      const fresh = await this.bridge.select(sel, true);
-      if (fresh && fresh.id === this.state.selection?.id) this.patch({ selection: fresh });
-    }
+    if (fromCanvas && this.bridge) await this.refreshSelection(this.bridge);
     return r;
+  }
+
+  /** No reload brings the selection's new boxes: read them back for the inspector (a set through items()). */
+  private async refreshSelection(bridge: CanvasBridge): Promise<void> {
+    const sel = this.state.selection?.id;
+    if (!sel) return;
+    if (this.state.multi.length) {
+      const items = await bridge.items();
+      const s = this.state;
+      if (items.length && s.selection?.id === sel && s.multi.length) {
+        this.patch({ multi: multiOf(items), selection: items.find((i) => i.id === sel) ?? s.selection });
+      }
+      return;
+    }
+    const fresh = await bridge.select(sel, true);
+    if (fresh && fresh.id === this.state.selection?.id) this.patch({ selection: fresh });
   }
 
   /** The edit gave an element without an id one: the page's element takes it, the selection follows. */
@@ -289,8 +385,27 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   async selectObject(id: string | null): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
-    this.patch({ selection: await this.bridge.select(id, true) });
+    this.selectionGeneration += 1;
+    this.patch({ selection: await this.bridge.select(id, true), multi: [] });
   }
+
+  /** Selects the objects as one set (the first is the primary); fewer than two is a plain selection. */
+  async selectMany(ids: readonly string[]): Promise<void> {
+    if (!this.state.canEdit || !this.bridge) return;
+    const generation = ++this.selectionGeneration;
+    const r = await this.bridge.selectMany(ids, true);
+    if (r && generation === this.selectionGeneration) this.patch({ selection: r.object, multi: multiOf(r.items) });
+  }
+
+  /** Arms a draw-to-place kind on the canvas (null disarms); nothing is armed while the canvas cannot be edited. */
+  async setTool(kind: CanvasToolKind | null): Promise<void> {
+    const bridge = this.bridge;
+    if (!bridge || (kind !== null && !this.editable)) return;
+    if (await bridge.setTool(kind)) this.patch({ tool: kind });
+  }
+
+  /** The ids an action on the selection acts on: the set's members, else the one selected object. */
+  selectedIds(): string[] { return selectedIds(this.state); }
 
   // --- presenting --------------------------------------------------------------------
 
@@ -302,7 +417,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     // Presenting may have ended while the text was being saved: then the overlay stays.
     if (generation !== this.suspendGeneration || !this.suspended) return;
     this.bridge?.disable();
-    this.patch({ selection: null, textEditing: null, textState: null });
+    this.patch({ selection: null, multi: [], textEditing: null, textState: null, tool: null });
   }
 
   /** Presenting ended: the overlay comes back. */
