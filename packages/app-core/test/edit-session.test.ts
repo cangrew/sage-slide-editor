@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { EditOp, EditResult, Inverse } from '../src/edit-protocol.ts';
+import { inverseForFiles, type EditOp, type EditResult, type Inverse } from '../src/edit-protocol.ts';
 import { EditSession, editServiceFor, type EditService, type UndoEntry } from '../src/edit-session.ts';
 import { rpcFault, SidecarError } from '../src/sidecar-client.ts';
 import { ErrorCode } from '../src/sidecar-protocol.ts';
@@ -244,5 +244,23 @@ describe('EditSession', () => {
     await svc.edit(setHold(1));
     await svc.revert({ patches: [], digests: {} });
     expect(seen).toStrictEqual(['talk.edit', 'talk.revert']);
+  });
+
+  it('inverseForFiles keeps only the patches and digests of the chosen files', () => {
+    const inv: Inverse = {
+      patches: [
+        { file: 'scenes/line.html', range: [10, 12], newText: 'a' },
+        { file: 'beats/line.js', range: [1, 2], newText: 'b' },
+        { file: 'scenes/line.html', range: [1, 3], newText: 'c' },
+      ],
+      digests: { 'scenes/line.html': 'h'.repeat(64), 'beats/line.js': 'j'.repeat(64) },
+    };
+    expect(inverseForFiles(inv, ['scenes/line.html'])).toStrictEqual({
+      patches: [inv.patches[0], inv.patches[2]],
+      digests: { 'scenes/line.html': 'h'.repeat(64) },
+    });
+    expect(inverseForFiles(inv, ['missing.js'])).toStrictEqual({ patches: [], digests: {} });
+    expect(inverseForFiles(inv, ['beats/line.js', 'scenes/line.html'])).toStrictEqual(inv);
+    expect(inv.patches).toHaveLength(3);
   });
 });
