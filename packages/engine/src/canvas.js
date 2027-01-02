@@ -316,12 +316,18 @@
     },
     /**
      * Any object outside an SVG drawing moves, except inline markup inside a line of text. One
-     * in the page flow moves by a relative offset.
+     * in the page flow moves by a relative offset. Under opts.diagram an outermost positioned
+     * svg moves and resizes as a box.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement) return this.movableSvg(el);
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
+    },
+    /** An outermost svg placed by CSS, under opts.diagram; a full-stage layer stays a background. */
+    movableSvg(el) {
+      if (!this.opts?.diagram || !(el instanceof SVGSVGElement) || el.ownerSVGElement) return false;
+      return getComputedStyle(el).position !== 'static' && !this.isBackground(el);
     },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
