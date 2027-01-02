@@ -12,6 +12,7 @@ import { initialThemes, type ThemesState } from './state/themes.ts';
 import { initialPublish, type PublishState } from './state/publish.ts';
 import { initialPresent, type PresentState } from './state/present.ts';
 import { initialAnimations, type AnimationsState } from './state/animations.ts';
+import { initialMotion, type MotionState } from './state/motion.ts';
 
 
 export interface ChapterView {
@@ -85,6 +86,7 @@ export interface AppState {
   publish: PublishState;
   present: PresentState;
   animations: AnimationsState;
+  motion: MotionState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
   /** The banner over the canvas (the last good film stays visible under it). */
@@ -111,6 +113,7 @@ export const initialState: AppState = {
   publish: initialPublish,
   present: initialPresent,
   animations: initialAnimations,
+  motion: initialMotion,
   status: null,
   error: null,
 };

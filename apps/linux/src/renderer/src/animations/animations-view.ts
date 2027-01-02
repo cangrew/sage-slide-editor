@@ -1,9 +1,13 @@
-// The Animation pane's view model (Direct Building B6.4): the rows of the current beat or of the
-// selected element (app-core's B5.1 rows), each with a label, an icon and a detail line. Pure.
-// JS rows arrive with the motion slice (E5.2); until then the cues are empty.
-import { rowsForBeat, rowsForElement, type AnimationRow, type KnownPresets, type PresetCategory } from '@sage/app-core/animation-model';
-import type { CuesResult } from '@sage/app-core/cues-protocol';
+// The Animation pane's view model (Direct Building B6.4, B6.5): the rows of the current beat or of
+// the selected element (app-core's B5.1 rows, JS rows from the motion slice), each with a label, an
+// icon, a detail line, its timeline bar (B5.3) and its actions. Pure.
+import {
+  rowsForBeat, rowsForElement, timelineFor, type AnimationRow, type CueLock, type JsRow, type KnownPresets, type PresetCategory,
+} from '@sage/app-core/animation-model';
+import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
 import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
+import type { Hold } from '@sage/app-core/talk-folder';
+import type { Command, CommandOf } from '../../../shared/commands.ts';
 import type { AnimationsState, PresetCardView } from '../../../shared/state/animations.ts';
 
 export type PaneMode = 'beat' | 'element';
@@ -28,6 +32,8 @@ export interface PaneInput {
   /** The element selected on the canvas. */
   elementId: string | null;
   catalog: readonly PresetCardView[];
+  /** The talk's motion rows (AppState['motion'].cues). */
+  cues?: readonly Cue[];
   /** The catalog loaded (isCatalogReady). Until then a preset missing from it is not flagged, since
    *  the catalog is empty rather than incomplete. */
   catalogReady: boolean;
@@ -38,7 +44,6 @@ const GLYPHS: Readonly<Record<RowIcon, string>> = {
 };
 const CATEGORIES: readonly string[] = ['entrance', 'emphasis', 'exit', 'path'] satisfies PresetCategory[];
 const ENTRANCE_EFFECTS: readonly unknown[] = ['in', 'show'];
-const NO_CUES: CuesResult = { cues: [], digests: {} };
 
 const isCategory = (c: string): c is PresetCategory => CATEGORIES.includes(c);
 
@@ -86,12 +91,109 @@ export function paneRows(input: PaneInput): AnimationRow[] {
   });
 }
 
-function modeRows({ mode, chapters, ref, elementId, catalog }: PaneInput): AnimationRow[] {
+function modeRows({ mode, chapters, ref, elementId, catalog, cues = [] }: PaneInput): AnimationRow[] {
   if (!chapters) return [];
   const spine = new SpineSnapshot(chapters);
   const known = knownPresets(catalog);
-  if (mode === 'beat') return ref ? rowsForBeat(spine, NO_CUES, ref, known) : [];
-  return elementId ? rowsForElement(spine, NO_CUES, elementId, known) : [];
+  const result = cuesResult(cues);
+  if (mode === 'beat') return ref ? rowsForBeat(spine, result, ref, known) : [];
+  return elementId ? rowsForElement(spine, result, elementId, known) : [];
+}
+
+const cuesResult = (cues: readonly Cue[]): CuesResult => ({ cues: [...cues], digests: {} });
+
+/** A row's bar as percentages of its beat's timeline; start is in beat-relative seconds. */
+export interface BarGeometry { left: number; width: number; start: number; exact: boolean }
+
+/** The narrowest bar drawn, in percent, so an instant step stays visible. */
+const MIN_BAR_WIDTH = 2;
+const percent = (v: number, end: number): number => (end > 0 ? (v / end) * 100 : 0);
+
+/** Each listed row's bar by row key. A beat's timeline spans all of its rows, so an element's step
+ *  anchors and scales as it does in beat mode; a row that does not play has none. */
+export function paneBars(rows: readonly AnimationRow[], { chapters, catalog, cues = [] }: Pick<PaneInput, 'chapters' | 'catalog' | 'cues'>): ReadonlyMap<string, BarGeometry> {
+  if (!chapters) return new Map();
+  const spine = new SpineSnapshot(chapters);
+  const known = knownPresets(catalog);
+  const result = cuesResult(cues);
+  const listed = new Set(rows.map((r) => rowView(r).key));
+  const beats = [...new Set(rows.map((r) => r.beat))];
+  return new Map(beats.flatMap((beat) => {
+    const { bars, end } = timelineFor(beat, rowsForBeat(spine, result, beat, known), result);
+    return bars.flatMap((b) => {
+      const key = rowView(b.row).key;
+      if (!listed.has(key)) return [];
+      return [[key, {
+        left: percent(b.start, end), width: Math.max(MIN_BAR_WIDTH, percent(b.end - b.start, end)), start: b.start, exact: b.exact,
+      }] as const];
+    });
+  }));
+}
+
+export interface RowActions {
+  up: CommandOf<'anim.move'> | null;
+  down: CommandOf<'anim.move'> | null;
+  remove: CommandOf<'anim.remove'>;
+  /** Seeks to the step's start and plays to the beat's hold. */
+  play: Command[];
+}
+
+export interface ActionContext {
+  chapters: readonly SpineChapter[] | null;
+  holds: readonly Hold[];
+  /** The step's beat-relative start (its bar's). */
+  start: number;
+}
+
+/** The film time a beat starts at: the hold before its own in film order (tied times included),
+ *  else 0. */
+function beatStart(holds: readonly Hold[], beat: string): number | null {
+  const own = holds.findIndex((h) => h.beat === beat);
+  if (own < 0) return null;
+  return holds[own - 1]?.at ?? 0;
+}
+
+/** A build row's up, down, remove and Play-from commands; a JS row has none (it is read-only). */
+export function rowActions(row: AnimationRow, { chapters, holds, start }: ActionContext): RowActions | null {
+  if (row.origin === 'js') return null;
+  const { beat: ref, index } = row;
+  const count = (chapters && new SpineSnapshot(chapters).locate(ref)?.beat.builds?.length) ?? 0;
+  const move = (to: number): CommandOf<'anim.move'> | null => (to >= 0 && to < count ? { type: 'anim.move', ref, from: index, to } : null);
+  const at = beatStart(holds, ref);
+  return {
+    up: move(index - 1), down: move(index + 1), remove: { type: 'anim.remove', ref, index },
+    play: at === null ? [] : [{ type: 'film.seek', t: at + start }, { type: 'film.next' }],
+  };
+}
+
+const LOCK_REASONS: Readonly<Record<CueLock, string>> = {
+  loop: 'Runs in a loop', conditional: 'Runs only under a condition', helper: 'Made by a helper function',
+  absolute: 'Timed on the film clock', computed: 'Computes its values', unparsed: 'Could not be read',
+};
+
+/** Why a JS row is read-only here, with the file it lives in. */
+export function lockReason(row: JsRow): string {
+  const where = row.cue.file ?? 'the talk\'s code';
+  return row.lock ? `${LOCK_REASONS[row.lock]} in ${where}` : `Written in ${where}`;
+}
+
+/** claude.askAbout's limits on a cue's selector and lock reason. */
+const MAX_ASK_SEL = 512;
+const MAX_ASK_REASON = 1000;
+const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** Ask Claude about a JS row: the cue topic with its beat, call, target, lock reason and source line
+ *  (the call's frame in the motion file; a helper's loc points into lib/). */
+export function askClaude(row: JsRow): CommandOf<'claude.askAbout'> {
+  const { file, loc, beatLoc } = row.cue;
+  const at = beatLoc ?? loc;
+  const id = animTarget(row.sel?.startsWith('#') ? { id: row.sel.slice(1) } : null);
+  const cue = {
+    beat: row.beat, method: row.method, sel: clip(row.sel ?? row.cue.targets[0] ?? 'unknown', MAX_ASK_SEL),
+    reason: clip(lockReason(row), MAX_ASK_REASON),
+    ...(file !== undefined ? { file } : {}), ...(file !== undefined && at?.file === file ? { line: at.line } : {}),
+  };
+  return { type: 'claude.askAbout', topic: 'cue', beat: row.beat, ...(id ? { id } : {}), cue };
 }
 
 /** A plain CSS identifier (canvas.js stepClass's rule). An unnamed element's address (`g1>div.t`) and

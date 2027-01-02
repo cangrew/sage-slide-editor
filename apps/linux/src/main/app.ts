@@ -29,6 +29,7 @@ import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
 import { installAnimations } from './animations/install.ts';
+import { installMotion } from './motion/install.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -96,6 +97,7 @@ export class App {
     installPublish(this);
     installPresent(this);
     installAnimations(this);
+    installMotion(this);
   }
 
   private registerCommands(): void {

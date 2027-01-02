@@ -6,7 +6,8 @@ import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
-import { animTarget, isCatalogReady, paneRows, rowView, type PaneMode } from './animations-view.ts';
+import { animTarget, isCatalogReady, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
+import './animations.css';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
 
@@ -16,8 +17,12 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
   const ref = currentBeat(s.document.holds, s.playback.selectedHold, s.thumbs.spine)?.ref ?? null;
   const elementId = animTarget(s.editing.selection);
   const hasUnnamed = !!s.editing.selection && !elementId;
-  const rows = paneRows({ mode, chapters: s.thumbs.spine, ref, elementId, catalog: s.animations.catalog,
-    catalogReady: isCatalogReady(s.animations, s.editing.canEdit) });
+  const chapters = s.thumbs.spine;
+  const cues = s.motion.cues;
+  const catalogReady = isCatalogReady(s.animations, s.editing.canEdit);
+  const input = { mode, chapters, ref, elementId, catalog: s.animations.catalog, catalogReady, cues };
+  const rows = paneRows(input);
+  const bars = paneBars(rows, input);
   // Until the gallery (B6.6) lands, Add Animation adds an Appear step for the element on this beat.
   const add = ref && elementId ? () => send({ type: 'anim.add', ref, sel: `#${elementId}`, effect: 'in' }) : undefined;
   return (
@@ -30,7 +35,9 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
         : (
           <ol className="anim-rows">
             {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (r.origin === 'js' && renderJsCue
-              ? <li key={key}>{renderJsCue(r)}</li> : <AnimationRow key={key} row={r} />))}
+              ? <li key={key}>{renderJsCue(r)}</li>
+              : <AnimationRow key={key} row={r} bar={bars.get(key)} canEdit={s.editing.canEdit}
+                actions={rowActions(r, { chapters, holds: s.document.holds, start: bars.get(key)?.start ?? r.start ?? 0 })} />))}
           </ol>
         )}
       {s.animations.status && <p className="anim-status" role="status">{s.animations.status}</p>}

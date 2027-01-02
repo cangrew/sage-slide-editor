@@ -238,14 +238,16 @@ export function foldEdits(talk: LoadedTalk, ops: readonly EditParams[], compute:
   try { return makeEdit(Object.fromEntries(originals), patches); } catch (e) { return failed(e); }
 }
 
+/** True when `rel` is a normalized talk-relative path inside the talk and outside build/ and .sage/. */
+export function isSourcePath(root: string, rel: string): boolean {
+  const back = path.relative(root, path.resolve(root, rel)).split(path.sep).join('/');
+  return !back.startsWith('..') && !path.isAbsolute(back) && back === rel && !/^(build|\.sage)(\/|$)/.test(back);
+}
+
 /** Resolves a talk-relative path, refusing anything outside the talk or in build/ or .sage/. */
 function safePath(root: string, rel: string): string {
-  const abs = path.resolve(root, rel);
-  const back = path.relative(root, abs).split(path.sep).join('/');
-  if (back.startsWith('..') || path.isAbsolute(back) || back !== rel || /^(build|\.sage)(\/|$)/.test(back)) {
-    throw new RpcError(ErrorCode.InvalidParams, `${rel} is not a source file of this talk`);
-  }
-  return abs;
+  if (!isSourcePath(root, rel)) throw new RpcError(ErrorCode.InvalidParams, `${rel} is not a source file of this talk`);
+  return path.resolve(root, rel);
 }
 
 /**
