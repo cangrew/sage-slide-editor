@@ -88,6 +88,20 @@
   /** Computed style a group or ungroup trial changes by design (the members' placement). */
   const PLACE_KEYS = /^(left|top|right|bottom|inset)/;
   const refusal = (reason, message) => ({ ok: false, reason, message });
+  const nameOf = (el) => (el.id ? `#${el.id}` : `<${el.tagName.toLowerCase()}>`);
+  /** A wrapper's own paint and stacking at their initial values: any other value shows, clips or stacks. */
+  const PAINT = { opacity: '1', filter: 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', isolation: 'auto',
+    transform: 'none', 'clip-path': 'none', 'mask-image': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible',
+    'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'box-shadow': 'none', 'outline-style': 'none', 'z-index': 'auto',
+    ...Object.fromEntries(['top', 'right', 'bottom', 'left'].map((e) => [`border-${e}-style`, 'none'])) };
+  /** The first paint or stacking effect of its own el has ('' is an unknown property), or null. */
+  const paintOf = (el) => {
+    const cs = getComputedStyle(el), k = Object.keys(PAINT).find((n) => ![PAINT[n], ''].includes(cs.getPropertyValue(n)));
+    return k ? `${k} ${cs.getPropertyValue(k)}` : ['::before', '::after'].find((p) => !['none', 'normal'].includes(getComputedStyle(el, p).content)) ?? null;
+  };
+  const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  /** Moves a connected node keeping its state where the engine can (moveBefore), else inserts it. */
+  const move = (parent, node, ref) => (parent.moveBefore ? parent.moveBefore(node, ref) : parent.insertBefore(node, ref));
   /** True when the two values differ only in px lengths, each by at most TRIAL_PX (other numbers exact). */
   const near = (a, b) => {
     const num = /-?\d*\.?\d+(?:e[-+]?\d+)?(?=px)/gi, na = a.match(num) || [], nb = b.match(num) || [];
@@ -620,7 +634,15 @@
       const up = (v) => Math.ceil(v * 100 - 1e-6) / 100; // never narrower than the members: text would wrap
       const box = { left, top, width: up(Math.max(...places.map((b) => b.right)) - left), height: up(Math.max(...places.map((b) => b.bottom)) - top) };
       const children = Object.fromEntries(els.map((el, i) => [el.id, { left: r2(places[i].cssLeft - left), top: r2(places[i].cssTop - top) }]));
-      const changed = this.trial(els[0].parentElement, () => this.wrapTrial(els, box, children));
+      const sibs = [...els[0].parentElement.children], end = sibs.indexOf(els[els.length - 1]);
+      for (const m of els.slice(0, -1)) { // each earlier member moves above the siblings up to the last one
+        const under = sibs.slice(sibs.indexOf(m) + 1, end).find((s) => !els.includes(s) && overlap(this.rectOf(m), this.rectOf(s)));
+        if (under) return refusal('layout-changed', `#${m.id} would paint over ${nameOf(under)}`);
+      }
+      const w = document.createElement('div');
+      let paint = null;
+      const changed = this.trial(els[0].parentElement, () => this.wrapTrial(els, w, box, children), () => (paint = paintOf(w)));
+      if (paint) return refusal('layout-changed', `the x-group wrapper would take ${paint}`);
       return changed ? refusal('layout-changed', changed) : { ok: true, ids: els.map((el) => el.id), box, children };
     },
 
@@ -632,6 +654,9 @@
       if (!kids.length) return refusal('no-members', `#${id} has no child elements`);
       const bare = kids.find((k) => !k.id);
       if (bare) return refusal('child-no-id', `a <${bare.tagName.toLowerCase()}> child of #${id} has no id`);
+      if ([...w.childNodes].some((n) => n.nodeType !== 1 && (n.nodeType !== 3 || /\S/.test(n.data)))) return refusal('group-text', `#${id} holds text or a comment`);
+      const paint = paintOf(w);
+      if (paint) return refusal('layout-changed', `#${id} paints ${paint}, which ungrouping would drop`);
       const wp = this.placeOf(w), dx = wp.left + (w.clientLeft || 0), dy = wp.top + (w.clientTop || 0);
       const children = Object.fromEntries(kids.map((k) => { const b = this.box(k); return [k.id, { left: r2(dx + b.left), top: r2(dy + b.top) }]; }));
       const changed = this.trial(w.parentElement, () => this.unwrapTrial(w, kids, children));
@@ -658,18 +683,17 @@
     },
 
     /** Wraps the members in a trial x-group div; returns the undo that puts every node back. */
-    wrapTrial(els, box, children) {
+    wrapTrial(els, w, box, children) {
       const parent = els[0].parentNode, nexts = els.map((el) => el.nextSibling);
-      const w = document.createElement('div');
       w.className = 'x-group';
       w.dataset.made = 'app';
       w.style.cssText = `position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
       parent.insertBefore(w, els[els.length - 1]);
-      w.append(...els);
+      for (const el of els) move(w, el, null);
       const unplace = this.trialPlace(els, children);
       return () => {
         unplace();
-        for (let i = els.length - 1; i >= 0; i--) parent.insertBefore(els[i], nexts[i]);
+        for (let i = els.length - 1; i >= 0; i--) move(parent, els[i], nexts[i]);
         w.remove();
       };
     },
@@ -677,13 +701,13 @@
     /** Moves the wrapper's children out in its place and removes it; returns the undo. */
     unwrapTrial(w, kids, children) {
       const parent = w.parentNode, next = w.nextSibling, nodes = [...w.childNodes];
-      for (const k of kids) parent.insertBefore(k, w);
+      for (const k of kids) move(parent, k, w);
       w.remove();
       const unplace = this.trialPlace(kids, children);
       return () => {
         unplace();
         parent.insertBefore(w, next);
-        w.append(...nodes);
+        for (const n of nodes) move(w, n, null);
       };
     },
 
@@ -698,30 +722,44 @@
     },
 
     /**
-     * Applies a trial change under root, then undoes it (even when measuring throws). Null when
-     * every element under root keeps its rect and computed style within 0.5 px, else what changed.
+     * Applies a trial change under root, runs check while it stands, then undoes it (even when
+     * measuring throws). Null when every element under root keeps its rect and computed style
+     * within 0.5 px, else what changed. Scroll offsets and animation times are put back (WebKit
+     * has no moveBefore); an iframe moved there still reloads.
      */
-    trial(root, apply) {
+    trial(root, apply, check = () => null) {
       const els = [root, ...root.querySelectorAll('*')];
-      const before = els.map((el) => this.looks(el));
+      const before = els.map((el) => this.looks(el)), state = this.keepState(els);
       const undo = apply();
       try {
+        state();
+        check();
         for (let i = 0; i < els.length; i++) {
           if (!els[i].isConnected) continue; // the removed wrapper, in an ungroup
           const diff = lookDiff(before[i], this.looks(els[i]));
-          if (diff) return `${els[i].id ? `#${els[i].id}` : `<${els[i].tagName.toLowerCase()}>`} ${diff} would change`;
+          if (diff) return `${nameOf(els[i])} ${diff} would change`;
         }
         return null;
       } finally {
         undo();
+        state();
       }
+    },
+
+    /** Records each element's scroll offsets and animation times; returns what puts them back. */
+    keepState(els) {
+      const saved = els.map((el) => ({ x: el.scrollLeft, y: el.scrollTop, times: el.getAnimations().map((a) => a.currentTime) }));
+      return () => els.forEach((el, i) => {
+        const { x, y, times } = saved[i];
+        if (el.scrollLeft !== x || el.scrollTop !== y) el.scrollTo({ left: x, top: y, behavior: 'instant' });
+        el.getAnimations().forEach((a, j) => { if (j < times.length && a.currentTime !== times[j]) a.currentTime = times[j]; });
+      });
     },
 
     /** The element's stage box and computed style, less its left, top, right and bottom. */
     looks(el) {
-      const cs = getComputedStyle(el), style = {};
+      const cs = getComputedStyle(el), style = {}, r = this.rectOf(el);
       for (const name of cs) if (!PLACE_KEYS.test(name)) style[name] = cs.getPropertyValue(name);
-      const r = this.rectOf(el);
       return { rect: `${r.x}px ${r.y}px ${r.w}px ${r.h}px`, style };
     },
 
