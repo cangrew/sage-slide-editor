@@ -34,7 +34,7 @@ const failed = (e: unknown): never => {
 };
 
 /** The talk's scene files (layers, chapter scenes, public scene) by path. */
-function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
+export function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   const files = new Map<string, SourceFile>();
   if (talk.layers) files.set(talk.layers.path, talk.layers);
   for (const c of [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])]) if (c.scene) files.set(c.scene.path, c.scene);
