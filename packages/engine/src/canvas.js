@@ -360,7 +360,7 @@
      */
     svgMovable(el) {
       const byT = el instanceof SVGElement && SVG_BY_TRANSFORM.has(el.tagName.toLowerCase());
-      if (byT && el.style.transform) return false; // an inline CSS transform overrides the attribute
+      if (byT && (el.style.transform || this.animatesTransform(el))) return false; // a CSS transform overrides the attribute
       const pairs = this.opts?.diagram && el instanceof SVGElement && (byT ? [] : SVG_MOVE[el.tagName.toLowerCase()]);
       const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
@@ -369,6 +369,10 @@
       const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
       const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
       return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+    },
+    /** True when a film animation (talk.js anim, as B.in and B.out use) drives el's CSS transform. */
+    animatesTransform(el) {
+      return (el.getAnimations?.() ?? []).some((a) => (a.effect?.getKeyframes?.() ?? []).some((k) => 'transform' in k));
     },
     /** A movable part's placing attributes as numbers (an absent one is 0). */
     svgPos(el) {

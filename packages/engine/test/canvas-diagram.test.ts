@@ -373,6 +373,16 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await p.close();
   });
 
+  it('leaves a path whose transform a film animation drives unmoved, with no svg message', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg > path')!.animate([{ transform: 'translateX(0px)' }, { transform: 'translateX(0px)' }], { duration: 1000, fill: 'both' }).pause());
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgMovable(document.querySelector('#dia svg > path')))).toBe(false);
+    const c = await enter(p, 382, 235);
+    await drag(p, c, 40, 20, true);
+    expect([await attr(p, '#dia svg > path', 'transform'), await svgMsgs(p)]).toEqual([null, []]);
+    await p.close();
+  });
+
   it('writes matrix() when the merged transform is more than a translate, and a cancelled move restores none', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     const moveAttrs = (t: string, dx: number) => p.evaluate(([t, dx]) => {
