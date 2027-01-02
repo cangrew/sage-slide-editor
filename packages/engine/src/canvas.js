@@ -158,6 +158,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.refusedSel = null; // the SVG text a keystroke was refused on (the refusal is posted once)
       this.scope = null;
       this.hover = null;
       this.drag = null;
@@ -529,6 +530,7 @@
       if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) this.leaveText();
       this.sel = id;
+      this.refusedSel = null;
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
       this._selecting = false;
@@ -1008,7 +1010,9 @@
       if (e.key !== ' ' && el && this.isSvgText(el) && !e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (this.refusedSel === this.sel) return; // refused once for this selection: said once
         if (this.editSvgText(this.sel)) this.typeSvgText(e.key);
+        else this.refusedSel = this.sel;
         return;
       }
       if (e.key !== ' ' && el && this.editable(el) && !e.altKey) {
@@ -1331,7 +1335,7 @@
     svgKey(name, shift) {
       if (name === 'Escape') { this.cancelSvgText(); return true; }
       if (name === 'Enter') { this.commitSvgText(); return true; }
-      if (name === 'Tab') { this.commitSvgText(); return this.key('Tab', { shift }); }
+      if (name === 'Tab') { const el = this.svgEdit.el; this.commitSvgText(); this.select(this.keyOf(this.nextSvgText(el, shift))); return true; }
       if (name !== 'ArrowLeft' && name !== 'ArrowRight') return false;
       const i = this.svgEdit.input, d = name === 'ArrowLeft' ? -1 : 1, s = i.selectionStart, e = i.selectionEnd;
       const back = i.selectionDirection === 'backward', anchor = back ? e : s;
@@ -1339,6 +1343,17 @@
       if (shift) i.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
       else i.setSelectionRange(focus, focus);
       return true;
+    },
+
+    /**
+     * The text after `el` (before it with `back`) in its drawing (the scope, else the outermost
+     * svg), in document order and wrapping: a shown text or tspan holding only characters.
+     */
+    nextSvgText(el, back) {
+      const top = this.scopeEl()?.contains(el) ? this.scopeEl() : el.closest('svg:not(svg svg)') || el.ownerSVGElement;
+      const all = [...top.querySelectorAll('text, tspan')].filter((t) => t === el || (!t.children.length && !t.closest('defs') && this.visible(t)));
+      const i = all.indexOf(el);
+      return all[(i + (back ? -1 : 1) + all.length) % all.length];
     },
 
     /**

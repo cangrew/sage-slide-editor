@@ -384,16 +384,42 @@ describe('SVG text in the canvas (C3.3)', () => {
     await p.close();
   });
 
-  it('Tab commits the edit and moves on to the next object', async () => {
+  it('Tab commits the edit and moves on to the next text of the drawing, keeping the scope', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
-    await p.evaluate(() => (window as any).SageCanvas.editSvgText('dia>svg>text'));
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<text x="5" y="48" font-size="4">second</text><text x="5" y="44" font-size="4"><tspan>a</tspan></text>'));
+    const c = await p.evaluate(() => { const r = document.querySelector('#dia svg > text')!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await p.mouse.dblclick(c.x, c.y);
+    expect(await input(p)).toBe('label');
     await p.keyboard.type('fix');
     await msgs(p);
     await p.keyboard.press('Tab');
     const all = await msgs(p);
     expect(all[0]).toEqual({ type: 'text', id: 'dia>svg>text', html: 'fix' });
-    expect(all.filter((m) => m.type === 'select').pop()?.id).not.toBe('dia>svg>text');
+    expect(all.filter((m) => m.type === 'select').pop()).toMatchObject({ id: 'dia>svg>text:1', scope: 'dia>svg' });
     expect(await input(p)).toBeNull();
+    await p.keyboard.press('Enter'); // the next one retypes; Tab skips the text holding a tspan, to the tspan, then wraps
+    await p.keyboard.press('Tab');
+    expect((await msgs(p)).filter((m) => m.type === 'select').pop()).toMatchObject({ id: 'dia>svg>text:2>tspan', scope: 'dia>svg' });
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('Shift+Tab');
+    expect((await msgs(p)).filter((m) => m.type === 'select').pop()).toMatchObject({ id: 'dia>svg>text:1', scope: 'dia>svg' });
+    await p.close();
+  });
+
+  it('typing on a text that cannot be retyped posts one refusal for the gesture, not one per key', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<text id="tt" x="5" y="48" font-size="4"><tspan>one</tspan><tspan> two</tspan></text>'));
+    await p.evaluate(() => (window as any).SageCanvas.select('tt'));
+    await msgs(p);
+    await p.keyboard.type('abc');
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'tt', reason: 'svg-text-parts' }]);
+    expect(await p.evaluate(() => document.getElementById('tt')!.textContent)).toBe('one two');
+    await p.evaluate(() => (window as any).SageCanvas.select('tt')); // a new selection refuses again
+    await msgs(p);
+    await p.keyboard.type('d');
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'tt', reason: 'svg-text-parts' }]);
     await p.close();
   });
 
