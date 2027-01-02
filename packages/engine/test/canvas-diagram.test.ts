@@ -598,6 +598,18 @@ describe('connector tool mode (C5.8)', () => {
     await p.close();
   });
 
+  it('roots the connector in the scene of its attached end, not a later scene over the press', async () => {
+    const p = await page();
+    await p.evaluate(() => document.querySelector('.stage')!.insertAdjacentHTML('beforeend',
+      '<div class="scene" id="s2" style="position:absolute;left:1400px;top:100px;width:300px;height:200px;pointer-events:none"></div>'));
+    await press(p, [1500, 200], [750, 500]); // a free press over s2, released on #b in s1
+    await release(p);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'connect', root: 's1', to: 'b' });
+    expect(typeof m!.d).toBe('string');
+    await p.close();
+  });
+
   it('posts the arrow tool place when both ends are free', async () => {
     const p = await page();
     await press(p, [1500, 200], [1200, 300]);

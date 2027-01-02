@@ -11,7 +11,6 @@ import { InspectorFormat } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
-import { toolCommand } from '../../shared/commands/layout.ts';
 import { DRAG_TO_JS, KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
 import { captureRetrying } from '../platform/capture.ts';
@@ -244,7 +243,7 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
 }
 
 /**
- * Self-test: the connector tool on a temp copy. Arm it as its toolbar button does and draw from
+ * Self-test: the connector tool on a temp copy. Click its toolbar button to arm it and draw from
  * #c4-eye to #bugchip (one edit: #c4-x-wires, a path with an id and a head, its lifetime); drag
  * #bugchip (the path reroutes in the same undo step); undo once (both back), undo again, and
  * check every source file is byte-identical to the start.
@@ -265,6 +264,9 @@ function wireIn(html: string): { id: string; d: string } | undefined {
   return id && d ? { id, d } : undefined;
 }
 
+/** Clicks the build toolbar's Connector button in the talk window; false when it is missing or disabled. */
+const CLICK_CONNECTOR_JS = `(() => { const b = document.querySelector('[data-testid="build.tool.connect"]'); if (!b || b.disabled) return false; b.click(); return true; })()`;
+
 const chipLeft = (html: string) => Number(/id="bugchip" data-a style="left:(-?\d+)px/.exec(html)?.[1] ?? NaN);
 
 async function drawConnector(e: Editing, ctx: SelfTestContext, copy: string, start: Map<string, Buffer>): Promise<void> {
@@ -277,8 +279,9 @@ async function drawConnector(e: Editing, ctx: SelfTestContext, copy: string, sta
   await waitFor(10, () => e.overlayOn());
   const scene = join(copy, 'scenes/dfb.html'), read = () => readFileSync(scene, 'utf8');
 
-  // 1. Arm the connector and draw from #c4-eye to #bugchip.
-  await app.dispatch(toolCommand(e.s.editing.tool, 'connect'));
+  // 1. Arm the connector by clicking its toolbar button, then draw from #c4-eye to #bugchip.
+  const clicked = await app.window?.webContents.executeJavaScript(CLICK_CONNECTOR_JS, true);
+  ctx.check(clicked === true, 'connector: the toolbar has an enabled Connector button and it was clicked');
   const armed = await waitFor(5, async () => e.s.editing.tool === 'connect' && (await e.call('return SageCanvas.tool()')) === 'connect');
   ctx.check(armed, `connector: the Connector tool armed the canvas (tool ${e.s.editing.tool ?? 'none'})`);
   const [applied0, ready0] = [e.edits.state.applied, e.film.readyCount];
