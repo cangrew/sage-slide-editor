@@ -1053,7 +1053,7 @@ describe('draw-to-place tool mode', () => {
     expect(await cursor(p)).toBe('crosshair');
     // the press snaps to #a's right edge (300), the release to #b's top left corner (600, 400)
     expect(await draw(p, [303, 250], [597, 397])).toBe('W 300   H 150');
-    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'box', root: 's1', box: { left: 300, top: 250, width: 300, height: 150 } }]);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'box', root: 's1', box: { left: 300, top: 250, width: 300, height: 150 } }]);
     expect(await C(p, 'tool')).toBeNull();
     expect(await cursor(p)).not.toBe('crosshair');
     await draw(p, [303, 250], [597, 397]); // disarmed: an empty-stage drag places nothing
@@ -1061,7 +1061,7 @@ describe('draw-to-place tool mode', () => {
     await C(p, 'setTool', 'text'); // a click places a zero box for the host's default size
     const c = await at(p, 1202, 1000);
     await p.mouse.click(c.x, c.y);
-    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'text', root: 's1', box: { left: 1202, top: 1000, width: 0, height: 0 } }]);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'text', root: 's1', box: { left: 1202, top: 1000, width: 0, height: 0 } }]);
     await expect(C(p, 'setTool', 'bogus')).rejects.toThrow('setTool: unknown kind bogus');
     await p.close();
   });
@@ -1091,7 +1091,7 @@ describe('draw-to-place tool mode', () => {
     await msgs(p);
     await C(p, 'setTool', 'image');
     await p.keyboard.press('Escape');
-    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
     expect(await C(p, 'tool')).toBeNull();
     expect(await C(p, 'selection')).toBe('a');
     expect(await cursor(p)).not.toBe('crosshair');
@@ -1144,7 +1144,7 @@ describe('draw-to-place tool mode', () => {
     await msgs(p);
     await p.keyboard.press('Enter');
     expect(await C(p, 'tool')).toBeNull();
-    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
     await p.keyboard.press('Escape'); // commits the edit
     expect(await p.evaluate(() => !!(window as any).SageCanvas.editing)).toBe(false);
     await C(p, 'setTool', 'box');
@@ -1182,7 +1182,7 @@ describe('arrow tool endpoint drag', () => {
     expect(await press(p, [1500, 200], [1200, 300])).toBe('L 316   162°');
     expect(await lineShown(p)).toBe(true);
     await release(p);
-    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 }]);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 }]);
     expect(await C(p, 'tool')).toBeNull();
     expect(await lineShown(p)).toBe(false);
     await p.close();
@@ -1194,7 +1194,7 @@ describe('arrow tool endpoint drag', () => {
     // the tail snaps to #a's right edge and centre (300, 150), the head to #b's left edge and centre (600, 500)
     expect(await press(p, [303, 152], [597, 497])).toBe('L 461   49°');
     await release(p);
-    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'arrow', root: 's1', x1: 300, y1: 150, x2: 600, y2: 500 }]);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'arrow', root: 's1', x1: 300, y1: 150, x2: 600, y2: 500 }]);
     await p.close();
   });
 
@@ -1218,6 +1218,28 @@ describe('arrow tool endpoint drag', () => {
     await p.close();
   });
 
+  it('keeps the host envelope kind canvas on place and tool messages', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.__host = [];
+      w.sageHost = { post: (m: unknown) => w.__host.push(m) };
+      w.SageCanvas.disable(); w.SageCanvas.enable({ build: true });
+    });
+    await noSnap(p);
+    await C(p, 'setTool', 'arrow');
+    await press(p, [1500, 200], [1200, 300]);
+    await release(p);
+    await C(p, 'setTool', 'box');
+    await p.keyboard.press('Escape');
+    const host = (await p.evaluate(() => (window as any).__host)) as Msg[];
+    expect(host.filter((m) => m.type === 'place' || m.type === 'tool')).toEqual([
+      { kind: 'canvas', type: 'place', tool: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 },
+      { kind: 'canvas', type: 'tool', tool: null },
+    ]);
+    await p.close();
+  });
+
   it('disarms on Escape mid-drag and places nothing', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, 'setTool', 'arrow');
@@ -1225,7 +1247,7 @@ describe('arrow tool endpoint drag', () => {
     await p.keyboard.press('Escape');
     expect(await lineShown(p)).toBe(false);
     await release(p);
-    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
     expect(await C(p, 'tool')).toBeNull();
     await p.close();
   });

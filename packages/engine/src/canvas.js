@@ -41,15 +41,15 @@
 //                                                               selected; id is the primary, items
 //                                                               [{id, left, top, width, height, movable}]
 //   Under opts.build a select message with an id also carries ids: [id].
-//   {type: 'place', kind, root, box}                            a draw with the armed tool ended; root
+//   {type: 'place', tool, root, box}                            a draw with the armed tool ended; root
 //                                                               is the visible .scene under the press,
 //                                                               box {left, top, width, height} in stage
 //                                                               px (a click, or a side drawn to 0:
 //                                                               width and height 0)
-//   {type: 'place', kind: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
+//   {type: 'place', tool: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
 //                                                               is the press, the head the release,
 //                                                               in stage px
-//   {type: 'tool', kind: null}                                  Escape or a text edit disarmed the tool
+//   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -1008,7 +1008,7 @@
 
     // --- draw-to-place tool -------------------------------------------------------------
 
-    /** Arms a draw-to-place kind (text, box, ellipse, image), or disarms with null. */
+    /** Arms a draw-to-place kind (text, box, ellipse, image, or arrow, which uses endpointDrag), or disarms with null. */
     setTool(kind) {
       if (kind != null && !TOOL_KINDS.has(kind)) throw new Error(`setTool: unknown kind ${kind}`);
       if (!this.on) return;
@@ -1036,10 +1036,15 @@
 
     startDraw(e) {
       if (LINE_KINDS.has(this.toolKind)) return this.endpointDrag(e, (d) => this.placeLine(d));
+      const d = this.pressDraw(e);
+      this.drag = { ...d, result: { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } };
+    },
+
+    /** The drag state a draw press starts (its snapped point a in stage px); captures the pointer. */
+    pressDraw(e) {
       const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
-      this.drag = { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false,
-        result: { left: round(a.x), top: round(a.y), width: 0, height: 0 } };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false };
     },
 
     /** The drawn box (stage px) from press corner a to pointer b: Shift squares it, Alt centres it on a. */
@@ -1080,9 +1085,8 @@
      * the release calls done(d) with d.root, d.a and d.b in stage px after disarming the tool.
      */
     endpointDrag(e, done) {
-      const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
-      this.drag = { draw: true, done, kind: this.toolKind, root: this.rootAt(p), a, b: a, x0: e.clientX, y0: e.clientY, moved: false };
-      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+      const d = this.pressDraw(e);
+      this.drag = { ...d, done, b: d.a };
     },
 
     /** Head b turned about tail a to the nearest ANGLE_STEP degree step, keeping its length. */
@@ -1114,7 +1118,7 @@
 
     placeLine(d) {
       const { a, b } = d;
-      this.post({ type: 'place', kind: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
+      this.post({ type: 'place', tool: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
     },
 
     endDraw(d) {
@@ -1124,7 +1128,7 @@
       if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
       if (d.done) return d.done(d);
       const b = d.result, flat = !b.width || !b.height;
-      this.post({ type: 'place', kind: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
+      this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
     },
 
     // --- keyboard -------------------------------------------------------------------------
@@ -1155,7 +1159,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
-      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', kind: null }); return true; }
+      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', tool: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -1233,7 +1237,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
-      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', kind: null }); }
+      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', tool: null }); }
       if (id !== this.sel) this.select(id);
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));
