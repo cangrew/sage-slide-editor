@@ -1,0 +1,10 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`template > matches the snapshots 1`] = `
+[
+  "<div class="x-text" id="s-text" data-a data-made="app" style="position:absolute;left:120px;top:80px;width:320px;height:180px">Label</div>",
+  "<div class="x-box" id="s-box" data-a data-made="app" style="position:absolute;left:120px;top:80px;width:320px;height:180px;background:var(--panel);border:2px solid var(--line);border-radius:12px"></div>",
+  "<div class="x-ellipse" id="s-ellipse" data-a data-made="app" style="position:absolute;left:120px;top:80px;width:320px;height:180px;background:var(--panel);border:2px solid var(--line);border-radius:50%"></div>",
+  "<img class="x-image" id="s-image" data-a data-made="app" src="assets/fig.png" alt="A figure" style="position:absolute;left:120px;top:80px;width:320px;height:180px;object-fit:contain">",
+]
+`;

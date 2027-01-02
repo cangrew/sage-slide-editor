@@ -31,7 +31,7 @@ export interface MotionCall {
   /** Number of keyframes for anim-like calls, and whether they set opacity. */
   keyframes?: number | undefined;
   opacity?: boolean | undefined;
-  /** For `set`: the keys it steps (`text`, `class`, or style properties). */
+  /** For `set`: the keys it steps (`text`, `class`, or `style:` and a style property, as the engine's tracks name them). */
   keys?: string[] | undefined;
   /** First frame in a talk script (helper calls point into lib/), and the frame in the motion file. */
   loc?: CallLoc | undefined;
@@ -283,7 +283,7 @@ export function recordTalk(talk: LoadedTalk, opts: LayoutOptions = {}): Recordin
       set: (sel: unknown, t: number, v?: unknown) => {
         const s = r6(start + t), list = els(sel);
         noteEnd(s);
-        const keys = v && typeof v === 'object' ? Object.entries(v as AnyObj).flatMap(([k, x]) => (k === 'style' && x && typeof x === 'object' ? Object.keys(x as AnyObj) : [k])) : [];
+        const keys = v && typeof v === 'object' ? Object.entries(v as AnyObj).flatMap(([k, x]) => (k === 'style' && x && typeof x === 'object' ? Object.keys(x as AnyObj).map((p) => `style:${p}`) : [k])) : [];
         push({ method: 'set', kind: 'set', sel: selStr(sel), start: s, end: s, n: list.length, targets: list.map(idx), keys });
       },
     };

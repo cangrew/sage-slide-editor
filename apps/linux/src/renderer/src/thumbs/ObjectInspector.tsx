@@ -1,19 +1,28 @@
 // The inspector's Object tab (ObjectInspector in InspectorView.swift): the selected object's
-// position and size, text style, size, alignment and font, its content, and an image's source.
+// position and size, text style, size, alignment and font, its content, an image's source, and
+// when it appears and leaves.
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { primaryFamily } from './inspector-model.ts';
+import { fillBorderFromPaint, fillBorderOp, inlineFillToken, lockFor, opacityAllowed, primaryFamily, type FillBorder } from './inspector-model.ts';
+import { FillBorderSection } from './FillBorderSection.tsx';
+import { TimingSection } from './TimingSection.tsx';
+import { isElementId } from '../../../shared/element-id.ts';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
 const HEX = /^#[0-9a-f]{6}$/i;
+const commitFillBorder = (ids: readonly string[], change: Partial<FillBorder>) => {
+  const op = fillBorderOp(ids, change);
+  if (op) applyEdit(op);
+};
 
 export function ObjectInspector() {
   const s = useAppState();
   const o = s.editing.selection;
+  const el = s.editing.element;
   if (!s.editing.canEdit) return <EmptyHint title="Read-only talk">Editing needs a beat-format talk (talk.json).</EmptyHint>;
   if (!o) {
     return (
@@ -22,6 +31,9 @@ export function ObjectInspector() {
       </EmptyHint>
     );
   }
+  const lock = lockFor(o.id, s.motion);
+  const ask = lock.ask.opacity;
+  const askMotion = ask ? () => send({ type: 'claude.askAbout', ...ask }) : undefined;
   return (
     <div className="insp-stack">
       <div className="insp-object">
@@ -39,7 +51,16 @@ export function ObjectInspector() {
         </Row>
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
+      {/* An arrow's stroke and heads belong to its own section (A9.6). */}
+      {/* opacityAllowed is null (unknown, no hint) while talk.element is fetching or cannot read the selection. */}
+      {o.paint && o.tag !== 'x-arrow' && (
+        <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)} computedBorderStyle={o.paint.borderStyle}
+          activeToken={el ? inlineFillToken(el.html) : undefined}
+          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null} onAskMotion={askMotion} motionUnknown={lock.unknown}
+          onCommit={(change) => commitFillBorder([o.id], change)} />
+      )}
       <TextSection o={o} />
+      {isElementId(o.id) && <TimingSection id={o.id} />}
       {o.tag === 'img' && (
         <Section title="Image">
           <TextCommitField title="Source" value={o.src ?? ''} id="src" onCommit={(v) => applyEdit({ op: 'setAttr', args: { id: o.id, name: 'src', value: v } })} />
