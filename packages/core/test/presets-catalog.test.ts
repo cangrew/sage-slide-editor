@@ -17,8 +17,8 @@ const builtin = (id: string, patch: Record<string, unknown> = {}): Preset => {
 };
 
 describe('presetCatalog', () => {
-  it('ships no built-ins until B2.1', () => {
-    expect(BUILTIN_PRESETS).toEqual([]);
+  it('lists the shipped built-ins under the builtin scope', () => {
+    expect(presetCatalog(undefined, BUILTIN_PRESETS).catalog.get('fly-in')?.scope).toBe('builtin');
   });
 
   it('a talk preset wins over a built-in, with a shadow note', () => {

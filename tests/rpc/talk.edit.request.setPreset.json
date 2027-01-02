@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "id": 65,
+  "method": "talk.edit",
+  "params": {
+    "op": "setPreset",
+    "args": {
+      "id": "fly-in",
+      "preset": {
+        "format": "sage-preset/1",
+        "id": "fly-in",
+        "name": "Fly in",
+        "category": "entrance",
+        "dur": 0.6,
+        "made": "app",
+        "params": { "dy": { "default": 40 } },
+        "calls": [
+          { "fn": "anim", "dur": 0.6, "kf": [{ "opacity": 0 }, { "opacity": 1 }] }
+        ]
+      }
+    }
+  }
+}
