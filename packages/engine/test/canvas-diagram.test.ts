@@ -364,7 +364,7 @@ describe('svg info in the select message (C1.4)', () => {
       truncated: false, axisAligned: true, textEditable: false, connector: null,
     });
     expect((await info(p, 'dia>svg>g')).svg).toMatchObject({ kind: 'g', attrs: {}, axisAligned: true });
-    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true });
+    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true, text: 'label' });
     expect((await info(p, 'dia>svg>path')).svg).toMatchObject({ kind: 'path', paint: { fill: 'none', stroke: '#000000', strokeWidth: 2 } });
     expect((await info(p, 'dia>svg')).svg).toMatchObject({ kind: 'svg' });
     expect((await info(p, 'dia')).svg).toBeUndefined(); // an HTML object has no svg block

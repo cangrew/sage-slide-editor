@@ -1,7 +1,7 @@
 // The Shape inspector's paint section: what it shows for a selected SVG part (C1.4's svg info)
 // and the setSvgAttrs op a change sends. Paint precedence is core's (edit-svg.ts): a hex or
 // none is written as an attribute, a var() theme token as inline style. Pure.
-import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
+import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import type { EditArgs } from '@sage/app-core/edit-protocol';
 import { tokenOf } from './inspector-model.ts';
 
@@ -66,5 +66,51 @@ export function shapePaint(svg: CanvasSvgInfo): ShapePaint {
 /** The setSvgAttrs op for a change: only the fields it names. */
 export function shapePaintOp(id: string, change: Partial<ShapePaint>): { op: 'setSvgAttrs'; args: EditArgs<'setSvgAttrs'> } {
   const attrs = Object.fromEntries(FIELDS.filter((f) => change[f] !== undefined).map((f) => [ATTR[f], change[f]!]));
+  return { op: 'setSvgAttrs', args: { id, attrs } };
+}
+
+// --- SVG text (C3): Content through setText, Size, Weight and Anchor through setSvgAttrs ---
+
+export const TEXT_ANCHORS = ['start', 'middle', 'end'] as const;
+export type TextAnchor = (typeof TEXT_ANCHORS)[number];
+
+export interface ShapeText {
+  /** The text as the drawing shows it; undefined when the part holds tspans (or is not text). */
+  content: string | undefined;
+  /** The font size in the drawing's units. */
+  size: number;
+  /** "normal", "bold", or a number weight as written. */
+  weight: string;
+  anchor: TextAnchor;
+}
+
+const isAnchor = (v: string | undefined): v is TextAnchor => (TEXT_ANCHORS as readonly (string | undefined)[]).includes(v);
+
+/** The html setText takes for typed text: the characters, escaped, so typing never makes markup. */
+export const svgTextHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The setText op a typed Content sends: undefined when it equals the shown text. */
+export function svgTextContentOp(id: string, typed: string, current: string): { op: 'setText'; args: EditArgs<'setText'> } | undefined {
+  return typed === current ? undefined : { op: 'setText', args: { id, html: svgTextHtml(typed) } };
+}
+
+/** The text section's values: the part's own attributes first, else what the canvas computed. */
+export function shapeText(o: CanvasObject, svg: CanvasSvgInfo): ShapeText {
+  const { attrs } = svg, size = parseFloat(attrs['font-size'] ?? '');
+  return {
+    content: svg.text,
+    size: Number.isFinite(size) ? size : o.fontSize,
+    weight: attrs['font-weight'] ?? (o.text?.bold ? 'bold' : 'normal'),
+    anchor: isAnchor(attrs['text-anchor']) ? attrs['text-anchor'] : 'start',
+  };
+}
+
+const TEXT_ATTR = { size: 'font-size', weight: 'font-weight', anchor: 'text-anchor' } as const;
+type TextStyle = Partial<Pick<ShapeText, keyof typeof TEXT_ATTR>>;
+
+/** The setSvgAttrs op for a Size, Weight or Anchor change: only the fields it names. */
+export function svgTextStyleOp(id: string, change: TextStyle): { op: 'setSvgAttrs'; args: EditArgs<'setSvgAttrs'> } {
+  const keys = Object.keys(TEXT_ATTR) as (keyof TextStyle)[];
+  const attrs = Object.fromEntries(keys.filter((k) => change[k] !== undefined).map((k) => [TEXT_ATTR[k], change[k]!]));
   return { op: 'setSvgAttrs', args: { id, attrs } };
 }

@@ -5,7 +5,7 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, canvasRefusalStatus, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -159,7 +159,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.canvas.reload();
         return;
       case 'refused':
-        this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
+        this.opts.store.set('status', canvasRefusalStatus(msg.id, msg.reason));
         return;
       default: {
         const op = canvasMessageEditOp(msg);

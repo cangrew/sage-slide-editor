@@ -52,6 +52,8 @@ export interface CanvasSvgInfo {
   /** A text with no tspan parts: it can be retyped in place. */
   textEditable: boolean;
   connector: null;
+  /** A text or tspan with no parts: its text as the drawing shows it (what the Content field retypes). */
+  text?: string | undefined;
 }
 
 /** An element's computed paint, as the canvas reports it under opts.build (stage px). */
@@ -156,11 +158,30 @@ export type CanvasMessage =
   | { type: 'editing'; id?: string }
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
-  | { type: 'refused'; id: string; reason: string }
+  | { type: 'refused'; id: string; reason: CanvasRefusal }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
+
+/** Why the canvas refused an in-place edit ('other' for a reason this build does not know). */
+export type CanvasRefusal = 'block-children' | 'svg-text-parts' | 'svg-text-rotated' | 'other';
+const REFUSALS: readonly CanvasRefusal[] = ['block-children', 'svg-text-parts', 'svg-text-rotated'];
+
+/** The status line for a refused in-place edit. */
+export function canvasRefusalStatus(id: string, reason: CanvasRefusal): string {
+  const name = describeCanvasObject(id);
+  switch (reason) {
+    case 'block-children': return `${name} holds other blocks: click it again to select the text inside, or double-click the text.`;
+    case 'svg-text-parts': return `${name} holds tspan parts: select a part to retype it.`;
+    case 'svg-text-rotated': return `${name} is rotated or follows a path: retype it in the Shape inspector's Content field.`;
+    case 'other': return `${name} cannot be edited in place.`;
+  }
+}
+
+// The page runs talk JS, so every message key and a text message's html are bounded.
+export const CANVAS_MAX_KEY = 1024;
+export const CANVAS_MAX_HTML = 256 * 1024;
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
@@ -180,6 +201,7 @@ const svgInfoSchema = z.object({
     .refine((a) => Object.keys(a).length <= SVG_MAX_ATTRS, 'too many attributes'),
   paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
   truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
+  text: z.string().max(SVG_MAX_VALUE).optional(),
 });
 /** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
 const attrsFit = (svg: unknown): boolean =>
@@ -200,6 +222,8 @@ const textStateSchema = z.object({
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const capped = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.length <= max ? v : undefined);
+const refusal = (v: unknown): CanvasRefusal => REFUSALS.find((r) => r === v) ?? 'other';
 
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
@@ -231,7 +255,9 @@ export function parseCanvasStack(body: unknown): CanvasStackEntry[] | undefined 
 export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
   if (!isObject(body)) return undefined;
   const type = text(body.type);
-  const id = text(body.id);
+  // An id over the key cap (or not a string) drops the message rather than reading as absent.
+  const id = capped(body.id, CANVAS_MAX_KEY);
+  if (body.id != null && id === undefined) return undefined;
   const position = text(body.position);
   const withPosition = position === undefined ? {} : { position };
   switch (type) {
@@ -250,7 +276,7 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return { type: 'resize', id, left, top, width, height, ...withPosition };
     }
     case 'text': {
-      const html = text(body.html);
+      const html = capped(body.html, CANVAS_MAX_HTML);
       return id === undefined || html === undefined ? undefined : { type: 'text', id, html, rebind: body.rebind === true };
     }
     case 'style': {
@@ -268,7 +294,7 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return id !== undefined && rect?.success ? { type: 'rect', id, rect: rect.data } : undefined;
     }
     case 'rebind': return { type: 'rebind' };
-    case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: refusal(body.reason) };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { styleArgsPx } from '../src/edit-protocol.ts';
 import {
-  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
-  InspectorFormat, parseCanvasMessage, parseCanvasStack, SpineSnapshot,
+  BeatOps, CANVAS_MAX_HTML, CANVAS_MAX_KEY, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject,
+  canvasRefusalStatus, describeCanvasObject, InspectorFormat, parseCanvasMessage, parseCanvasStack, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
@@ -167,7 +167,7 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(rebind)).toBeUndefined();
     expect(canvasMessageNeedsReload(rebind)).toBe(true);
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
-    expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
+    expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'other' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
     const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
     expect(del).toStrictEqual({ type: 'delete', id: 'b' });
@@ -214,6 +214,43 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ ...select, svg: percent })).toStrictEqual({ type: 'select', object: { ...base, svg: percent } });
     const full = parseCanvasMessage({ ...select, svg: { ...svg, attrs: Object.fromEntries(Object.entries(manyAttrs).slice(0, 32)) } });
     expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
+  });
+
+  it('parses the refusal reason, and words a status for each', () => {
+    for (const reason of ['block-children', 'svg-text-parts', 'svg-text-rotated'] as const) {
+      expect(parseCanvasMessage({ type: 'refused', id: 't', reason })).toStrictEqual({ type: 'refused', id: 't', reason });
+    }
+    expect(parseCanvasMessage({ type: 'refused', id: 't', reason: 'toString' })).toStrictEqual({ type: 'refused', id: 't', reason: 'other' });
+    expect(parseCanvasMessage({ type: 'refused', id: 't', reason: 7 })).toStrictEqual({ type: 'refused', id: 't', reason: 'other' });
+    expect(canvasRefusalStatus('blk', 'block-children')).toMatch(/^#blk holds other blocks/);
+    expect(canvasRefusalStatus('dia>svg>text', 'svg-text-parts')).toMatch(/^text in #dia holds tspan parts/);
+    expect(canvasRefusalStatus('rt', 'svg-text-rotated')).toMatch(/^#rt is rotated.*Content field/);
+    expect(canvasRefusalStatus('x', 'other')).toBe('#x cannot be edited in place.');
+  });
+
+  it('drops an oversized or malformed text message, and an oversized key in any message', () => {
+    const ok = { type: 'text', id: 'k'.repeat(CANVAS_MAX_KEY), html: 'h'.repeat(CANVAS_MAX_HTML) };
+    expect(parseCanvasMessage(ok)).toStrictEqual({ ...ok, rebind: false });
+    expect(parseCanvasMessage({ ...ok, id: 'k'.repeat(CANVAS_MAX_KEY + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ ...ok, html: 'h'.repeat(CANVAS_MAX_HTML + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'text', id: 'a', html: 7 })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'text', id: ['a'], html: 'x' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'move', id: 'k'.repeat(CANVAS_MAX_KEY + 1), left: 1, top: 2 })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'move', id: 'a', left: Infinity, top: 2 })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'select', id: 'k'.repeat(CANVAS_MAX_KEY + 1), tag: 'div', left: 0, top: 0, width: 1, height: 1, fontSize: 16, movable: true, editable: false })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'select', id: 'a', tag: 'div', left: 0, top: 0, width: 1, height: Infinity, fontSize: 16, movable: true, editable: false })).toBeUndefined();
+  });
+
+  it('keeps an SVG text part\'s shown text, and drops an svg block whose text is oversized', () => {
+    const select = { type: 'select', id: 't', tag: 'text', left: 0, top: 0, width: 1, height: 1, fontSize: 8, movable: false, editable: false };
+    const svg = {
+      kind: 'text', attrs: { x: '5', y: '40' }, paint: { fill: '#000000', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
+      truncated: false, axisAligned: true, textEditable: true, connector: null, text: 'patch',
+    };
+    const base = canvasObject({ id: 't', tag: 'text', width: 1, height: 1, fontSize: 8, movable: false });
+    expect(parseCanvasMessage({ ...select, svg })).toStrictEqual({ type: 'select', object: { ...base, svg } });
+    expect(parseCanvasMessage({ ...select, svg: { ...svg, text: 'x'.repeat(4097) } })).toStrictEqual({ type: 'select', object: base });
+    expect(parseCanvasMessage({ ...select, svg: { ...svg, text: 1 } })).toStrictEqual({ type: 'select', object: base });
   });
 
   it('parses the build info and stack (opts.build)', () => {

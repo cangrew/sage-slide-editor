@@ -559,7 +559,14 @@
         axisAligned: this.axisAligned(el),
         textEditable: tag === 'text' && el.children.length === 0,
         connector: null,
+        ...this.svgTextField(el),
       };
+    },
+    /** A text or tspan with no parts: its shown text for the Content field, left out when over the value cap. */
+    svgTextField(el) {
+      if (!this.isSvgText(el) || el.children.length) return {};
+      const text = this.shownText(el);
+      return text.length <= SVG_MAX_VALUE ? { text } : {};
     },
     /**
      * The part's own attributes within the select schema's bounds: oversized and prototype-named

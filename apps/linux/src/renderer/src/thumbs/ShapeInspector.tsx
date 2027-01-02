@@ -1,11 +1,14 @@
 // The inspector's Object tab for a selected SVG part (C2b): its paint (Fill, Stroke, width,
-// dash and cap), each change one setSvgAttrs edit and one undo.
+// dash and cap) and, for a text, its Content (setText), Size, Weight and Anchor (setSvgAttrs),
+// each change one edit and one undo.
 import { useReducer } from 'react';
 import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
-import { dashChange, LINE_CAPS, shapePaint, shapePaintOp, wellPick, type ShapePaint } from './shape-model.ts';
+import {
+  dashChange, LINE_CAPS, shapePaint, shapePaintOp, shapeText, svgTextContentOp, svgTextStyleOp, TEXT_ANCHORS, wellPick, type ShapePaint,
+} from './shape-model.ts';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const CUSTOM = 'custom';
@@ -21,6 +24,7 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         <span className="insp-object-id" title={o.id}>{describeCanvasObject(o.id)}</span>
         <span className="insp-tag">{svg.kind}</span>
       </div>
+      {svg.kind === 'text' || svg.kind === 'tspan' ? <TextSection o={o} svg={svg} /> : null}
       <Section title="Paint">
         <PaintRow label="Fill" id="fill" value={p.fill} onChange={(fill) => set({ fill })} />
         <PaintRow label="Stroke" id="stroke" value={p.stroke} onChange={(stroke) => set({ stroke })} />
@@ -34,16 +38,51 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
           if (dash !== undefined) set({ dash }); else reset();
         }} />
         <Row label="Cap">
-          <span className="insp-segmented" role="radiogroup" aria-label="Line cap">
-            {LINE_CAPS.map((cap) => (
-              <button key={cap} type="button" role="radio" aria-checked={p.cap === cap} className={p.cap === cap ? 'on' : ''}
-                onClick={() => { if (p.cap !== cap) set({ cap }); }}>{cap[0]!.toUpperCase() + cap.slice(1)}</button>
-            ))}
-          </span>
+          <Segmented label="Line cap" options={LINE_CAPS} on={p.cap} pick={(cap) => set({ cap })} />
         </Row>
         <Hint>A colour is written as the attribute; a theme token as inline style, so it follows the theme and dark passages.</Hint>
       </Section>
     </div>
+  );
+}
+
+/** A text's Content, Size, Weight and Anchor. */
+function TextSection({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
+  const t = shapeText(o, svg);
+  const [rev, reset] = useReducer((n: number) => n + 1, 0);
+  const { content } = t;
+  const bold = t.weight === 'bold' || Number(t.weight) >= 600;
+  return (
+    <Section title="Text">
+      {content === undefined
+        ? <Hint>This text holds tspan parts: select a part to retype it.</Hint>
+        : <TextCommitField title="Content" value={content} id="svgText" onCommit={(typed) => {
+            const op = svgTextContentOp(o.id, typed, content);
+            if (op) applyEdit(op);
+          }} />}
+      <Row label="Size">
+        <NumberField key={rev} label="px" value={t.size} id="fontSize" onCommit={(size) => { if (size > 0) applyEdit(svgTextStyleOp(o.id, { size })); else reset(); }} />
+      </Row>
+      <Row label="Weight">
+        <Segmented label="Font weight" options={['normal', 'bold']} on={bold ? 'bold' : 'normal'}
+          pick={(weight) => applyEdit(svgTextStyleOp(o.id, { weight }))} />
+      </Row>
+      <Row label="Anchor">
+        <Segmented label="Text anchor" options={TEXT_ANCHORS} on={t.anchor} pick={(anchor) => applyEdit(svgTextStyleOp(o.id, { anchor }))} />
+      </Row>
+    </Section>
+  );
+}
+
+/** A row of radio buttons; a click on the chosen one does nothing. */
+function Segmented<T extends string>({ label, options, on, pick }: { label: string; options: readonly T[]; on: T; pick: (v: T) => void }) {
+  return (
+    <span className="insp-segmented" role="radiogroup" aria-label={label}>
+      {options.map((v) => (
+        <button key={v} type="button" role="radio" aria-checked={on === v} className={on === v ? 'on' : ''}
+          onClick={() => { if (on !== v) pick(v); }}>{v[0]!.toUpperCase() + v.slice(1)}</button>
+      ))}
+    </span>
   );
 }
 
