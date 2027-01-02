@@ -1,6 +1,7 @@
 // The Layers panel's main side (D6.3b): probes the canvas for the current chapter's objects on
 // boot, rebuild and chapter change, validates the page's snapshot and fills AppState['layers'];
-// layers.select seeks to a hold that shows a hidden row before selecting it.
+// layers.select seeks to a hold that shows a hidden row before selecting it; layers.toggleHidden
+// and layers.showAll hide rows on the canvas for this session only (D6.8), never in the talk.
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import { HoldTimeline } from '@sage/app-core/transport';
 import { chapterRows, rangeText, revealHold, visibleAt, type LayerObject, type LayerRow } from '@sage/app-core/layers';
@@ -52,6 +53,8 @@ export interface LayersControllerOptions {
   select: (id: string) => Promise<void>;
   selectMany: (ids: readonly string[]) => Promise<void>;
   selectedIds: () => string[];
+  /** Hides exactly these ids on the canvas (view only). */
+  setHidden: (ids: readonly string[]) => Promise<unknown>;
   log: (text: string) => void;
 }
 
@@ -121,6 +124,21 @@ export class LayersController {
     await this.opts.selectMany(current.includes(id) ? current.filter((m) => m !== id) : [id, ...current]);
   }
 
+  /** Hides a row on the canvas, or shows it again; nothing is written to the talk. */
+  async toggleHidden(id: string): Promise<void> {
+    if (!this.rows.has(id)) throw new Error(`refused: ${id} is not in the Layers panel`);
+    const hidden = this.opts.store.state.layers.hidden;
+    await this.setHidden(hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id]);
+  }
+
+  /** Shows every row hidden from the panel. */
+  showAll(): Promise<void> { return this.setHidden([]); }
+
+  private async setHidden(hidden: readonly string[]): Promise<void> {
+    this.opts.store.update((s) => ({ ...s, layers: { ...s.layers, hidden } }));
+    await this.opts.setHidden(hidden);
+  }
+
   private show(chapter: string | null, holds: readonly Hold[], tree: readonly LayerRow[]): void {
     const numbers = holds.map((h) => h.index);
     const views: LayerRowView[] = [];
@@ -136,8 +154,9 @@ export class LayersController {
     walk(tree, null);
     this.rows = rows;
     this.holds = holds;
-    this.opts.store.update((s) => ({
-      ...s, layers: { chapter, rows: views, hidden: s.layers.chapter === chapter ? s.layers.hidden : [] },
-    }));
+    const { hidden, chapter: was } = this.opts.store.state.layers;
+    const kept = was === chapter ? hidden : [];
+    this.opts.store.update((s) => ({ ...s, layers: { chapter, rows: views, hidden: kept } }));
+    if (kept !== hidden && hidden.length) void this.opts.setHidden(kept); // another chapter shows all again
   }
 }

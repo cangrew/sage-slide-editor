@@ -1316,3 +1316,43 @@ describe('marquee and selectAll (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('setHidden (hide in editor, session only)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('hides the elements through #sc-hidden without touching their markup or posting anything', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const before = await C(p, `document.getElementById('a').outerHTML + document.getElementById('card').outerHTML`);
+    await allMsgs(p);
+    expect(await C(p, `SageCanvas.setHidden(['a', 'card'])`)).toEqual(['a', 'card']);
+    expect(await C(p, `document.getElementById('a').outerHTML + document.getElementById('card').outerHTML`)).toBe(before);
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('hidden');
+    expect(await C(p, `getComputedStyle(document.querySelector('#card .ttl')).visibility`)).toBe('hidden');
+    expect(await C(p, `!!document.querySelector('.stage #sc-hidden')`)).toBe(false);
+    expect(await allMsgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('is not hittable by clicks or selectAll, and shows again when cleared', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `SageCanvas.setHidden(['a', 'card'])`);
+    expect(await hit(p, 150, 150)).toBeNull();
+    expect(await hit(p, 1520, 525)).toBeNull();
+    const all = ((await C(p, `SageCanvas.selectAll()`)) as Msg).ids as string[];
+    expect(all).not.toContain('a');
+    expect(all).not.toContain('card');
+    await C(p, `SageCanvas.setHidden([])`);
+    expect(await hit(p, 150, 150)).toBe('a');
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('visible');
+    await p.close();
+  });
+
+  it('keeps hiding across a disable and enable, and refuses bad ids', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `SageCanvas.setHidden(['a'])`);
+    await C(p, `SageCanvas.disable(); SageCanvas.enable({ post: (m) => window.__msgs.push(m), build: true })`);
+    expect(await hit(p, 150, 150)).toBeNull();
+    await expect(C(p, `SageCanvas.setHidden('a')`)).rejects.toThrow(/setHidden/);
+    await expect(C(p, `SageCanvas.setHidden(['a>div'])`)).rejects.toThrow(/setHidden/);
+    await p.close();
+  });
+});

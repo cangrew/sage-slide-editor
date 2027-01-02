@@ -71,6 +71,7 @@
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
 // (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// setHidden(ids) hides objects in the editor only (a #sc-hidden style; clicks pass over them).
 // Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
@@ -476,9 +477,29 @@
 
     /**
      * True when clicks, the marquee and selectAll pass over the element (the host can still
-     * select it). Nothing is blocked yet: locking (D6.6) and hiding (D6.8) fill this in.
+     * select it): it is hidden in the editor. Locking (D6.6) adds to this.
      */
-    hitBlocked(el) { return false; },
+    hitBlocked(el) { return !!el.id && this.hidden.includes(el.id); },
+
+    /** Ids hidden in the editor (setHidden); never written to the talk. */
+    hidden: [],
+
+    /**
+     * Hides the elements with these ids in the editor only, through a #sc-hidden style element
+     * in the head (their markup is untouched, nothing is posted); [] shows them all again. The
+     * page forgets it on a reload, so the host sets it again. Returns the ids now hidden.
+     */
+    setHidden(ids) {
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && /^[A-Za-z_][\w-]*$/.test(id))) {
+        throw new TypeError('setHidden: ids must be an array of element ids');
+      }
+      this.hidden = [...new Set(ids)];
+      let css = document.getElementById('sc-hidden');
+      if (!css) css = document.head.appendChild(Object.assign(document.createElement('style'), { id: 'sc-hidden' }));
+      css.textContent = this.hidden.map((id) => `#${id}, #${id} * { visibility: hidden !important; }`).join('\n');
+      if (this.on) this.update();
+      return this.hidden;
+    },
 
     /** True when `el` or any ancestor below the stage is hit-blocked (a locked group blocks its children). */
     blockedAt(el) {
