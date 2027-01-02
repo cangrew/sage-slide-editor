@@ -62,8 +62,10 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
-// SVG text (editSvgText): an input over the text's client box retypes it live; Enter or a press
-// elsewhere commits one text message (the characters HTML-escaped), Escape restores it.
+// SVG text (editSvgText): an input over the text's client box retypes it live; Enter, Tab or a
+// press elsewhere commits one text message (the characters HTML-escaped), Escape restores it. A
+// double-click on a text in a drawing, Enter or typing on a selected one starts the edit, and
+// commitText and takeText end it as they end an HTML text edit.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -207,8 +209,7 @@
     /** Ends text editing (committing it) and settles nudges, before the film moves. */
     leaveText() {
       this.flushNudge();
-      if (this.editing) this.commitText();
-      if (this.svgEdit) this.commitSvgText();
+      this.commitText();
     },
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
@@ -931,8 +932,9 @@
         const svg = this.drawingAt(p);
         if (!svg || !this.enterDiagram(this.keyOf(svg))) return false;
       }
-      const chain = this.chainAt(p.x, p.y);
-      this.select(chain.length ? this.keyOf(chain[chain.length - 1]) : null);
+      const chain = this.chainAt(p.x, p.y), part = chain[chain.length - 1];
+      this.select(part ? this.keyOf(part) : null);
+      if (part && this.isSvgText(part)) this.editSvgText(this.keyOf(part));
       return true;
     },
 
@@ -1003,6 +1005,12 @@
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
       const el = this.el(this.sel);
+      if (e.key !== ' ' && el && this.isSvgText(el) && !e.altKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (this.editSvgText(this.sel)) this.typeSvgText(e.key);
+        return;
+      }
       if (e.key !== ' ' && el && this.editable(el) && !e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1038,7 +1046,7 @@
       }
       if (!this.sel) return false;
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
-      if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
+      if (name === 'Enter') return (this.isSvgText(this.el(this.sel)) ? this.editSvgText(this.sel) : this.beginText(this.sel, 'all')) || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
@@ -1177,6 +1185,7 @@
      * markup (posting it unless `post` is false), a refusal (posted), or null.
      */
     commitText({ post = true } = {}) {
+      if (this.svgEdit) return this.commitSvgText({ post });
       if (!this.editing) return null;
       const ed = this.endText(), el = ed.el;
       this.sanitize(el, ed);
@@ -1198,7 +1207,7 @@
       return msg;
     },
 
-    /** The host ends text editing before an edit of its own: the text message, or null. */
+    /** The host ends text editing (HTML or SVG) before an edit of its own: the text message, or null. */
     takeText() { return this.commitText({ post: false }); },
 
     cancelText() {
@@ -1311,10 +1320,18 @@
       return t.replace(/^\s*[\r\n]\s*|\s*[\r\n]\s*$/g, '').replace(/\s*[\r\n]\s*/g, ' ');
     },
 
-    /** Escape restores, Enter commits, and the arrows move (Shift: extend) the caret, which the Mac menu would take. */
+    /** Types characters at the end of the SVG text input (typing on a selected text starts with them). */
+    typeSvgText(chars) {
+      const i = this.svgEdit.input, n = i.value.length;
+      i.setSelectionRange(n, n);
+      document.execCommand('insertText', false, chars);
+    },
+
+    /** Escape restores, Enter and Tab commit (Tab then moves on), and the arrows move (Shift: extend) the caret, which the Mac menu would take. */
     svgKey(name, shift) {
       if (name === 'Escape') { this.cancelSvgText(); return true; }
       if (name === 'Enter') { this.commitSvgText(); return true; }
+      if (name === 'Tab') { this.commitSvgText(); return this.key('Tab', { shift }); }
       if (name !== 'ArrowLeft' && name !== 'ArrowRight') return false;
       const i = this.svgEdit.input, d = name === 'ArrowLeft' ? -1 : 1, s = i.selectionStart, e = i.selectionEnd;
       const back = i.selectionDirection === 'backward', anchor = back ? e : s;
@@ -1340,14 +1357,17 @@
       });
     },
 
-    /** Ends the SVG text edit: posts and returns the text message when the typing changed it, else null. */
-    commitSvgText() {
+    /**
+     * Ends the SVG text edit: returns the text message when the typing changed it (posting it
+     * unless `post` is false), else null.
+     */
+    commitSvgText({ post = true } = {}) {
       const ed = this.endSvgText();
       if (!ed) return null;
       const text = ed.input.value;
       if (text === ed.start) return this.cancelSvgText(ed);
       const msg = { type: 'text', id: this.keyOf(ed.el), html: escapeText(text) };
-      this.post(msg);
+      if (post) this.post(msg);
       this.update();
       return msg;
     },

@@ -4,10 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
+import { assignId, resolveAddress, setText } from '../../core/src/edit-html.ts';
+import { applyPatches } from '../../core/src/patch.ts';
 import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
-// The synthetic pages are enough here, so the ISSTA talk is not compiled.
-useCanvasHarness({ build: false });
+const REPO = path.resolve(import.meta.dirname, '../../..');
+// The ISSTA talk is compiled for its loop ring (C3.3); the rest uses the synthetic pages.
+useCanvasHarness();
 
 describe('the DIAGRAM page', () => {
   it('loads, and the drawing scope is off unless enable() asks for it', async () => {
@@ -25,7 +28,6 @@ describe('the DIAGRAM page', () => {
     expect(await under(382, 235)).toContain('path');
     expect(await under(550, 500)).not.toContain('path');
     expect(await hit(p, 550, 500)).toBeNull();
-    expect(fs.existsSync(path.join(tmp, 'build'))).toBe(false);
     expect(await hit(p, 1250, 200)).toBe('bare');
     expect(await hit(p, 800, 800)).toBe('rot');
     expect(await p.evaluate(() => getComputedStyle(document.getElementById('rot')!).transform)).not.toBe('none');
@@ -347,5 +349,77 @@ describe('the in-place SVG text editor (C3.1)', () => {
     expect(g.over).toBe(true);
     expect(g.size).toBeCloseTo(32, 0); // font-size 8 in a drawing scaled 4x, at stage scale 1
     await p.close();
+  });
+});
+
+describe('SVG text in the canvas (C3.3)', () => {
+  const input = (p: Page) => p.evaluate(() => (document.querySelector('input.sc-svg-text') as HTMLInputElement | null)?.value ?? null);
+  const canvas = <T,>(p: Page, fn: string) => p.evaluate((f) => (window as any).SageCanvas[f](), fn) as Promise<T>;
+
+  it('typing on a selected SVG text starts an edit, and Enter starts one too', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>text'));
+    await p.keyboard.type('s!');
+    expect(await input(p)).toBe('labels!');
+    expect(await p.evaluate(() => document.querySelector('#dia svg > text')!.textContent)).toBe('labels!');
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Enter');
+    expect(await input(p)).toBe('label');
+    await p.close();
+  });
+
+  it('takeText ends the edit and returns the message without posting it; commitText posts it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    expect(await canvas(p, 'takeText')).toBeNull();
+    await p.evaluate(() => (window as any).SageCanvas.editSvgText('dia>svg>text'));
+    await p.keyboard.type('fix');
+    await msgs(p);
+    expect(await canvas(p, 'takeText')).toEqual({ type: 'text', id: 'dia>svg>text', html: 'fix' });
+    expect(await msgs(p)).toEqual([]);
+    expect(await input(p)).toBeNull();
+    await p.evaluate(() => (window as any).SageCanvas.editSvgText('dia>svg>text'));
+    await p.keyboard.type('a&b');
+    expect(await canvas(p, 'commitText')).toEqual({ type: 'text', id: 'dia>svg>text', html: 'a&amp;b' });
+    expect(await msgs(p)).toEqual([{ type: 'text', id: 'dia>svg>text', html: 'a&amp;b' }]);
+    await p.close();
+  });
+
+  it('Tab commits the edit and moves on to the next object', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => (window as any).SageCanvas.editSvgText('dia>svg>text'));
+    await p.keyboard.type('fix');
+    await msgs(p);
+    await p.keyboard.press('Tab');
+    const all = await msgs(p);
+    expect(all[0]).toEqual({ type: 'text', id: 'dia>svg>text', html: 'fix' });
+    expect(all.filter((m) => m.type === 'select').pop()?.id).not.toBe('dia>svg>text');
+    expect(await input(p)).toBeNull();
+    await p.close();
+  });
+
+  it('a double-click on the issta26 .loopring text retypes it: the file has >fix< and undo is identical', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { diagram: true });
+    await p.evaluate(() => (window as any).T.seek(157)); // tools.cr: the ChatRepair card shows
+    const c = await p.evaluate(() => {
+      const r = document.querySelector('#tc-cr .loopring text')!.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await p.mouse.dblclick(c.x, c.y);
+    expect(await input(p)).toBe('patch');
+    await p.keyboard.type('fix');
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    const id = 'tc-cr>div.mech>div.loopring>svg>text';
+    expect(await msgs(p)).toEqual([{ type: 'text', id, html: 'fix' }]);
+    await p.close();
+    // the host gives the addressed text an id, then applies setText to the scene's source
+    const file = 'scenes/tools.html', src = { path: file, text: fs.readFileSync(path.join(REPO, 'fixtures/issta26', file), 'utf8') };
+    const { el } = resolveAddress(src, id);
+    expect(src.text.slice(el.loc.startTag!.endOffset, el.loc.endTag!.startOffset)).toBe('patch');
+    const named = assignId(src, id, new Set());
+    const edit = setText(named.scene, named.id, 'fix');
+    const after = applyPatches(named.scene.text, edit.patches);
+    expect(after).toContain('>fix</text>');
+    expect(applyPatches(after, edit.inverse)).toBe(named.scene.text);
   });
 });
