@@ -333,10 +333,11 @@ export interface LeafEditOps {
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
   setCue: { ref: string; key: CueKeyArgs; set: CueSetArgs };
+  deleteCue: { ref: string; key: CueKeyArgs };
 }
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'setCue'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -411,6 +412,8 @@ const isCueSet = (v: unknown) => isObj(v) && keys(v, 'set', [], ['t', 'dur', 'me
   && optNum(v.t) && optNum(v.dur) && optStr(v.method)
   && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => isOptKey(k) && cueOptValue(x))));
 
+const CUE_KEY_ARG: [boolean, (v: unknown) => boolean, string] = [true, isCueKey, '{method, sel: string or null, nth, text}'];
+
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
@@ -427,7 +430,8 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
-  setCue: { ref: [true, isStr, 'a string'], key: [true, isCueKey, '{method, sel: string or null, nth, text}'], set: [true, isCueSet, '{t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys'] },
+  setCue: { ref: [true, isStr, 'a string'], key: CUE_KEY_ARG, set: [true, isCueSet, '{t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys'] },
+  deleteCue: { ref: [true, isStr, 'a string'], key: CUE_KEY_ARG },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {

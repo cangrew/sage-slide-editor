@@ -30,6 +30,9 @@ const SOURCES = (root: string) => {
 };
 
 const EYE = { method: 'in', sel: '#c5-eye', nth: 0, text: "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })" };
+const TIN = { method: 'in', sel: '#tin', nth: 0, text: "B.in('#tin', 0.6, { dur: 1, x: -30, y: 0 })" };
+/** A cue inside a forEach in tools.pipeline: locked 'loop', so deleteCue refuses it. */
+const MINIS = { method: 'in', sel: null, nth: 0, text: 'B.in(d, p + 0.8 + k * 0.1, { dur: 0.7, y: 16 })' };
 
 describe('talk.edit on a temp copy', () => {
   let t: ReturnType<typeof tempTalk>;
@@ -71,6 +74,8 @@ describe('talk.edit on a temp copy', () => {
       check: (r) => { expect(r.holds?.[0]?.at).toBe(10); if (r.inverse.patches.length && r.stretch) { expect(r.stretch.stretched).toBeGreaterThan(3); expect(r.stretch.skipped.length).toBeGreaterThan(0); } } },
     { name: 'setCue', p: { op: 'setCue', args: { ref: 'tools.rr', key: EYE, set: { t: 0.6, opts: { ease: 'inOut', y: null } } } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain(`B.in('#c5-eye', 0.6, { dur: 0.8, ease: "inOut" });`) },
+    { name: 'deleteCue', p: { op: 'deleteCue', args: { ref: 'tools.rr', key: TIN } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain("y: 14 });\n  B.lib.tools.tool(B, 0, 1.2);") },
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
     { name: 'setChapter', p: { op: 'setChapter', args: { chapter: 'line', props: { label: 'The line (renamed)', dark: true } } },
@@ -129,6 +134,7 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    await expect(s.edit({ op: 'deleteCue', args: { ref: 'tools.pipeline', key: MINIS } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-locked' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {

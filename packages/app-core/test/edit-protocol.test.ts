@@ -1,4 +1,4 @@
-// setCue through the app-core edit schema: decode, the undo title, and no element id.
+// setCue and deleteCue through the app-core edit schema: decode, the undo title, and no element id.
 import { describe, expect, it } from 'vitest';
 import { EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, type EditOp } from '../src/edit-protocol.ts';
 
@@ -29,5 +29,23 @@ describe('setCue', () => {
 
   it('has no element id: sel is a selector, not an element key', () => {
     expect(editOpElementId(cue({ t: 1 }))).toBeUndefined();
+  });
+});
+
+describe('deleteCue', () => {
+  const wire = { op: 'deleteCue', args: { ref: 'tools.rr', key: { ...key, sel: null } } };
+
+  it('decodes with a null selector, titles Delete Animation, and has no element id', () => {
+    const e = editOpSchema.parse(wire);
+    expect(e).toStrictEqual(wire);
+    expect(EDIT_OP_NAMES).toContain('deleteCue');
+    expect(editOpTitle(e)).toBe('Delete Animation');
+    expect(editOpElementId(e)).toBeUndefined();
+  });
+
+  it('refuses a missing key and a negative nth', () => {
+    for (const args of [{ ref: 'a.b' }, { ref: 'a.b', key: { ...key, nth: -1 } }]) {
+      expect(() => editOpSchema.parse({ op: 'deleteCue', args })).toThrow();
+    }
   });
 });

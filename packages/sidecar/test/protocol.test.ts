@@ -96,6 +96,14 @@ describe('editing fixtures', () => {
     expect(check(cue({}, { ...key, nth: -1 }))).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
     expect(check(cue({ t: 1 }, { method: 'in', nth: 0, text: 'x' }))).toHaveLength(1);
   });
+  it('check deleteCue keys', () => {
+    const check = paramCheckers['talk.edit'];
+    const key = { method: 'in', sel: null, nth: 0, text: "B.in(d, 0)" };
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key } })).toEqual([]);
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key: { ...key, nth: 1.5 } } })).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key, set: {} } })).toHaveLength(1);
+    expect(check({ op: 'batch', args: { title: 'Remove', ops: [{ op: 'deleteCue', args: { ref: 'a.b', key } }] } })).toEqual([]);
+  });
   it('check each batch step and refuse nesting and empty ops', () => {
     const check = paramCheckers['talk.edit'];
     const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } };

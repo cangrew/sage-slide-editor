@@ -30,7 +30,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'batch',
+  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -56,6 +56,8 @@ const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, arg
   z.object({ op: z.literal(name), args });
 
 /** A batch step: any op but batch, so zod refuses a nested batch. */
+const cueKey = z.object({ method: str, sel: str.nullable(), nth: z.number().int().nonnegative(), text: str });
+
 export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
@@ -77,12 +79,13 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   })),
   op('setCue', z.object({
     ref: str,
-    key: z.object({ method: str, sel: str.nullable(), nth: z.number().int().nonnegative(), text: str }),
+    key: cueKey,
     set: z.object({
       t: opt(z.number()), dur: opt(z.number()), method: opt(str),
       opts: opt(cueOpts),
     }),
   })),
+  op('deleteCue', z.object({ ref: str, key: cueKey })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -161,6 +164,7 @@ const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
+  deleteCue: 'Delete Animation',
 };
 
 /** A setCue that changes only t or dur (at least one of them). */

@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": 64,
+  "method": "talk.edit",
+  "params": {
+    "op": "deleteCue",
+    "args": {
+      "ref": "tools.rr",
+      "key": {
+        "method": "in",
+        "sel": "#tin",
+        "nth": 0,
+        "text": "B.in('#tin', 0.6, { dur: 1, x: -30, y: 0 })"
+      }
+    }
+  }
+}
