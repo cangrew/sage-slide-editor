@@ -2429,8 +2429,9 @@
         }
         return false;
       }
+      // node mode takes Escape and Enter before any scope handling does
       if (name === 'Escape' && this.nodes) { if (!this.drag) this.exitNodes(); return true; }
-      if (name === 'Enter' && this.sel && this.enterNodes()) return true; // node mode before the drawing's own Enter
+      if (name === 'Enter' && this.sel && this.enterNodes()) return true;
       if (this.diagramKey(name, shift)) return true;
       if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
