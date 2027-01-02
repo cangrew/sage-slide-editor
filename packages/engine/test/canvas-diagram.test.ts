@@ -851,3 +851,80 @@ describe('add and remove vertices (C2.14)', () => {
     await p.close();
   });
 });
+
+describe('Bezier control handles (C2.13)', () => {
+  const click2 = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); };
+  const centre = (p: Page, q: string) => p.evaluate((q) => Array.from(document.querySelectorAll<HTMLElement>(q))
+    .filter((h) => h.style.display !== 'none').map((h) => { const r = h.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }), q);
+  /** Selects the Bezier path with d, enters node mode and presses vertex 1, then drops the messages. */
+  const onVertex = async (p: Page, d: string) => {
+    await click2(p, 382, 235);
+    await p.evaluate((d) => document.querySelector('#dia svg > path')!.setAttribute('d', d), d);
+    await p.keyboard.press('Enter');
+    const v = (await centre(p, '.sage-canvas-overlay .sc-node'))[1]!;
+    await p.mouse.click(v.x, v.y);
+    await msgs(p);
+  };
+  const ctl = async (p: Page, which: string) => (await centre(p, `.sage-canvas-overlay .sc-ctl[data-c=${which}]`))[0]!;
+  const pull = async (p: Page, from: { x: number; y: number }, dx: number, dy: number, keys: string[] = []) => {
+    for (const k of keys) await p.keyboard.down(k);
+    await drag(p, from, dx, dy);
+    for (const k of keys) await p.keyboard.up(k);
+  };
+  const svgMsgs = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'svg');
+  const D = 'M 50 45 C 60 30 80 30 95 45 C 104 57 130 60 140 45';
+
+  it('the pressed vertex shows its in and out handles; dragging one keeps the other collinear at its own length', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, D);
+    expect([await ctl(p, 'in'), await ctl(p, 'out')]).toEqual([{ x: 420, y: 220 }, { x: 516, y: 328 }]);
+    await pull(p, await ctl(p, 'in'), -4, 12); // (80, 30) to (79, 33): the out handle turns to (107, 54)
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 50 45 C 60 30 79 33 95 45 C 107 54 130 60 140 45' } }]);
+    expect(await ctl(p, 'out')).toEqual({ x: 528, y: 316 });
+    await p.close();
+  });
+
+  it('Alt moves one handle alone', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, D);
+    await pull(p, await ctl(p, 'in'), -4, 12, ['Alt']);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 50 45 C 60 30 79 33 95 45 C 104 57 130 60 140 45' } }]);
+    await p.close();
+  });
+
+  it('an S whose reflected handle changes is written as a C, and every other segment keeps its bytes', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, 'M50,45 C60,30 80,30 95,45 S130,60 140,45 s30-15 40 0');
+    expect(await ctl(p, 'out')).toEqual({ x: 540, y: 340 }); // the S's implied (110, 60)
+    await pull(p, await ctl(p, 'out'), 8, 8); // to (112, 62): the in handle keeps its line and length
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M50,45 C60,30 80,30 95,45 C112 62 130,60 140,45 s30-15 40 0' } }]);
+    // a T reflects the Q before it: moving that control writes the T as a Q, and the next T keeps its shape
+    expect(await p.evaluate(() => (window as any).SageCanvas.pathd.setHandle('M 0 0 Q 10 10 20 0 T 40 0 T 60 0', 1, 'in', 10, 20, 'd', false)))
+      .toBe('M 0 0 Q 10 20 20 0 Q 30 -10 40 0 T 60 0');
+    // in a comma-separated implicit S chain, the letter a repeat gains takes the comma's place
+    const chain = await p.evaluate(() => { const P = (window as any).SageCanvas.pathd, c = 'M50,45 C60,30 80,30 95,45 S130,60,140,45,150,30,160,45';
+      return [P.setHandle(c, 1, 'out', 112, 62, 'd', false), P.setHandle(c, 2, 'out', 170, 70, 'd', false)].map((d) => { P.parse(d); return d; }); });
+    expect(chain).toEqual(['M50,45 C60,30 80,30 95,45 C112 62 130,60,140,45 S150,30,160,45', 'M50,45 C60,30 80,30 95,45 S130,60,140,45 C170 70 150,30,160,45']);
+    await p.close();
+  });
+
+  it('a handle on top of its vertex is hidden, so a second press on the vertex still moves it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, 'M 50 45 L 95 45 S 130 60 140 45'); // the S implies a control at (95, 45)
+    expect(await centre(p, '.sage-canvas-overlay .sc-ctl')).toEqual([]);
+    await drag(p, { x: 480, y: 280 }, 8, 4);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 50 45 L 97 46 S 130 60 140 45' } }]);
+    await p.close();
+  });
+
+  it('the turned handle keeps the source precision, and an S first segment is no TypeError', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, D);
+    await pull(p, await ctl(p, 'in'), -3, 10); // (80, 30) to (79.25, 32.5): the out handle at 3 decimals, as the dragged one
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 50 45 C 60 30 79.25 32.5 95 45 C 106.749 54.325 130 60 140 45' } }]);
+    expect(await p.evaluate(() => { const P = (window as any).SageCanvas.pathd;
+      return [P.setHandle('M 50 45 C 60 30 80 30 95 45 C 104 57 130 60 140 45', 1, 'in', 79.3, 33.1, 'd', true, 2), P.setHandle('S 0 0 10 10', 0, 'in', 7, 7, 'd')]; }))
+      .toEqual(['M 50 45 C 60 30 79.3 33.1 95 45 C 106.95 54.06 130 60 140 45', 'S 7 7 10 10']);
+    await p.close();
+  });
+});
