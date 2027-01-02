@@ -53,6 +53,15 @@ export class CanvasBridge {
     return typeof r === 'string' ? r : null;
   }
 
+  /** Draws a path preset's route from #id's centre (points relative to the first); false when refused. */
+  async showPath(id: string, points: readonly (readonly [number, number])[], closed = false): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.showPath(id, points, { closed }));', { id, points, closed })) === true;
+  }
+
+  hidePath(): void {
+    void this.safe('if (window.SageCanvas) SageCanvas.hidePath(); return null;');
+  }
+
   /** Ends in-place text editing and returns its change, unposted (null when nothing changed). */
   async takeText(): Promise<CanvasMessage | undefined> {
     const r = await this.safe('if (!window.SageCanvas || !SageCanvas.on) return null; const m = SageCanvas.takeText(); return m ? JSON.stringify(m) : null;');

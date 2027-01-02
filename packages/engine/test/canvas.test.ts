@@ -1056,3 +1056,68 @@ describe('preview (opts.build)', () => {
     await q.close();
   });
 });
+
+describe('motion-path overlay (showPath)', () => {
+  const show = (p: Page, key: string, points: unknown, opts = {}) =>
+    p.evaluate(([k, pts, o]) => (window as any).SageCanvas.showPath(k, pts, o), [key, points, opts] as const);
+  /** The drawn route (stage px), its ghost markers' centres, and whether it is a closed shape. */
+  const drawn = (p: Page) => p.evaluate(() => {
+    const g = document.querySelector('.sage-canvas-overlay .sc-path') as SVGElement | null;
+    if (!g || g.style.display === 'none') return null;
+    const line = g.querySelector('polyline, polygon')!;
+    return {
+      shape: line.tagName, points: line.getAttribute('points'),
+      markers: Array.from(g.querySelectorAll('.sc-pm'), (m) => [+m.getAttribute('cx')!, +m.getAttribute('cy')!]),
+    };
+  });
+
+  it('draws the route offset by the element centre, with a ghost marker at each point', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('a')); // #a: 100,100 200x100, centre 200,150
+    expect(await show(p, 'a', [[0, 0], [300, 0], [300, -120]])).toBe(true);
+    expect(await drawn(p)).toEqual({ shape: 'polyline', points: '200,150 500,150 500,30', markers: [[200, 150], [500, 150], [500, 30]] });
+    expect(await show(p, 'a', [[10, 10], [110, 10], [110, 60]], { closed: true })).toBe(true); // relative to the first point, as the sampler
+    expect(await drawn(p)).toEqual({ shape: 'polygon', points: '200,150 300,150 300,200', markers: [[200, 150], [300, 150], [300, 200]] });
+    await p.close();
+  });
+
+  it('selects the element it is shown for and refuses bad points', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    expect(await show(p, 'b', [[0, 0], [100, 0]])).toBe(true);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('b');
+    expect((await drawn(p))?.points).toBe('750,500 850,500'); // #b: 600,400 300x200
+    for (const bad of [[[0, 0]], [[0, 0], [NaN, 1]], [[0, 0], [1]], 'M 0 0 L 1 1', Array.from({ length: 66 }, (_, i) => [i, 0])]) {
+      expect(await show(p, 'b', bad)).toBe(false);
+    }
+    expect(await drawn(p)).toBeNull(); // a refused call clears the old route
+    expect(await show(p, 'nope', [[0, 0], [1, 1]])).toBe(false);
+    await p.close();
+  });
+
+  it('is removed on deselect, on selecting another object, on play and on hidePath', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await show(p, 'a', [[0, 0], [100, 0]]);
+    await p.evaluate(() => (window as any).SageCanvas.select(null));
+    expect(await drawn(p)).toBeNull();
+    await p.evaluate(() => (window as any).SageCanvas.select('a'));
+    expect(await drawn(p)).toBeNull(); // it does not come back by itself
+    await show(p, 'a', [[0, 0], [100, 0]]);
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    expect(await drawn(p)).toBeNull();
+    await show(p, 'a', [[0, 0], [100, 0]]);
+    await p.keyboard.press('Escape'); // Escape goes up a level: #a is top level, so it deselects
+    expect(await drawn(p)).toBeNull();
+    await show(p, 'a', [[0, 0], [100, 0]]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.hidePath())).toBe(true);
+    expect(await drawn(p)).toBeNull();
+    await p.close();
+    const q = await open(path.join(tmp, 'build/index.html'), { build: true });
+    await q.evaluate(() => (window as any).T.seek(13.5));
+    await show(q, 'c1-eye', [[0, 0], [100, 0]]);
+    expect(await drawn(q)).not.toBeNull();
+    await q.evaluate(() => (window as any).T.play());
+    await q.evaluate(() => (window as any).T.pause());
+    expect(await drawn(q)).toBeNull();
+    await q.close();
+  });
+});
