@@ -204,6 +204,7 @@
       if (!this.on) return;
       this.flushNudge();
       if (this.editing) this.commitText();
+      if (this.drag?.rot) this.restoreStyle(this.drag);
       for (const [target, type, fn] of this.listeners()) target.removeEventListener(type, fn, true);
       const T = window.T;
       if (T && this.prev) {
@@ -256,6 +257,7 @@
       this.suspended = playing;
       if (playing) {
         this.leaveText();
+        if (this.drag?.rot) this.restoreStyle(this.drag);
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
@@ -439,12 +441,12 @@
     /**
      * True when the rotate handle may turn the element: never an x-arrow (its endpoints set its
      * direction), an SVG part (only an outermost positioned svg turns, as a box), inside an entered
-     * drawing or in node mode (C.nodes, read defensively).
+     * drawing or in node mode (C.nodes, read defensively), nor a box CSS transforms skip.
      */
     rotatable(el) {
-      if (!el || this.scope || this.nodes || this.isArrow(el)) return false;
-      if (!(el instanceof SVGElement)) return true;
-      return el instanceof SVGSVGElement && !el.parentElement?.closest('svg') && getComputedStyle(el).position !== 'static';
+      if (!el || this.scope || this.nodes || this.isArrow(el) || el.parentElement?.closest('svg')) return false;
+      const cs = getComputedStyle(el);
+      return el instanceof SVGSVGElement ? cs.position !== 'static' : !(el instanceof SVGElement) && transformable(el, cs);
     },
     /**
      * An arrow's endpoints in stage px, read as core readArrow reads them (a head's tip, else the
@@ -1129,10 +1131,21 @@
       this.hud(`${rotate}°`, e.clientX, e.clientY);
       this.update();
     },
+    /** A rotate drag's element gets its style attribute back exactly as it was. */
+    restoreStyle(d) {
+      if (d.rot.style == null) d.el.removeAttribute('style'); else d.el.setAttribute('style', d.rot.style);
+    },
+    /** Rotate release: nothing at the start angle; at 0, null unless a stylesheet turn would then show. */
+    releaseRot(d, rotate, id) {
+      if (rotate === normDeg(d.rot.own)) return this.restoreStyle(d);
+      if (rotate === 0) d.el.style.rotate = '';
+      const keep = rotate === 0 && degrees(getComputedStyle(d.el).rotate) !== 0;
+      if (keep) d.el.style.rotate = '0deg';
+      this.post({ type: 'rotate', id, rotate: rotate || (keep ? 0 : null) });
+    },
     /** Escape during a rotate drag: the style attribute goes back exactly as it was. */
     cancelRot() {
-      const d = this.drag;
-      if (d.rot.style == null) d.el.removeAttribute('style'); else d.el.setAttribute('style', d.rot.style);
+      this.restoreStyle(this.drag);
       this.drag = null;
       this.hud(null);
       this.update();
@@ -1282,7 +1295,7 @@
         return;
       }
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
-      if (d.rot) { if (r.rotate !== normDeg(d.rot.own)) this.post({ type: 'rotate', id, rotate: r.rotate || null }); }
+      if (d.rot) this.releaseRot(d, r.rotate, id);
       else if (d.end) this.releaseEnd(d);
       else if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });

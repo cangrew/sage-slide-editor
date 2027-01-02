@@ -1313,6 +1313,31 @@ describe('rotate handle (opts.build)', () => {
     await p.close();
   });
 
+  it('restores the style attribute after a drag back to its start and when the canvas turns off', async () => {
+    const p = await openB();
+    const style = () => p.evaluate(() => document.getElementById('b')!.getAttribute('style'));
+    const before = await style();
+    await turn(p, 45, { release: false });
+    await p.mouse.move(750, 300, { steps: 4 });
+    await p.mouse.up();
+    expect([await rotates(p), await style()]).toEqual([[], before]);
+    await turn(p, 45, { release: false });
+    await C(p, 'disable');
+    expect(await style()).toBe(before);
+    await p.mouse.up();
+    await p.close();
+  });
+
+  it('posts rotate 0 over a stylesheet rotation, so the preview matches the file', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.head.insertAdjacentHTML('beforeend', '<style>#b{rotate:30deg}</style>'); (window as any).SageCanvas.select('b'); });
+    await msgs(p);
+    await turn(p, 2);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 0 }]);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('b')!).rotate)).toBe('0deg');
+    await p.close();
+  });
+
   it('posts rotate null at 0', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await p.evaluate(() => { document.getElementById('b')!.style.rotate = '30deg'; (window as any).SageCanvas.select('b'); });
@@ -1330,6 +1355,10 @@ describe('rotate handle (opts.build)', () => {
     expect(await rot(p)).toBeNull();
     await C(p, 'select', 'inner');
     expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'inner')).rotatable).toBe(false);
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<p style="position:absolute;left:0;top:0">aa <span id="sp" style="position:relative">word</span></p>'));
+    await C(p, 'select', 'sp');
+    expect([await rot(p), (await C(p, 'info', 'sp')).rotatable]).toEqual([null, false]);
     await p.close();
     const q = await open(path.join(tmp, 'synthetic.html'));
     await C(q, 'select', 'b');
@@ -1358,6 +1387,8 @@ describe('rotate handle (opts.build)', () => {
     await C(p, 'select', 'dia>svg>g>rect');
     expect(await rot(p)).toBeNull();
     expect((await C(p, 'info', 'dia>svg>g>rect')).rotatable).toBe(false);
+    await p.evaluate(() => document.getElementById('bare')!.insertAdjacentHTML('beforeend', '<foreignObject width="50" height="50"><div id="fod" style="position:absolute;width:20px;height:20px"></div></foreignObject>'));
+    expect((await C(p, 'info', 'fod')).rotatable).toBe(false);
     expect(await C(p, 'enterDiagram', 'bare')).toBe(true);
     expect((await C(p, 'info', 'bare')).rotatable).toBe(false);
     await C(p, 'select', 'bare>rect');
