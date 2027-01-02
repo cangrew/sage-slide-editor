@@ -182,6 +182,22 @@ describe('compose delete', () => {
     expect(() => compose(talk, { intent: 'delete', ids: ['tin>Div!'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'bad-address' }));
   });
 
+  it('refuses a locked id, and an address inside a locked element, without deleting anything', () => {
+    applyEdit(t.root, null, { op: 'setAttr', args: { id: 'tin', name: 'data-locked', value: true } });
+    const locked = loadTalk(t.root);
+    expect(() => compose(locked, { intent: 'delete', ids: ['c5-eye', 'tin'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'locked' }));
+    expect(() => compose(locked, { intent: 'delete', ids: ['tin>div.issue'] })).toThrow(expect.objectContaining({ code: 'locked' }));
+    expect(compose(locked, { intent: 'delete', ids: ['c5-eye'] }).op.op).toBe('batch');
+  });
+
+  it('refuses a delete of an unlocked element that holds a locked one', () => {
+    const file = path.join(t.root, 'scenes/tools.html');
+    fs.writeFileSync(file, read('scenes/tools.html').replace('<h4>', '<h4 data-locked>'));
+    const locked = loadTalk(t.root);
+    expect(() => compose(locked, { intent: 'delete', ids: ['tin'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'locked' }));
+    expect(compose(locked, { intent: 'delete', ids: ['tin>div.issue'] }).op).toEqual({ op: 'deleteElement', args: { id: 'tin>div.issue' } });
+  });
+
   it('the result checker refuses what a delete never gives', () => {
     const check = buildResultCheckers['talk.compose'];
     expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'a>div' } }] } }, jsRefs: [] })).not.toEqual([]);

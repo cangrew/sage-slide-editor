@@ -279,7 +279,7 @@ element without an id that the user drilled into (a card's title), its element a
 
 | `type` | Fields | App does |
 |---|---|---|
-| `select` | `{id: null}` or `{id, tag, left, top, width, height, fontSize, movable, editable, html, src, rect, text: {bold, italic, underline, color, align, family}}` | shows it in the inspector and the format bar |
+| `select` | `{id: null}` or `{id, tag, left, top, width, height, fontSize, movable, locked, editable, html, src, rect, text: {bold, italic, underline, color, align, family}}` (`locked`: it or an ancestor has data-locked, so clicks, the marquee and Tab pass over it and it does not move or edit in place; the host can still select it) | shows it in the inspector and the format bar |
 | `move` | `{id, left, top, position?}` (drag end, or arrow nudges after 300 ms of quiet; `position: 'relative'` when the object sat in the page flow) | `setStyle {left, top, position?}` |
 | `resize` | `{id, left, top, width, height, position?}` | `setStyle {left, top, width, height, position?}` |
 | `text` | `{id, html, rebind?}` (in-place edit committed and changed; inline `<b>/<i>/<u>` and `<span style="color:…">` from the format bar included; text a word-by-word reveal animates comes back as one `<span class="w">` per word, and `rebind: true` says the edit replaced parts the film animates) | `setText`; with `rebind` the film reloads after the rebuild |
@@ -551,7 +551,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
 `bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `unsafe-html`, `duplicate-id`,
-`compose-address-multi`, and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
+`compose-address-multi`, `locked` (a delete of an element that has `data-locked`, sits inside one or holds one), and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
 `duplicate-element`, `stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |

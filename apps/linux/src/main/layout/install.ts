@@ -1,10 +1,10 @@
-// Layout tools: wires the feature into the app. Group and Ungroup run through the group
-// controller; the align, distribute and match size commands have no handlers yet (D3.2b), so
-// dispatching one reports it is not available. The menu is layout/menu.ts. The Layers panel's
-// controller is wired here.
+// Layout tools: wires the feature into the app (the layout.* command handlers, the arrange and
+// group controllers and the Layers panel's controller). The menu is layout/menu.ts.
 import { compose } from '@sage/app-core/build-protocol';
 import { renameOp } from '@sage/app-core/edit-protocol';
 import type { App } from '../app.ts';
+import { objectsHaveFocus } from '../build/clipboard.ts';
+import { ArrangeController } from './arrange-controller.ts';
 import { GroupController } from './group-controller.ts';
 import { LayersController } from './layers-controller.ts';
 
@@ -40,11 +40,23 @@ export function installLayout(app: App): void {
     apply: (op) => app.editing.apply(op),
     selectAfterReload: (ids) => app.editing.selectAfterReload(ids[0] ?? '', false, ids),
   });
+  const arrange = new ArrangeController({
+    store: app.store,
+    editable: () => app.editing.editable,
+    items: async () => (await app.canvas.overlay?.arrangeItems()) ?? null,
+    selectedIds: () => app.editing.selectedIds(),
+    apply: (op) => app.editing.apply(op),
+  });
   app.commands
     .on('layers.refresh', () => layers.refresh())
     .on('layers.select', (m) => layers.select(m.id, m.additive ?? false))
     .on('layers.restack', async (m) => { await layers.restack(m.id, m.over, m.above); })
     .on('layout.group', async () => { await groups.group(); })
     .on('layout.ungroup', async () => { await groups.ungroup(); })
-    .on('layers.rename', async (m) => { await app.editing.apply(renameOp(m.id, m.name)); });
+    .on('layers.rename', async (m) => { await app.editing.apply(renameOp(m.id, m.name)); })
+    .on('layout.align', async (m) => { await arrange.run({ kind: 'align', edge: m.edge, to: m.to }); })
+    .on('layout.distribute', async (m) => { await arrange.run({ kind: 'distribute', axis: m.axis }); })
+    .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); })
+    // Ctrl+L is a plain accelerator, so a text field keeps it; a Layers padlock names its ids.
+    .on('layout.lock', async (m) => { if (m.ids || await objectsHaveFocus()) await arrange.lock(m.locked, m.ids); });
 }

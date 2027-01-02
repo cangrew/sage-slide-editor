@@ -55,6 +55,8 @@ export interface CanvasObject {
   height: number;
   fontSize: number;
   movable: boolean;
+  /** It or an ancestor has data-locked: the canvas click and marquee pass over it (Layers selects it). Missing means false. */
+  locked?: boolean;
   editable: boolean;
   html?: string;
   src?: string;
@@ -96,9 +98,9 @@ export interface CanvasItem {
   position?: string;
 }
 
-/** A CanvasObject with the same defaults as the Swift initializer. */
+/** A CanvasObject with the same defaults as the Swift initializer (which has no `locked` yet: the Mac ignores it). */
 export function canvasObject(o: Partial<CanvasObject> & { id: string }): CanvasObject {
-  return { tag: 'div', left: 0, top: 0, width: 0, height: 0, fontSize: 16, movable: true, editable: false, ...o };
+  return { tag: 'div', left: 0, top: 0, width: 0, height: 0, fontSize: 16, movable: true, locked: false, editable: false, ...o };
 }
 
 /**
@@ -161,7 +163,7 @@ const paintSchema = z.object({
 const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.number(), z.literal('auto')]), position: z.string() }));
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
-  movable: z.boolean(), editable: z.boolean(),
+  movable: z.boolean(), locked: z.boolean().default(false), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
   name: z.string().nullish(), cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
 });
@@ -188,6 +190,9 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
+/** Whether members obey the moveMany and resizeMany rules: finite numbers, unique element ids, known positions. */
+export const canvasItemsValid = (items: CanvasItem[]): boolean =>
+  (items.some((i) => i.width !== undefined) ? resizeItemsSchema : moveItemsSchema).safeParse(items).success;
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -291,7 +296,7 @@ function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
 }
 
 /** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
-function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+export function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
   if (items.length === 1) return itemSetStyle(items[0]!);
   return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
 }

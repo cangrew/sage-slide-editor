@@ -2,11 +2,13 @@
 // their beat ranges. Rows hidden at the current hold are dimmed; clicking one seeks and selects it.
 // Dragging a row onto the upper or lower half of a sibling row restacks it above or below that one.
 // Names come from the talk's files, so they only ever render as text. Double-click or F2 renames
-// a row (data-name); the arrow keys, Home and End move the selection through the tree.
+// a row (data-name); the arrow keys, Home and End move the selection through the tree. The padlock
+// locks a row on the canvas.
 import { memo, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react';
 import { selectedIds } from '../../../shared/state.ts';
 import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
+import { LockIcon } from '../thumbs/icons.tsx';
 import { animationCounts, isDimmed } from './layers-view.ts';
 import './layers.css';
 
@@ -93,6 +95,9 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
         <button type="button" className="layer-anims" aria-label={`${count} animations of #${row.id}`}
           title={`Show the animations of #${row.id}`} onClick={() => onAnimations(row.id)}>{count}</button>
       )}
+      <button type="button" className="layer-lock" aria-pressed={row.locked}
+        aria-label={`Locked #${row.id}`} title={row.locked ? 'Unlock it on the canvas' : 'Lock it on the canvas'}
+        onClick={() => send({ type: 'layout.lock', locked: !row.locked, ids: [row.id] })}><LockIcon open={!row.locked} /></button>
     </li>
   );
 });

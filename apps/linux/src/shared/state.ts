@@ -116,10 +116,15 @@ export const emptyEditing: EditingState = {
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
 
-/** The ids an action on the selection acts on: the set's members, else the one selected object. */
+/** The objects an action on the selection acts on: the set's members, else the one selected object. */
+export function selectedItems(e: EditingState): readonly SelectionItem[] {
+  if (e.multi.length) return e.multi;
+  return e.selection ? [e.selection] : [];
+}
+
+/** The ids an action on the selection acts on (selectedItems' ids). */
 export function selectedIds(e: EditingState): string[] {
-  if (e.multi.length) return e.multi.map((i) => i.id);
-  return e.selection ? [e.selection.id] : [];
+  return selectedItems(e).map((i) => i.id);
 }
 
 export const initialState: AppState = {

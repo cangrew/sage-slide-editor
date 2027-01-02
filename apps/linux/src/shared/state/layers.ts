@@ -51,3 +51,11 @@ export function chapterHoldIndex(own: readonly Hold[], selectedHold: number | nu
 export function currentLayerHold(holds: readonly Hold[], chapter: string | null, selectedHold: number | null, t: number): number {
   return chapterHoldIndex(holds.filter((h) => h.chapter === chapter), selectedHold, t);
 }
+
+/**
+ * Whether `id` carries data-locked itself (its Layers row), else `fallback` when it has no row.
+ * A selection's `locked` also counts a locked ancestor, which Unlock on the id cannot clear.
+ */
+export function isOwnLocked(layers: LayersState, id: string, fallback: boolean): boolean {
+  return layers.rows.find((r) => r.id === id)?.locked ?? fallback;
+}

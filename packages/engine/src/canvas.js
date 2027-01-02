@@ -14,8 +14,11 @@
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
-//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
-//    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
+//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, locked, editable, html,
+//    src, rect, text}             text: {bold, italic, underline, color, align, family} (computed)
+//                                 locked: it or an ancestor has data-locked (clicks, the marquee,
+//                                 selectAll, Tab and Escape pass over it; it neither moves nor
+//                                 edits its text in place; the host can still select it)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -39,6 +42,8 @@
 //                                                               selected; id is the primary, items
 //                                                               [{id, left, top, width, height, movable}]
 //   Under opts.build a select message with an id also carries ids: [id].
+//   A drag over empty stage (opts.build) draws a marquee; it selects the outermost objects it
+//   fully contains (Shift or Ctrl adds them to the selection). selectAll() selects every object.
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -147,6 +152,8 @@
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
+    /** A drag just ended: the click the browser sends after it is not a stage click. */
+    swallowClick: false,
     opts: null,
     stage: null,
     film: null,
@@ -242,6 +249,7 @@
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
+        this.showMarquee(null);
         this.hover = null;
       }
       this.film.classList.toggle('sage-canvas-on', !playing);
@@ -374,11 +382,11 @@
         !el.closest('#slideno') && !this.isBackground(el) && this.visible(el));
     },
     /**
-     * Any object outside an SVG drawing moves, except inline markup inside a line of text. One
-     * in the page flow moves by a relative offset.
+     * Any object outside an SVG drawing moves, except inline markup inside a line of text and
+     * anything locked. One in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement || this.locked(el)) return false;
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
     },
@@ -447,9 +455,9 @@
       if (el.querySelector('[id]')) return false;
       return !!this.addressOf(el);
     },
-    /** The nearest enclosing candidate (Escape goes up to it), or null. */
+    /** The nearest enclosing candidate that is not hit-blocked (Escape goes up to it), or null. */
     parentCandidate(el) {
-      for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) return n;
+      for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n) && !this.blockedAt(n)) return n;
       return null;
     },
 
@@ -463,7 +471,7 @@
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
         if (!this.stage.contains(e) || e === this.stage) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
-        if (!this.visible(e) || !this.paints(e)) continue;
+        if (!this.visible(e) || !this.paints(e) || this.blockedAt(e)) continue;
         const out = [];
         for (let n = e; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
         const leaf = out.findIndex((n) => this.editable(n));
@@ -501,6 +509,34 @@
 
     el(id) { return this.resolve(id); },
 
+    /** True when `el` or an ancestor below the stage carries data-locked (the Layers panel's lock). */
+    locked(el) {
+      const l = el?.closest?.('[data-locked]');
+      return !!l && l !== this.stage && this.stage.contains(l);
+    },
+
+    /**
+     * True when clicks, the marquee and selectAll pass over the element (the host can still
+     * select it): it is locked. Hiding (D6.8) adds to this.
+     */
+    hitBlocked(el) { return this.locked(el); },
+
+    /** True when `el` or any ancestor below the stage is hit-blocked (a locked group blocks its children). */
+    blockedAt(el) {
+      for (let n = el; n && n !== this.stage; n = n.parentElement) if (this.hitBlocked(n)) return true;
+      return false;
+    },
+
+    /** The objects among `els` that no other one of them contains. */
+    outermost(els) { return els.filter((el) => !els.some((o) => o !== el && o.contains(el))); },
+
+    /** The outermost objects that show and are not hit-blocked, among them those whose box lies inside `r` (stage px; null: all). */
+    objectsIn(r) {
+      const inside = (b) => !r || (b.x >= r.x - 0.5 && b.y >= r.y - 0.5 && b.x + b.w <= r.x + r.w + 0.5 && b.y + b.h <= r.y + r.h + 0.5);
+      // Outermost first: a marquee over part of a group does not pull a child out of it.
+      return this.outermost(this.objects().filter((el) => !this.blockedAt(el))).filter((el) => inside(this.rectOf(el)));
+    },
+
     // --- selection -----------------------------------------------------------------------
 
     /** The element's computed text formatting (the format bar's state when not editing). */
@@ -523,7 +559,7 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), locked: this.locked(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
         name: el.hasAttribute('data-name') ? capText(el.getAttribute('data-name')) : null,
@@ -649,6 +685,26 @@
       const ids = members.reduce((acc, id) => this.withMember(acc, id), []);
       const primary = ids.find((m) => this.el(m).contains(this.el(members[0]))) ?? null; // the member covering the first
       return this.selectSet(ids, primary, { silent });
+    },
+
+    /** (opts.build) Selects every outermost object that shows; the first is the primary. */
+    selectAll() {
+      if (!this.on || !this.opts.build) return null;
+      const ids = this.objectsIn(null).map((el) => el.id);
+      return this.selectSet(ids, ids[0] ?? null);
+    },
+
+    /**
+     * (opts.build) Selects the objects inside the stage rect r, or with `add` adds them to the
+     * selection (the first new one becomes the primary). Null when nothing changes.
+     */
+    selectIn(r, add) {
+      const base = (!add ? [] : this.set.length ? this.set : [this.memberOf(this.sel)]).filter((m) => m && this.el(m)); // drops members gone from the DOM
+      const hits = this.objectsIn(r).map((el) => el.id);
+      const ids = hits.reduce((acc, id) => this.withMember(acc, id), base);
+      if (ids.length === base.length && ids.every((m, i) => m === base[i]) && (add || !this.sel)) return null;
+      const primary = ids.find((m) => !base.includes(m)) ?? (ids.includes(this.sel) ? this.sel : ids[0] ?? null);
+      return this.selectSet(ids, primary);
     },
 
     /** Selects the set ids with its primary; fewer than two is a plain selection. */
@@ -904,7 +960,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
+        '<div class="sc-mq"></div><div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
@@ -919,6 +975,7 @@
         .sage-canvas-overlay .sc-h[data-h=ne], .sage-canvas-overlay .sc-h[data-h=sw] { cursor:nesw-resize; }
         .sage-canvas-overlay .sc-h[data-h=n], .sage-canvas-overlay .sc-h[data-h=s] { cursor:ns-resize; }
         .sage-canvas-overlay .sc-h[data-h=e], .sage-canvas-overlay .sc-h[data-h=w] { cursor:ew-resize; }
+        .sage-canvas-overlay .sc-mq { position:absolute; display:none; box-sizing:border-box; outline:var(--sc-px) solid var(--sc-accent); background:rgba(10,132,255,0.08); }
         .sage-canvas-overlay .sc-gx, .sage-canvas-overlay .sc-gy { position:absolute; display:none; background:#ffb400; }
         .sage-canvas-overlay .sc-gx { top:0; height:${H}px; width:var(--sc-px); margin-left:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
@@ -1002,6 +1059,19 @@
       if (rect) this.post({ type: 'rect', id: this.sel, rect });
     },
 
+    /** The marquee between two stage points (stage px), or null. */
+    marqueeRect(d, cx, cy) {
+      const a = this.toStage(d.x0, d.y0), b = this.toStage(cx, cy);
+      return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    },
+    /** Draws the marquee rect (stage px), or hides it (null). */
+    showMarquee(r) {
+      const n = this.overlay?.querySelector('.sc-mq');
+      if (!n) return;
+      if (!r) { n.style.display = 'none'; return; }
+      Object.assign(n.style, { display: 'block', left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+    },
+
     guides(gx, gy) {
       const x = this.overlay?.querySelector('.sc-gx'), y = this.overlay?.querySelector('.sc-gy');
       if (!x || !y) return;
@@ -1045,6 +1115,7 @@
     },
 
     onDown(e) {
+      this.swallowClick = false; // a drag's click that never came does not eat the next one
       if (e.button !== 0 || this.suspended) return;
       const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h');
       if (this.editing) {
@@ -1064,6 +1135,13 @@
       const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
       if (key !== this.sel && !toggle) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, { ...hit, toggle });
+      else if (this.opts.build) this.startMarquee(e, toggle);
+    },
+
+    /** (opts.build) A press on empty stage: a drag draws a marquee; `add` keeps the selection. */
+    startMarquee(e, add) {
+      this.drag = { marquee: true, add, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId };
+      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -1118,9 +1196,10 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
-      if (!d.canMove) return;
+      if (!d.canMove && !d.marquee) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
+      if (d.marquee) { this.showMarquee(this.marqueeRect(d, e.clientX, e.clientY)); return; }
       if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
@@ -1202,8 +1281,14 @@
       e.preventDefault();
       e.stopPropagation();
       this.drag = null;
+      this.swallowClick = d.moved; // a drag released off the stage must not reach its click handler
       this.guides(null, null);
       this.hud(null);
+      if (d.marquee) {
+        this.showMarquee(null);
+        if (d.moved) this.selectIn(this.marqueeRect(d, e.clientX, e.clientY), d.add);
+        return;
+      }
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
@@ -1223,8 +1308,10 @@
 
     onClick(e) {
       // The engine advances on a stage click; while paused a click only selects.
+      const ended = this.swallowClick;
+      this.swallowClick = false;
       if (this.suspended || this.editing?.el.contains(e.target)) return;
-      if (this.inStage(e) || e.target?.closest?.('.sage-canvas-overlay')) { e.preventDefault(); e.stopPropagation(); }
+      if (ended || this.inStage(e) || e.target?.closest?.('.sage-canvas-overlay')) { e.preventDefault(); e.stopPropagation(); }
     },
 
     /** A double-click goes straight to the deepest text under the pointer, with the word selected. */
@@ -1322,7 +1409,7 @@
         return false;
       }
       if (name === 'Tab') {
-        const objs = this.objects();
+        const objs = this.objects().filter((el) => !this.blockedAt(el));
         if (!objs.length) return true;
         const i = objs.indexOf(this.el(this.sel));
         const n = i < 0 ? (shift ? objs.length - 1 : 0) : (i + (shift ? -1 : 1) + objs.length) % objs.length;
@@ -1380,11 +1467,12 @@
 
     /**
      * Puts the caret into #id's text: at a client point ({x, y}), at the 'end', or with 'all'
-     * of it selected. Refuses (with a message) text that has block children.
+     * of it selected. Refuses (with a message) text that has block children, and (silently)
+     * locked text: the host can select it, but the canvas does not edit it.
      */
     beginText(id, at = 'all') {
       const el = this.el(id);
-      if (!el || this.suspended) return false;
+      if (!el || this.suspended || this.locked(el)) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
       if (id !== this.sel) this.select(id);
