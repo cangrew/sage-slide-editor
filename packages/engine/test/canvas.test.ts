@@ -1444,6 +1444,20 @@ describe('draw-to-place tool mode', () => {
     await p.close();
   });
 
+  it('places into the upper scene when its pointer-events:none cover paints over the hit', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    await p.evaluate(() => {
+      document.querySelector('.stage')!.insertAdjacentHTML('afterbegin',
+        '<div class="scene" id="s2" style="position:absolute;inset:0"><div id="low" style="position:absolute;left:1100px;top:100px;width:300px;height:200px;background:#3c3"></div></div>');
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div style="position:absolute;inset:0;background:#fff;pointer-events:none"></div>');
+    });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]); // on #low in s2, but s1's cover hides it
+    expect((await msgs(p)).map((m) => [m.type, m.root])).toEqual([['place', 's1']]);
+    await p.close();
+  });
+
   it('posts a zero box for a draw that snaps one side to nothing', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, 'setTool', 'box');

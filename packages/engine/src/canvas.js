@@ -2010,9 +2010,12 @@
       const g = this.geom(), hit = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
         .find((e) => this.stage.contains(e) && e !== this.stage && this.visible(e) && this.paints(e) && e.closest('.scene[id]'));
       const own = hit?.closest('.scene[id]');
-      if (own && this.visible(own)) return own.id;
       const scenes = [...this.stage.querySelectorAll('.scene[id]')].reverse();
       const inside = (s) => { const r = this.rectOf(s); return p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h; };
+      // elementsFromPoint skips pointer-events:none, so a scene above may still paint over the hit.
+      const covers = (s) => this.visible(s) && [s, ...s.querySelectorAll('*')].some((e) => this.visible(e) && this.paints(e) && inside(e));
+      const above = own ? scenes.slice(0, scenes.indexOf(own)) : [];
+      if (own && this.visible(own) && !above.some(covers)) return own.id;
       return scenes.find((s) => this.visible(s) && inside(s))?.id ?? null;
     },
 

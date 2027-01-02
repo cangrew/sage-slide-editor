@@ -24,6 +24,7 @@ const TOL = 1.5; // stage px an arranged box may be off by (CSS px are rounded)
 const X_FIELD = JSON.stringify('[data-id="inspector.x"]');
 const ROT_FIELD = JSON.stringify('[data-id="inspector.rotate"]');
 const ROT_RADIUS = 300; // stage px from the turn centre to where a rotate drag ends
+const RESTORE_SETTLE_MS = 300; // a reload's selection restore, or a handle that should not show, has landed by now
 /** The rotate handle's client centre (a) and where a drag to `deg` degrees about the ids' centre ends (b); null without a handle. */
 const ROT_JS = `const C = SageCanvas, g = C.geom(), els = ids.map((id) => document.getElementById(id));
 const h = document.querySelector('.sage-canvas-overlay .sc-rot');
@@ -34,6 +35,10 @@ return { a: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
 /** The client centres of #from and #to. */
 const CENTRES_JS = `const c = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
 return { a: c(from), b: c(to) };`;
+/** True when the arrow #id's ends lie (within tol) in the stage boxes of #from and #to. */
+const ENDS_JS = `const C = SageCanvas, ends = C.arrowEnds(document.getElementById(id));
+const inBox = (q, el) => { const r = C.rectOf(el); return q.x >= r.x - tol && q.y >= r.y - tol && q.x <= r.x + r.w + tol && q.y <= r.y + r.h + tol; };
+return !!ends && inBox(ends.from, document.getElementById(from)) && inBox(ends.to, document.getElementById(to));`;
 /** A pointer drag from client point a to b, pressed on what is under a. */
 const DRAG_JS = `const t = document.elementFromPoint(a.x, a.y);
 if (!t) return false;
@@ -72,9 +77,9 @@ class Layout {
     if (!this.edits.canUndo) return false;
     await this.app.dispatch({ type: 'edit.undo' });
     const ok = await waitFor(30, () => this.app.canvas.filmHost!.readyCount > ready && !this.edits.state.busy);
-    await waitFor(5, async () => (await canvasCall(this.app, OVERLAY_ON_JS)) === true);
-    await sleep(300); // the reload's selection restore has landed by now
-    return ok;
+    const overlayOn = await waitFor(5, async () => (await canvasCall(this.app, OVERLAY_ON_JS)) === true);
+    await sleep(RESTORE_SETTLE_MS);
+    return ok && overlayOn;
   }
   /** The source files that differ from `start`. */
   differing(start: Map<string, Buffer>): string[] {
@@ -258,8 +263,9 @@ async function drawArrow(l: Layout, ctx: SelfTestContext, start: Map<string, Buf
   const drawn = armed && (await canvasCall(l.app, DRAG_JS, ends as Record<string, unknown>)) === true && (await l.applied(base));
   const picked = await waitFor(30, () => l.s.editing.selection?.cls?.split(' ').includes('x-arrow') === true);
   const id = l.s.editing.selection?.id ?? '';
-  ctx.check(drawn && picked && !!id && l.scene.includes(`id="${id}"`), `arrow: the tool drew #${id || '?'} from #need1 to #need2 and selected it (${top(l)})`);
-  await sleep(300); // a handle or field that should not show has rendered by now
+  const spans = (await canvasCall(l.app, ENDS_JS, { id, from: 'need1', to: 'need2', tol: TOL })) === true;
+  ctx.check(drawn && picked && spans && !!id && l.scene.includes(`id="${id}"`), `arrow: the tool drew #${id || '?'} from #need1 to #need2 and selected it (${top(l)})`);
+  await sleep(RESTORE_SETTLE_MS);
   const bare = (await canvasCall(l.app, ROT_JS, { ids: [id], deg: 0, radius: ROT_RADIUS })) === null
     && (await l.page(`!document.querySelector(${ROT_FIELD}) && !!document.querySelector(${X_FIELD})`)) === true;
   ctx.check(picked && bare && l.s.editing.selection?.rotatable === false, 'arrow: the selected x-arrow shows no rotate handle and no Rotation field');
