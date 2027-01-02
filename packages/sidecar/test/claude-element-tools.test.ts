@@ -1,5 +1,6 @@
 // talk_element (F5.1): Claude reads one element through the same elementInfo as talk.element,
 // plus the talkCues rows that animate it; editReport is the shared report of element and spine edits.
+// talk_cues (F5.8): one beat's talkCues rows, each marked literal or locked.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { compose } from '../src/build/compose.ts';
 import { editReport } from '../src/claude/element-tools.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { talkTools, type ToolContext } from '../src/claude/tools.ts';
+import { sageCore } from '../src/sage-core.ts';
 import { spineToolBeat, summarize } from '../src/claude/translate.ts';
 import { applyEdit, applyInverse } from '../src/edit.ts';
 import type { EditParams, EditResult, Inverse } from '../src/protocol.ts';
@@ -21,7 +23,7 @@ afterEach(() => cleanup());
 
 function appTool(root: string, name: string, edit?: ToolContext['edit']) {
   const ctx: ToolContext = {
-    talkRoot: root, layout: fail, build: fail, materials: () => ({ dirs: [], entries: [] }) as never,
+    talkRoot: root, layout: () => sageCore.layout({ root } as never), build: fail, materials: () => ({ dirs: [], entries: [] }) as never,
     app: { state: fail, goto: fail }, frames: noFrames, ...(edit ? { edit } : {}),
   };
   const tool = talkTools(ctx).find((t) => t.name === name)!;
@@ -40,6 +42,17 @@ function talk() {
   const t = tempTalk();
   cleanup = t.cleanup;
   return t.root;
+}
+
+/** A temp talk whose tools chapter names motion file ../outside.js, a copy of beats/tools.js. */
+function outsideMotion() {
+  const root = talk();
+  const spinePath = path.join(root, 'talk.json');
+  const spine = JSON.parse(fs.readFileSync(spinePath, 'utf8')) as { chapters: { id: string; motion?: string }[] };
+  const chapters = spine.chapters.map((c) => (c.id === 'tools' ? { ...c, motion: '../outside.js' } : c));
+  fs.writeFileSync(spinePath, JSON.stringify({ ...spine, chapters }, null, 2));
+  fs.copyFileSync(path.join(root, 'beats/tools.js'), path.join(root, '../outside.js'));
+  return root;
 }
 
 describe('talk_element', () => {
@@ -309,6 +322,79 @@ describe('talk_delete_element', () => {
     expect(summarize('mcp__talk__talk_delete_element', { id: '#c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
     expect(summarize('mcp__talk__talk_delete_element', { id: 'tin>div.issue' }, '/t')).toEqual({ summary: 'tin>div.issue' });
     expect(summarize('mcp__talk__talk_element', { id: '#c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
+  });
+});
+
+/** A temp talk whose tools.rr body gets `js` appended and whose builds become `builds`. */
+function rrWith(js: string, builds?: unknown[]) {
+  const root = talk();
+  const motion = path.join(root, 'beats/tools.js');
+  fs.writeFileSync(motion, fs.readFileSync(motion, 'utf8').replace('  B.lib.tools.tool(B, 0, 1.2);\n', `  B.lib.tools.tool(B, 0, 1.2);\n${js}`));
+  if (builds) {
+    const spinePath = path.join(root, 'talk.json');
+    const spine = JSON.parse(fs.readFileSync(spinePath, 'utf8')) as { chapters: { id: string; beats: { id: string; builds?: unknown[] }[] }[] };
+    const chapters = spine.chapters.map((c) => (c.id !== 'tools' ? c : { ...c, beats: c.beats.map((b) => (b.id === 'rr' ? { ...b, builds } : b)) }));
+    fs.writeFileSync(spinePath, JSON.stringify({ ...spine, chapters }, null, 2));
+  }
+  return root;
+}
+
+describe('talk_cues', () => {
+  it('lists one beat\'s rows, marking literal and locked ones', async () => {
+    const r = await appTool(talk(), 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    const lines = r.text.split('\n');
+    expect(lines[0]).toMatch(/^Motion rows of tools\.rr \("[^"]+", hold \d+\): \d+\. Columns: literal, locked or build, origin and method, beat time, source, editable fields or lock\.$/);
+    expect(lines).toContainEqual(expect.stringMatching(/^literal\tjs in #c5-eye\t0\.4\.\.1\.2 s\tbeats\/tools\.js@\d+-\d+\teditable: t, method, dur[^\t]*$/));
+    expect(lines).toContainEqual(expect.stringMatching(/^locked\tjs [^\t]+\t[^\t]+\tbeats\/tools\.js@\d+-\d+\thelper$/));
+    expect(lines.slice(1).every((l) => /^(literal|locked|build)\t/.test(l))).toBe(true);
+    expect(r.text).not.toContain('tools.ntr');
+  });
+
+  it('leaves out rows of a motion file outside the talk, as talk.cues does', async () => {
+    const root = outsideMotion();
+    const r = await appTool(root, 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toMatch(/^Motion rows of tools\.rr \("[^"]+", hold \d+\): 0\.$/);
+    const e = await elementTool(root)('c5-eye');
+    expect(e.isError, e.text).toBe(false);
+    expect(e.text).not.toContain('outside.js');
+    expect(e.text).not.toContain('tools.rr');
+  });
+
+  it('escapes a selector\'s tabs and line breaks so it cannot forge a row', async () => {
+    const root = rrWith("  B.in('#c5-eye\\nliteral\\tjs in #forged\\t0..1 s\\tbeats/x.js@1-2\\teditable: t', 0.5, { dur: 1 });\n");
+    const r = await appTool(root, 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    const lines = r.text.split('\n');
+    expect(lines).toHaveLength(Number(/\): (\d+)\./.exec(lines[0]!)![1]) + 1);
+    expect(r.text).toContain('js in #c5-eye\\nliteral\\tjs in #forged\\t0..1 s');
+    expect(lines.some((l) => l.startsWith('literal\tjs in #forged'))).toBe(false);
+  });
+
+  it('marks a build step build, not literal', async () => {
+    const r = await appTool(rrWith('', [{ sel: '#c5-eye', effect: 'in', t: 0 }]), 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n')).toContainEqual(expect.stringMatching(/^build\tbuild 0 \S+ #c5-eye\t[^\t]+\ttalk\.json builds\tedit with talk_builds$/));
+    expect(r.text).not.toMatch(/^literal\tbuild/m);
+  });
+
+  it('caps the rows it lists', async () => {
+    const r = await appTool(rrWith("  B.in('#tin', 0, { dur: 1 });\n".repeat(250)), 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    const lines = r.text.split('\n');
+    const n = Number(/\): (\d+)\./.exec(lines[0]!)![1]);
+    expect(n).toBeGreaterThan(250);
+    expect(lines).toHaveLength(202);
+    expect(lines[201]).toBe(`... ${n - 200} more rows; Read the motion file for the rest.`);
+  });
+
+  it('an unknown beat', async () => {
+    expect(await appTool(talk(), 'talk_cues')({ beat: 'nope' })).toEqual({ isError: true, text: 'no beat matches "nope". Call talk_layout for the list.' });
+  });
+
+  it('summarizes its row as the beat', () => {
+    expect(summarize('mcp__talk__talk_cues', { beat: 'tools.rr' }, '/t')).toEqual({ summary: 'tools.rr' });
   });
 });
 
