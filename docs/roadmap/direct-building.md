@@ -7308,7 +7308,7 @@ A spin preset on an element with inline rotate:30deg starts at 30deg and ends a 
 **Estimate:** about 60 changed lines.
 
 ##### Scope
-talk-layout.js runBuilds: for a lowered call with rel, a rotate keyframe value is added to the target's static rotate (the inline or computed rotate property, which D8.1 writes), and a scale keyframe value is multiplied by the static scale, the same composition B7.1 uses in preview. Opacity keeps A3.8's op scaling. Calls without rel produce byte-identical keyframes.
+talk-layout.js runBuilds: for a lowered call with rel, a rotate keyframe value is added to the target's static rotate (the inline rotate property, which D8.1 writes; a rotate or scale from a stylesheet is not composed, since WAAPI fills from earlier builds pollute the computed value during layout), and a scale keyframe value is multiplied by the static scale, the same composition B7.1 uses in preview. Opacity keeps A3.8's op scaling. Calls without rel produce byte-identical keyframes.
 
 ##### Files
 - `packages/engine/src/talk-layout.js`

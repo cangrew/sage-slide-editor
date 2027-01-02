@@ -110,6 +110,17 @@ describe('skill v2 files', () => {
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
   });
 
+  it('documents rotation: the rotate key, rotated B.in/B.out axes and rel composition', () => {
+    const api = read('references/engine-api.md');
+    expect(api).toMatch(/`rotate`/);
+    expect(api).toContain('rotate:30deg');
+    const gotchas = read('references/gotchas.md');
+    expect(gotchas).toMatch(/rotated\s+axes/);
+    for (const p of ['spin', 'teeter', 'grow', 'rel', 'fill: both']) expect(gotchas).toContain(p);
+    expect(gotchas).toMatch(/never\s+the\s+`rotate`\s+property/);
+    expect(gotchas).toMatch(/static\s+`rotate`\s+and\s+`scale`\s+through\s+`rel`/);
+  });
+
   it('keeps v1 available under legacy/', () => {
     for (const p of ['references/legacy/example-index.html', 'references/legacy/example-plan.md', 'references/legacy/engine-api-v1.md',
       'scripts/legacy/new-talk.sh', 'scripts/legacy/cplist.sh', 'scripts/legacy/shoot.sh', 'scripts/legacy/shift-times.py',

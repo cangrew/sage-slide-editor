@@ -178,6 +178,11 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - `data-a` sets `opacity:0`; a beat brings the element in. Static elements carry no `data-a`.
 - Objects the app's inspector should edit have an `id` (unique across all scenes) and an inline
   `style="position:absolute;left:…;top:…"`.
+- A static angle is the CSS `rotate` property in that inline style (`rotate:30deg`), never a
+  `transform`: the engine animates `transform` in `B.in`/`B.out`, and the individual property
+  composes with it, so an entrance ends at the angle. The app's inspector, its rotate handle
+  and the setStyle op's `rotate` key write it: degrees from -360 to 360, as a number (written
+  with `deg`) or a plain deg string; null removes it.
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
