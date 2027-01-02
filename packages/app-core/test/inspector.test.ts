@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { editOpTitle, MAX_BATCH_OPS, styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, canvasRefusalStatus, describeCanvasObject,
-  InspectorFormat, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack, pluralTitle, SpineSnapshot,
+  InspectorFormat, MAX_CANVAS_ITEMS, MAX_DROP_BYTES, parseCanvasMessage, parseCanvasStack, pluralTitle, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
@@ -235,6 +235,18 @@ describe('canvas messages', () => {
     for (const bad of [{ end: 'to' }, { target: '' }, { target: 'x'.repeat(1025) }, { anchor: 'a'.repeat(65) }, { anchor: 3 }, { id: undefined }]) {
       expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left', ...bad })).toBeUndefined();
     }
+    expect(parseCanvasMessage({ type: 'menu', id: 'b', x: 750, y: 500 })).toStrictEqual({ type: 'menu', id: 'b', x: 750, y: 500 });
+    expect(parseCanvasMessage({ type: 'menu', id: null, x: 5, y: 6 })).toStrictEqual({ type: 'menu', x: 5, y: 6 });
+    expect(parseCanvasMessage({ type: 'menu', id: 'b', x: Number.NaN, y: 1 })).toBeUndefined();
+    const drop = { type: 'drop', name: 'pic.png', mime: 'image/png', data: 'QUFB', x: 960, y: 540 };
+    expect(parseCanvasMessage(drop)).toStrictEqual(drop);
+    expect(canvasMessageEditOp(parseCanvasMessage(drop)!)).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, data: 1 })).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, y: undefined })).toBeUndefined();
+    expect(parseCanvasMessage({ ...drop, data: 'A'.repeat(Math.ceil(MAX_DROP_BYTES / 3) * 4 + 4) })).toBeUndefined(); // over the cap
+    expect(parseCanvasMessage({ ...drop, data: '<html>' })).toBeUndefined(); // not base64
+    expect(parseCanvasMessage({ ...drop, mime: 'text/html' })).toBeUndefined();
+    for (const name of ['../../.bashrc', 'a\\b.png', 'a\0.png', '', 'x'.repeat(256)]) expect(parseCanvasMessage({ ...drop, name })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();

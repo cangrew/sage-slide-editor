@@ -13,7 +13,7 @@
 
 import {
   CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_DELETE_KEYS, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS,
-  SUB_SELECTOR, checkBuildStep, cssProblem, parseAddress, parsePreset, parseTheme,
+  SUB_SELECTOR, checkBuildStep, cssProblem, isUnsafeStyle, parseAddress, parsePreset, parseTheme, styleInRange,
   type CueLock, type CueOptValue, type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox,
   type PrimitiveKind, type Theme,
 } from '@sage/core';
@@ -304,8 +304,9 @@ export interface WirePatch { file: string; range: [number, number]; newText: str
 export interface Inverse { patches: WirePatch[]; digests: Record<string, string> }
 
 /**
- * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
- * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
+ * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless), strings are CSS
+ * values, null removes. The text keys (color ... textDecoration) take strings only, fontWeight also
+ * a number. opacity is 0 to 1, zIndex an integer of 0 or more, borderStyle solid/dashed/dotted/none.
  */
 export interface ArrowPoint { x: number; y: number }
 export type ArrowHead = 'end' | 'both' | 'none';
@@ -320,6 +321,8 @@ export interface StyleArgs {
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
   /** 'relative' when the canvas moves an object that sat in the page flow. */
   position?: string | null;
+  background?: string | null; borderColor?: string | null; borderWidth?: number | string | null; borderStyle?: string | null;
+  borderRadius?: number | string | null; opacity?: number | string | null; zIndex?: number | string | null;
 }
 
 /** reorderElement's target: a direction, or the sibling index to take. */
@@ -450,7 +453,6 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 }
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
-const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
 const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
 const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
 const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
@@ -458,11 +460,19 @@ const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'
   isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
 const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
 const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
-const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
+// Strings that load a resource or run script are refused here too; core refuses the rest (bad-style).
+const safeStr = (v: unknown): v is string => isStr(v) && !isUnsafeStyle(v);
+const styleValue = (v: unknown) => v === null || isNum(v) || safeStr(v);
+const styleText = nullable((v) => safeStr(v) && v.trim().length > 0);
+/** opacity and zIndex: the same range check as core, for numbers and strings alike. */
+const styleRange = (key: string) => nullable((v) => (isNum(v) || safeStr(v)) && styleInRange(key, v));
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
   color: styleText, textAlign: styleText, fontWeight: styleValue, fontStyle: styleText, fontFamily: styleText, textDecoration: styleText,
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
+  background: styleText, borderColor: styleText, borderWidth: styleValue, borderRadius: styleValue,
+  borderStyle: nullable((v) => v === 'solid' || v === 'dashed' || v === 'dotted' || v === 'none'),
+  opacity: styleRange('opacity'), zIndex: styleRange('zIndex'),
 };
 
 const isPlace = (v: unknown) => isObj(v) && keys(v, 'point', ['left', 'top']).length === 0 && isNum(v.left) && isNum(v.top);
@@ -487,7 +497,7 @@ const isStackTo = (v: unknown) => STACK_DIRECTIONS.includes(v) || (isObj(v) && k
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
-  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
+  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null; background/borderColor as string or null; borderWidth/borderRadius as number, string or null; borderStyle as solid, dashed, dotted, none or null; opacity as 0 to 1, zIndex as an integer of 0 or more, either as a number, a decimal string, var(--token) or null; no url(, expression(, javascript: or @import'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
   setSvgAttrs: { id: [true, isStr, 'a string'], attrs: [true, (v) => isObj(v) && Object.keys(v).length > 0 && Object.values(v).every(styleValue), 'a non-empty {name: number, string or null}'], scene: [false, isStr, 'a string'] },
   insertSvgElement: {

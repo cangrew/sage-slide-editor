@@ -1,8 +1,11 @@
 // Direct building: wires the feature into the app (its command handlers, and the overlay's
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
 import { compose, element } from '@sage/app-core/build-protocol';
+import { Menu, type MenuItemConstructorOptions } from 'electron';
 import type { App } from '../app.ts';
 import type { PlaceMessage } from '../canvas/editing-controller.ts';
+import type { Command } from '../../shared/commands.ts';
+import { contextMenuItems, menuShown, type ContextMenuItem } from './context-menu.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
@@ -27,6 +30,7 @@ export function installBuild(app: App): void {
     if (!client) throw new Error('the sidecar is not running');
     return client;
   };
+  const clipboard = new ObjectClipboard();
   const build = new BuildController({
     store: app.store,
     editable: () => app.editing.editable,
@@ -37,8 +41,9 @@ export function installBuild(app: App): void {
       const client = app.sidecar.current?.client;
       return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
     },
-    clipboard: new ObjectClipboard(),
+    clipboard,
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
+    stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
@@ -48,6 +53,14 @@ export function installBuild(app: App): void {
   app.editing.onDelete((ids) => { void build.delete(ids); });
   app.editing.onPlace((p) => { void routePlace(build, p); });
   build.watchSelection();
+  // Shown at the pointer, and only for the current selection: talk JS could post a menu for another id.
+  app.editing.onMenu((msg) => {
+    const s = app.store.state;
+    if (!app.window || !menuShown(msg, s)) return;
+    // The popup does not block, so each click checks again that the selection is still the one shown.
+    const run = (cmd: Command) => { if (menuShown(msg, app.store.state)) void app.dispatch(cmd); };
+    Menu.buildFromTemplate(contextMenuItems(s, clipboard.get() !== null).map((i) => menuItem(run, i))).popup({ window: app.window });
+  });
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })
@@ -60,4 +73,15 @@ export function installBuild(app: App): void {
     .on('edit.cut', async () => { await build.cut(); })
     .on('edit.copy', async () => { await build.copy(); })
     .on('edit.paste', async () => { await build.paste(); });
+}
+
+function menuItem(run: (cmd: Command) => void, item: ContextMenuItem): MenuItemConstructorOptions {
+  switch (item.kind) {
+    case 'separator': return { type: 'separator' };
+    case 'submenu': return { label: item.label, submenu: item.items.map((i) => menuItem(run, i)) };
+    case 'action': {
+      const cmd = item.command;
+      return { label: item.label, enabled: item.enabled, click: () => { if (cmd) run(cmd); } };
+    }
+  }
 }

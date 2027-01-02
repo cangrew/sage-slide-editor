@@ -60,6 +60,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   private connectListener: ((connect: ConnectMessage) => void) | undefined;
+  private menuListener: ((msg: Extract<CanvasMessage, { type: 'menu' }>) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
   private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
@@ -105,6 +106,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears a connector the connect tool drew (the diagram feature composes it). */
   onConnect(listener: (connect: ConnectMessage) => void): void {
     this.connectListener = listener;
+  }
+
+  /** Hears the overlay's right-click (the build feature checks it and shows its context menu). */
+  onMenu(listener: (msg: Extract<CanvasMessage, { type: 'menu' }>) => void): void {
+    this.menuListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -261,6 +267,9 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'arrow':
         // Like delete, only an endpoint drag of the object selected here is believed.
         if (s.selection?.id === msg.id) void this.editArrow(msg);
+        return;
+      case 'menu':
+        this.menuListener?.(msg);
         return;
       case 'rebind':
         this.opts.canvas.reload();

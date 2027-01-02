@@ -73,6 +73,10 @@
 //                                                               from and to are {x, y} in the CSS px of its left and top
 //   {type: 'convert', id, end, target, anchor}                  (opts.build and opts.diagram) an x-arrow end ('tail' or
 //                                                               'head') was dropped on #target at anchor: make it a connector
+//   {type: 'menu', id, x, y}                                    (opts.build and opts.menu) a right-click at
+//                                                               stage point (x, y) selected #id (null: nothing)
+//   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
+//                                                               (data: base64, at most 20 MB) dropped at (x, y)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -130,6 +134,8 @@
 // A selected free arrow (svg.x-arrow) moves as a box and shows two round endpoint handles in
 // place of the box handles; dragging one previews the new shaft (Shift: 45 degree steps about
 // the other end; the noSnapKey: no smart guides).
+// opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
+// without them the browser's defaults are untouched.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -160,6 +166,7 @@
   const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter, title, desc, metadata, style, script';
   const DRAG_START = 3; // screen px before a press becomes a drag
   const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
+  const MAX_DROP_BYTES = 20 * 1024 * 1024;
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
@@ -471,7 +478,7 @@
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
       // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). diagram: a drawing's parts
       // can be entered and selected (the drawing scope); off, a drawing is one object. build: building is on.
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false, build: false }, opts);
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false, build: false, menu: false, drop: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -522,7 +529,8 @@
           [window, 'pointerdown', (e) => this.onDown(e)], [window, 'pointermove', (e) => this.onMove(e)], [window, 'pointerup', (e) => this.onUp(e)],
           [window, 'click', (e) => this.onClick(e)], [window, 'dblclick', (e) => this.onDblClick(e)], [window, 'keydown', (e) => this.onKey(e)],
           [window, 'resize', () => this.update()], [document, 'selectionchange', () => this.onSelectionChange()],
-          [document, 'mouseleave', () => this.setHover(null)],
+          [document, 'mouseleave', () => this.setHover(null)], [window, 'contextmenu', (e) => this.onMenu(e)],
+          [window, 'dragover', (e) => this.onDragOver(e)], [window, 'drop', (e) => this.onDrop(e)],
         ];
       }
       return this._ls;
@@ -1506,6 +1514,51 @@
       try { return this.chainAt(p.x, p.y); } finally { this.scope = scope; }
     },
 
+    /** opts.menu: a right-click on the stage selects what is under it, then asks the host for a menu. */
+    onMenu(e) {
+      if (!this.opts.build || !this.opts.menu || this.suspended || !this.inStage(e)) return;
+      if (this.editing && this.overText(this.editing.el, e.clientX, e.clientY)) return; // the text's own menu
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.editing) this.commitText();
+      this.flushNudge();
+      const p = this.toStage(e.clientX, e.clientY);
+      const key = this.keyOf(this.pick(this.chainAt(p.x, p.y)).el);
+      if (key !== this.sel) this.select(key);
+      this.post({ type: 'menu', id: key, x: round(p.x), y: round(p.y) });
+    },
+
+    /** True when building takes file drops and the drag carries files. */
+    takesDrop(e) {
+      return !!(this.opts.build && this.opts.drop && !this.suspended && [...(e.dataTransfer?.types || [])].includes('Files'));
+    },
+
+    onDragOver(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    },
+
+    /** opts.drop: the first image dropped (at most 20 MB) goes to the host as base64 at the drop point. */
+    onDrop(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // A drop off the stage (the letterbox) is still taken, so the browser never opens the file, but not posted.
+      if (!this.inStage(e)) return;
+      const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
+      if (!file || file.size > MAX_DROP_BYTES) return;
+      const p = this.toStage(e.clientX, e.clientY);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!this.on) return;
+        const data = String(reader.result).replace(/^data:[^,]*,/, '');
+        this.post({ type: 'drop', name: file.name, mime: file.type, data, x: round(p.x), y: round(p.y) });
+      };
+      reader.onerror = reader.onabort = () => console.warn('SageCanvas: could not read the dropped file', file.name, reader.error);
+      reader.readAsDataURL(file);
+    },
+
     /** True when a client point lies on the edited element's box (a few px of slack). */
     overText(el, x, y) {
       const b = el.getBoundingClientRect(), pad = 4;
@@ -2101,7 +2154,7 @@
       const [a, b] = wires.endPoints([from ? { el: from } : free(d.a), to ? { el: to } : free(d.b)]);
       const ids = { ...(from ? { from: from.id } : {}), ...(to ? { to: to.id } : {}) };
       const anchors = Object.fromEntries(Object.keys(ids).map((k) => [k, 'auto']));
-      this.post({ type: 'connect', root: d.root, ...ids, anchors, d: ROUTES.straight(a, b), heads: ['to'] });
+      this.post({ type: 'connect', root: d.root, ...ids, anchors, d: dOf(ROUTES.straight(a, b)), heads: ['to'] });
     },
 
     endDraw(d) {

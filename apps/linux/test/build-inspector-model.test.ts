@@ -22,6 +22,7 @@ const unusedHooks = {
   composeDuplicate: () => Promise.reject(new Error('unused')),
   clipboard: undefined as never,
   activeRoot: async () => null,
+  stack: async () => null,
   saveText: async () => {},
   selectAfterReload: () => () => {},
   apply: async () => undefined,
