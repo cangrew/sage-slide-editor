@@ -412,6 +412,44 @@ describe('resize handles for rect, image, ellipse and circle (C2.4)', () => {
     await p.close();
   });
 
+  it('an edge drag on a fractional box writes only the edge it moves, and Alt keeps a fractional centre', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await enter(p, 180, 140);
+    const set = (sel: string, a: Record<string, string>) => p.evaluate(([s, a]) => {
+      const el = document.querySelector(s as string)!;
+      for (const [n, v] of Object.entries(a as Record<string, string>)) el.setAttribute(n, v);
+      (window as any).SageCanvas.update();
+    }, [sel, a] as const);
+    await set('#dia rect', { y: '10.1', height: '10.1' });
+    await pull(p, 'e', 40, 0);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { width: 50 } }]);
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>g>circle'));
+    await msgs(p);
+    await set('#dia circle', { cx: '70.1', cy: '10.1', r: '10.05' });
+    await pull(p, 'se', 12, 12, ['Alt']);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>circle', attrs: { r: 13.05 } }]);
+    await p.close();
+  });
+
+  it('sizes a rect that leaves x and y out', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await enter(p, 180, 140);
+    await p.evaluate(() => { const r = document.querySelector('#dia rect')!; r.removeAttribute('x'); r.removeAttribute('y'); (window as any).SageCanvas.update(); });
+    expect(await shown(p)).toHaveLength(8);
+    await pull(p, 'se', 40, 20);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { width: 50, height: 25 } }]);
+    await p.close();
+  });
+
+  it('shows no handles on a part whose CSS width overrides its attribute', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('style', 'width:20px'));
+    await enter(p, 180, 140);
+    expect(await p.evaluate(() => (window as any).SageCanvas.sel)).toBe('dia>svg>g>rect');
+    expect(await shown(p)).toEqual([]);
+    await p.close();
+  });
+
   it('shows no handles on a rotated part, a path or a part sized with units', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => {

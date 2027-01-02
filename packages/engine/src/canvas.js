@@ -98,6 +98,11 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
+  /** True when a part's computed CSS value for n (cs may be null) is absent or the attribute's own px. */
+  const svgCssKept = (el, cs, n) => {
+    const v = cs && cs.getPropertyValue(n), a = parseFloat(el.getAttribute(n)) || 0;
+    return !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
+  };
   const r2 = (v) => Math.round(v * 100) / 100;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** A computed paint string within the select schema's bound ("other" past it). */
@@ -366,9 +371,7 @@
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
       const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
       const tspansPlaced = text && !!el.querySelector('[x],[y],[dx],[dy],textPath');
-      const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
-      const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
-      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && svgCssKept(el, cs, n)) && !tspansPlaced;
     },
     /** A movable part's placing attributes as numbers (an absent one is 0). */
     svgPos(el) {
@@ -393,25 +396,27 @@
     svgDp(inv, k) { return Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k)))); },
     /**
      * True when a movable rect, image, ellipse or circle maps to the stage without rotation or skew
-     * and every sizing attribute is there as a plain number, so its handles can rewrite them.
+     * and every size (width, height, r, rx, ry) is there as a plain number that no CSS overrides, so
+     * its handles can rewrite them. An absent x, y, cx or cy is 0, as for a move.
      */
     svgResizable(el) {
-      const names = this.svgMovable(el) && SVG_SIZE[el.tagName.toLowerCase()];
-      return !!names && this.axisAligned(el) && names.every((n) => el.hasAttribute(n) && SVG_NUMBER.test(el.getAttribute(n)));
+      const names = this.svgMovable(el) && SVG_SIZE[el.tagName.toLowerCase()], cs = names && getComputedStyle(el);
+      const sized = (n) => /^c?[xy]$/.test(n) || (el.hasAttribute(n) && SVG_NUMBER.test(el.getAttribute(n)) && svgCssKept(el, cs, n));
+      return !!names && this.axisAligned(el) && names.every(sized);
     },
-    /** A resizable part's sizing attributes as numbers. */
-    svgSize(el) { return Object.fromEntries(SVG_SIZE[el.tagName.toLowerCase()].map((n) => [n, parseFloat(el.getAttribute(n))])); },
+    /** A resizable part's sizing attributes as numbers (an absent place is 0). */
+    svgSize(el) { return Object.fromEntries(SVG_SIZE[el.tagName.toLowerCase()].map((n) => [n, parseFloat(el.getAttribute(n)) || 0])); },
     /**
-     * The setSvgAttrs attrs that fit a part (sized `from` at stage box R) to the stage box r from
-     * resizeTo: each edge moves by its stage delta through the part's scale (a flipped axis swaps
+     * The setSvgAttrs attrs that fit a part (sized `from` at stage box R) to the unrounded stage box r
+     * from resizeTo, so an edge the gesture leaves and an Alt centre stay exact: each edge moves by its stage delta through the part's scale (a flipped axis swaps
      * its edges). Like svgMoveAttrs it rounds each delta, not the total, so an attribute whose edge
      * does not move is left out and a moved one keeps its source precision.
      */
     svgResizeAttrs(el, from, R, r) {
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
       const axis = (s, lo, hi) => ({ lo: (s > 0 ? lo : hi) * s, grow: (hi - lo) * Math.abs(s) });
-      const ax = axis(inv.a * k, r.left - round(R.x), r.left + r.width - round(R.x + R.w));
-      const ay = axis(inv.d * k, r.top - round(R.y), r.top + r.height - round(R.y + R.h));
+      const ax = axis(inv.a * k, r.left - R.x, r.left + r.width - (R.x + R.w));
+      const ay = axis(inv.d * k, r.top - R.y, r.top + r.height - (R.y + R.h));
       const q = (v) => Number(v.toFixed(dp)), f = from;
       const mid = (a) => a.lo + a.grow / 2;
       const deltas = 'width' in f ? { x: ax.lo, y: ay.lo, width: ax.grow, height: ay.grow }
@@ -968,10 +973,10 @@
 
     /** A drawing part's handle drag: its sizing attributes follow (a circle always keeps its aspect). */
     resizeSvg(d, dx, dy, mods, e) {
-      const r = this.resizeTo(d, dx, dy, { ...mods, shift: mods.shift || 'r' in d.svg });
+      const r = this.resizeTo(d, dx, dy, { ...mods, shift: mods.shift || 'r' in d.svg, exact: true });
       d.attrs = this.svgResizeAttrs(d.el, d.svg, d.rect, r);
       this.applySvgAttrs(d.el, d.attrs, d.svg);
-      this.hud(`W ${r.width}   H ${r.height}`, e.clientX, e.clientY);
+      this.hud(`W ${round(r.width)}   H ${round(r.height)}`, e.clientX, e.clientY);
       this.update();
     },
 
@@ -999,9 +1004,9 @@
     /**
      * New box for dragging handle d.handle by (dx, dy) stage px; the opposite edges stay put
      * (Option: the centre stays put). A corner keeps the aspect ratio with Shift, and always
-     * for an image. The moving edges snap to smart guides.
+     * for an image. The moving edges snap to smart guides. exact: the box is not rounded to whole px.
      */
-    resizeTo(d, dx, dy, { snap = true, shift = false, alt = false } = {}) {
+    resizeTo(d, dx, dy, { snap = true, shift = false, alt = false, exact = false } = {}) {
       const u = d.unit, b = d.box, R = d.rect, h = d.handle;
       const t = snap ? this.targets(d.el) : null;
       let gx = null, gy = null;
@@ -1031,6 +1036,7 @@
       if (!sx) { w = b.width; left = b.left; }
       if (!sy) { hh = b.height; top = b.top; }
       this.guides(gx, gy);
+      if (exact) return { left, top, width: w, height: hh };
       left = round(left); top = round(top);
       return { left, top, width: Math.max(1, round(left + w) - left), height: Math.max(1, round(top + hh) - top) };
     },
