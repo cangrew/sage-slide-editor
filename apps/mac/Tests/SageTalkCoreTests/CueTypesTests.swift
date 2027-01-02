@@ -62,4 +62,18 @@ import Testing
         #expect(o["sel"] is NSNull)
         #expect(try roundTrip(key) == key)
     }
+
+    @Test func setCueDecodesTitlesAndKeepsExplicitNulls() throws {
+        let wire = ##"{"op":"setCue","args":{"ref":"tools.rr","key":{"method":"in","sel":"#c5-eye","nth":0,"text":"B.in('#c5-eye', 0.4)"},"set":{"t":0.6,"opts":{"ease":"inOut","y":null}}}}"##
+        let op = try JSONDecoder().decode(EditOp.self, from: Data(wire.utf8))
+        let key = CueKey(method: "in", sel: "#c5-eye", nth: 0, text: "B.in('#c5-eye', 0.4)")
+        #expect(op == .setCue(ref: "tools.rr", key: key, set: CueSet(t: 0.6, opts: ["ease": .string("inOut"), "y": .remove])))
+        #expect(op.name == "setCue" && op.elementId == nil && op.title == "Animation Options")
+        #expect(try roundTrip(op) == op)
+        let args = try #require(try json(op)["args"] as? [String: Any])
+        let opts = try #require((args["set"] as? [String: Any])?["opts"] as? [String: Any])
+        #expect(opts["y"] is NSNull)
+        #expect(EditOp.setCue(ref: "a.b", key: key, set: CueSet(t: 1, dur: 0.5)).title == "Retime Animation")
+        #expect(EditOp.setCue(ref: "a.b", key: key, set: CueSet(dur: 0.5, method: "out")).title == "Animation Options")
+    }
 }

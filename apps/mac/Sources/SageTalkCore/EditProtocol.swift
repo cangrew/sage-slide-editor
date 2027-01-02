@@ -243,6 +243,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    /// Rewrites one literal motion cue in beat `ref`: its time, duration, method or options.
+    case setCue(ref: String, key: CueKey, set: CueSet)
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
 
@@ -268,12 +270,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .setCue: "setCue"
         case .batch: "batch"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "batch"]
+                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "setCue", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -284,7 +287,7 @@ public enum EditOp: Codable, Equatable, Sendable {
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops
+        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops, key, set
     }
 
     public init(from decoder: Decoder) throws {
@@ -304,6 +307,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "setCue": self = .setCue(ref: try a.decode(String.self, forKey: .ref), key: try a.decode(CueKey.self, forKey: .key), set: try a.decode(CueSet.self, forKey: .set))
         case "batch":
             let ops = try a.decode([EditOp].self, forKey: .ops)
             if ops.contains(where: { $0.name == "batch" }) {
@@ -351,6 +355,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .setCue(let ref, let key, let set):
+            try a.encode(ref, forKey: .ref); try a.encode(key, forKey: .key); try a.encode(set, forKey: .set)
         case .batch(let title, let ops):
             try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
@@ -371,6 +377,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .setCue(_, _, let set): set.method == nil && set.opts == nil && (set.t != nil || set.dur != nil) ? "Retime Animation" : "Animation Options"
         case .batch(let title, _): title
         }
     }

@@ -30,7 +30,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'batch',
+  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -68,6 +68,14 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setChapter', z.object({
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
+  })),
+  op('setCue', z.object({
+    ref: str,
+    key: z.object({ method: str, sel: str.nullable(), nth: z.number().int().nonnegative(), text: str }),
+    set: z.object({
+      t: opt(z.number()), dur: opt(z.number()), method: opt(str),
+      opts: opt(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean(), z.null()]))),
+    }),
   })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
@@ -146,7 +154,13 @@ export function editOpElementId(e: EditOp): string | undefined {
 const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
+};
+
+/** A setCue that changes only t or dur (at least one of them). */
+const isRetime = (set: EditArgs<'setCue'>['set']) => {
+  const fields = Object.keys(set);
+  return fields.length > 0 && fields.every((f) => f === 't' || f === 'dur');
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
@@ -154,6 +168,7 @@ export function editOpTitle(e: EditOp): string {
   if (e.op === 'setStyle') return styleTitle(e.args.style);
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
   if (e.op === 'batch') return e.args.title;
+  if (e.op === 'setCue' && isRetime(e.args.set)) return 'Retime Animation';
   return TITLES[e.op];
 }
 

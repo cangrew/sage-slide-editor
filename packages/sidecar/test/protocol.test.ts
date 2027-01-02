@@ -80,6 +80,21 @@ describe('editing fixtures', () => {
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });
+  it('check setCue keys and set values', () => {
+    const check = paramCheckers['talk.edit'];
+    const key = { method: 'in', sel: '#a', nth: 0, text: "B.in('#a', 0)" };
+    const cue = (set: unknown, k: unknown = key) => ({ op: 'setCue', args: { ref: 'a.b', key: k, set } });
+    const SET = 'params.args.set: expected {t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys';
+    expect(check(cue({ t: 1, dur: 0.5, method: 'out', opts: { ease: 'inOut', y: null, fade: false, x: -3 } }))).toEqual([]);
+    expect(check(cue({ opts: { ease: { in: 1 } } }))).toEqual([SET]);
+    expect(check(cue({ opts: { 'not-ident': 1 } }))).toEqual([SET]);
+    expect(check(cue({ opts: { y: [1] } }))).toEqual([SET]);
+    expect(check(cue({ t: null }))).toEqual([SET]);
+    expect(check(cue({ nope: 1 }))).toEqual([SET]);
+    expect(check(cue({}, { ...key, sel: null }))).toEqual([]);
+    expect(check(cue({}, { ...key, nth: -1 }))).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
+    expect(check(cue({ t: 1 }, { method: 'in', nth: 0, text: 'x' }))).toHaveLength(1);
+  });
   it('check each batch step and refuse nesting and empty ops', () => {
     const check = paramCheckers['talk.edit'];
     const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } };
