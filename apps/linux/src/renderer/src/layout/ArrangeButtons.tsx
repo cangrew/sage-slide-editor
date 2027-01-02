@@ -1,14 +1,14 @@
-// The inspector's Arrange buttons: align (to the selection or the slide), distribute and match
-// size, the same layout.* commands as Format > Arrange. Each is one undo step; a button is off
-// until enough movable objects are selected for it.
+// The inspector's Arrange buttons: align (to the selection or the slide), distribute, match
+// size, group and ungroup, the same layout.* commands as Format > Arrange, Group and Ungroup.
+// Each is one undo step; a button is off until the selection suits it.
 import type { ReactNode } from 'react';
 import {
-  ALIGN_EDGE_LABELS, ALIGN_EDGES, inspectorArrangeCount, layoutCommand, minObjects,
+  ALIGN_EDGE_LABELS, ALIGN_EDGES, canGroup, canUngroup, inspectorArrangeCount, layoutCommand, minObjects,
   type AlignTarget, type DistributeAxis, type LayoutCommand, type MatchDimension,
 } from '../../../shared/commands/layout.ts';
 import { send, useAppState } from '../store.ts';
 import { Row } from '../thumbs/inspector-controls.tsx';
-import { AlignIcon, DistributeIcon, MatchIcon } from '../thumbs/icons.tsx';
+import { AlignIcon, DistributeIcon, GroupIcon, MatchIcon, UngroupIcon } from '../thumbs/icons.tsx';
 
 interface ArrangeButton { command: LayoutCommand; title: string; icon: ReactNode }
 
@@ -38,17 +38,37 @@ function ButtonRow({ label, buttons, count }: { label: string; buttons: readonly
   );
 }
 
+/** Group wraps the set in one x-group div; Ungroup removes the one selected div. Each is off when the menu item is. */
+function GroupRow() {
+  const s = useAppState();
+  const buttons = [
+    { title: 'Group', type: 'layout.group', enabled: canGroup(s), icon: <GroupIcon /> },
+    { title: 'Ungroup', type: 'layout.ungroup', enabled: canUngroup(s), icon: <UngroupIcon /> },
+  ] as const;
+  return (
+    <Row label="Group">
+      <span className="insp-toggles">
+        {buttons.map((b) => (
+          <button key={b.type} type="button" title={b.title} aria-label={b.title} disabled={!b.enabled}
+            onClick={() => send({ type: b.type })}>{b.icon}</button>
+        ))}
+      </span>
+    </Row>
+  );
+}
+
 /** `movable` is how many selected objects can move; a set also gets align to itself, distribute and match.
  *  Every button is off whenever Format > Arrange is (playing, or a member is an address). */
 export function ArrangeButtons({ movable, multi }: { movable: number; multi: boolean }) {
   const count = inspectorArrangeCount(useAppState(), movable);
-  if (!multi) return <ButtonRow label="To slide" buttons={alignButtons('slide')} count={count} />;
+  if (!multi) return <><ButtonRow label="To slide" buttons={alignButtons('slide')} count={count} /><GroupRow /></>;
   return (
     <>
       <ButtonRow label="Align" buttons={alignButtons('selection')} count={count} />
       <ButtonRow label="To slide" buttons={alignButtons('slide')} count={count} />
       <ButtonRow label="Distribute" buttons={distributeButtons} count={count} />
       <ButtonRow label="Match" buttons={matchButtons} count={count} />
+      <GroupRow />
     </>
   );
 }

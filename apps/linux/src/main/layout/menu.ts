@@ -2,11 +2,10 @@
 // Group and Ungroup. Each item is enabled when the canvas takes edits and enough objects are selected for it.
 import type { MenuItemConstructorOptions } from 'electron';
 import {
-  ALIGN_EDGES, ALIGN_EDGE_LABELS, arrangeCount, layoutCommand, minObjects, type AlignTarget, type LayoutCommand,
+  ALIGN_EDGES, ALIGN_EDGE_LABELS, arrangeCount, canGroup, canUngroup, layoutCommand, minObjects, type AlignTarget, type LayoutCommand,
 } from '../../shared/commands/layout.ts';
 import type { AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
-import { canGroup, canUngroup } from './group-controller.ts';
 
 export function layoutMenu(host: MenuHost, s: AppState): MenuExtras {
   const n = arrangeCount(s);

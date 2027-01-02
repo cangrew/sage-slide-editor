@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import type { ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import { canGroup, canUngroup } from '../../shared/commands/layout.ts';
 import { selectedIds, type AppState } from '../../shared/state.ts';
 import type { Store } from '../state/store.ts';
 import { describeIds } from '../build/controller.ts';
@@ -24,17 +25,6 @@ export interface GroupControllerOptions {
   apply: (op: EditOp) => Promise<EditResult | undefined>;
   /** Selects `ids` once the canvas reloads; returns its cancel. */
   selectAfterReload: (ids: readonly string[]) => () => void;
-}
-
-/** Group can run: an editable, paused canvas with two or more objects selected. */
-export function canGroup(s: AppState): boolean {
-  return s.editing.canEdit && !s.playback.playing && selectedIds(s.editing).length >= 2;
-}
-
-/** Ungroup can run: an editable, paused canvas with one div selected. */
-export function canUngroup(s: AppState): boolean {
-  const o = s.editing.selection;
-  return s.editing.canEdit && !s.playback.playing && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
 }
 
 const num = z.number(); // zod 4 numbers are finite

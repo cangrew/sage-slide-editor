@@ -1,8 +1,11 @@
 // The inspector's Arrange buttons and the Format > Arrange menu share one rule for how many
 // objects each command needs and one mapping to the layout.* command they send.
 import { describe, expect, it } from 'vitest';
+import { canvasObject } from '@sage/app-core/inspector-canvas';
 import { commandSchema } from '../src/shared/commands.ts';
-import { arrangeCount, inspectorArrangeCount, layoutCommand, minObjects, type LayoutCommand } from '../src/shared/commands/layout.ts';
+import {
+  arrangeCount, canGroup, canUngroup, inspectorArrangeCount, layoutCommand, minObjects, type LayoutCommand,
+} from '../src/shared/commands/layout.ts';
 import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
 
 const alignSlide: LayoutCommand = { kind: 'align', edge: 'center', to: 'slide' };
@@ -44,5 +47,22 @@ describe('arrange buttons', () => {
       { type: 'layout.matchSize', dimension: 'size' },
     ]);
     for (const c of sent) expect(commandSchema.safeParse(c).success).toBe(true);
+  });
+});
+
+describe('group buttons', () => {
+  const single = (tag: string): AppState => ({
+    ...initialState,
+    editing: { ...initialState.editing, canEdit: true, selection: canvasObject({ id: 'stations', tag }), multi: [] },
+  });
+
+  it('share the menu rule: Group for a set, Ungroup for one selected div', () => {
+    expect([canGroup(withSet(['need1', 'need2'])), canUngroup(withSet(['need1', 'need2']))]).toEqual([true, false]);
+    expect([canGroup(single('div')), canUngroup(single('div')), canUngroup(single('p'))]).toEqual([false, true, false]);
+    expect(canGroup(withSet(['need1', 'need2'], true))).toBe(false);
+  });
+
+  it('send layout commands the main process accepts', () => {
+    for (const type of ['layout.group', 'layout.ungroup']) expect(commandSchema.safeParse({ type }).success).toBe(true);
   });
 });

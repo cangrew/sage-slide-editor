@@ -1,4 +1,4 @@
-// Layout tools: align, distribute and match size over the editing selection (or the slide).
+// Layout tools: align, distribute, match size, group and ungroup over the editing selection (or the slide).
 // This feature's commands (validated by the main process before they run); each acts on the
 // current editing selection, which main owns.
 import { z } from 'zod';
@@ -57,3 +57,14 @@ export function arrangeCount(s: AppState): number {
 
 /** The inspector's count: its `movable` members, or 0 whenever the menu's arrange items are off. */
 export const inspectorArrangeCount = (s: AppState, movable: number): number => Math.min(movable, arrangeCount(s));
+
+/** Group can run: an editable, paused canvas with two or more objects selected. */
+export function canGroup(s: AppState): boolean {
+  return s.editing.canEdit && !s.playback.playing && selectedIds(s.editing).length >= 2;
+}
+
+/** Ungroup can run: an editable, paused canvas with one div selected. */
+export function canUngroup(s: AppState): boolean {
+  const o = s.editing.selection;
+  return s.editing.canEdit && !s.playback.playing && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
+}
