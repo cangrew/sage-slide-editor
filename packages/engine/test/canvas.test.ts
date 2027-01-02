@@ -1056,3 +1056,63 @@ describe('preview (opts.build)', () => {
     await q.close();
   });
 });
+
+describe('build info (activeRoot, stack, paint)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('reports the visible scene as the active root on a 2-scene page', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="opacity:0"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('s2').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // both show: the one on top
+    await C(p, `document.getElementById('s1').style.opacity = '0'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.display = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBeNull();
+    await p.close();
+  });
+
+  it('stack reports the siblings with their inline z or auto', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('b').style.zIndex = '2'`);
+    const s = await C(p, `SageCanvas.stack('b')`) as { id: string; z: number | string; position: string }[];
+    expect(s.map((x) => x.id)).toEqual(['a', 'b', 'ghost', 'h', 'p', 'blk', 'card', 's1>div:5', 'wrap']);
+    expect(s[0]).toEqual({ id: 'a', z: 'auto', position: 'absolute' });
+    expect(s[1]).toEqual({ id: 'b', z: 2, position: 'absolute' });
+    expect(await C(p, `SageCanvas.stack('card>div.ttl')`)).toEqual([
+      { id: 'card>div.cap', z: 'auto', position: 'static' }, { id: 'card>div.ttl', z: 'auto', position: 'static' }, { id: 'card>div.dsc', z: 'auto', position: 'static' },
+    ]);
+    expect(await C(p, `SageCanvas.stack('nope')`)).toBeNull();
+    await p.close();
+  });
+
+  it('info reports cls, made, paint and root under opts.build only', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
+      Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
+    const a = await C(p, `SageCanvas.info('a')`) as Msg;
+    expect(a).toMatchObject({ cls: 'x-box hot', made: 'app', root: 's1',
+      paint: { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 } });
+    expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
+    expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
+    expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    const plain = await C(q, `SageCanvas.info('a')`) as Msg;
+    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    await q.close();
+  });
+
+  it('paint radius resolves percentages to px and is null for an elliptical corner', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const radius = async (css: string) => {
+      await C(p, `Object.assign(document.getElementById('b').style, ${css})`);
+      return ((await C(p, `SageCanvas.info('b')`)) as { paint: { radius: number | null } }).paint.radius;
+    };
+    expect(await radius(`{ width: '96px', height: '96px', borderRadius: '50%' }`)).toBe(48);
+    expect(await radius(`{ width: '200px', height: '100px', borderRadius: '50%' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
+    await p.close();
+  });
+});
