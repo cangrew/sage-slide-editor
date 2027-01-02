@@ -73,4 +73,15 @@ describe('validate: one positive and one negative per code', () => {
     expect(find(codes(ab), 'first-owner-opacity')).toEqual([]);
     expect(find(codes(ba), 'first-owner-opacity')).toHaveLength(1);
   });
+
+  it('reports an unmatched build selector once per step, at the step in talk.json', () => {
+    const nope = [{ sel: '#nope', effect: 'in', t: 0 }];
+    const t = mini(spineOf([{ id: 'c', scene: 'scenes/c.html', beats: [{ id: 'y', hold: 1, builds: nope }, { id: 'z', hold: 1, builds: nope }] as never }]),
+      { 'scenes/c.html': SCENE }, A);
+    const ds = find(codes(t), 'selector-no-match');
+    expect(ds).toMatchObject([{ beat: 'c.y', file: 'talk.json' }, { beat: 'c.z', file: 'talk.json' }]);
+    // each points at its own step object, whose first member is the selector
+    for (const d of ds) expect(t.spineFile!.text.split('\n').slice(d.line! - 1, d.line! + 1).join('\n')).toMatch(/\{\s+"sel": "#nope"/);
+    expect(ds[0]!.line).not.toBe(ds[1]!.line);
+  });
 });

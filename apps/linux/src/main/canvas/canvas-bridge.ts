@@ -1,6 +1,7 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
 import { canvasCommand, canvasCommandValue, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject } from '@sage/app-core/inspector-canvas';
+import type { LoweredCall } from '@sage/app-core/preset-protocol';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
@@ -58,6 +59,17 @@ export class CanvasBridge {
     const r = await this.safe('if (!window.SageCanvas || !SageCanvas.on) return null; const m = SageCanvas.takeText(); return m ? JSON.stringify(m) : null;');
     if (typeof r !== 'string') return undefined;
     try { return parseCanvasMessage({ kind: 'canvas', ...(JSON.parse(r) as object) }); } catch { return undefined; }
+  }
+
+  /** Plays lowered anim calls on the element `key` names, without touching the film; true when started. */
+  async preview(key: string, calls: readonly LoweredCall[], loop = false): Promise<boolean> {
+    const body = 'return !!(window.SageCanvas && SageCanvas.on && SageCanvas.preview(key, calls, { loop }));';
+    return (await this.safe(body, { key, calls, loop })) === true;
+  }
+
+  /** Ends a running preview; true when one was running. */
+  async stopPreview(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.stopPreview && SageCanvas.stopPreview());')) === true;
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {

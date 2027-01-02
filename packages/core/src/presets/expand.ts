@@ -24,6 +24,8 @@ export interface LoweredCall {
   kind: Preset['category'];
   /** opacity is scaled by the inline opacity, rotate adds to it, scale multiplies it. */
   rel: RelativeProp[];
+  /** Effect options (x, y, scale, blur) an effect step passes to B.in or B.out. */
+  opts?: Readonly<Record<string, unknown>>;
 }
 
 export interface ExpandOptions { params?: Readonly<Record<string, unknown>>; dur?: number }

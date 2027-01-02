@@ -3,7 +3,7 @@
   "id": 30,
   "result": {
     "presets": [
-      { "id": "fly-in", "scope": "builtin", "name": "Fly In", "category": "entrance", "dur": 0.6, "description": "Slides in from one side while fading up." },
+      { "id": "fly-in", "scope": "builtin", "name": "Fly In", "category": "entrance", "dur": 0.6, "description": "Flies in from one side." },
       { "id": "pulse", "scope": "talk", "name": "Pulse", "category": "emphasis", "dur": 0.4, "made": "claude" },
       { "id": "wipe-out", "scope": "library", "name": "Wipe Out", "category": "exit", "dur": 0.5, "path": "/home/ada/.local/share/sage-talk/presets/wipe-out.sagepreset" }
     ],
