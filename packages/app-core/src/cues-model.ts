@@ -5,7 +5,7 @@
 // keeps them in step.
 
 import type { Cue } from './cues-protocol.ts';
-import type { EditArgs, EditOp } from './edit-protocol.ts';
+import { FORBIDDEN_KEYS, type EditArgs, type EditOp } from './edit-protocol.ts';
 
 type CueLock = NonNullable<Cue['lock']>;
 type CueKey = NonNullable<Cue['key']>;
@@ -75,7 +75,7 @@ const OPT_NAME = /^[A-Za-z_$][\w$]*$/;
 
 /** Sets one option key; null removes it. A NaN would serialize as null, so numbers must be finite. */
 export function setOpt(cue: Cue, name: string, value: CueOptValue): EditOp {
-  if (!OPT_NAME.test(name)) throw new Error(`${JSON.stringify(name)} is not an option name`);
+  if (!OPT_NAME.test(name) || FORBIDDEN_KEYS.includes(name)) throw new Error(`${JSON.stringify(name)} is not an option name`);
   const v = typeof value === 'number' ? finite(name, value) : value;
   return setCue(cue, { opts: { [name]: v } });
 }
