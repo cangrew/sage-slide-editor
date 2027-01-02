@@ -286,8 +286,8 @@ function themeTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_theme_apply',
-      description: 'Applies a library theme to this talk (by id, name, or the absolute path of a .talktheme): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
-      shape: { theme: z.string().describe('Theme id, name, or absolute .talktheme path') },
+      description: 'Applies a library theme to this talk (by id or name, or the absolute path of a .talktheme inside the talk or one of its materials folders): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
+      shape: { theme: z.string().describe('Theme id or name, or an absolute .talktheme path inside the talk or its materials folders') },
       handler: run(async (t, args) => {
         const key = String(args.theme ?? '').trim();
         // A path is read only inside the talk or its materials; library themes go by id or name.

@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addAsset } from '../src/build/assets.ts';
 import { ClaudeBridge, type BridgeHost } from '../src/claude/bridge.ts';
 import { contextPreamble } from '../src/claude/context.ts';
-import { decide } from '../src/claude/policy.ts';
+import { PermissionStore, decide } from '../src/claude/policy.ts';
 import { talkTools, type ToolContext } from '../src/claude/tools.ts';
-import { ClaudeTurnRecorder, FILE_CAP, LOG_BYTES, logTurn, turnParams } from '../src/claude/turn.ts';
+import { ClaudeTurnRecorder, FILE_CAP, LOG_BYTES, LOG_TOTAL, TURN_CAP, logTurn, turnParams } from '../src/claude/turn.ts';
 import { applyEdit } from '../src/edit.ts';
 import type { EditParams, EditResult } from '../src/protocol.ts';
 import type { Themer } from '../src/themes/index.ts';
@@ -133,6 +133,10 @@ describe('Claude surface: refused without writing', () => {
       ['Write', `linked/${Array.from({ length: 45 }, (_, i) => `d${i}`).join('/')}/x.js`], ['Write', 'loop/x.js']] as const) {
       expect(decide(tool, { file_path: file, path: file, content: 'x' }, ctx).kind, `${tool} ${file}`).toBe('ask');
     }
+    for (const pattern of ['/etc/**', `${outside}/*`, '../outside/*', '*/../../outside/*', 'linked/**']) {
+      expect(decide('Glob', { pattern }, ctx).kind, `Glob ${pattern}`).toBe('ask');
+    }
+    expect(decide('Glob', { pattern: 'scenes/**/*.html' }, ctx).kind).toBe('allow');
     fs.copyFileSync(path.join(root, 'assets', fs.readdirSync(path.join(root, 'assets')).find((f) => f.endsWith('.png'))!), path.join(outside, 'a.png'));
     fs.symlinkSync(path.join(outside, 'a.png'), path.join(root, 'assets', 'link.png'));
     const themer = { find: vi.fn(), apply: vi.fn() } as unknown as Themer;
@@ -144,6 +148,20 @@ describe('Claude surface: refused without writing', () => {
       () => call('talk_theme_apply', { theme: path.join(outside, 'x.talktheme') }),
     ]);
     expect(themer.find).not.toHaveBeenCalled();
+  });
+
+  it('control files inside the talk (.sage, .git, .claude) are never written without the person', () => {
+    const { root } = talk();
+    const before = snapshot(root);
+    const ctx = { talkRoot: root, readRoots: [root], rules: [{ tool: 'Write', prefix: root }] };
+    const grant = '{"rules":[{"tool":"Bash"}]}';
+    for (const file of ['.sage/permissions.json', '.sage/session.json', '.git/hooks/pre-commit', '.claude/settings.json']) {
+      expect(decide('Write', { file_path: file, content: grant }, ctx).kind, file).toBe('ask');
+    }
+    expect(snapshot(root)).toEqual(before);
+    fs.mkdirSync(path.join(root, '.sage'), { recursive: true });
+    fs.writeFileSync(PermissionStore.file(root), grant.replace(']', ',{"tool":"Write"},{"tool":"Bash","prefix":"ls"}]'));
+    expect(new PermissionStore(root).rules).toEqual([{ tool: 'Bash', prefix: 'ls' }]);
   });
 
   it('an image copied in from materials passes the assets.add checks: SVG script, handlers and foreignObject', async () => {
@@ -185,6 +203,15 @@ describe('Claude surface: context, turns, permissions and rebase', () => {
     expect(turnParams(1, record, () => null)?.inverse).toEqual({ patches: [], digests: {} });
     const huge = 'y'.repeat(LOG_BYTES + 1);
     expect(logTurn(new Map(), { turn: '1', files: [{ rel: 'a.js', before: 'a', after: huge }], excluded: [] }).get('a.js') ?? []).toEqual([]);
+    const full = Buffer.alloc(FILE_CAP, 'x');
+    const turn = new ClaudeTurnRecorder(() => full);
+    turn.begin('2');
+    const rels = Array.from({ length: TURN_CAP / (2 * FILE_CAP) + 1 }, (_, i) => `f${i}.js`);
+    rels.forEach((rel) => turn.before(rel));
+    expect(turn.finish(() => Buffer.concat([full.subarray(1), Buffer.from('y')])).excluded).toEqual([{ rel: rels.at(-1), reason: 'tooLarge' }]);
+    const most = 'y'.repeat(LOG_BYTES);
+    const files = Array.from({ length: LOG_TOTAL / LOG_BYTES + 1 }, (_, i) => ({ rel: `g${i}.js`, before: 'a', after: most }));
+    expect([...logTurn(new Map(), { turn: '3', files, excluded: [] }).keys()]).toEqual(files.slice(1).map((f) => f.rel));
   });
 
   it('Bash writes are excluded from the turn inverse, never reverted blindly', () => {
