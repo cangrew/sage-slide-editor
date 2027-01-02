@@ -76,8 +76,9 @@ comparing frames: the step applies from its time inclusive.
 animates, so `B.in` and `B.out` offsets (`x`, `y`) on a rotated element move along its rotated
 axes: a `y: 40` entrance on a 90deg box slides in sideways. Pick the offset in the element's
 own frame, or wrap it and rotate the child. Presets that animate rotate or scale (spin, teeter,
-grow) compose with the static angle through `rel`, so they start from the element's own
-rotation and end there. Only hand-written JS motion (`B.anim`) should animate `transform`,
+grow) compose with the element's static `rotate` and `scale` through `rel`: spin and teeter add
+to the inline angle and grow multiplies the inline scale, so each starts from the element's own
+rotation and scale and ends there. Only hand-written JS motion (`B.anim`) should animate `transform`,
 never the `rotate` property: a `rotate` keyframe replaces the static angle, and through
 `fill: both` it does so before the animation starts and after it ends.
 

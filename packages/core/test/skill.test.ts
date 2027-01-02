@@ -118,6 +118,7 @@ describe('skill v2 files', () => {
     expect(gotchas).toMatch(/rotated\s+axes/);
     for (const p of ['spin', 'teeter', 'grow', 'rel', 'fill: both']) expect(gotchas).toContain(p);
     expect(gotchas).toMatch(/never\s+the\s+`rotate`\s+property/);
+    expect(gotchas).toMatch(/static\s+`rotate`\s+and\s+`scale`\s+through\s+`rel`/);
   });
 
   it('keeps v1 available under legacy/', () => {
