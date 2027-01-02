@@ -1,6 +1,7 @@
 // One navigator row (HoldRow in NavigatorView.swift): a 16:9 thumbnail (a stale one dimmed with
 // a spinner until it is replaced), the hold's number or B, its label, a dot when it was changed
-// (purple for Claude's turn under review, orange for outside the app), and its time. A row asks for its thumbnail whenever it scrolls into view.
+// (purple for Claude's turn under review, orange for outside the app), and its time.
+// A row asks for its thumbnail whenever it scrolls into view.
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { formatClock } from '@sage/app-core/transport';
 import type { Hold } from '@sage/app-core/talk-folder';

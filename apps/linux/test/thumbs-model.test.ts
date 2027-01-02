@@ -3,7 +3,7 @@ import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import { beatMenuItems } from '../src/main/thumbs/beat-menu.ts';
 import type { LastTurnView } from '../src/shared/state/claude.ts';
-import { beatChange, currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { beatChange as badge, claudeBeats, currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily } from '../src/renderer/src/thumbs/inspector-model.ts';
 
 const spine = SpineSnapshot.parse(JSON.stringify({
   chapters: [
@@ -66,9 +66,11 @@ describe('beatMenuItems', () => {
 });
 
 describe('navigator badges', () => {
-  const turn = (status: LastTurnView['status']): LastTurnView => ({
-    turn: 3, status, files: ['scenes/line.html'], beats: ['line.title'], elements: [], excluded: [], reverted: [], conflicts: [],
+  const turn = (status: LastTurnView['status'], more: Partial<LastTurnView> = {}): LastTurnView => ({
+    turn: 3, status, files: ['scenes/line.html'], beats: ['line.title'], elements: [], excluded: [], reverted: [], conflicts: [], ...more,
   });
+  const beatChange = (beat: string | undefined, last: LastTurnView | null, other: ReadonlySet<string>) =>
+    badge(beat, claudeBeats(last, spine.chapters), other);
 
   it('claude wins over other', () => {
     // Arrange
@@ -89,5 +91,19 @@ describe('navigator badges', () => {
     expect(marks).toEqual([undefined, undefined]);
     expect(beatChange('line.title', turn('accepted'), new Set(['line.title']))).toBe('other');
     expect(beatChange('line.title', null, new Set())).toBeUndefined();
+  });
+
+  it('drops the beats only a reverted file touched', () => {
+    // Arrange
+    const partial = turn('review', {
+      files: ['scenes/line.html', 'beats/omt.js'], beats: ['line.title', 'line.years', 'omt.end'], reverted: ['beats/omt.js'],
+    });
+
+    // Act
+    const marks = claudeBeats(partial, spine.chapters);
+
+    // Assert
+    expect([...marks]).toEqual(['line.title', 'line.years']);
+    expect([...claudeBeats({ ...partial, files: [...partial.files, 'talk.json'] }, spine.chapters)]).toEqual(partial.beats);
   });
 });
