@@ -66,6 +66,8 @@
 // the host to delete the selected object, and preview(key, calls, {loop}) plays LoweredCall
 // anim calls on one element without touching the film (fill backwards, so a delay shows the first
 // keyframe: stopPreview, a press or a key ends it, and the element shows its own style again).
+// showPath(id, points, {closed}) draws a motion path's route from the selected element's centre
+// with a ghost marker at each point; hidePath, a deselect or play removes it.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -75,6 +77,8 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const PATH_POINTS = 65; // core presets/path.ts: MAX_SEGMENTS + 1
+  const PATH_COORD = 1e5; // core presets/path.ts: MAX_COORD
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
   const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
@@ -139,6 +143,8 @@
     lastRect: '',
     /** The running preview: {el, anims, loop}. */
     previewing: null,
+    /** The motion path shown for the selection: {key, points, closed}. */
+    path: null,
 
     // --- lifecycle ---------------------------------------------------------------------
 
@@ -181,6 +187,7 @@
         if (this.prev.pause) T.pause = this.prev.pause; else delete T.pause;
       }
       this.prev = null;
+      this.path = null;
       this.overlay?.remove();
       this.overlay = null;
       this.film.classList.remove('sage-canvas-on');
@@ -222,6 +229,7 @@
       if (playing === this.suspended) return;
       this.suspended = playing;
       if (playing) {
+        this.path = null;
         this.stopPreview();
         this.leaveText();
         this.drag = null;
@@ -512,6 +520,7 @@
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      if (id !== this.path?.key) this.path = null;
       this.sel = id;
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
@@ -534,6 +543,7 @@
       if (!el || !id) return false;
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
+      if (this.path?.key === key) this.path = { ...this.path, key: id };
       if (this.hover === key) this.hover = id;
       return true;
     },
@@ -546,7 +556,8 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
+        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>' +
+        `<svg class="sc-path" width="${W}" height="${H}" style="position:absolute;left:0;top:0;overflow:visible;display:none"></svg>`;
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
@@ -564,6 +575,8 @@
         .sage-canvas-overlay .sc-gx, .sage-canvas-overlay .sc-gy { position:absolute; display:none; background:#ffb400; }
         .sage-canvas-overlay .sc-gx { top:0; height:${H}px; width:var(--sc-px); margin-left:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
+        .sage-canvas-overlay .sc-path polyline, .sage-canvas-overlay .sc-path polygon { fill:none; stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 2); stroke-dasharray:calc(var(--sc-px) * 6) calc(var(--sc-px) * 4); }
+        .sage-canvas-overlay .sc-path .sc-pm { fill:rgba(255,255,255,0.6); stroke:var(--sc-accent); stroke-width:var(--sc-px); }
         .sage-canvas-overlay .sc-hud { position:absolute; display:none; white-space:pre; font:500 calc(var(--sc-px) * 11)/1.2 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric:tabular-nums; color:#fff; background:rgba(28,28,30,0.86); padding:calc(var(--sc-px) * 3) calc(var(--sc-px) * 6); border-radius:calc(var(--sc-px) * 4); }
         .film.sage-canvas-on .stage [contenteditable] { outline: none; cursor: text; user-select: text; -webkit-user-select: text; caret-color: #0a84ff; }
         .film.sage-canvas-on .stage { cursor: default; }`;
@@ -592,6 +605,7 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
+      this.drawPath(o.querySelector('.sc-path'), el, k);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
@@ -605,6 +619,62 @@
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this.previewing && !this._selecting) this.reportRect(el);
+    },
+
+    /**
+     * Shows a motion path for #id (selecting it): points are [x, y] stage px relative to the
+     * first point, as core's sampler plays them, drawn from the element's centre with a ghost
+     * marker at each point; closed joins the last point to the first. Deselecting, selecting
+     * another object or playing removes it. True when shown; a refused call clears the old one.
+     */
+    showPath(id, points, opts) {
+      const closed = !!opts?.closed;
+      this.hidePath();
+      if (!this.on || this.suspended || !this.el(id) || !this.validPath(points)) return false;
+      if (id !== this.sel) this.select(id);
+      if (!this.sel) return false;
+      this.path = { key: this.sel, points: points.map(([x, y]) => [x, y]), closed };
+      this.update();
+      return true;
+    },
+
+    /** Removes the motion path. True when one was shown. */
+    hidePath() {
+      if (!this.path) return false;
+      this.path = null;
+      this.update();
+      return true;
+    },
+
+    validPath(points) {
+      const coord = (v) => typeof v === 'number' && Math.abs(v) <= PATH_COORD;
+      return Array.isArray(points) && points.length >= 2 && points.length <= PATH_POINTS &&
+        points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coord));
+    },
+
+    /**
+     * el's box (stage px) at rest: its own script animations (a played path or build) left out.
+     * CSS animations and transitions stay: setting their effect detaches them from their style.
+     */
+    restRect(el) {
+      const css = (a) => (window.CSSAnimation && a instanceof CSSAnimation) || (window.CSSTransition && a instanceof CSSTransition);
+      const anims = (el.getAnimations?.() ?? []).filter((a) => !css(a)), effects = anims.map((a) => a.effect);
+      anims.forEach((a) => { a.effect = null; });
+      try { return this.rectOf(el); } finally { anims.forEach((a, i) => { a.effect = effects[i]; }); }
+    },
+
+    /** Draws the shown path over el (the selection), or hides it. */
+    drawPath(svg, el, k) {
+      const p = this.path;
+      if (!svg) return;
+      if (!p || !el || p.key !== this.sel) { svg.style.display = 'none'; svg.innerHTML = ''; return; }
+      // A translate moves el in its parent's CSS px: a scaled ancestor (a camera) scales the route.
+      const r = this.restRect(el), u = this.unit(el), [x0, y0] = p.points[0];
+      const pts = p.points.map(([x, y]) => [r2(r.x + r.w / 2 + (x - x0) * u), r2(r.y + r.h / 2 + (y - y0) * u)]);
+      const shape = p.closed ? 'polygon' : 'polyline';
+      svg.innerHTML = `<${shape} points="${pts.map((q) => q.join(',')).join(' ')}"></${shape}>` +
+        pts.map(([x, y]) => `<circle class="sc-pm" cx="${x}" cy="${y}" r="${r2(5 / k)}"></circle>`).join('');
+      svg.style.display = 'block';
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
