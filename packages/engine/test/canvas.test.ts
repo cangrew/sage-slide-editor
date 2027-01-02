@@ -1026,3 +1026,131 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('draw-to-place tool mode', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const cursor = (p: Page) => p.evaluate(() => getComputedStyle(document.querySelector('.stage')!).cursor);
+  const hudText = (p: Page) => p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-hud')!.textContent);
+  /** Draws from stage point a to b, holding `keys`; returns the HUD text just before release. */
+  async function draw(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
+    const s = await at(p, ...a), e = await at(p, ...b);
+    for (const k of keys) await p.keyboard.down(k);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
+    await p.mouse.move(e.x, e.y, { steps: 3 });
+    const hud = await hudText(p);
+    await p.mouse.up();
+    for (const k of keys) await p.keyboard.up(k);
+    return hud;
+  }
+  const noSnap = (p: Page) => p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+
+  it('arms with a crosshair, snaps the drawn box to other objects and disarms after one place', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    expect(await cursor(p)).not.toBe('crosshair');
+    await C(p, 'setTool', 'box');
+    expect(await cursor(p)).toBe('crosshair');
+    // the press snaps to #a's right edge (300), the release to #b's top left corner (600, 400)
+    expect(await draw(p, [303, 250], [597, 397])).toBe('W 300   H 150');
+    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'box', root: 's1', box: { left: 300, top: 250, width: 300, height: 150 } }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await cursor(p)).not.toBe('crosshair');
+    await draw(p, [303, 250], [597, 397]); // disarmed: an empty-stage drag places nothing
+    expect((await msgs(p)).filter((m) => m.type === 'place')).toEqual([]);
+    await C(p, 'setTool', 'text'); // a click places a zero box for the host's default size
+    const c = await at(p, 1202, 1000);
+    await p.mouse.click(c.x, c.y);
+    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'text', root: 's1', box: { left: 1202, top: 1000, width: 0, height: 0 } }]);
+    await expect(C(p, 'setTool', 'bogus')).rejects.toThrow('setTool: unknown kind bogus');
+    await p.close();
+  });
+
+  it('squares the box with Shift and draws from the centre with Alt', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    const place = async () => (await msgs(p)).map((m) => m.box);
+    await C(p, 'setTool', 'ellipse');
+    expect(await draw(p, [1200, 150], [1300, 230], ['Shift'])).toBe('W 100   H 100');
+    expect(await place()).toEqual([{ left: 1200, top: 150, width: 100, height: 100 }]);
+    await C(p, 'setTool', 'ellipse');
+    await draw(p, [1200, 150], [1120, 60], ['Shift']); // up and left: the longer side wins
+    expect(await place()).toEqual([{ left: 1110, top: 60, width: 90, height: 90 }]);
+    await C(p, 'setTool', 'box');
+    expect(await draw(p, [1200, 500], [1250, 530], ['Alt'])).toBe('W 100   H 60');
+    expect(await place()).toEqual([{ left: 1150, top: 470, width: 100, height: 60 }]);
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 500], [1250, 530], ['Alt', 'Shift']);
+    expect(await place()).toEqual([{ left: 1150, top: 450, width: 100, height: 100 }]);
+    await p.close();
+  });
+
+  it('disarms on Escape, posting tool null, and keeps the selection', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'a');
+    await msgs(p);
+    await C(p, 'setTool', 'image');
+    await p.keyboard.press('Escape');
+    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await C(p, 'selection')).toBe('a');
+    expect(await cursor(p)).not.toBe('crosshair');
+    const c = await at(p, 700, 500); // clicks select again
+    await p.mouse.click(c.x, c.y);
+    expect((await msgs(p)).map((m) => [m.type, m.id])).toEqual([['select', 'b']]);
+    await p.close();
+  });
+
+  it('places into the visible scene under the press', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    await p.evaluate(() => {
+      document.getElementById('s1')!.style.display = 'none';
+      const s2 = document.createElement('div');
+      s2.className = 'scene';
+      s2.id = 's2';
+      s2.style.cssText = 'position:absolute;inset:0';
+      document.querySelector('.stage')!.prepend(s2);
+    });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]);
+    expect((await msgs(p)).map((m) => [m.type, m.root])).toEqual([['place', 's2']]);
+    await p.close();
+  });
+
+  it('posts a zero box for a draw that snaps one side to nothing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 542], [1400, 538]); // both corners snap to the y=540 centre guide
+    const [m] = await msgs(p);
+    expect([m?.type, m?.box]).toEqual(['place', expect.objectContaining({ top: 540, width: 0, height: 0 })]);
+    await p.close();
+  });
+
+  it('refuses a draw outside every visible scene and disarms', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('s1')!.style.display = 'none'; });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: null, reason: 'no-scene' }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await p.close();
+  });
+
+  it('disarms when text editing begins and on disable', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'h');
+    await C(p, 'setTool', 'box');
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    await p.keyboard.press('Escape'); // commits the edit
+    expect(await p.evaluate(() => !!(window as any).SageCanvas.editing)).toBe(false);
+    await C(p, 'setTool', 'box');
+    await p.evaluate(() => { const w = window as any; w.SageCanvas.disable(); w.SageCanvas.enable({ build: true, post: (m: unknown) => w.__msgs.push(m) }); });
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await cursor(p)).not.toBe('crosshair');
+    await p.close();
+  });
+});
