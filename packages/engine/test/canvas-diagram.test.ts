@@ -591,6 +591,15 @@ describe('line endpoint handles and path/g scale (C2.9)', () => {
     await p.close();
   });
 
+  it('a corner drag on a path under 1 stage px thick leaves its thin axis unscaled', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<path d="M10 40 L30 40.125" stroke="#000" stroke-width="4"/>'));
+    await enter(p, 180, 260);
+    await pull(p, await handle(p, 'se'), 40, 0); // 0.5 stage px tall: the 1 px clamp would double it
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path:1', attrs: { transform: 'matrix(1.5 0 0 1 -5 0)' } }]);
+    await p.close();
+  });
+
   it('a corner scale merges into the part\'s transform as one value, and a dashed part asks for a reload', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => { const el = document.querySelector('#dia svg > path') as SVGElement; el.setAttribute('transform', 'translate(10 5)'); el.style.strokeDasharray = '80'; });

@@ -93,6 +93,7 @@
     circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
   /** The parts a move places by a merged transform instead (C2.8). */
   const SVG_BY_TRANSFORM = new Set(['path', 'polyline', 'polygon', 'g']);
+  const SVG_MIN_SCALE_PX = 1; // resizeTo never sizes an axis below 1 stage px
   /** The attributes that size a part, by tag: its handles rewrite them with the box's place (C2.4). */
   const SVG_SIZE = { rect: ['x', 'y', 'width', 'height'], image: ['x', 'y', 'width', 'height'],
     ellipse: ['cx', 'cy', 'rx', 'ry'], circle: ['cx', 'cy', 'r'] };
@@ -506,8 +507,10 @@
      */
     svgScaleAttrs(el, transform, R, r) {
       const g = this.geom(), mp = DOMMatrix.fromMatrix(el.parentNode.getScreenCTM()); // an SVGMatrix does not multiply a DOMMatrix
-      const sx = R.w > 0 ? r.width / R.w : 1, sy = R.h > 0 ? r.height / R.h : 1;
-      const ox = R.w > 0 ? r.left : R.x, oy = R.h > 0 ? r.top : R.y; // an axis with no extent cannot scale, so it keeps its place
+      // an axis thinner than resizeTo's 1 px clamp cannot scale (the clamp alone would grow it), so it keeps its place
+      const canX = R.w >= SVG_MIN_SCALE_PX, canY = R.h >= SVG_MIN_SCALE_PX;
+      const sx = canX ? r.width / R.w : 1, sy = canY ? r.height / R.h : 1;
+      const ox = canX ? r.left : R.x, oy = canY ? r.top : R.y;
       const c = new DOMMatrix().translate(g.x + ox * g.k, g.y + oy * g.k).scale(sx, sy).translate(-(g.x + R.x * g.k), -(g.y + R.y * g.k));
       return this.svgPrepend(transform, mp.inverse().multiply(c).multiply(mp));
     },
