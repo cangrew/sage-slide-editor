@@ -2,10 +2,13 @@
 // bytes inside the target range change, and apply-then-inverse restores the original.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { deleteElement, insertChildPatch, insertElement, patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
-import { applyPatches, type Edit } from '../src/patch.ts';
+import { applyPatches, makeEdit, type Edit } from '../src/patch.ts';
+import { ISSTA } from './helpers.ts';
 
 const ws = fc.constantFrom(' ', '  ', '\t', '\n', '\n\t\t', ' \n  ', '\r\n ');
 const optWs = fc.constantFrom('', ' ', '\n', '\t');
@@ -152,5 +155,152 @@ describe('setAttr', () => {
     expect(() => setAttr(file('<p id="a">x</p>'), 'a', 'x y', 'v')).toThrow(/bad attribute name/);
     expect(() => setAttr(file('<p id="a" hidden title="hidden" hidden>x</p>'), 'a', 'hidden', null)).toThrow(/repeats the hidden/);
     expect(setAttr(file('<p id="a" hidden title="hidden">x</p>'), 'a', 'hidden', null).patches).toHaveLength(1);
+  });
+});
+
+describe('deleteElement', () => {
+  const del = (text: string, id: string) => {
+    const e = deleteElement(file(text), id);
+    const out = applyPatches(text, e.patches);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+    return out;
+  };
+  it('removes an inline element and only its range', () => {
+    expect(del('<div class="scene" id="s"><p>a <b id="x">b</b> c</p></div>', 'x')).toBe('<div class="scene" id="s"><p>a  c</p></div>');
+  });
+  it('removes an element on its own line together with that line', () => {
+    const text = '<div class="scene" id="s">\n  <p id="a">a</p>\n  <p id="x" style="left:1px">x</p>\r\n  <p id="b">b</p>\n</div>\n';
+    expect(del(text, 'x')).toBe('<div class="scene" id="s">\n  <p id="a">a</p>\n  <p id="b">b</p>\n</div>\n');
+  });
+  it('keeps the line when something else shares it', () => {
+    const text = '<div class="scene" id="s">\n  <p id="x">x</p> <p id="b">b</p>\n</div>';
+    expect(del(text, 'x')).toBe('<div class="scene" id="s">\n   <p id="b">b</p>\n</div>');
+  });
+  it('removes a void <img> and a self-closing <rect/> inside an svg', () => {
+    const text = '<div class="scene" id="s">\n  <img id="i" src="a.png">\n  <svg viewBox="0 0 9 9"><rect id="r" x="1"/><path id="p" d="M0 0"/></svg>\n</div>';
+    expect(del(text, 'i')).toBe('<div class="scene" id="s">\n  <svg viewBox="0 0 9 9"><rect id="r" x="1"/><path id="p" d="M0 0"/></svg>\n</div>');
+    expect(del(text, 'r')).toBe('<div class="scene" id="s">\n  <img id="i" src="a.png">\n  <svg viewBox="0 0 9 9"><path id="p" d="M0 0"/></svg>\n</div>');
+  });
+  it('removes an element with its children', () => {
+    const text = '<div class="scene" id="s">\n  <div id="card"\n    class="c">\n    <h2 id="t">T</h2>\n    <p>body <i>x</i></p>\n  </div>\n  <p id="b">b</p>\n</div>';
+    const out = del(text, 'card');
+    expect(out).toBe('<div class="scene" id="s">\n  <p id="b">b</p>\n</div>');
+    expect(sceneElements(out).map((e) => e.id)).toEqual(['s', 'b']);
+  });
+  it('is one patch whose inverse is exact on a real scene', () => {
+    const text = '  <!-- c -->\n  <div class="scene" id="c3">\n    <div class="eyebrow" id="c3-eye" data-a style="position:absolute;left:120px">Eye</div>\n    <div id="rep">r</div>\n  </div>\n';
+    const e = deleteElement(file(text), 'c3-eye');
+    expect(e.patches).toHaveLength(1);
+    expect(applyPatches(applyPatches(text, e.patches), e.inverse)).toBe(text);
+  });
+  it('refuses the scene root, unknown ids and duplicate ids', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => deleteElement(file('<div class="scene center" id="s"><p id="a">a</p></div>'), 's'))).toBe('scene-root');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p></div>'), 'b'))).toBe('no-element');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p><p id="a">b</p></div>'), 'a'))).toBe('duplicate-element');
+  });
+  it('refuses an element that contains a scene root', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const text = '<section id="w">\n  <div class="scene" id="s"><p id="a">a</p></div>\n</section>';
+    expect(code(() => deleteElement(file(text), 'w'))).toBe('scene-root');
+    expect(code(() => deleteElement(file('<div id="w"><div><div class="scene" id="s">in</div></div></div>'), 'w'))).toBe('scene-root');
+    expect(del(text, 'a')).toBe('<section id="w">\n  <div class="scene" id="s"></div>\n</section>');
+  });
+  it('refuses a misnested element whose source range does not match its subtree', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><b id="x"><i>q</b>z</i></div>'), 'x'))).toBe('misnested');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><i id="y">q<b>r</i>z</b></div>'), 'y'))).toBe('misnested');
+    expect(del('<div class="scene" id="s"><b id="x"><i>q</i></b>z</div>', 'x')).toBe('<div class="scene" id="s">z</div>');
+  });
+});
+
+describe('insertElement', () => {
+  const box = { x: 100, y: 200, w: 300, h: 80 };
+  const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+  const tools = () => file(readFileSync(path.join(ISSTA, 'scenes/tools.html'), 'utf8'));
+
+  it('appends an x-box to #c5 at the last child\'s indentation and the inverse is exact', () => {
+    const scene = tools();
+    const e = insertElement(scene, { kind: 'box', root: 'c5', id: 'nb', box });
+    const out = applyPatches(scene.text, e.patches);
+    const els = sceneElements(out);
+    const nb = els.find((x) => x.id === 'nb')!;
+    expect(nb.attrs.get('class')).toBe('x-box');
+    expect(nb.attrs.get('data-made')).toBe('app');
+    const c5 = els.findIndex((x) => x.id === 'c5');
+    const kids = els.filter((x) => x.parent === c5);
+    expect(kids[kids.length - 1]).toBe(nb);
+    const lineStart = out.lastIndexOf('\n', nb.loc.startOffset - 1) + 1;
+    const prev = kids[kids.length - 2]!;
+    const prevStart = out.lastIndexOf('\n', prev.loc.startOffset - 1) + 1;
+    expect(out.slice(lineStart, nb.loc.startOffset)).toBe(out.slice(prevStart, prev.loc.startOffset));
+    expect(applyPatches(out, e.inverse)).toBe(scene.text);
+  });
+
+  it('writes data-made="claude" when made is claude', () => {
+    const scene = tools();
+    const out = applyPatches(scene.text, insertElement(scene, { kind: 'text', root: 'c5', id: 'nt', box, text: 'hi', made: 'claude' }).patches);
+    expect(sceneElements(out).find((x) => x.id === 'nt')!.attrs.get('data-made')).toBe('claude');
+  });
+
+  it('puts the first child of an empty root at its indentation plus one unit', () => {
+    const text = '<main>\n  <div class="scene" id="r"></div>\n</main>\n';
+    const e = insertElement(file(text), { kind: 'box', root: 'r', id: 'b', box });
+    const out = applyPatches(text, e.patches);
+    expect(out).toMatch(/^<main>\n {2}<div class="scene" id="r">\n {4}<div class="x-box" id="b"[^\n]*<\/div>\n {2}<\/div>\n<\/main>\n$/);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+  });
+
+  it('inserts at an index in the middle, on its own line or inline when siblings share a line', () => {
+    const text = '<div class="scene" id="r">\n  <p id="a">a</p>\n  <p id="b">b</p>\n</div>';
+    const out = applyPatches(text, insertElement(file(text), { kind: 'box', root: 'r', id: 'n', box, index: 1 }).patches);
+    expect(sceneElements(out).filter((x) => x.parent === 0).map((x) => x.id)).toEqual(['a', 'n', 'b']);
+    expect(out).toMatch(/<\/p>\n {2}<div class="x-box" id="n"[^\n]*<\/div>\n {2}<p id="b">/);
+    const flat = '<div class="scene" id="r"><p id="a">a</p><p id="b">b</p></div>';
+    const e = makeEdit({ [file(flat).path]: flat }, [insertChildPatch(file(flat), sceneElements(flat)[0]!, '<i></i>', 1)]);
+    expect(applyPatches(flat, e.patches)).toBe('<div class="scene" id="r"><p id="a">a</p><i></i><p id="b">b</p></div>');
+    expect(code(() => insertChildPatch(file(flat), sceneElements(flat)[0]!, '<i></i>', 3))).toBe('bad-index');
+  });
+
+  it('refuses a root that is not a .scene in this file, and an id already taken', () => {
+    const scene = tools();
+    expect(code(() => insertElement(scene, { kind: 'box', root: 'tin', id: 'n', box }))).toBe('no-root');
+    expect(code(() => insertElement(scene, { kind: 'box', root: 'nope', id: 'n', box }))).toBe('no-root');
+    expect(code(() => insertElement(scene, { kind: 'box', root: 'c5', id: 'tin', box }))).toBe('duplicate-id');
+  });
+
+  it('refuses an empty id, an id with whitespace and an id that reads as an address', () => {
+    const scene = tools();
+    for (const id of ['', 'x y', 'x\ty', 'x>y']) {
+      expect(code(() => insertElement(scene, { kind: 'box', root: 'c5', id, box }))).toBe('bad-id');
+    }
+  });
+
+  it('refuses a script or remote image src and keeps a local one', () => {
+    const scene = tools();
+    const img = (src: string) => () => insertElement(scene, { kind: 'image', root: 'c5', id: 'ni', box, src });
+    for (const src of ['javascript:alert(1)', ' JaVaScript:alert(1)', 'java\tscript:alert(1)', 'vbscript:msgbox', 'data:text/html,<script>1</script>', 'https://x.test/a.png']) {
+      expect(code(img(src))).toBe('unsafe-attr');
+    }
+    const out = applyPatches(scene.text, img('assets/a.png')().patches);
+    expect(sceneElements(out).find((x) => x.id === 'ni')!.attrs.get('src')).toBe('assets/a.png');
+  });
+
+  it('refuses to insert after a sibling whose end tag is implied, but not after a void or self-closed one', () => {
+    const open = '<div class="scene" id="r">\n  <p id="a">a\n</div>';
+    expect(code(() => insertElement(file(open), { kind: 'box', root: 'r', id: 'n', box }))).toBe('no-end-tag');
+    for (const text of ['<div class="scene" id="r">\n  <img id="a" src="a.png">\n</div>', '<div class="scene" id="r">\n  <svg id="a"><rect/></svg>\n</div>']) {
+      const out = applyPatches(text, insertElement(file(text), { kind: 'box', root: 'r', id: 'n', box }).patches);
+      expect(sceneElements(out).filter((x) => x.parent === 0).map((x) => x.id)).toEqual(['a', 'n']);
+    }
+    const svg = '<svg id="s"><rect id="a"/></svg>';
+    const out = applyPatches(svg, [insertChildPatch(file(svg), sceneElements(svg)[0]!, '<rect id="b"/>')]);
+    expect(sceneElements(out).filter((x) => x.parent === 0).map((x) => x.id)).toEqual(['a', 'b']);
+  });
+
+  it('refuses a parent that is not an element of this file', () => {
+    const other = '<x>\n<div id="q"></div>\n</x>';
+    const scene = file('<div class="scene" id="r">\n  <p id="a">a</p>\n</div>');
+    expect(code(() => insertChildPatch(scene, sceneElements(other)[1]!, '<i></i>'))).toBe('stale-path');
   });
 });
