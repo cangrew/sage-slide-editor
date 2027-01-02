@@ -43,6 +43,7 @@
       this.anims = [];
       this.tweens = [];
       this.owned = new WeakMap();
+      this.typed = new WeakMap(); // element -> its full text, for the editor's type preview
       this.t = 0;
       this.playing = false;
       this.stopAt = null;
@@ -117,6 +118,7 @@
     type(sel, t, dur, { cursor = false } = {}) {
       this.els(sel).forEach((el) => {
         const full = el.textContent;
+        this.typed.set(el, full);
         this.tween(t, dur, (p) => {
           if (p <= 0) { el.textContent = ''; return; }
           const n = Math.round(full.length * p);

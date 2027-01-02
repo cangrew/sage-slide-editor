@@ -76,6 +76,11 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const PREVIEW_FNS = new Set(['anim', 'draw', 'type']);
+  /** An animation's progress before its easing, 0 to 1 (talk.js type is linear whatever the call's ease). */
+  const linearProgress = (anim) => {
+    const { localTime, delay, duration } = anim.effect.getComputedTiming();
+    return localTime == null ? 0 : Math.min(1, Math.max(0, (localTime - delay) / duration));
+  };
   const GEOMETRY = 'path, line, polyline, polygon, rect, circle, ellipse';
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
@@ -610,7 +615,7 @@
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
-      if (!this.suspended && !this._selecting) this.reportRect(el);
+      if (!this.suspended && !this._selecting && !this.previewing) this.reportRect(el); // not on a preview's cut text
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -1066,17 +1071,17 @@
         fill: 'none',
         easing: Object.hasOwn(EASE, ease) ? EASE[ease] : ease,
       });
+      const rel = new Set(call.rel ?? []);
       if (call.fn === 'draw') {
         const paths = targets.flatMap((t) => (t instanceof SVGGeometryElement ? [t] : [...t.querySelectorAll(GEOMETRY)]));
-        return paths.map((t, i) => this.previewDraw(t, call.kf, timing(i), ctx.restores));
+        return paths.map((t, i) => this.previewDraw(t, call.kf, rel, timing(i), ctx.restores));
       }
-      if (call.fn === 'type') return targets.map((t, i) => this.previewType(t, call.kf, timing(i), ctx));
-      const rel = new Set(call.rel ?? []);
+      if (call.fn === 'type') return targets.map((t, i) => this.previewType(t, call.kf, rel, timing(i), ctx));
       return targets.map((t, i) => t.animate(call.kf.map((k) => this.relKeyframe(k, rel, t.style)), timing(i)));
     },
 
     /** talk.js draw: a dash of the path's length, its offset animated by the draw fraction. */
-    previewDraw(t, kf, timing, restores) {
+    previewDraw(t, kf, rel, timing, restores) {
       const L = t.getTotalLength();
       const style = t.getAttribute('style');
       restores.push(() => { // set first: Chromium otherwise keeps a lazily synced empty style attribute
@@ -1084,17 +1089,25 @@
         if (style === null) t.removeAttribute('style');
       });
       t.style.strokeDasharray = `${L} ${2 * L}`; // a gap of 2L, as in talk.js (WebKit's round-cap dot)
-      const frame = ({ draw, ...rest }) => (draw === undefined ? rest : { ...rest, strokeDashoffset: L * (1 - +draw) });
+      const frame = ({ draw, ...rest }) => {
+        const k = this.relKeyframe(rest, rel, t.style);
+        return draw === undefined ? k : { ...k, strokeDashoffset: L * (1 - +draw) };
+      };
       return t.animate(kf.map(frame), { ...timing, fill: 'backwards' }); // undrawn during its delay, as in talk.js
     },
 
-    /** talk.js type: a linear clock the frame loop reads to show a prefix of the text. */
-    previewType(t, kf, timing, ctx) {
+    /**
+     * talk.js type: the other keyframe properties animate as an anim call does, and that
+     * animation's linear time is the clock the frame loop reads to show a prefix of the text.
+     * The text is the one talk.js registered, when the film types this element too.
+     */
+    previewType(t, kf, rel, timing, ctx) {
       const nodes = [...t.childNodes];
       ctx.restores.push(() => t.replaceChildren(...nodes));
-      const anim = t.animate([], { ...timing, fill: 'both', easing: 'linear' });
+      const anim = t.animate(kf.map(({ type, ...rest }) => this.relKeyframe(rest, rel, t.style)), timing);
       const from = +(kf[0]?.type ?? 0), to = +(kf.at(-1)?.type ?? 1);
-      ctx.texts.push({ el: t, full: t.textContent, anim, from: Number.isFinite(from) ? from : 0, to: Number.isFinite(to) ? to : 1 });
+      const full = window.T?.typed?.get(t) ?? t.textContent;
+      ctx.texts.push({ el: t, full, anim, from: Number.isFinite(from) ? from : 0, to: Number.isFinite(to) ? to : 1 });
       return anim;
     },
 
@@ -1102,7 +1115,7 @@
     typeLoop(p) {
       if (this.previewing !== p || !p.texts.length) return;
       for (const { el, full, anim, from, to } of p.texts) {
-        const q = anim.effect.getComputedTiming().progress ?? 0;
+        const q = linearProgress(anim);
         const f = Math.min(1, Math.max(0, from + (to - from) * q));
         const text = full.slice(0, Math.round(full.length * f));
         if (el.textContent !== text) el.textContent = text;
@@ -1376,6 +1389,7 @@
     format(cmd, value) {
       const el = this.el(this.sel);
       if (!el || this.suspended) return null;
+      this.stopPreview(); // its restore would otherwise undo this edit
       if (this.editing?.el === el && INLINE_CMDS[cmd]) {
         this.syncRange();
         const r = this.restoreRange();

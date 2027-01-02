@@ -1105,6 +1105,72 @@ describe('preview (opts.build)', () => {
     await p.close();
   });
 
+  it('type shows the text the film registered, not what it rendered at this time (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    const text = () => p.evaluate(() => document.getElementById('omt')!.textContent);
+    await p.evaluate(() => (window as any).T.seek(0));
+    expect(await text()).toBe(''); // the film types it later
+    expect(await preview(p, 'omt', [TYPE])).toBe(true);
+    await p.evaluate(async () => {
+      for (const a of (window as any).SageCanvas.previewing.anims) { a.pause(); a.currentTime = 1000; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const full = await text();
+    expect(full.length).toBeGreaterThan(0);
+    expect(full).not.toContain('\u258d');
+    await stop(p);
+    expect(await text()).toBe('');
+    await p.close();
+  });
+
+  it('type and draw scale their other keyframe properties by rel, and type stays linear', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('h')!.style.opacity = '0.5'; });
+    const TYPE = { fn: 'type', at: 0, dur: 1, ease: 'in', kf: [{ type: 0, opacity: 0 }, { type: 1, opacity: 1 }], kind: 'entrance', rel: ['opacity'] };
+    await preview(p, 'h', [TYPE]);
+    expect(parseFloat(await sample(p, 'h', 'opacity', 0))).toBeCloseTo(0);
+    expect(parseFloat(await sample(p, 'h', 'opacity', 999))).toBeCloseTo(0.5, 2);
+    expect(await p.evaluate(async () => {
+      for (const a of (window as any).SageCanvas.previewing.anims) { a.pause(); a.currentTime = 500; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return document.getElementById('h')!.textContent;
+    })).toBe('Hello bo');
+    await stop(p);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('h')!).opacity)).toBe('0.5');
+    await p.close();
+    const q = await open(path.join(tmp, 'flow.html'), { build: true });
+    await q.evaluate(() => { document.getElementById('line')!.style.opacity = '0.5'; });
+    const DRAW = { fn: 'draw', at: 0, dur: 1, kf: [{ draw: 0, opacity: 0 }, { draw: 1, opacity: 1 }], kind: 'entrance', rel: ['opacity'] };
+    await preview(q, 'line', [DRAW]);
+    expect(parseFloat(await sample(q, 'line', 'opacity', 999))).toBeCloseTo(0.5, 2);
+    await stop(q);
+    await q.close();
+  });
+
+  it('format ends a draw preview first, so its restore keeps the edit', async () => {
+    const p = await open(path.join(tmp, 'flow.html'), { build: true });
+    const DRAW = { fn: 'draw', at: 0, dur: 1, kf: [{ draw: 0 }, { draw: 1 }], kind: 'entrance', rel: [] };
+    await p.evaluate(() => (window as any).SageCanvas.select('line', { silent: true }));
+    await preview(p, 'line', [DRAW]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.format('color', 'red'))).toBe('element');
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing)).toBeNull();
+    expect(await p.evaluate(() => document.getElementById('line')!.style.color)).toBe('red');
+    await p.close();
+  });
+
+  it('reports no rect for the selected element while a type preview cuts its text', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    await p.evaluate(() => (window as any).SageCanvas.select('h'));
+    await allMsgs(p);
+    await preview(p, 'h', [TYPE]);
+    await p.evaluate(() => dispatchEvent(new Event('resize')));
+    expect((await allMsgs(p)).filter((m) => m.type === 'rect')).toEqual([]);
+    await stop(p);
+    await p.close();
+  });
+
   it('a pointer press or a key stops it; loop restarts it; without opts.build it does nothing', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await preview(p, 'a', [FADE]);
