@@ -8,7 +8,7 @@ import type { App } from '../app.ts';
 import { objectsHaveFocus } from '../build/clipboard.ts';
 import { ArrangeController } from './arrange-controller.ts';
 import { GroupController } from './group-controller.ts';
-import { layerMenu } from './layer-menu.ts';
+import { nextRenameRequest, openLayerMenu } from './layer-menu.ts';
 import { LayersController } from './layers-controller.ts';
 
 export function installLayout(app: App): void {
@@ -65,14 +65,13 @@ export function installLayout(app: App): void {
     .on('layout.lock', async (m) => { if (m.ids || await objectsHaveFocus()) await arrange.lock(m.locked, m.ids); })
     .on('layers.toggleHidden', (m) => layers.toggleHidden(m.id))
     .on('layers.showAll', () => layers.showAll())
-    .on('layers.menu', async (m) => {
-      // Right-clicking a row outside the selection selects it, so the selection items act on it.
-      if (!app.editing.selectedIds().includes(m.id)) await layers.select(m.id);
-      const items = layerMenu(app, app.store.state, m.id);
-      if (items.length && app.window) Menu.buildFromTemplate(items).popup({ window: app.window });
-    })
+    // Right-clicking a row selects it (no seek) unless it is already in the selection.
+    .on('layers.menu', (m) => openLayerMenu(app, {
+      selectedIds: () => app.editing.selectedIds(),
+      select: (id) => app.editing.selectObject(id),
+      popup: (items) => { if (app.window) Menu.buildFromTemplate(items).popup({ window: app.window }); },
+    }, m.id))
     .on('layers.beginRename', (m) => {
-      const n = (app.store.state.layers.renameRequest?.n ?? 0) + 1;
-      app.store.patch('layers', { renameRequest: { id: m.id, n } });
+      app.store.patch('layers', { renameRequest: nextRenameRequest(app.store.state, m.id) });
     });
 }

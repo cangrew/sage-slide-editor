@@ -1,7 +1,7 @@
 // The Layers row context menu: what each item offers for a row, and the command it dispatches.
 import { describe, expect, it } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
-import { layerMenu } from '../src/main/layout/layer-menu.ts';
+import { layerMenu, nextRenameRequest, openLayerMenu } from '../src/main/layout/layer-menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema, type Command } from '../src/shared/commands.ts';
 import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
@@ -83,5 +83,69 @@ describe('the Layers row context menu', () => {
     ]);
     expect(sent.every((c) => commandSchema.safeParse(c).success)).toBe(true);
     expect(commandSchema.safeParse({ type: 'layers.menu', id: 'title' }).success).toBe(true);
+  });
+
+  it('disables Arrange, Group, Ungroup and Delete when the row did not become the selection', () => {
+    // Act: the select left #needs selected (the row #bugchip is not at this hold).
+    const { byLabel } = menu(stateWith([obj('needs')]), 'bugchip');
+    // Assert
+    expect(['Arrange', 'Group', 'Ungroup', 'Delete'].map((l) => byLabel(l)?.enabled)).toEqual([false, false, false, false]);
+    expect(['Lock', 'Rename…', 'Hide', 'Ask Claude'].map((l) => byLabel(l)?.enabled)).toEqual([true, true, true, true]);
+  });
+});
+
+describe('opening the Layers row context menu', () => {
+  /** A host whose select swaps the selection to the row, recording the calls in order. */
+  function open(initial: SelectionItem[], id: string) {
+    let s = stateWith(initial);
+    const calls: string[] = [];
+    const popped: MenuItemConstructorOptions[][] = [];
+    const host: MenuHost = { store: { get state() { return s; }, subscribe: () => () => {} }, dispatch: async () => {} };
+    const deps = {
+      selectedIds: () => [s.editing.selection, ...s.editing.multi].flatMap((o) => (o ? [o.id] : [])),
+      select: async (to: string) => { calls.push(`select ${to}`); s = stateWith([obj(to)]); },
+      popup: (items: MenuItemConstructorOptions[]) => { calls.push('popup'); popped.push(items); },
+    };
+    return { run: () => openLayerMenu(host, deps, id), calls, popped, state: () => s };
+  }
+
+  it('selects an unselected row before building the menu, so Delete acts on it', async () => {
+    // Arrange
+    const o = open([obj('needs')], 'bugchip');
+    // Act
+    await o.run();
+    // Assert
+    expect(o.calls).toEqual(['select bugchip', 'popup']);
+    expect(o.popped[0]?.find((i) => i.label === 'Delete')?.enabled).toBe(true);
+  });
+
+  it('keeps a multi-selection that holds the row', async () => {
+    // Arrange
+    const o = open([obj('needs'), obj('bugchip', 'span')], 'bugchip');
+    // Act
+    await o.run();
+    // Assert
+    expect(o.calls).toEqual(['popup']);
+    expect(o.state().editing.multi.map((m) => m.id)).toEqual(['needs', 'bugchip']);
+    expect(o.popped[0]?.find((i) => i.label === 'Group')?.enabled).toBe(true);
+  });
+
+  it('neither selects nor pops a menu for a row that is gone', async () => {
+    // Arrange
+    const o = open([obj('needs')], 'gone');
+    // Act
+    await o.run();
+    // Assert
+    expect(o.calls).toEqual([]);
+  });
+
+  it('counts rename requests up, so renaming the same row again starts afresh', () => {
+    // Arrange
+    const first = nextRenameRequest(stateWith([]), 'title');
+    const s = stateWith([]);
+    // Act
+    const second = nextRenameRequest({ ...s, layers: { ...s.layers, renameRequest: first } }, 'title');
+    // Assert
+    expect([first, second]).toEqual([{ id: 'title', n: 1 }, { id: 'title', n: 2 }]);
   });
 });
