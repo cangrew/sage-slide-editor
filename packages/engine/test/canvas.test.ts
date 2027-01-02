@@ -1528,6 +1528,11 @@ describe('rotated frames (opts.build)', () => {
     await p.evaluate(() => (window as any).SageCanvas.select('rc'));
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#rc'));
     expect(await shown(p)).toBe(0); // a transform-origin off the centre keeps them hidden
+    await p.evaluate(() => {
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="fr" style="position:absolute;left:100px;top:600px;width:33.3333%;height:100.5px;background:#000;rotate:30deg"></div>');
+      (window as any).SageCanvas.select('fr');
+    });
+    expect(await shown(p)).toBe(8); // a fractional size still has its default centre origin
     await p.evaluate(() => { document.getElementById('a')!.style.rotate = '360deg'; (window as any).SageCanvas.select('a'); });
     expect(await shown(p)).toBe(8);
     expect(await p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-box')!.style.transform)).toBe('');

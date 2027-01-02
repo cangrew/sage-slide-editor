@@ -102,6 +102,7 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
   const GROUP_DEPTH = 8; // x-group levels whose children scale with a group resize
+  const ORIGIN_SLACK_PX = 0.3; // centred(): covers the whole px rounding of offsetWidth/Height
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -342,7 +343,9 @@
     /** True when the element's transform-origin is its centre, so its own turn keeps the centre put. */
     centred(el) {
       const f = this.frameOf(el), [ox, oy] = getComputedStyle(el).transformOrigin.split(/\s+/).map(parseFloat);
-      return Math.abs(ox - f.w / f.kx / 2) < 0.01 && Math.abs(oy - f.h / f.ky / 2) < 0.01;
+      // The box size is offsetWidth/Height, rounded to whole px, so half of it is off by up to 0.25.
+      const near = (o, half) => Math.abs(o - half) < ORIGIN_SLACK_PX;
+      return near(ox, f.w / f.kx / 2) && near(oy, f.h / f.ky / 2);
     },
     /**
      * True when the element is drawn turned. An x-arrow never is (its endpoint handles stand in),
