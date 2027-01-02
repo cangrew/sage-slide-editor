@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
-import { at, drag, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { at, drag, handle, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
 // The synthetic pages are enough here, so the ISSTA talk is not compiled.
 useCanvasHarness({ build: false });
@@ -593,6 +593,85 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(0)'));
     await p.mouse.move(c.x + 40, c.y, { steps: 3 }); await p.mouse.up();
     expect([await attr(p, '#dia rect', 'x'), await svgMsgs(p)]).toEqual(['0', []]);
+    await p.close();
+  });
+});
+
+describe('connector end handles, attach and detach (C5.5)', () => {
+  /** The DIAGRAM page with w1 (from #dia to #rot) selected and a head on each end. */
+  const opened = async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+        '<path id="w1-h" data-head-of="w1" data-head="to" d="M 0 0 L 1 1 Z"/><path id="w1-t" data-head-of="w1" data-head="from" d="M 0 0 L 1 1 Z"/>');
+      (window as any).SageCanvas.select('w1');
+    });
+    await msgs(p);
+    return p;
+  };
+  /** Drags the connector's end handle to a stage point. */
+  const dragEnd = async (p: Page, end: string, x: number, y: number) => {
+    const h = await handle(p, end), c = await at(p, x, y);
+    await drag(p, h, c.x - h.x, c.y - h.y);
+  };
+  const attrOf = (p: Page, id: string, name: string) => p.evaluate(([id, name]) => document.getElementById(id)!.getAttribute(name), [id, name] as const);
+  const headOf = (p: Page, d: string, end: string) => p.evaluate(([d, end]) => (window as any).SageCanvas.wires.headPath(d, end), [d, end] as const);
+
+  it('B@e: a drop near an element\'s right edge attaches with the named anchor, heads and all', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1296, 203);
+    const d = 'M 500 200 L 1300 200';
+    expect(await msgs(p)).toEqual([{ type: 'wire', id: 'w1', end: 'to', attrs: { d, 'data-to': 'bare', 'data-to-anchor': 'right' },
+      heads: [{ id: 'w1-h', d: 'M 1300 200 L 1290 205 L 1290 195 Z' }, { id: 'w1-t', d: await headOf(p, d, 'from') }] }]);
+    expect([await attrOf(p, 'w1', 'd'), await attrOf(p, 'w1', 'data-to'), await attrOf(p, 'w1', 'data-to-anchor')]).toEqual([d, 'bare', 'right']);
+    await p.close();
+  });
+
+  it('fractional: a drop inside an element away from its named anchors attaches at the fraction of its box', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1225, 175);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 500 194.59 L 1225 175', 'data-to': 'bare', 'data-to-anchor': '0.25,0.25' } });
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.routeOf(document.getElementById('w1')))).toBe('M 500 194.59 L 1225 175');
+    await p.close();
+  });
+
+  it('detach: a drop on empty stage frees the end where it lands', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1500, 900);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 471.43 300 L 1500 900', 'data-to': null, 'data-to-anchor': null } });
+    expect(await attrOf(p, 'w1', 'data-to')).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.model(document.getElementById('w1')))).toMatchObject({ from: 'dia', to: null });
+    await p.close();
+  });
+
+  it('head follows: the heads track the dragged end live, and a from end moves its own head', async () => {
+    const p = await opened();
+    const h = await handle(p, 'from'), c = await at(p, 1500, 900);
+    await p.mouse.move(h.x, h.y); await p.mouse.down(); await p.mouse.move(c.x, c.y, { steps: 4 });
+    const live = await attrOf(p, 'w1', 'd');
+    expect(live).toMatch(/^M 1500 900 L /);
+    expect([await attrOf(p, 'w1-t', 'd'), await attrOf(p, 'w1-h', 'd')]).toEqual([await headOf(p, live!, 'from'), await headOf(p, live!, 'to')]);
+    const moved = await handle(p, 'from');
+    expect([Math.round(moved.x), Math.round(moved.y)]).toEqual([Math.round(c.x), Math.round(c.y)]);
+    await p.mouse.up();
+    expect((await msgs(p))[0]).toMatchObject({ type: 'wire', id: 'w1', end: 'from', attrs: { d: live, 'data-from': null, 'data-from-anchor': null } });
+    await p.close();
+  });
+
+  it('body refused: the body of a connector attached at both ends does not drag', async () => {
+    const p = await opened();
+    const c = await at(p, 550, 500); // on w1's drawn line
+    await drag(p, c, 100, 40);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'w1', reason: 'connector-attached' }]);
+    expect(await attrOf(p, 'w1', 'd')).toBe('M 300 300 L 800 700');
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('w1');
+    await dragEnd(p, 'to', 1500, 900); // one end free: a press on the body is an ordinary press again
+    await msgs(p);
+    const mid = await at(p, 985.71, 600);
+    await drag(p, mid, 20, 0);
+    expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
     await p.close();
   });
 });

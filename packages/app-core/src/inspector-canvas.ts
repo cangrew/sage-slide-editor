@@ -122,6 +122,8 @@ export type CanvasMessage =
   | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
   /** A drawing part's new attributes (a drag or nudges settled): setSvgAttrs, which checks them again. */
   | { type: 'svg'; id: string; attrs: Record<string, SvgAttrValue> }
+  /** A connector end dropped: its d, data-<end> and data-<end>-anchor (null: detached), and its heads' new d. */
+  | { type: 'wire'; id: string; end: 'from' | 'to'; attrs: Record<string, SvgAttrValue>; heads: { id: string; d: string }[] }
   /** `rebind`: the edit replaced parts of the text the film animates, so the film must reload. */
   | { type: 'text'; id: string; html: string; rebind: boolean }
   /** An edit replaced animated parts and was then cancelled: reload the film. */
@@ -167,6 +169,12 @@ const svgMessageSchema = z.object({
   id: z.string().min(1).max(SVG_MAX_ID),
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))
     .refine((a) => Object.keys(a).length > 0, 'attrs is empty'),
+});
+// A wire message: the svg message's bounds, an end, and a few heads with short ids and bounded d.
+const WIRE_MAX_HEADS = 4;
+const wireMessageSchema = svgMessageSchema.extend({
+  end: z.enum(['from', 'to']),
+  heads: z.array(z.object({ id: z.string().min(1).max(SVG_MAX_ID), d: z.string().max(SVG_MAX_VALUE) })).max(WIRE_MAX_HEADS),
 });
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
@@ -222,6 +230,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       const svg = attrsFit(body) ? svgMessageSchema.safeParse(body) : undefined;
       return svg?.success ? { type: 'svg', ...svg.data } : undefined;
     }
+    case 'wire': {
+      const wire = attrsFit(body) && Array.isArray(body.heads) && body.heads.length <= WIRE_MAX_HEADS ? wireMessageSchema.safeParse(body) : undefined;
+      return wire?.success ? { type: 'wire', ...wire.data } : undefined;
+    }
     case 'text': {
       const html = text(body.html);
       return id === undefined || html === undefined ? undefined : { type: 'text', id, html, rebind: body.rebind === true };
@@ -261,6 +273,8 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'resize':
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'svg': return { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
+    // the heads' d joins this in one batch once the batch op (A1.2) is on this branch
+    case 'wire': return { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     default: return undefined;

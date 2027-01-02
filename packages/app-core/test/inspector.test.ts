@@ -239,6 +239,15 @@ describe('canvas messages', () => {
     }
   });
 
+  it('maps a wire message to the connector\'s setSvgAttrs, and drops a malformed one', () => {
+    const msg = { type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 0 0 L 9 0', 'data-to': 'b', 'data-to-anchor': null }, heads: [{ id: 'w1-h', d: 'M 9 0 Z' }] };
+    expect(parseCanvasMessage(msg)).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'w1', attrs: msg.attrs } });
+    for (const bad of [{ end: 'mid' }, { heads: undefined }, { heads: Array(5).fill(msg.heads[0]) }, { heads: [{ id: '', d: '' }] }, { attrs: {} }]) {
+      expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
+    }
+  });
+
   it('parses the format-bar messages', () => {
     const select = {
       type: 'select', id: 't', tag: 'h1', left: 0, top: 0, width: 900, height: 120, fontSize: 104, movable: false, editable: true, html: 'Hi', src: null,

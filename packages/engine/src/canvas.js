@@ -25,6 +25,8 @@
 //   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
 //                                                               settled (opts.diagram): setSvgAttrs
 //                                                               attrs in its user units ({x, y}, ...)
+//   {type: 'wire', id, end, attrs, heads}                       a connector end dropped (C5.5): attrs {d, data-<end>,
+//                                                               data-<end>-anchor} (null: detached); heads [{id, d}]
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -39,7 +41,8 @@
 //   {type: 'rebind'}                                            an in-place edit replaced parts the
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
-//   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'connector-attached': a body drag, both ends attached
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -92,6 +95,9 @@
   /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
   const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  /** A selected connector's end handles (C5.5), at its d's first and last points. */
+  const END_HANDLES = ['from', 'to'];
+  const ANCHOR_SNAP = 10; // screen px within which a dropped end takes a named anchor
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
@@ -888,6 +894,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
+        END_HANDLES.map((h) => `<div class="sc-h sc-end" data-h="${h}"></div>`).join('') +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
@@ -903,6 +910,7 @@
         .sage-canvas-overlay .sc-h[data-h=ne], .sage-canvas-overlay .sc-h[data-h=sw] { cursor:nesw-resize; }
         .sage-canvas-overlay .sc-h[data-h=n], .sage-canvas-overlay .sc-h[data-h=s] { cursor:ns-resize; }
         .sage-canvas-overlay .sc-h[data-h=e], .sage-canvas-overlay .sc-h[data-h=w] { cursor:ew-resize; }
+        .sage-canvas-overlay .sc-end { cursor:move; }
         .sage-canvas-overlay .sc-gx, .sage-canvas-overlay .sc-gy { position:absolute; display:none; background:#ffb400; }
         .sage-canvas-overlay .sc-gx { top:0; height:${H}px; width:var(--sc-px); margin-left:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
@@ -931,7 +939,8 @@
       const k = this.geom().k;
       o.style.setProperty('--sc-px', `${1 / k}px`);
       const el = this.el(this.sel), box = o.querySelector('.sc-box');
-      const hs = o.querySelectorAll('.sc-h');
+      const hs = o.querySelectorAll('.sc-h:not(.sc-end)');
+      this.placeEnds(el);
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
@@ -1041,6 +1050,7 @@
       this.flushNudge();
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
+      if (this.bodyLocked(e)) return this.post({ type: 'refused', id: this.sel, reason: 'connector-attached' });
       const p = this.toStage(e.clientX, e.clientY);
       const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -1106,7 +1116,7 @@
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
-        svg: this.svgMovable(el) ? this.svgPos(el) : null,
+        svg: this.svgMovable(el) ? this.svgPos(el) : null, end: END_HANDLES.includes(handle) && wires.model(el) ? handle : null,
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
@@ -1123,9 +1133,10 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
-      if (!d.canMove) return;
+      if (!d.canMove && !d.end) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
+      if (d.end) return this.dragEnd(d, e);
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
@@ -1137,6 +1148,73 @@
       s.left = `${r.left}px`; s.top = `${r.top}px`;
       if (d.handle) { s.width = `${r.width}px`; s.height = `${r.height}px`; }
       this.hud(d.handle ? `W ${r.width}   H ${r.height}` : `X ${r.left}   Y ${r.top}`, e.clientX, e.clientY);
+      this.update();
+    },
+
+    // --- connector ends (C5.5) ------------------------------------------------------------
+
+    /** The selected element when it is a connector path, else null. */
+    connector() { const el = this.el(this.sel); return wires.model(el) ? el : null; },
+    /** A connector's ends in stage px: its d's first and last points (null when not rendered). */
+    endPoints(path) {
+      const len = path.getTotalLength();
+      return { from: fromUser(path, path.getPointAtLength(0)), to: fromUser(path, path.getPointAtLength(len)) };
+    },
+    /** Shows the end handles on a selected connector (not while editing text), else hides them. */
+    placeEnds(el) {
+      const pts = el && !this.editing && wires.model(el) ? this.endPoints(el) : null;
+      this.overlay.querySelectorAll('.sc-end').forEach((h) => {
+        const q = pts?.[h.dataset.h];
+        Object.assign(h.style, q ? { display: 'block', left: `${q.x}px`, top: `${q.y}px` } : { display: 'none' });
+      });
+    },
+    /** True when a press lands on the selected connector's stroke while both its ends are attached. */
+    bodyLocked(e) {
+      const path = this.connector(), m = path && wires.model(path), ctm = path?.getScreenCTM();
+      if (!m?.from || !m.to || !ctm) return false;
+      return path.isPointInStroke(new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()));
+    },
+    /** What an end dropped at stage point p attaches to: the outermost object with an id there and its anchor, or null. */
+    endTarget(path, p) {
+      const el = this.chainAt(p.x, p.y).find((n) => n.id && n !== path);
+      return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
+    },
+    /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
+    anchorAt(el, p) {
+      const near = Object.keys(ANCHORS).map((name) => { const q = wires.anchorPoint(el, name); return { name, far: Math.hypot(q.x - p.x, q.y - p.y) }; })
+        .reduce((a, b) => (b.far < a.far ? b : a));
+      if (near.far <= ANCHOR_SNAP / this.geom().k) return near.name;
+      const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
+      const f = (v, len) => r2(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
+      return `${f(t.x, b.w)},${f(t.y, b.h)}`;
+    },
+    /** A connector end's drag: it attaches over an object or is free at the pointer; the d and the heads follow. */
+    dragEnd(d, e) {
+      const path = d.el, p = this.toStage(e.clientX, e.clientY), pts = this.endPoints(path);
+      const [a, b] = (d.end === 'from' ? [p, pts.to] : [pts.from, p]).map((q) => q && wires.toLayer(path, q));
+      if (!a || !b) return;
+      const at = this.endTarget(path, p), ends = { [`data-${d.end}`]: at?.target ?? null, [`data-${d.end}-anchor`]: at?.anchor ?? null };
+      for (const [n, v] of Object.entries(ends)) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); }
+      path.setAttribute('d', `M ${a.x} ${a.y} L ${b.x} ${b.y}`); // the free end where routeOf reads it
+      const route = wires.routeOf(path) ?? path.getAttribute('d');
+      path.setAttribute('d', route);
+      d.wire = { attrs: { d: route, ...ends }, heads: this.followHeads(path, route) };
+      this.hud(at ? `${at.target}  ${at.anchor}` : null, e.clientX, e.clientY);
+      this.update();
+    },
+    /** Redraws the heads (paths with an id and data-head-of the connector's id) on route; their {id, d}. */
+    followHeads(path, route) {
+      const heads = path.id ? [...document.querySelectorAll('path[data-head-of][id]')].filter((h) => h.getAttribute('data-head-of') === path.id) : [];
+      return heads.flatMap((h) => {
+        const hd = wires.headPath(route, h.getAttribute('data-head') === 'from' ? 'from' : 'to');
+        if (!hd) return [];
+        h.setAttribute('d', hd);
+        return [{ id: h.id, d: hd }];
+      });
+    },
+    /** Posts a dragged end's attach or detach: the connector's attrs and its heads' d. */
+    dropEnd(d) {
+      if (d.moved && d.wire) this.post({ type: 'wire', id: this.keyOf(d.el), end: d.end, ...d.wire });
       this.update();
     },
 
@@ -1223,6 +1301,7 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
+      if (d.end) return this.dropEnd(d);
       if (d.svg && d.moved && !d.handle) {
         if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
         else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
