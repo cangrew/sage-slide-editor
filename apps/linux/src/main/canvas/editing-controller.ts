@@ -5,7 +5,7 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -47,7 +47,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
 
@@ -134,9 +134,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -148,11 +148,11 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const ids = pending ? [pending.id] : this.restoreIds();
+    const ids = pending ? (pending.ids && pending.ids.length > 1 ? [...pending.ids] : [pending.id]) : this.restoreIds();
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
-    const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
+    const obj = await bridge.enable(src, pending ? pending.id : ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;
-    if (ids.length > 1) { await this.restoreSet(bridge, ids); return; }
+    if (ids.length > 1) { await this.restoreSet(bridge, ids, obj); return; }
     this.patch({ selection: obj, multi: [] });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
@@ -164,12 +164,13 @@ export class EditingController implements CanvasListener, TalkHooks {
     return primary && ids.includes(primary) ? [primary, ...ids.filter((i) => i !== primary)] : ids;
   }
 
-  /** Reselects the set silently; members gone from the page drop out (one left is a plain selection). */
-  private async restoreSet(bridge: CanvasBridge, ids: readonly string[]): Promise<void> {
+  /** Reselects the set silently; members gone from the page drop out (one left is a plain selection).
+   *  When the set cannot be selected, the selection enable made stays. */
+  private async restoreSet(bridge: CanvasBridge, ids: readonly string[], fallback: CanvasObject | null): Promise<void> {
     const generation = ++this.selectionGeneration;
     const r = await bridge.selectMany(ids, true);
     if (this.suspended || generation !== this.selectionGeneration) return; // a newer selection won
-    this.patch({ selection: r?.object ?? null, multi: multiOf(r?.items ?? []) });
+    this.patch(r ? { selection: r.object, multi: multiOf(r.items) } : { selection: fallback, multi: [] });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {

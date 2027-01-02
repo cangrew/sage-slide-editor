@@ -54,6 +54,9 @@
 .insp-object { display: flex; align-items: center; gap: 8px; }
 .insp-object-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-weight: 500; user-select: text; }
 .insp-tag { padding: 1px 7px; border-radius: 99px; background: var(--panel-2); color: var(--muted); font: 500 11px var(--mono); }
+.insp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.insp-chips button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border: 0; border-radius: 99px; background: var(--panel-2); color: inherit; font: 500 11px var(--mono); cursor: pointer; }
+.insp-chips button.on { background: var(--accent); color: #fff; }
 .insp-section > header { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 7px; }
 .insp-title { font-size: 13px; font-weight: 600; }
 .insp-detail { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px var(--mono); user-select: text; }

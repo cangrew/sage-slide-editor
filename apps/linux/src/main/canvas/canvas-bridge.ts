@@ -1,5 +1,7 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
+import { z } from 'zod';
+import type { ArrangeItem } from '@sage/app-core/arrange';
 import {
   canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
@@ -32,6 +34,16 @@ const itemsFrom = (json: unknown): SelectionItem[] | null => {
 
 /** Every selected member's info, as a JSON string (the page's items() only has boxes). */
 const ITEMS_JS = 'JSON.stringify(SageCanvas.items().map((i) => SageCanvas.info(i.id)))';
+
+// What arrange needs of each selected member: its CSS box, stage box, unit and whether it is in
+// the page flow (a move makes it position:relative), as canvas.js drag does. NaN arrives as null and fails.
+const ARRANGE_JS = `JSON.stringify(SageCanvas.items().map((i) => { const el = SageCanvas.el(i.id);
+  return { ...i, rect: SageCanvas.rectOf(el), unit: SageCanvas.unit(el), ...(SageCanvas.inFlow(el) ? { position: 'relative' } : {}) }; }))`;
+const num = z.number();
+const arrangeSchema = z.array(z.object({
+  id: z.string(), left: num, top: num, width: num, height: num, unit: num, movable: z.boolean(),
+  rect: z.object({ x: num, y: num, w: num, h: num }), position: z.literal('relative').optional(),
+})).max(MAX_CANVAS_ITEMS);
 
 /** What selectMany left selected: the primary's object and every member's. */
 export interface CanvasSelection {
@@ -87,6 +99,12 @@ export class CanvasBridge {
     return itemsFrom(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ITEMS_JS} : null;`)) ?? [];
   }
 
+  /** The selected members' boxes for arrange; null when the overlay is off or the page's answer is bad. */
+  async arrangeItems(): Promise<ArrangeItem[] | null> {
+    const r = arrangeSchema.safeParse(parsed(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ARRANGE_JS} : null;`)));
+    return r.success ? r.data : null;
+  }
+
   /** Selects every object the canvas shows (it posts the selection); false when it did not, as before the page has selectAll (D1.3). */
   async selectAll(): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.selectAll && SageCanvas.selectAll());')) === true;
@@ -131,6 +149,16 @@ export class CanvasBridge {
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
   async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;
+  }
+
+  /** canvas.js planGroup(ids): a live-DOM trial, the page's answer as it came (main checks it), or null. */
+  async planGroup(ids: readonly string[]): Promise<unknown> {
+    return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planGroup([...ids])) : null;', { ids }));
+  }
+
+  /** canvas.js planUngroup(id), unchecked like planGroup's. */
+  async planUngroup(id: string): Promise<unknown> {
+    return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planUngroup(id)) : null;', { id }));
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {
