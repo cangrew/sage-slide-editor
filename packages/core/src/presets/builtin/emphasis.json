@@ -1,0 +1,76 @@
+[
+  {
+    "format": "sage-preset/1", "id": "pulse", "name": "Pulse", "category": "emphasis",
+    "description": "Swells briefly and settles back.",
+    "dur": 0.6,
+    "params": { "amount": { "type": "number", "label": "Peak scale", "default": 1.1, "min": 1, "max": 2, "step": 0.05 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "inOut", "kf": [{ "scale": 1 }, { "scale": "{amount}" }, { "scale": 1 }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "shake", "name": "Shake", "category": "emphasis",
+    "description": "Shakes from side to side.",
+    "dur": 0.5,
+    "params": { "distance": { "type": "number", "label": "Distance (px)", "default": 10, "min": 0, "max": 100, "step": 1 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "linear",
+      "kf": [
+        { "translate": "0px 0px" }, { "translate": "{0 - distance}px 0px" }, { "translate": "{distance}px 0px" },
+        { "translate": "{0 - distance}px 0px" }, { "translate": "{distance}px 0px" }, { "translate": "0px 0px" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "teeter", "name": "Teeter", "category": "emphasis",
+    "description": "Rocks back and forth around its centre.",
+    "dur": 0.6,
+    "params": { "angle": { "type": "number", "label": "Angle (deg)", "default": 8, "min": 0, "max": 45, "step": 1 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "inOut",
+      "kf": [
+        { "rotate": "0deg" }, { "rotate": "{0 - angle}deg" }, { "rotate": "{angle}deg" },
+        { "rotate": "{0 - angle}deg" }, { "rotate": "{angle}deg" }, { "rotate": "0deg" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "spin", "name": "Spin", "category": "emphasis",
+    "description": "Spins whole turns, starting from its own rotation.",
+    "dur": 1,
+    "params": {
+      "direction": { "type": "enum", "label": "Direction", "default": "clockwise", "values": { "clockwise": { "sign": 1 }, "counter": { "sign": -1 } } },
+      "turns": { "type": "number", "label": "Turns", "default": 1, "min": 1, "max": 10, "step": 1 }
+    },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "inOut", "kf": [{ "rotate": "0deg" }, { "rotate": "{direction.sign * turns * 360}deg" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "grow", "name": "Grow", "category": "emphasis",
+    "description": "Grows or shrinks to a new size.",
+    "dur": 0.6,
+    "params": { "to": { "type": "number", "label": "Scale", "default": 1.2, "min": 0.1, "max": 4, "step": 0.05 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "out", "kf": [{ "scale": 1 }, { "scale": "{to}" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "dim", "name": "Dim", "category": "emphasis",
+    "description": "Fades part way out to draw attention elsewhere.",
+    "dur": 0.5,
+    "params": { "to": { "type": "number", "label": "Opacity", "default": 0.4, "min": 0, "max": 1, "step": 0.05 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "out", "kf": [{ "opacity": 1 }, { "opacity": "{to}" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "glow", "name": "Glow", "category": "emphasis",
+    "description": "Glows briefly with a coloured halo.",
+    "dur": 1,
+    "params": {
+      "color": { "type": "color", "label": "Colour", "default": "#ffd54a" },
+      "size": { "type": "number", "label": "Size (px)", "default": 16, "min": 0, "max": 64, "step": 1 }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "inOut",
+      "kf": [
+        { "filter": "blur(0px)" },
+        { "filter": "blur(0px) drop-shadow(0px 0px {size}px {color})" },
+        { "filter": "blur(0px)" }
+      ]
+    }]
+  }
+]
