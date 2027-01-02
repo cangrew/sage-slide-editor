@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0",
+  "id": 62,
+  "method": "talk.edit",
+  "params": {
+    "op": "pasteElement",
+    "args": {
+      "id": "c5-eye-copy",
+      "root": "c5",
+      "html": "<div class=\"eyebrow\" id=\"eye\" style=\"position:absolute;left:120px;top:110px\"><span id=\"n\">Tools</span></div>",
+      "dx": 20,
+      "dy": 20,
+      "made": "claude"
+    }
+  }
+}

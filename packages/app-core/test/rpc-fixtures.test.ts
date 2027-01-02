@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -120,6 +120,19 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
   });
 
+  it('groupElements refuses what the sidecar checker refuses', () => {
+    const args = { ids: ['a'], id: 'g', box: { left: -5, top: -5, width: 10, height: 10 }, children: { a: { left: 0, top: 0 } } };
+    expect(editOpSchema.safeParse({ op: 'groupElements', args }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, ids: [] } }).success).toBe(false);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, width: -1 } } }).success).toBe(false);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, height: -1 } } }).success).toBe(false);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const children = JSON.parse(`{"${key}": {"left": 1, "top": 2}, "a": {"left": 0, "top": 0}}`);
+      expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, children } }).success).toBe(false);
+      expect(editOpSchema.safeParse({ op: 'ungroupElement', args: { id: 'g', children } }).success).toBe(false);
+    }
+  });
+
   it('text style keys round-trip the fixture', () => {
     const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-text.json') as { params: unknown }).params);
     const style = { color: '#ff2d78', textAlign: 'center', fontWeight: 700, fontStyle: 'italic', fontFamily: '"Inter Tight", sans-serif', textDecoration: null };
@@ -159,6 +172,22 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...noBox, kind: 'arrow' } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, arrow } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'insertElement', args: noBox })).toThrow();
+  });
+
+  it('element ops decode, carry their titles and refuse an unknown direction', () => {
+    const reorder = editOpSchema.parse((fixtureJSON('talk.edit.request.reorderElement.json') as { params: unknown }).params);
+    expect(reorder).toStrictEqual({ op: 'reorderElement', args: { id: 'tc-rr', to: { index: 0 }, scene: 'scenes/tools.html' } });
+    expect(editOpTitle(reorder)).toBe('Arrange');
+    expect(editOpTitle({ op: 'deleteElement', args: { id: 'c5-eye' } })).toBe('Delete');
+    expect(() => editOpSchema.parse({ op: 'reorderElement', args: { id: 'a', to: 'top' } })).toThrow();
+  });
+
+  it('pasteElement is titled Paste, names its new id, and caps its html', () => {
+    const paste = { op: 'pasteElement', args: { id: 'pz', root: 'c5', html: '<div></div>', dx: 20, dy: 20, made: 'claude' } } as const;
+    expect(editOpTitle(editOpSchema.parse(paste))).toBe('Paste');
+    expect(editOpElementId(paste)).toBe('pz');
+    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, html: 'x'.repeat(256 * 1024 + 1) } })).toThrow();
+    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, made: 'robot' } })).toThrow();
   });
 
   it('parse error keeps a null id', () => {

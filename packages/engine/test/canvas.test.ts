@@ -1137,3 +1137,248 @@ describe('arrow tool endpoint drag', () => {
     await p.close();
   });
 });
+
+describe('group and ungroup plans (a live-DOM trial)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** The stage's markup, which a trial must leave byte for byte as it was. */
+  const html = (p: Page) => p.evaluate(() => document.querySelector('.stage')!.outerHTML);
+  const addStyle = (p: Page, css: string) => p.evaluate((css) => { const s = document.createElement('style'); s.textContent = css; document.head.append(s); }, css);
+
+  it('plans the union box and each member\'s offset in it, and restores the DOM exactly', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const before = await html(p);
+    expect(await C(p, 'planGroup', ['b', 'a'])).toEqual({
+      ok: true, ids: ['a', 'b'], box: { left: 100, top: 100, width: 800, height: 500 },
+      children: { a: { left: 0, top: 0 }, b: { left: 500, top: 300 } },
+    });
+    expect(await html(p)).toBe(before);
+    await C(p, 'selectMany', ['b', 'h']); // the set by default; #ghost between them, clear of #b, stays below
+    await msgs(p);
+    expect(await C(p, 'planGroup')).toMatchObject({ ok: true, ids: ['b', 'h'], box: { left: 600, top: 400 }, children: { b: { left: 0, top: 0 }, h: { left: 400, top: 300 } } });
+    expect(await html(p)).toBe(before);
+    expect(await allMsgs(p)).toEqual([]); // posts nothing
+    await p.close();
+  });
+
+  it('plans an ungroup with each child placed in the wrapper\'s parent', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="g" class="x-group" style="position:absolute;left:300px;top:200px;width:400px;height:300px">' +
+      '<div id="g1" style="position:absolute;left:10px;top:20px;width:50px;height:50px;background:#000"></div> ' +
+      '<div id="g2" style="position:absolute;left:100px;top:150px;width:50px;height:50px;background:#000"></div></div>'));
+    const before = await html(p);
+    expect(await C(p, 'planUngroup', 'g')).toEqual({ ok: true, id: 'g', children: { g1: { left: 310, top: 220 }, g2: { left: 400, top: 350 } } });
+    expect(await html(p)).toBe(before);
+    expect(await C(p, 'planUngroup', 'wrap')).toMatchObject({ ok: false, reason: 'child-no-id' });
+    expect(await allMsgs(p)).toEqual([]);
+    await p.evaluate(() => document.getElementById('g')!.insertAdjacentText('afterbegin', 'Label'));
+    expect(await C(p, 'planUngroup', 'g')).toMatchObject({ ok: false, reason: 'group-text' });
+    await p.close();
+  });
+
+  it('refuses when a wrapper paints, clips or stacks on its own, or a member would paint over a sibling', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(p, '.card { background: red; overflow: hidden; opacity: .5; border-radius: 20px }');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="g" class="card" style="position:absolute;left:100px;top:100px;width:200px;height:100px">' +
+      '<div id="g1" style="position:absolute;left:0;top:0;width:400px;height:50px"></div></div>'));
+    expect(await C(p, 'planUngroup', 'g')).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await C(p, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
+    await addStyle(p, '#b { left: 150px !important; top: 150px !important }'); // #b, between them, under #a
+    expect(await C(p, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: false, reason: 'layout-changed', message: '#a would paint over #b' });
+    await addStyle(p, '#s1 div { opacity: .8 }'); // the new wrapper would match it too
+    expect(await C(p, 'planGroup', ['h', 'p'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await p.close();
+  });
+
+  it('keeps animation times and scroll offsets through a trial', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(p, '@keyframes spin { to { transform: rotate(360deg) } }');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="an" style="position:absolute;left:0;top:900px;width:50px;height:50px;animation:spin 10s linear infinite paused"></div>' +
+      '<div id="sc" style="position:absolute;left:100px;top:900px;width:50px;height:50px;overflow:auto"><div style="height:1000px"></div></div>'));
+    const state = () => p.evaluate(() => [document.getElementById('an')!.getAnimations()[0]!.currentTime, document.getElementById('sc')!.scrollTop]);
+    await p.evaluate(() => { document.getElementById('an')!.getAnimations()[0]!.currentTime = 5000; document.getElementById('sc')!.scrollTop = 300; });
+    expect(await C(p, 'planGroup', ['an', 'sc'])).toMatchObject({ ok: true });
+    expect(await state()).toEqual([5000, 300]);
+    await p.close();
+  });
+
+  it('refuses with layout-changed when a member would move or restyle', async () => {
+    const p = await open(path.join(tmp, 'flow.html'));
+    const before = await html(p);
+    expect(await C(p, 'planGroup', ['flow', 'flow2'])).toMatchObject({ ok: false, reason: 'layout-changed' }); // in a flex column
+    expect(await html(p)).toBe(before);
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(q, '#s1 > #b { color: rgb(1, 2, 3) }'); // b leaves #s1: same box, other colour
+    expect(await C(q, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await C(q, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
+    await q.close();
+    const r = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(r, '#s1 > #b { opacity: 0.6 }'); // a unitless number gets no px tolerance
+    expect(await C(r, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await r.close();
+  });
+
+  it('refuses members that are not siblings, and unknown ids', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    expect(await C(p, 'planGroup', ['a', 'inner'])).toMatchObject({ ok: false, reason: 'not-siblings' });
+    expect(await C(p, 'planGroup', ['a', 'nope'])).toMatchObject({ ok: false, reason: 'no-element' });
+    expect(await C(p, 'planGroup', [])).toMatchObject({ ok: false, reason: 'no-members' });
+    expect(await C(p, 'planUngroup', 'a')).toMatchObject({ ok: false, reason: 'no-members' });
+    await p.close();
+  });
+
+  it('plans grouping #need1 and #need2 and refuses ungrouping #stations (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    const before = await html(p);
+    const plan = await C(p, 'planGroup', ['need1', 'need2']);
+    expect(plan).toMatchObject({ ok: true, ids: ['need1', 'need2'] });
+    expect(plan.children.need2.left - plan.children.need1.left).toBe(760);
+    expect(await C(p, 'planUngroup', 'stations')).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await html(p)).toBe(before);
+    expect(await allMsgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('build info (activeRoot, stack, paint)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('reports the visible scene as the active root on a 2-scene page', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="opacity:0"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('s2').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // both show: the one on top
+    await C(p, `document.getElementById('s1').style.opacity = '0'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.display = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBeNull();
+    await p.close();
+  });
+
+  it('stack reports the siblings with their inline z or auto', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('b').style.zIndex = '2'`);
+    const s = await C(p, `SageCanvas.stack('b')`) as { id: string; z: number | string; position: string }[];
+    expect(s.map((x) => x.id)).toEqual(['a', 'b', 'ghost', 'h', 'p', 'blk', 'card', 's1>div:5', 'wrap']);
+    expect(s[0]).toEqual({ id: 'a', z: 'auto', position: 'absolute' });
+    expect(s[1]).toEqual({ id: 'b', z: 2, position: 'absolute' });
+    expect(await C(p, `SageCanvas.stack('card>div.ttl')`)).toEqual([
+      { id: 'card>div.cap', z: 'auto', position: 'static' }, { id: 'card>div.ttl', z: 'auto', position: 'static' }, { id: 'card>div.dsc', z: 'auto', position: 'static' },
+    ]);
+    expect(await C(p, `SageCanvas.stack('nope')`)).toBeNull();
+    await p.close();
+  });
+
+  it('info reports cls, made, paint and root under opts.build only', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
+      Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
+    const a = await C(p, `SageCanvas.info('a')`) as Msg;
+    expect(a).toMatchObject({ cls: 'x-box hot', made: 'app', root: 's1',
+      paint: { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 } });
+    expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
+    expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
+    expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    const plain = await C(q, `SageCanvas.info('a')`) as Msg;
+    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    await q.close();
+  });
+
+  it('paint radius resolves percentages to px and is null for an elliptical corner', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const radius = async (css: string) => {
+      await C(p, `Object.assign(document.getElementById('b').style, ${css})`);
+      return ((await C(p, `SageCanvas.info('b')`)) as { paint: { radius: number | null } }).paint.radius;
+    };
+    expect(await radius(`{ width: '96px', height: '96px', borderRadius: '50%' }`)).toBe(48);
+    expect(await radius(`{ width: '200px', height: '100px', borderRadius: '50%' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
+    await p.close();
+  });
+});
+
+describe('arrow endpoint handles (opts.build)', () => {
+  // core template('arrow', {id: 'arr', from: {x: 200, y: 300}, to: {x: 600, y: 300}})
+  const ARROW = '<svg class="x-arrow" id="arr" data-made="app" data-head="end" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px;overflow:visible;color:#333"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="head" d="M412 12 L402 17 L402 7 Z" fill="currentColor"/></svg>';
+  const openArrow = async (build: boolean, html = ARROW) => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build });
+    await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, html);
+    await msgs(p);
+    return p;
+  };
+  const ends = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-end'))
+    .filter((n) => n.style.display !== 'none').map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.end, r.left + r.width / 2, r.top + r.height / 2]; }));
+  const shown = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-h')).filter((n) => n.style.display !== 'none').length);
+
+  it('shows two endpoint handles at the tips and no box handles', async () => {
+    const p = await openArrow(true);
+    expect(await shown(p)).toBe(0);
+    expect(await ends(p)).toEqual([['from', 200, 300], ['to', 600, 300]]);
+    await p.close();
+  });
+
+  it('an endpoint drag previews and posts arrow; smart guides snap unless the noSnapKey is held', async () => {
+    const p = await openArrow(true);
+    await p.mouse.move(600, 300);
+    await p.mouse.down();
+    await p.mouse.move(720, 380, { steps: 4 });
+    expect(await p.evaluate(() => { const l = document.querySelector('.sage-canvas-overlay .sc-prev line')!; return ['x1', 'y1', 'x2', 'y2'].map((k) => +l.getAttribute(k)!); })).toEqual([200, 300, 720, 380]);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } }]);
+    await drag(p, { x: 200, y: 300 }, 547, 82); // x 747 snaps to #b's centre line 750
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 750, y: 382 }, to: { x: 600, y: 300 } }]);
+    await drag(p, { x: 200, y: 300 }, 547, 82, true);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 747, y: 382 }, to: { x: 600, y: 300 } }]);
+    await p.close();
+  });
+
+  it('Shift snaps the angle to 45 degree steps', async () => {
+    const p = await openArrow(true);
+    await p.keyboard.down('Shift');
+    await drag(p, { x: 600, y: 300 }, 120, 30);
+    await drag(p, { x: 600, y: 300 }, 100, 330);
+    await p.keyboard.up('Shift');
+    const [flat, diag] = (await msgs(p)) as unknown as { to: { x: number; y: number } }[];
+    expect(flat!.to.y).toBe(300);
+    expect(flat!.to.x).toBeCloseTo(200 + Math.hypot(520, 30), 1);
+    expect(diag!.to.x - 200).toBeCloseTo(diag!.to.y - 300, 1);
+    expect(diag!.to.x - 200).toBeCloseTo(Math.hypot(500, 330) / Math.SQRT2, 1);
+    await p.close();
+  });
+
+  it('maps the ends through a scaled parent and a stretched viewBox', async () => {
+    const half = `<div id="cam" style="position:absolute;left:0;top:0;width:1920px;height:1080px;transform:scale(0.5);transform-origin:0 0">${ARROW}</div>`;
+    let p = await openArrow(true, half);
+    expect(await ends(p)).toEqual([['from', 100, 150], ['to', 300, 150]]);
+    await drag(p, { x: 300, y: 150 }, 50, 20, true); // 50, 20 stage px are 100, 40 CSS px in the camera
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 700, y: 340 } }]);
+    await drag(p, { x: 200, y: 150 }, 20, 10, true); // a body drag moves by CSS px too
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'arr', left: 228, top: 308 }]);
+    await p.close();
+    p = await openArrow(true, ARROW.replace('width:424px;height:24px', 'width:848px;height:48px'));
+    expect(await ends(p)).toEqual([['from', 212, 312], ['to', 1012, 312]]);
+    await p.close();
+  });
+
+  it('a body drag moves the arrow as a box', async () => {
+    const p = await openArrow(true);
+    await drag(p, { x: 400, y: 300 }, 40, 27, true); // Meta: no smart guides
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'arr', left: 228, top: 315 }]);
+    await p.close();
+  });
+
+  it('without opts.build nothing changes: no endpoint handles and no move', async () => {
+    const p = await openArrow(false);
+    expect(await ends(p)).toEqual([]);
+    expect(await shown(p)).toBe(0);
+    await drag(p, { x: 400, y: 300 }, 40, 27);
+    expect((await msgs(p)).filter((m) => m.type !== 'select')).toEqual([]);
+    await p.close();
+  });
+});
