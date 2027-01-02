@@ -1,9 +1,10 @@
 // element-tools.ts: the app tools that read and change scene elements (F5a). They run the same
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
 // talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
-import { loadTalk, recordTalk, talkCues, type TalkCue } from '@sage/core';
+import { loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
 import { z } from 'zod';
 import { elementInfo } from '../build/elements.ts';
+import { sceneFiles, sceneFor } from '../edit.ts';
 import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
 import { truncate } from './paths.ts';
 import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
@@ -13,7 +14,11 @@ const MAX_DIAGNOSTICS = 10;
 const MAX_HTML = 4000;
 const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
 
-/** What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading. */
+/**
+ * What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading.
+ * An element tool's head must end with 'at beat <chapter.beat>.' (after any path or label), which is
+ * where spineToolBeat (translate.ts) reads the beat for the canvas to follow.
+ */
 export function editReport(head: string, r: EditResult, beat?: string): string {
   const lines = [head, `Changed: ${r.changed.join(', ') || 'nothing'}.`];
   if (r.assigned) lines.push(`Assigned id: #${r.assigned}.`);
@@ -37,23 +42,49 @@ function cueLine(c: TalkCue): string {
 
 const buildLine = (b: ElementBuild) => `${b.beat}\tstep ${b.index}\t${JSON.stringify(b.step)}`;
 
+/** elementInfo takes the first of two same-id elements in one file; say so instead of describing either. */
+function checkUnique(talk: LoadedTalk, id: string): void {
+  const scene = sceneFor(talk, id);
+  const n = sceneElements(scene.text).filter((e) => e.id === id).length;
+  if (n > 1) throw new Error(`#${id} appears ${n} times in ${scene.path}. Read that scene file, or rename one of the ids.`);
+}
+
+/** Ids in `ids` written more than once across the scene files: a '#id' motion key cannot say which copy it animates. */
+function sharedIds(talk: LoadedTalk, ids: string[]): string[] {
+  const all = [...sceneFiles(talk).values()].flatMap((f) => sceneElements(f.text).map((e) => e.id));
+  return ids.filter((i) => all.filter((x) => x === i).length > 1);
+}
+
+/** Whether element key `t` (#id plus child indices, the id written raw) is #k or an unnamed element under it. */
+const keyUnder = (t: string, k: string) => t.startsWith(`#${k}`) && /^(\/\d+)*$/.test(t.slice(k.length + 1));
+
+/** The first `max` code units of `s`, one fewer when the cut would split a surrogate pair. */
+function cutAt(s: string, max: number): string {
+  const c = s.charCodeAt(max - 1);
+  return s.slice(0, c >= 0xd800 && c <= 0xdbff ? max - 1 : max);
+}
+
 function describeElement(root: string, id: string): string {
   const talk = loadTalk(root);
+  checkUnique(talk, id);
   const info = elementInfo(talk, id);
-  // The builds cover the element and every id inside it, so the motion rows do too.
-  const keys = new Set(info.ids.map((i) => `#${i}`));
-  const animates = (t: string) => keys.has(t) || t.startsWith(`#${id}/`);
+  // The builds cover the element and every id inside it, so the motion rows do too. A target key is
+  // the nearest id'd ancestor-or-self plus child indices (#c5-total/1). Shared inner ids are left out.
+  const shared = sharedIds(talk, info.ids.filter((i) => i !== id));
+  const keys = info.ids.filter((i) => !shared.includes(i));
+  const animates = (t: string) => keys.some((k) => keyUnder(t, k));
   const rows = talkCues(talk, recordTalk(talk)).filter((r) => r.targets.some(animates));
-  const cut = info.html.length - MAX_HTML;
+  const kept = cutAt(info.html, MAX_HTML);
   const made = info.made ? `made by ${info.made === 'claude' ? 'Claude' : 'the app'}` : 'made by the author';
   return [
     `#${id} in ${info.scene} (root #${info.root}), ${made}.`,
     `Ids inside: ${truncate(info.ids.join(', '), MAX_HTML)}.`,
-    cut > 0 ? `${info.html.slice(0, MAX_HTML)}\n(${cut} more characters cut; Read ${info.scene} for the rest)` : info.html,
+    kept.length < info.html.length ? `${kept}\n(${info.html.length - kept.length} more characters cut; Read ${info.scene} for the rest)` : info.html,
     info.builds.length ? `Builds (${info.builds.length}) naming it or an element inside:` : 'Builds: none.',
     ...info.builds.map(buildLine),
     rows.length ? `Motion rows (${rows.length}) animating it or an element inside. Columns: beat, origin and method, beat time, source, editability.` : 'Motion rows: none.',
     ...rows.map(cueLine),
+    ...(shared.length ? [`Motion on ${shared.map((i) => `#${i}`).join(', ')} is left out: each of those ids is also written elsewhere in the scene files, so its rows may animate another copy.`] : []),
   ].join('\n');
 }
 
