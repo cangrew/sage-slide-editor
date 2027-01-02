@@ -1,9 +1,15 @@
 // setSvgAttrs: allowlisted, value-checked attribute writes on SVG parts, addressed by id or by
 // element address, with paint precedence (hex as an attribute, a var() token as inline style).
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
-import { setSvgAttrs, type SvgAttrValue } from '../src/edit.ts';
+import { describe, expect, it, vi } from 'vitest';
+import * as html from '../src/html.ts';
+import { deleteSvgParts, setSvgAttrs, type SvgAttrValue } from '../src/edit.ts';
 import { applyPatches, type Edit } from '../src/patch.ts';
+
+vi.mock('../src/html.ts', async (load) => {
+  const real = await load<typeof import('../src/html.ts')>();
+  return { ...real, sceneElements: vi.fn(real.sceneElements) };
+});
 
 const NEED = `<div class="needg" id="need1" data-a style="left:420px"><svg viewBox="0 0 160 110"><rect x="34" y="22" width="78"/><rect x="24" y="14"/><rect x="14" y="6" width="78" height="64" rx="8" fill="#fff"/></svg><b>x</b></div>
 <svg id="lines"><g fill="none"><path id="nl1" d="M 905 500 L 650 420"/><path id="nl2" style="stroke: #000; opacity:1" d="M0 0"/></g></svg>`;
@@ -92,5 +98,82 @@ describe('setSvgAttrs round trip', () => {
       reverts(e);
       for (const p of e.patches) expect(NEED.slice(p.range[0], p.range[1])).not.toMatch(/[<>]/);
     }), { numRuns: 300 });
+  });
+});
+
+const WIRES = `<div class="scene" id="c4">
+  <svg class="x-wires" id="c4-x-wires">
+    <path id="w1" d="M0 0L10 10"/>
+    <path data-head-of="w1" d="M0 0"/><path data-head-of="w1" d="M1 1"/>
+    <path id="w2" d="M5 5"/>
+  </svg>
+  <div id="box"><svg id="plain"><rect/><foreignObject><p id="fo">x</p></foreignObject></svg></div>
+</div>`;
+const wires = { path: 'scenes/c4.html', text: WIRES };
+const del = (keys: string[]) => deleteSvgParts(wires, keys);
+const delReverts = (e: Edit) => expect(applyPatches(applyPatches(WIRES, e.patches), e.inverse)).toBe(WIRES);
+
+describe('deleteSvgParts', () => {
+  it('removes two id-less rects of #need1 in one edit, both resolved against the pre-edit text', () => {
+    const e = deleteSvgParts({ path: 'scenes/c4.html', text: NEED }, ['need1>svg>rect:0', 'need1>svg>rect:2']);
+    expect(apply(e)).toBe(NEED.replace('<rect x="34" y="22" width="78"/>', '').replace('<rect x="14" y="6" width="78" height="64" rx="8" fill="#fff"/>', ''));
+    reverts(e);
+  });
+
+  it('removes a connector with its id-less heads, taking both lines', () => {
+    const e = del(['w1', 'c4-x-wires>path:1', 'c4-x-wires>path:2']);
+    expect(applyPatches(WIRES, e.patches)).toBe(WIRES.replace('    <path id="w1" d="M0 0L10 10"/>\n', '')
+      .replace('    <path data-head-of="w1" d="M0 0"/><path data-head-of="w1" d="M1 1"/>\n', ''));
+    delReverts(e);
+    const one = del(['c4-x-wires>path:1']);
+    expect(applyPatches(WIRES, one.patches)).toBe(WIRES.replace('<path data-head-of="w1" d="M0 0"/>', ''));
+  });
+
+  it('parses the scene once however many keys it gets', () => {
+    const parse = vi.mocked(html.sceneElements);
+    parse.mockClear();
+    del(['w1', 'w2', 'c4-x-wires>path:1', 'c4-x-wires>path:2', 'plain>rect:0']);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops keys nested in another key and repeats of one element', () => {
+    const e = del(['w2', 'c4-x-wires', 'c4-x-wires>path:1', 'w1']);
+    expect(applyPatches(WIRES, e.patches)).toBe(WIRES.replace(/ {2}<svg class="x-wires"[^]*?<\/svg>\n/, ''));
+    delReverts(e);
+    expect(applyPatches(WIRES, del(['w1', 'w1']).patches)).toBe(WIRES.replace('    <path id="w1" d="M0 0L10 10"/>\n', ''));
+  });
+
+  it('the inverse is exact for any set of parts (property)', () => {
+    const all = ['w1', 'w2', 'c4-x-wires>path:1', 'c4-x-wires>path:2', 'c4-x-wires', 'plain>rect:0'];
+    fc.assert(fc.property(fc.subarray(all, { minLength: 1 }), (keys) => { delReverts(del(keys)); }));
+  });
+
+  it('refuses an empty list, over 200 keys, the scene root, HTML, a plain svg, foreignObject content and a missing id', () => {
+    const code = (keys: string[]) => { try { del(keys); return 'ok'; } catch (e) { return (e as { code?: string }).code; } };
+    expect(code([])).toBe('no-keys');
+    expect(code(Array.from({ length: 201 }, () => 'w1'))).toBe('too-many-keys');
+    expect(code(['w1', 'c4'])).toBe('scene-root');
+    expect(code(['box'])).toBe('not-svg');
+    expect(code(['plain'])).toBe('not-svg');
+    expect(code(['fo'])).toBe('not-svg');
+    expect(code(['w1', 'nope'])).toBe('no-element');
+    expect(code(Array.from({ length: 200 }, () => 'w1'))).toBe('ok');
+  });
+
+  it('refuses a part that wraps a scene root through foreignObject', () => {
+    const code = (text: string, key: string) => {
+      try { deleteSvgParts({ path: 'scenes/s.html', text }, [key]); return 'ok'; } catch (e) { return (e as { code?: string }).code; }
+    };
+    const wrap = '<div class="scene" id="s"><svg id="v"><g><foreignObject><div class="scene" id="s2"></div></foreignObject></g></svg></div>';
+    expect(code(wrap, 'v>g:0')).toBe('scene-root');
+    expect(code(wrap, 'v>g:0>foreignobject:0')).toBe('scene-root');
+  });
+
+  it('refuses HTML content under an svg title or desc, which parse as HTML like foreignObject', () => {
+    const text = '<div class="scene" id="s"><div id="h"><svg id="v"><title id="t"><b id="bb">x</b></title><desc><i id="ii">y</i></desc></svg></div></div>';
+    const code = (key: string) => { try { deleteSvgParts({ path: 'scenes/s.html', text }, [key]); return 'ok'; } catch (e) { return (e as { code?: string }).code; } };
+    expect(code('bb')).toBe('not-svg');
+    expect(code('ii')).toBe('not-svg');
+    expect(code('t')).toBe('ok');
   });
 });

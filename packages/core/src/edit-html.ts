@@ -1,14 +1,20 @@
-// edit-html.ts — scene edits on source text: setText, setStyle, setAttr. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, deleteElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit } from './patch.ts';
 
-export function byId(scene: SourceFile, id: string): SceneElement {
-  const found = sceneElements(scene.text).filter((e) => e.id === id);
+/** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
+export function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
+  const found = els.flatMap((e, i) => (e.id === id ? [i] : []));
   if (!found.length) throw new EditError('no-element', `no element #${id} in ${scene.path}`);
   if (found.length > 1) throw new EditError('duplicate-element', `#${id} occurs ${found.length} times in ${scene.path}`);
   return found[0]!;
+}
+
+export function byId(scene: SourceFile, id: string): SceneElement {
+  const els = sceneElements(scene.text);
+  return els[indexById(scene, els, id)]!;
 }
 
 const edit = (scene: SourceFile, range: [number, number], newText: string): Edit =>
@@ -20,6 +26,67 @@ export function setText(scene: SourceFile, id: string, html: string): Edit {
   const st = el.loc.startTag, et = el.loc.endTag;
   if (!st || !et) throw new EditError('no-end-tag', `#${id} has no explicit end tag`);
   return edit(scene, [st.endOffset, et.startOffset], html);
+}
+
+/** True for a chapter's scene root (`<div class="scene" ...>`), which deleteElement refuses. */
+export const isSceneRoot = (el: SceneElement) => (el.attrs.get('class') ?? '').split(/\s+/).includes('scene');
+
+/**
+ * The source range that removes `el` (void and self-closing tags included): its own range,
+ * widened to its whole line (and that line's break) when nothing else is on the line.
+ */
+export const elementRemovalRange = (text: string, el: SceneElement): [number, number] =>
+  widenToLine(text, [el.loc.startOffset, el.loc.endOffset]);
+
+/** `[start, end]` widened to its whole line (and that line's break) when only spaces or tabs are beside it. */
+export function widenToLine(text: string, [start, end]: readonly [number, number]): [number, number] {
+  let ls = start, le = end;
+  while (ls > 0 && (text[ls - 1] === ' ' || text[ls - 1] === '\t')) ls--;
+  while (le < text.length && (text[le] === ' ' || text[le] === '\t')) le++;
+  const ownLine = (ls === 0 || text[ls - 1] === '\n') && (le === text.length || text[le] === '\n' || text[le] === '\r');
+  if (!ownLine) return [start, end];
+  if (text.startsWith('\r\n', le)) return [ls, le + 2];
+  if (text[le] === '\n' || text[le] === '\r') return [ls, le + 1];
+  return [ls, le];
+}
+
+/** True when element `i` of `els` sits inside element `anc` (parent chain). */
+function isDescendant(els: readonly SceneElement[], i: number, anc: number): boolean {
+  for (let p = els[i]!.parent; p >= 0; p = els[p]!.parent) if (p === anc) return true;
+  return false;
+}
+
+/**
+ * True when element `i`'s source range fits the tree around `target`: disjoint from it,
+ * enclosing it, or a descendant inside it. Misnested markup (`<b><i>q</b>z</i>`) breaks this:
+ * the parser reopens `<i>` after `</b>`, so the target's source range no longer matches its subtree.
+ */
+function nestsCleanly(els: readonly SceneElement[], i: number, target: number): boolean {
+  const o = els[i]!.loc, t = els[target]!.loc;
+  if (o.endOffset <= t.startOffset || o.startOffset >= t.endOffset) return true;
+  if (o.startOffset <= t.startOffset && o.endOffset >= t.endOffset) return !isDescendant(els, i, target);
+  return o.startOffset >= t.startOffset && o.endOffset <= t.endOffset && isDescendant(els, i, target);
+}
+
+/**
+ * Throws unless element `at` of `els` may be removed: refuses a scene root or an element that
+ * contains one ('scene-root'), and one whose source range is misnested with its neighbours ('misnested').
+ */
+export function removalGuard(scene: SourceFile, els: readonly SceneElement[], at: number, label: string): void {
+  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
+  if (rootAt === at) throw new EditError('scene-root', `${label} is the scene root of ${scene.path}; it cannot be deleted`);
+  if (rootAt >= 0) throw new EditError('scene-root', `${label} contains a scene root of ${scene.path}; it cannot be deleted`);
+  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
+    throw new EditError('misnested', `${label} is misnested with its neighbours in ${scene.path}; fix the source first`);
+  }
+}
+
+/** Remove #id and everything inside it, guarded by removalGuard. */
+export function deleteElement(scene: SourceFile, id: string): Edit {
+  const els = sceneElements(scene.text);
+  const at = indexById(scene, els, id);
+  removalGuard(scene, els, at, `#${id}`);
+  return edit(scene, elementRemovalRange(scene.text, els[at]!), '');
 }
 
 const escAttr = (v: string, quote: string) =>
@@ -253,9 +320,15 @@ export function parseAddress(address: string): { base: string; steps: AddressSte
  * has no such element (it was generated at runtime, or the source changed).
  */
 export function resolveAddress(scene: SourceFile, address: string): { el: SceneElement; key: string } {
+  const els = sceneElements(scene.text);
+  const { at, key } = addressIndex(scene, els, address);
+  return { el: els[at]!, key };
+}
+
+/** resolveAddress over elements already parsed from `scene`: the index in `els` and the key. */
+export function addressIndex(scene: SourceFile, els: readonly SceneElement[], address: string): { at: number; key: string } {
   const a = parseAddress(address);
   if (!a) throw new EditError('bad-address', `"${address}" is not an element address`);
-  const els = sceneElements(scene.text);
   const bases = els.flatMap((e, i) => (e.id === a.base ? [i] : []));
   if (!bases.length) throw new EditError('no-element', `no element #${a.base} in ${scene.path}`);
   if (bases.length > 1) throw new EditError('duplicate-element', `#${a.base} occurs ${bases.length} times in ${scene.path}`);
@@ -271,9 +344,9 @@ export function resolveAddress(scene: SourceFile, address: string): { el: SceneE
     key.push(String(kids.indexOf(next)));
     cur = next;
   }
-  const el = els[cur]!;
-  if (el.id) throw new EditError('stale-path', `${address} has the id #${el.id} in ${scene.path}; edit it by its id`);
-  return { el, key: key.join('/') };
+  const id = els[cur]!.id;
+  if (id) throw new EditError('stale-path', `${address} has the id #${id} in ${scene.path}; edit it by its id`);
+  return { at: cur, key: key.join('/') };
 }
 
 /** A readable id for an addressed element, unique among `taken`: `g1-t`, `c4-sub-2`. */
