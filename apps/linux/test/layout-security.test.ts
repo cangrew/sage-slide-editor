@@ -81,7 +81,7 @@ describe('the editing controller with hostile messages', () => {
 
 describe('hostile layers snapshots', () => {
   const row = (id: string, extra: Record<string, unknown> = {}) =>
-    ({ id, parent: null, tag: 'div', kind: 'box', name: null, snippet: '', made: null, locked: false, z: null, root: 'c4', bits: '1', ...extra });
+    ({ id, parent: null, tag: 'div', kind: 'box', name: null, snippet: '', made: null, locked: false, z: null, positioned: true, root: 'c4', bits: '1', ...extra });
   const snap = (rows: unknown[]) => ({ times: [0], rows });
 
   it('keeps the valid baseline and leaves out a row with a bad id', () => {
