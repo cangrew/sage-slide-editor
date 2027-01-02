@@ -12,6 +12,7 @@ import type {
 } from '../protocol.ts';
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
+import { realWithin } from './paths.ts';
 import type { Themer } from '../themes/index.ts';
 import { RpcError } from '../protocol.ts';
 import { editReport, elementTools } from './element-tools.ts';
@@ -288,7 +289,12 @@ function themeTools(ctx: ToolContext): TalkTool[] {
       description: 'Applies a library theme to this talk (by id, name, or the absolute path of a .talktheme): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
       shape: { theme: z.string().describe('Theme id, name, or absolute .talktheme path') },
       handler: run(async (t, args) => {
-        const e = t.find(String(args.theme ?? ''));
+        const key = String(args.theme ?? '').trim();
+        // A path is read only inside the talk or its materials; library themes go by id or name.
+        if (path.isAbsolute(key) && !realWithin(key, [ctx.talkRoot, ...ctx.materials().dirs])) {
+          throw new Error('A theme path must be inside the talk or its materials folders. Use a library theme id or name (talk_theme_list).');
+        }
+        const e = t.find(key);
         if (!e) throw new Error(`No theme "${String(args.theme)}". Call talk_theme_list for the library.`);
         const r = await t.apply({ path: e.path }, 'claude');
         return applyReport(`Applied the theme "${r.theme.name}" (${r.theme.id}).`, r);

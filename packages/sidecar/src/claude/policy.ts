@@ -12,7 +12,7 @@
 // Pure functions plus a tiny store, so the policy is unit-tested without an SDK process.
 import fs from 'node:fs';
 import path from 'node:path';
-import { absFrom, relInside, within } from './paths.ts';
+import { absFrom, realish, realWithin, relInside, within } from './paths.ts';
 
 export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 export const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -128,9 +128,10 @@ export function decide(toolName: string, input: Record<string, unknown>, ctx: Po
     return { kind: 'deny', message: 'The SAGE chat pane cannot show multiple-choice questions. Ask the user in your reply and wait for their answer.' };
   }
   const p = toolPath(toolName, input, ctx.talkRoot);
-  if (READ_TOOLS.has(toolName) && p && ctx.readRoots.some((r) => within(p, r))) return { kind: 'allow', why: 'read in talk or materials' };
+  // Symlinks are resolved first, so a link inside the talk cannot reach a file outside it.
+  if (READ_TOOLS.has(toolName) && p && realWithin(p, ctx.readRoots)) return { kind: 'allow', why: 'read in talk or materials' };
   if (WRITE_TOOLS.has(toolName) && p) {
-    const rel = relInside(ctx.talkRoot, p);
+    const rel = relInside(realish(ctx.talkRoot), realish(p));
     if (rel !== null) {
       const content = predictWrite(toolName, input, readText(p));
       return content === null ? { kind: 'allow', why: 'write in talk' } : { kind: 'allow', why: 'write in talk', announce: { rel, content } };
