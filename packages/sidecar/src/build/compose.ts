@@ -93,6 +93,9 @@ const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
 const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${FRACTION}\\s*,\\s*${FRACTION})$`);
 
 /** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
+/** The routes canvas.js redraws a connector along. */
+export const CONNECT_ROUTES: readonly unknown[] = ['straight', 'elbow', 'curve'];
+
 function checkConnect(i: ComposeConnectIntent): void {
   const bad = (m: string): never => { throw new EditError('bad-intent', m); };
   const { heads, anchors } = i;
@@ -100,6 +103,7 @@ function checkConnect(i: ComposeConnectIntent): void {
   if (typeof anchors !== 'object' || anchors === null) bad('anchors must be an object');
   const badAnchor = (['from', 'to'] as const).find((e) => anchors[e] !== undefined && (typeof anchors[e] !== 'string' || !ANCHOR.test(anchors[e])));
   if (badAnchor) bad(`the ${badAnchor} anchor must be auto, a named anchor or an x,y fraction pair`);
+  if (i.route !== undefined && !CONNECT_ROUTES.includes(i.route)) bad('route must be straight, elbow or curve');
   if (i.from === undefined && i.to === undefined) bad('a connector needs at least one attached end; place a free arrow instead');
   if (i.from === i.to) bad('a connector cannot join an element to itself');
 }

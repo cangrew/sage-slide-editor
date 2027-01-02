@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { imageSize } from '@sage/core';
 import { z } from 'zod';
-import { composeAt } from '../build/compose.ts';
+import { composeAt, CONNECT_ROUTES } from '../build/compose.ts';
 import { ASSET_MAX_BYTES, buildParamCheckers, RpcError, type ComposeDeleteResult, type ComposeIntent, type EditParams } from '../protocol.ts';
 import { editReport } from './element-tools.ts';
 import { absFrom, within } from './paths.ts';
@@ -57,13 +57,22 @@ function withImage(ctx: ToolContext, args: Args): Prepared {
 /** A connect's head as the ends that carry one; the connector tool's default is a head at the to end. */
 const HEADS: Readonly<Record<string, readonly string[]>> = { end: ['to'], start: ['from'], both: ['from', 'to'], none: [] };
 
+type Point = { x: number; y: number };
+/** A curve's d as canvas.js draws it: M a C c1 c2 b, from exactly four points. */
+function curveD(points: unknown[]): string {
+  if (points.length !== 4) throw new Error('points: a curve takes exactly four points, a, c1, c2 and b');
+  const [a, ...rest] = (points as Point[]).map((p) => `${p.x} ${p.y}`);
+  return `M ${a} C ${rest.join(' ')}`;
+}
+
 /** Claude's connect (points and head) as the connector tool's intent: d through the points, auto anchors on attached ends. */
 function asConnect(args: Args): Args {
   const { points, head = 'end', anchors, ...rest } = args;
   if (!Array.isArray(points) || points.length < 2 || !points.every((p) => point.safeParse(p).success)) throw new Error('points: expected at least two points {x, y}');
+  if (!Object.hasOwn(HEADS, String(head))) throw new Error(`head: expected end, start, both or none, not ${String(head)}`);
   const heads = HEADS[String(head)];
-  if (!heads) throw new Error(`head: expected end, start, both or none, not ${String(head)}`);
-  const d = (points as { x: number; y: number }[]).map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
+  if (rest.route !== undefined && !CONNECT_ROUTES.includes(rest.route)) throw new Error(`route: expected straight, elbow or curve, not ${String(rest.route)}`);
+  const d = rest.route === 'curve' ? curveD(points) : (points as Point[]).map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
   const ends = (['from', 'to'] as const).filter((e) => rest[e] !== undefined);
   const auto = Object.fromEntries(ends.map((e) => [e, 'auto']));
   return { ...rest, anchors: { ...auto, ...(anchors as object | undefined) }, d, heads };
@@ -114,7 +123,7 @@ export function editTools(ctx: ToolContext): TalkTool[] {
   return [{
     name: 'talk_compose',
     writes: true,
-    description: 'Adds, deletes, duplicates or connects scene elements exactly as the GUI does, marked as made by Claude, as one undoable edit (copying an image in is its own undo step). insert: kind (text, box, ellipse, image, arrow...), beat (it enters there and leaves at the next chapter), optional root, box {x, y, w, h} or at {x, y}, text; an image takes src (an existing assets/ path) or from (a file in the talk or a materials folder, copied into assets/); an arrow takes from/to points and head. delete: ids (element ids, or one address); their build steps go too. duplicate: ids, or html with root, moved by dx, dy; steps: false skips copying their build steps. connect: a connector that stays attached, in the <root>-x-wires layer: beat, root, from and/or to element ids, points (stage px, at least two, ends on the elements as talk_layout gives them, or validate --render reports connector-stale), head (end, start, both or none; default end), optional anchors {from, to} (auto, a side or corner, or an x,y fraction) and route (straight, elbow or curve).',
+    description: 'Adds, deletes, duplicates or connects scene elements exactly as the GUI does, marked as made by Claude, as one undoable edit (copying an image in is its own undo step). insert: kind (text, box, ellipse, image, arrow...), beat (it enters there and leaves at the next chapter), optional root, box {x, y, w, h} or at {x, y}, text; an image takes src (an existing assets/ path) or from (a file in the talk or a materials folder, copied into assets/); an arrow takes from/to points and head. delete: ids (element ids, or one address); their build steps go too. duplicate: ids, or html with root, moved by dx, dy; steps: false skips copying their build steps. connect: a connector that stays attached, in the <root>-x-wires layer: beat, root, from and/or to element ids, points (stage px, at least two, ends on the elements as talk_layout gives them, or validate --render reports connector-stale), head (end, start, both or none; default end), optional anchors {from, to} (auto, a side or corner, or an x,y fraction) and route (straight, elbow, or curve with exactly four points a, c1, c2, b). An auto anchor sits where the outline meets the line to the other end, so connect, run validate --render, and if it reports connector-stale connect again with the points of the route its message quotes.',
     shape: {
       intent: z.string().describe('insert, delete, duplicate or connect'),
       kind: z.string().optional(), beat: z.string().optional(), root: z.string().optional(),

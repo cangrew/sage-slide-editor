@@ -164,12 +164,29 @@ describe('talk_compose connect', () => {
     expect(await stale(root)).toEqual([]);
   }, 120_000);
 
+  it('a curve connect through the quoted a, c1, c2, b validates clean', async () => {
+    const probe = talk();
+    applyEdit(probe, null, composeAt(probe, { intent: 'connect', ...ends, anchors: { from: 'auto', to: 'auto' }, d: 'M 1 2 L 10 0', heads: ['to'], route: 'curve' }).op as EditParams);
+    const route = (await stale(probe))[0]!.message.match(/its route is "([^"]+)"/)![1]!;
+    expect(route).toMatch(/^M [-\d. ]+ C /);
+    const root = talk();
+    const r = await composeTool(root)({ intent: 'connect', ...ends, points: pointsOf(route), route: 'curve' });
+    expect(r.isError, r.text).toBe(false);
+    expect(await stale(root)).toEqual([]);
+    const three = await composeTool(talk())({ intent: 'connect', ...ends, points: pointsOf(route).slice(0, 3), route: 'curve' });
+    expect(three).toEqual({ isError: true, text: expect.stringContaining('points: a curve takes exactly four points') });
+  }, 120_000);
+
   it('an unknown endpoint id is refused', async () => {
     const root = talk(), before = read(root, 'scenes/dfb.html');
     const r = await composeTool(root)({ intent: 'connect', ...ends, to: 'nope', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] });
     expect(r).toEqual({ isError: true, text: expect.stringContaining('(no-target)') });
     const few = await composeTool(root)({ intent: 'connect', ...ends, points: [{ x: 0, y: 0 }] });
     expect(few).toEqual({ isError: true, text: expect.stringContaining('points: expected') });
+    const zig = await composeTool(root)({ intent: 'connect', ...ends, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], route: 'zigzag' });
+    expect(zig).toEqual({ isError: true, text: 'route: expected straight, elbow or curve, not zigzag' });
+    const proto = await composeTool(root)({ intent: 'connect', ...ends, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], head: 'constructor' });
+    expect(proto).toEqual({ isError: true, text: 'head: expected end, start, both or none, not constructor' });
     expect(read(root, 'scenes/dfb.html')).toBe(before);
   });
 });

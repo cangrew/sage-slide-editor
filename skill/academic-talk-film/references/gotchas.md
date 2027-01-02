@@ -44,7 +44,10 @@ by chapter (`c4-h`, `c4-s`).
 **A connector goes stale when its elements move** (`connector-stale` under `--render`). Its
 `d` is stored, not recomputed in the film: after moving a connected element, redraw the wire
 with the new points. Give `talk_compose` `connect` points on the route from `talk_layout`
-boxes (the ends on the anchors); hand-written or guessed points are stale from the start. Keep
+boxes (the ends on the anchors); hand-written or guessed points are stale from the start. An
+`auto` anchor is where the outline meets the line to the other end, which is hard to guess, so
+connect, run `talkc validate --render`, and if it reports `connector-stale`, connect again with
+the points of the route its message quotes (`its route is "M ... C ..."`). Keep
 wires in the root's `x-wires` layer and never hand-edit its paths, heads or `data-*` ends.
 
 **Assets go in `assets/`.** The build copies only that folder (`asset-not-in-build` warns

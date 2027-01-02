@@ -200,8 +200,9 @@ first child (full-stage, no pointer events, z-index 5), which the first connecto
   fraction of the box; `data-route` is `straight`, `elbow` or `curve`.
 - `d` is stage px and must be the route the canvas draws between the anchors; a head is its own
   path, `data-head-of` the wire. The wire and its heads enter at their beat like an insert.
-- Draw one with `talk_compose` `connect` (beat, root, from/to ids, points, head), never by hand:
-  it writes exactly what the app's Connector tool writes.
+- Draw one with `talk_compose` `connect` (beat, root, from/to ids, points, head, route), never by
+  hand: it writes exactly what the app's Connector tool writes. `straight` and `elbow` join the
+  points with `L`; `curve` takes exactly four points (a, c1, c2, b) and writes `M a C c1 c2 b`.
 
 ## Playback, keys, URL parameters
 
