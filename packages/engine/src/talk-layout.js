@@ -111,27 +111,46 @@
   const inlineOp = (el) => { const v = parseFloat(el.style.opacity); return Number.isFinite(v) ? v : 1; };
   const isScaled = (c) => (c.kind === 'entrance' || c.kind === 'emphasis') && (c.rel || []).includes('opacity');
 
-  // rel rotate and scale (A3.9), as canvas.js previews them (B7.1): a z rotation in deg adds to
-  // the inline rotate, a scale multiplies the inline scale; any other form plays absolute.
-  const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
+  // rel rotate and scale (A3.9), as canvas.js previews them (B7.1): a z rotation adds to the
+  // inline rotate, a scale multiplies the inline scale. A call composes a property only when
+  // every keyframe value of it parses; one that does not (calc(), var()) plays it absolute.
+  const NUM = '[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?';
+  const ANGLE = new RegExp(`^(?:z\\s+|0\\s+0\\s+1\\s+)?(${NUM})(deg|turn|rad|grad)$`, 'i');
+  const FACTOR = new RegExp(`^(${NUM})(%?)$`, 'i');
   const DEG = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
-  const degrees = (v) => { const m = ANGLE.exec(String(v).trim()); return m ? m[1] * DEG[m[2]] : NaN; };
+  const degrees = (v) => {
+    const s = String(v).trim();
+    if (s === 'none') return 0;
+    const m = ANGLE.exec(s);
+    return m ? Number(m[1]) * DEG[m[2].toLowerCase()] : NaN;
+  };
+  const factor = (tok) => { const m = FACTOR.exec(tok); return m ? Number(m[1]) / (m[2] ? 100 : 1) : NaN; };
   const scales = (v) => {
     const s = String(v).trim();
-    if (!s || s === 'none') return [];
-    const n = s.split(/\s+/).map(Number);
-    return n.every(Number.isFinite) ? n : [];
+    if (s === 'none') return [1];
+    const n = s ? s.split(/\s+/).map(factor) : [];
+    return n.length <= 3 && n.every(Number.isFinite) ? n : [];
   };
   const mulScale = (a, b) => {
     const at = (n, i) => (n.length === 1 && i < 2 ? n[0] : n[i] ?? 1);
     return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => at(a, i) * at(b, i)).join(' ');
   };
 
+  // Which of rotate and scale one call composes: rel lists it, the call is an anim (draw and
+  // type never play those keyframes) and every keyframe value of it parses.
+  function relProps(c) {
+    const rel = c.fn === 'anim' ? c.rel || [] : [];
+    const parses = (p, ok) => rel.includes(p) && (c.kf || []).every((k) => k[p] === undefined || ok(k[p]));
+    return {
+      rotate: parses('rotate', (v) => Number.isFinite(degrees(v))),
+      scale: parses('scale', (v) => scales(v).length > 0),
+    };
+  }
+
   // What one element's keyframes compose with: op 1, rotate 0 and scale null change nothing.
-  function staticOf(el, c) {
-    const rel = c.rel || [];
-    const rotate = rel.includes('rotate') ? degrees(el.style.rotate) : NaN;
-    const scale = rel.includes('scale') ? scales(el.style.scale) : [];
+  function staticOf(el, c, props) {
+    const rotate = props.rotate ? degrees(el.style.rotate) : NaN;
+    const scale = props.scale ? scales(el.style.scale) : [];
     return {
       op: isScaled(c) ? inlineOp(el) : 1,
       rotate: Number.isFinite(rotate) ? rotate : 0,
@@ -180,7 +199,8 @@
     const stagger = c.stagger || 0;
     const timing = { ...(c.ease ? { ease: c.ease } : {}), ...(stagger ? { stagger } : {}) };
     const els = B.els(sel);
-    const statics = els.map((el) => staticOf(el, c));
+    const props = relProps(c);
+    const statics = els.map((el) => staticOf(el, c, props));
     if (statics.every(isNeutral)) return play(sel, t, NEUTRAL, timing);
     els.forEach((el, i) => play(el, t + i * stagger, statics[i], { ...timing, stagger: 0 }));
   }

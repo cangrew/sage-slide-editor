@@ -187,13 +187,21 @@ const REL_PRESETS = {
   spin: relPreset('spin', [{ rotate: '0deg' }, { rotate: '360deg' }]),
   grow: relPreset('grow', [{ scale: 1 }, { scale: 1.5 }]),
   nudge: relPreset('nudge', [{ translate: '0px 0px' }, { translate: '20px 0px' }]),
+  'grow-pct': relPreset('grow-pct', [{ scale: 1 }, { scale: '150%' }]),
+  'spin-calc': relPreset('spin-calc', [{ rotate: '0deg' }, { rotate: 'calc(360deg * 2)' }]),
+  'spin-up': relPreset('spin-up', [{ rotate: '+0DEG' }, { rotate: '+1TURN' }]),
 };
-const REL_TARGETS: Record<string, string> = { r: 'rotate:30deg', s: 'scale:2', n: '', m: 'rotate:30deg;scale:2' };
+const REL_TARGETS: Record<string, string> = {
+  r: 'rotate:30deg', s: 'scale:2', n: '', m: 'rotate:30deg;scale:2', p: 'scale:2', c: 'rotate:30deg', u: 'rotate:30deg',
+};
 const REL_STEPS = [
   { sel: '#rel-r', preset: 'spin', start: 'after' },
   { sel: '#rel-s', preset: 'grow', start: 'with' },
   { sel: '#rel-n', preset: 'spin', start: 'with' },
   { sel: '#rel-m', preset: 'nudge', start: 'with' },
+  { sel: '#rel-p', preset: 'grow-pct', start: 'with' },
+  { sel: '#rel-c', preset: 'spin-calc', start: 'with' },
+  { sel: '#rel-u', preset: 'spin-up', start: 'with' },
 ];
 /** After boot: each target's build keyframes (rotate, scale, translate) and its rotate and scale at each probe time. */
 const relPage = (html: string, times: number[]) => html.replace('<script>Talk.boot();</script>', `<script>Talk.boot();
@@ -240,6 +248,15 @@ describe.skipIf(!hasChrome)('rel rotate and scale at runtime', () => {
     expect(r.r!.at.map(([rot]) => rot)).toEqual(['30deg', '390deg']);
     expect(r.s!.kf).toEqual([[{ scale: '2' }, { scale: '3' }]]);
     expect(r.s!.at.map(([, sc]) => sc)).toEqual(['2', '3']);
+  }, 120_000);
+
+  it('parses percent scales, signs and upper-case units, and keeps a property absolute when one value does not parse', async () => {
+    const r = await relRun();
+    expect(r.p!.kf).toEqual([[{ scale: '2' }, { scale: '3' }]]);
+    expect(r.p!.at.map(([, sc]) => sc)).toEqual(['2', '3']);
+    expect(r.u!.kf).toEqual([[{ rotate: '30deg' }, { rotate: '390deg' }]]);
+    expect(r.c!.kf[0]![0]).toEqual({ rotate: '0deg' });
+    expect(r.c!.at[0]![0]).toBe('0deg');
   }, 120_000);
 
   it('calls without a static value or without rel keep the old keyframes', async () => {
