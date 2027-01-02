@@ -208,6 +208,7 @@
       this.suspended = playing;
       if (playing) {
         this.leaveText();
+        if (this.drag?.svg) this.applySvgAttrs(this.drag.el, {}, this.drag.svg);
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
@@ -349,15 +350,19 @@
     /**
      * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
      * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
-     * inverts, so a stage delta maps to its user units. A text whose tspans place themselves does
-     * not follow its own x and y, so it is left to a transform.
+     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
+     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
+     * attributes, so it is left to a transform.
      */
     svgMovable(el) {
       const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
       const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
-      const tspansPlaced = el.tagName.toLowerCase() === 'text' && !!el.querySelector('[x],[y],[dx],[dy]');
-      return Number.isFinite(det) && det !== 0 && pairs.flat().every(plain) && !tspansPlaced;
+      const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
+      const tspansPlaced = text && !!el.querySelector('[x],[y],[dx],[dy],textPath');
+      const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
+      const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
     },
     /** A movable part's placing attributes as numbers (an absent one is 0). */
     svgPos(el) {
@@ -366,14 +371,17 @@
     /**
      * The setSvgAttrs attrs that move a part by (dx, dy) stage px from `from` (its svgPos; now by
      * default), through the inverse of its screen matrix; null when it cannot move. An axis that does
-     * not move is left out, and a moved one keeps its source precision. D's align uses it.
+     * not move is left out, and a moved one keeps its source precision. The delta rounds to what
+     * resolves 0.01 stage px (2 to 6 decimals), so small user units still move. D's align uses it.
      */
     svgMoveAttrs(el, dx, dy, from = null) {
       if (!this.svgMovable(el)) return null;
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
       const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
+      const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
       const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
-      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, r2(ux)), ...add(y, r2(uy))]));
+      const q = (u) => Number(u.toFixed(dp));
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
     },
     /**
      * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
@@ -991,8 +999,9 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
-      if (d.attrs) {
+      if (d.svg && d.moved && !d.handle) {
         if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+        else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
         this.update();
         return;
       }

@@ -335,11 +335,26 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => {
       document.querySelector('#dia circle')!.setAttribute('cx', '70%');
-      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text id="placed" x="60" y="48">a<tspan x="70">b</tspan></text>');
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text id="placed" x="60" y="48">a<tspan x="70">b</tspan></text>' +
+        '<path id="pp" d="M0 0H50"/><text id="tp" x="0" y="0"><textPath href="#pp">c</textPath></text><rect id="css" x="5" y="5" width="9" height="9" style="x: 50px"/>');
     });
     const movable = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMovable(document.querySelector(q)), q);
-    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle'), await movable('#placed')])
-      .toEqual([true, true, false, false, false, false]);
+    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle'), await movable('#placed'), await movable('#tp'), await movable('#css')])
+      .toEqual([true, true, false, false, false, false, false, false]);
+    await p.close();
+  });
+
+  it('resolves a stage px in small user units, and a drag that can no longer move puts the part back', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const moveAttrs = (dx: number) => p.evaluate((dx) => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), dx, 0), dx);
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(100)'));
+    expect([await moveAttrs(1), await moveAttrs(3)]).toEqual([{ x: 0.0025 }, { x: 0.0075 }]);
+    await p.evaluate(() => document.querySelector('#dia rect')!.removeAttribute('transform'));
+    const c = await enter(p, 180, 140);
+    await p.mouse.move(c.x, c.y); await p.mouse.down(); await p.mouse.move(c.x + 20, c.y, { steps: 3 });
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(0)'));
+    await p.mouse.move(c.x + 40, c.y, { steps: 3 }); await p.mouse.up();
+    expect([await attr(p, '#dia rect', 'x'), await svgMsgs(p)]).toEqual(['0', []]);
     await p.close();
   });
 });
