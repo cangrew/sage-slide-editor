@@ -35,3 +35,19 @@ export const OVERLAY_ON_JS = `return !!(window.SageCanvas && SageCanvas.on && do
 
 export const OVERLAY_STATE_JS = `const o = document.querySelector('.sage-canvas-overlay'); if (!window.SageCanvas || !SageCanvas.on || !o) return 'off';
 return SageCanvas.suspended && o.style.display === 'none' ? 'suspended' : !SageCanvas.suspended && o.style.display !== 'none' ? 'shown' : 'mixed';`;
+
+/**
+ * At the user point (ux, uy) of the svg `q`: a double-click (dbl), or a press dragged by
+ * (dx, dy) stage px with no snapping. A drawing part is picked by where it paints, not its box.
+ */
+export const SVG_POINTER_JS = `
+const svg = document.querySelector(q);
+const p = new DOMPoint(ux, uy).matrixTransform(svg.getScreenCTM());
+const k = document.querySelector('.stage').getBoundingClientRect().width / 1920;
+const target = document.elementFromPoint(p.x, p.y) || svg;
+const init = (cx, cy, buttons) => ({ clientX: cx, clientY: cy, button: 0, buttons, bubbles: true, cancelable: true, ctrlKey: true, pointerId: 1, isPrimary: true });
+if (dbl) return target.dispatchEvent(new MouseEvent('dblclick', { ...init(p.x, p.y, 0), detail: 2 })) || true;
+target.dispatchEvent(new PointerEvent('pointerdown', init(p.x, p.y, 1)));
+for (let i = 1; i <= 4; i++) target.dispatchEvent(new PointerEvent('pointermove', init(p.x + dx * k * i / 4, p.y + dy * k * i / 4, 1)));
+target.dispatchEvent(new PointerEvent('pointerup', init(p.x + dx * k, p.y + dy * k, 0)));
+return true;`;

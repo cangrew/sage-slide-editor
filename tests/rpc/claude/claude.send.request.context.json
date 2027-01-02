@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": 24,
+  "method": "claude.send",
+  "params": {
+    "text": "Make this box fade in a little later.",
+    "effort": "high",
+    "model": "claude-opus-5-5",
+    "context": {
+      "selection": ["c5-eye"],
+      "beat": "tools.rr",
+      "hold": 7,
+      "label": "Reverse engineering",
+      "topic": "element"
+    }
+  }
+}

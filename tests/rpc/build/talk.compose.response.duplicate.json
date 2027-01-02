@@ -1,0 +1,40 @@
+{
+  "jsonrpc": "2.0",
+  "id": 73,
+  "result": {
+    "op": {
+      "op": "batch",
+      "args": {
+        "title": "Duplicate",
+        "ops": [
+          {
+            "op": "pasteElement",
+            "args": {
+              "id": "c5-x-box-3a7f",
+              "root": "c5",
+              "html": "<div class=\"eyebrow\" id=\"c5-eye\" data-a style=\"position:absolute;left:120px;top:60px\">Five repair techniques</div>",
+              "dx": 24,
+              "dy": 24,
+              "made": "app"
+            }
+          },
+          {
+            "op": "pasteElement",
+            "args": {
+              "id": "c5-x-box-3a80",
+              "root": "c5",
+              "html": "<h2 class=\"h-l\" id=\"c5-ph\" data-a style=\"position:absolute;left:120px;top:118px\">Patch evaluation methodology</h2>",
+              "dx": 24,
+              "dy": 24,
+              "made": "app"
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "c5-x-box-3a7f",
+      "c5-x-box-3a80"
+    ]
+  }
+}
