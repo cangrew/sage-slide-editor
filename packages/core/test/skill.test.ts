@@ -154,10 +154,16 @@ describe('skill v2 files', () => {
       expect(builds).toContain('`references/presets.md`');
       expect(builds).toContain('`talk_preset_save`');
       expect(api).not.toContain('## Build steps and presets');
-      const gotchas = read('references/gotchas.md').replace(/\s+/g, ' ');
-      expect(gotchas).toContain('`references/presets.md`');
-      expect(gotchas).toContain('shadows the built-in');
-      expect(gotchas).toContain('never animates `transform`');
+      const all = read('references/gotchas.md');
+      const at = all.indexOf('## Presets');
+      expect(at).toBeGreaterThan(-1);
+      const gotchas = all.slice(at, all.indexOf('\n## ', at + 1)).replace(/\s+/g, ' ');
+      for (const s of ['`references/presets.md`', 'shadows the built-in', 'never animates `transform`', 'owned by the JS']) {
+        expect(gotchas, s).toContain(s);
+      }
+      expect(gotchas).toContain('invalid talk preset is ignored');
+      expect(gotchas).not.toContain('notes that it shadows');
+      expect(read('references/presets.md')).not.toContain('validate notes it');
     });
 
     it('names every built-in id', () => {
