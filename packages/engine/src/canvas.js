@@ -217,7 +217,7 @@
     revalidate() {
       if (!this.on || this.suspended || this.editing || this.drag) return;
       const s = this.scopeEl(); // an entered drawing that stopped showing is left, clearing its part
-      if (this.scope && !(s && this.visible(s))) { this.leaveDiagram(); this.select(null); return; }
+      if (this.scope && !(s && this.visible(s))) { this.exitScope(); this.select(null); return; }
       if (!this.sel) return;
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
@@ -402,15 +402,25 @@
     enterDiagram(key) {
       const el = this.el(key);
       if (!this.on || !this.opts.diagram || !(el instanceof SVGSVGElement) || !this.stage.contains(el)) return false;
-      if (el.closest('#slideno') || this.isBackground(el)) return false;
+      if (el.closest('#slideno') || this.isBackground(el) || !this.visible(el)) return false;
       const prev = this.scope;
       this.scope = null; // the candidate rules outside any scope decide
       const offered = this.candidate(el) || !!this.parentCandidate(el);
       this.scope = offered ? this.keyOf(el) : prev;
       return offered;
     },
-    /** Leaves the drawing scope; returns the drawing's key, or null when none was entered. */
+    /**
+     * Leaves the drawing scope; a part selected in it gives way to the object holding the
+     * drawing. Returns the drawing's key, or null when none was entered.
+     */
     leaveDiagram() {
+      const s = this.scopeEl(), part = this.sel && this.el(this.sel);
+      const key = this.exitScope();
+      if (s && part && s.contains(part)) this.select(this.keyOf(this.candidate(s) ? s : this.parentCandidate(s)));
+      return key;
+    },
+    /** Clears the scope without touching the selection; returns the drawing's key, or null. */
+    exitScope() {
       const key = this.scope;
       this.scope = null;
       return key;
@@ -506,6 +516,7 @@
       if (!this.on) return null;
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
+      if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
       this.sel = id;
       this._selecting = true; // the select message carries the rect: no separate rect message
@@ -530,7 +541,7 @@
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
       if (this.hover === key) this.hover = id;
-      if (this.scope === key) this.scope = id;
+      if (this.scope) this.scope = this.keyOf(this.scopeEl()); // its key may pass through the adopted element
       return true;
     },
 
@@ -696,7 +707,7 @@
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
-      const left = this.scope && !this.pointInScope(p) ? this.leaveDiagram() : null;
+      const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       if (key !== this.sel || left) this.select(key);

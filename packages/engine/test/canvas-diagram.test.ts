@@ -152,4 +152,39 @@ describe('the drawing scope (C1.3a)', () => {
     expect(sel(await lastSelect(p))).toMatchObject({ id: 'dot', scope: null });
     await p.close();
   });
+
+  it('leaveDiagram with a part selected selects the drawing\'s object, and revalidate keeps it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    expect(await p.evaluate(() => (window as any).SageCanvas.leaveDiagram())).toBe('dia>svg');
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'dia', scope: null });
+    await p.evaluate(() => (window as any).SageCanvas.revalidate());
+    expect((await msgs(p)).some((m) => String(m.id).startsWith('dia>'))).toBe(false);
+    await p.close();
+  });
+
+  it('refuses a drawing that does not show', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { (document.querySelector('#dia svg') as SVGElement).style.opacity = '0'; });
+    expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('dia>svg'))).toBe(false);
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe(null);
+    await p.close();
+  });
+
+  it('a selection outside the drawing leaves the scope, and adopt on an ancestor rekeys it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    await p.evaluate(() => (window as any).SageCanvas.select('rot'));
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'rot', scope: null });
+    const key = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, div = document.getElementById('dia')!;
+      div.removeAttribute('id');
+      div.style.background = '#eee'; // a painting wrapper, offered by address
+      C.enterDiagram(C.keyOf(div.querySelector('svg')));
+      C.adopt(C.keyOf(div), 'd1');
+      return C.scope;
+    });
+    expect(key).toBe('d1>svg');
+    await p.close();
+  });
 });
