@@ -4,7 +4,7 @@ import { chapterRows, labelOf, rangeText, revealHold, visibleAt, type LayerObjec
 // A layers probe snapshot of the dfb chapter (fixtures/issta26/scenes/dfb.html), in document
 // order, probed at three holds. bits has one character per probed time.
 const o = (id: string, parent: string | null, root: string, bits: string, extra: Partial<LayerObject> = {}): LayerObject => ({
-  id, parent, root, bits, tag: 'div', kind: 'element', name: '', snippet: '', locked: false, z: 0, ...extra,
+  id, parent, root, bits, tag: 'div', kind: 'element', name: '', snippet: '', locked: false, z: 0, positioned: false, ...extra,
 });
 const dfb: LayerObject[] = [
   o('dfb', null, 'dfb', '100', { kind: 'scene' }),

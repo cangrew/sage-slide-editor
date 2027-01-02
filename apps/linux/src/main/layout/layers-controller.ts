@@ -5,7 +5,7 @@
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
-import { paintOrder, stackPlan, type StackPlan, type StackSibling } from '@sage/app-core/stack-plan';
+import { domIndex, paintOrder, stackPlan, type StackPlan, type StackSibling } from '@sage/app-core/stack-plan';
 import { HoldTimeline } from '@sage/app-core/transport';
 import { chapterRows, rangeText, revealHold, visibleAt, type LayerObject, type LayerRow } from '@sage/app-core/layers';
 import { z } from 'zod';
@@ -24,7 +24,7 @@ const text = z.string().refine((s) => Array.from(s).length <= MAX_LAYER_TEXT);
 const word = z.string().max(MAX_LAYER_WORD);
 const layerObject = z.object({
   id, parent: id.nullable(), tag: word, kind: word, name: text.nullable(), snippet: text,
-  made: z.enum(['app', 'claude']).nullable(), locked: z.boolean(), z: z.number().finite().nullable(),
+  made: z.enum(['app', 'claude']).nullable(), locked: z.boolean(), z: z.number().finite().nullable(), positioned: z.boolean(),
   root: id, bits: z.string().regex(/^[01]*$/),
 });
 const snapshotSchema = z.object({
@@ -74,9 +74,7 @@ export const RESTACK_TEXT_STATUS = 'Finish editing the text before restacking.';
 export function dropIndex(siblings: readonly StackSibling[], id: string, over: string, above: boolean): number | undefined {
   const painted = paintOrder(siblings).map((s) => s.id);
   const at = painted.indexOf(id), by = painted.indexOf(over);
-  if (at < 0 || by < 0 || at === by) return undefined;
-  if (above) return at < by ? by : by + 1;
-  return at < by ? by - 1 : by;
+  return at < 0 || by < 0 || at === by ? undefined : domIndex(at, by, above);
 }
 
 /** The selected hold's chapter; before the first hold, the chapter of the hold ahead. */
@@ -89,11 +87,10 @@ function chapterOf(s: AppState): string | null {
 const refused = (reason: string): StackPlan => ({ ok: false, reason });
 
 /**
- * A sibling level topmost first by paint order: higher z-index first, ties kept in the tree's
- * reverse document order. A drop then lands where dropIndex (paint order) puts it. The probe
- * gives no position, so a static row with a z-index sorts as if it were positioned.
+ * A sibling level (reverse document order) topmost first by stackPlan's paint order, so a drop
+ * lands where dropIndex puts it.
  */
-const byPaint = (list: readonly LayerRow[]): LayerRow[] => [...list].sort((a, b) => b.z - a.z);
+const byPaint = (list: readonly LayerRow[]): LayerRow[] => paintOrder([...list].reverse()).reverse();
 
 /** The page can answer a probe: not playing, presenting or editing text. */
 const canProbe = (s: AppState): boolean => !s.playback.playing && !s.present.running && s.editing.textEditing === null;
@@ -165,8 +162,10 @@ export class LayersController {
   }
 
   private plan(siblings: StackSibling[], id: string, over: string, above: boolean): StackPlan {
+    const missing = [id, over].find((m) => !siblings.some((s) => s.id === m));
+    if (missing !== undefined) return refused(`#${missing} is not among the siblings`);
     const index = dropIndex(siblings, id, over, above);
-    return index === undefined ? refused(`#${over} is not a sibling of #${id}`) : stackPlan(siblings, id, { index });
+    return index === undefined ? refused(`#${id} is already there`) : stackPlan(siblings, id, { index });
   }
 
   private canEdit(): boolean {

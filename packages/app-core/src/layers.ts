@@ -18,6 +18,8 @@ export interface LayerObject {
   made?: LayerMade;
   locked: boolean;
   z: number;
+  /** Whether its computed position is other than static. */
+  positioned: boolean;
   /** The id of the scene or layers root the object sits under. */
   root: string;
   /** One '1' or '0' per probed time: visible at that time or not. */
@@ -33,6 +35,7 @@ export interface LayerRow {
   made?: LayerMade;
   locked: boolean;
   z: number;
+  positioned: boolean;
   root: string;
   depth: number;
   /** Visibility at each probed time. */
@@ -65,7 +68,7 @@ export function chapterRows(objects: readonly LayerObject[], roots: readonly str
 
 function toRow(o: LayerObject, depth: number, children: LayerRow[]): LayerRow {
   const row: LayerRow = {
-    id: o.id, label: labelOf(o), tag: o.tag, kind: o.kind, locked: o.locked, z: o.z, root: o.root, depth,
+    id: o.id, label: labelOf(o), tag: o.tag, kind: o.kind, locked: o.locked, z: o.z, positioned: o.positioned, root: o.root, depth,
     visible: [...o.bits].map((b) => b === '1'), children,
   };
   return o.made === undefined ? row : { ...row, made: o.made };

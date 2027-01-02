@@ -33,7 +33,7 @@ function badSiblings(siblings: readonly StackSibling[]): string | undefined {
 }
 
 /** Siblings back to front: by layer, then z-index (auto paints as 0), then source order. */
-export function paintOrder(siblings: readonly StackSibling[]): StackSibling[] {
+export function paintOrder<T extends StackSibling>(siblings: readonly T[]): T[] {
   return siblings
     .map((s, dom) => ({ s, dom }))
     .sort((a, b) => layerOf(a.s) - layerOf(b.s) || zOf(a.s) - zOf(b.s) || a.dom - b.dom)
@@ -58,8 +58,8 @@ function paintTarget(to: StackTo, at: number, count: number): number | undefined
   }
 }
 
-/** The final sibling index that puts the element at `from` right above or below the one at `by`. */
-function domIndex(from: number, by: number, above: boolean): number {
+/** The final index in a list that puts the item at `from` right above or below the one at `by`. */
+export function domIndex(from: number, by: number, above: boolean): number {
   if (above) return by > from ? by : by + 1;
   return by > from ? by - 1 : by;
 }

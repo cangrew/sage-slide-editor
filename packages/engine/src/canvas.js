@@ -685,14 +685,14 @@
       let root = el;
       while (root.parentElement && root.parentElement !== stage) root = root.parentElement;
       const made = el.getAttribute('data-made');
-      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      const cs = getComputedStyle(el), z = parseInt(cs.zIndex, 10);
       return {
         id: el.id, parent: up && stage.contains(up) && up !== stage ? up.id : null,
         tag: el.tagName.toLowerCase(), kind: this.kindOf(el),
         name: el.hasAttribute('data-name') ? capText(el.getAttribute('data-name')) : null,
         snippet: capText(el.textContent || ''),
         made: MADE.has(made) ? made : null, locked: el.hasAttribute('data-locked'),
-        z: Number.isFinite(z) ? z : null, root: root.id,
+        z: Number.isFinite(z) ? z : null, positioned: cs.position !== 'static', root: root.id,
       };
     },
 

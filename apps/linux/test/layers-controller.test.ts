@@ -4,8 +4,8 @@ import { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { FilmHost } from '../src/main/films/film-host.ts';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
-import { stackSiblings } from '../src/main/build/controller.ts';
-import { LayersController, dropIndex, parseLayersSnapshot } from '../src/main/layout/layers-controller.ts';
+import { NOT_EDITABLE_STATUS, PLAYING_STATUS, stackSiblings } from '../src/main/build/controller.ts';
+import { LayersController, RESTACK_TEXT_STATUS, dropIndex, parseLayersSnapshot } from '../src/main/layout/layers-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState, type Hold } from '../src/shared/state.ts';
 
@@ -14,7 +14,7 @@ const hold = (index: number, at: number, chapter: string): Hold =>
 const HOLDS = [hold(1, 0, 'intro'), hold(2, 10, 'dfb'), hold(3, 20, 'dfb'), hold(4, 30, 'dfb')];
 
 const row = (id: string, parent: string | null, root: string, bits: string, extra: Record<string, unknown> = {}) =>
-  ({ id, parent, tag: 'div', kind: 'box', name: null, snippet: '', made: null, locked: false, z: null, root, bits, ...extra });
+  ({ id, parent, tag: 'div', kind: 'box', name: null, snippet: '', made: null, locked: false, z: null, positioned: false, root, bits, ...extra });
 const snapshot = (times: readonly number[]) => ({
   times,
   rows: [row('c4', null, 'c4', '111'), row('stations', 'c4', 'c4', '111'), row('src1', 'stations', 'c4', '111', { made: 'claude' }),
@@ -175,8 +175,9 @@ describe('LayersController restack', () => {
   const DFB = [abs('bugchip', 1), abs('need1'), abs('need2')];
 
   it('lists a sibling level in paint order, so the pane matches what dropIndex reads', async () => {
+    const pos = { positioned: true };
     const level = (times: readonly number[]) => ({ times, rows: [row('c4', null, 'c4', '111'),
-      row('bugchip', 'c4', 'c4', '111', { z: 1 }), row('need1', 'c4', 'c4', '111'), row('need2', 'c4', 'c4', '111')] });
+      row('bugchip', 'c4', 'c4', '111', { z: 1, ...pos }), row('need1', 'c4', 'c4', '111', pos), row('need2', 'c4', 'c4', '111', pos)] });
     const { store, boot } = setup(level);
     await boot();
     // Painted back to front: need1, need2, bugchip. The pane lists it topmost first.
@@ -186,6 +187,18 @@ describe('LayersController restack', () => {
     const siblings = stackSiblings(DFB);
     expect(dropIndex(siblings, 'need1', 'need2', false)).toBe(0);
     expect(dropIndex(siblings, 'need1', 'bugchip', true)).toBe(2);
+  });
+
+  it('lists a positioned z-index:auto sibling above a static one, as paintOrder paints them', async () => {
+    // #s is a flex item with a computed z-index:3 but static, so it still paints under #p.
+    const level = (times: readonly number[]) => ({ times, rows: [row('c4', null, 'c4', '111'),
+      row('p', 'c4', 'c4', '111', { positioned: true }), row('s', 'c4', 'c4', '111', { z: 3 })] });
+    const { store, ctl, gate, boot } = setup(level);
+    await boot();
+    expect(store.state.layers.rows.map((r) => r.id)).toEqual(['c4', 'p', 's']);
+    gate.stack = [abs('p'), { id: 's', z: 3, position: 'static' }];
+    expect(await ctl.restack('p', 's', false)).toBe(false);
+    expect(store.state.status).toMatch(/positioned and cannot paint among the static siblings/);
   });
 
   it('maps a drop above or below a row to the painted index stackPlan takes', () => {
@@ -220,7 +233,9 @@ describe('LayersController restack', () => {
     const { ctl, store, gate, applied } = setup();
     gate.stack = DFB;
     expect(await ctl.restack('bugchip', 'other', true)).toBe(false);
-    expect(store.state.status).toMatch(/#other is not a sibling of #bugchip/);
+    expect(store.state.status).toBe('Could not restack #bugchip: #other is not among the siblings');
+    expect(await ctl.restack('gone', 'need1', true)).toBe(false);
+    expect(store.state.status).toBe('Could not restack #gone: #gone is not among the siblings');
     expect(await ctl.restack('need2', 'bugchip', false)).toBe(false);
     expect(store.state.status).toMatch(/already there/);
     gate.stack = null;
@@ -228,6 +243,23 @@ describe('LayersController restack', () => {
     expect(store.state.status).toMatch(/did not report its siblings/);
     gate.editable = false;
     expect(await ctl.restack('bugchip', 'need1', true)).toBe(false);
+    expect(applied).toEqual([]);
+  });
+
+  it('refuses while playing, on a read-only talk and while text is edited, without asking the canvas', async () => {
+    const { ctl, store, calls, gate, applied } = setup();
+    gate.stack = DFB;
+    const cases: [() => void, string][] = [
+      [() => store.patch('playback', { playing: true }), PLAYING_STATUS],
+      [() => { store.patch('playback', { playing: false }); gate.editable = false; }, NOT_EDITABLE_STATUS],
+      [() => { gate.editable = true; store.patch('editing', { textEditing: 'need1' }); }, RESTACK_TEXT_STATUS],
+    ];
+    for (const [arrange, status] of cases) {
+      arrange();
+      expect(await ctl.restack('bugchip', 'need1', true)).toBe(false);
+      expect(store.state.status).toBe(status);
+    }
+    expect(calls.filter((c) => c.startsWith('stack'))).toEqual([]);
     expect(applied).toEqual([]);
   });
 });
