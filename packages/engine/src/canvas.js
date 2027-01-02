@@ -17,6 +17,7 @@
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
 //    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
+//   {type: 'moveMany', items: [{id, left, top[, position]}]}    (opts.build) the same for a set
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -71,7 +72,8 @@
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
 // object replaces the members inside it, and one inside a member is refused. Each member has a
 // light outline (.sc-m), the box goes around their union and has handles only when every member
-// moves; Escape clears the set and Tab collapses it to the primary.
+// moves; Escape clears the set and Tab collapses it to the primary. Dragging a member moves the
+// whole set (its union box snaps) and arrows nudge it, each posting one moveMany.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -732,11 +734,12 @@
 
     // --- snapping --------------------------------------------------------------------------
 
-    /** Snap lines (stage px) from the stage and every other visible object. */
+    /** Snap lines (stage px) from the stage and every other visible object; exclude: an element or a Set of them. */
     targets(exclude) {
       const xs = [0, W / 2, W], ys = [0, H / 2, H];
+      const ex = exclude instanceof Set ? [...exclude] : [exclude];
       for (const o of this.objects()) {
-        if (o === exclude || o.contains(exclude) || exclude.contains(o)) continue;
+        if (ex.some((e) => o === e || o.contains(e) || e.contains(o))) continue;
         const r = this.rectOf(o);
         xs.push(r.x, r.x + r.w / 2, r.x + r.w);
         ys.push(r.y, r.y + r.h / 2, r.y + r.h);
@@ -782,8 +785,12 @@
       const key = this.keyOf(hit.el);
       // (opts.build) Shift or Ctrl: a click toggles the object in the set; a drag selects and moves it
       const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
-      if (key !== this.sel && !toggle) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, toggle });
+      // a press on a member of the set drags the whole set; so does Ctrl when it is noSnapKey
+      // too (a click still toggles)
+      const inSet = !!key && this.set.includes(this.memberOf(key));
+      const group = inSet && (!toggle || (e.ctrlKey && this.opts.noSnapKey === 'ctrlKey'));
+      if (key !== this.sel && !toggle && !group) this.select(key);
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, toggle, group });
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -818,10 +825,16 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null, toggle = false } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, toggle = false, group = false } = {}) {
+      // a set drag moves every member by the same stage delta, each in its own CSS px
+      const members = group ? this.set.filter((id) => this.el(id)).map((id) => {
+        const m = this.el(id);
+        return { id, el: m, box: this.box(m), unit: this.unit(m), flow: this.inFlow(m) };
+      }) : null;
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle,
-        box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle, members,
+        box: this.box(el), rect: members ? this.unionRect(members.map((m) => m.el)) : this.rectOf(el), unit: this.unit(el),
+        canMove: members ? members.every((m) => this.movable(m.el)) : this.movable(el), flow: this.inFlow(el),
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
@@ -841,34 +854,58 @@
       if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
-      if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
+      if (d.toggle && !d.members && (this.keyOf(d.el) !== this.sel || this.set.length)) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
-      const s = d.el.style;
-      if (d.flow) s.position = 'relative';
-      s.left = `${r.left}px`; s.top = `${r.top}px`;
-      if (d.handle) { s.width = `${r.width}px`; s.height = `${r.height}px`; }
+      if (r.items) {
+        r.items.forEach((it, i) => this.placeAt(d.members[i].el, it.left, it.top, d.members[i].flow));
+        this.hud(`X ${r.x}   Y ${r.y}`, e.clientX, e.clientY);
+        this.update();
+        return;
+      }
+      this.placeAt(d.el, r.left, r.top, d.flow);
+      if (d.handle) { d.el.style.width = `${r.width}px`; d.el.style.height = `${r.height}px`; }
       this.hud(d.handle ? `W ${r.width}   H ${r.height}` : `X ${r.left}   Y ${r.top}`, e.clientX, e.clientY);
       this.update();
     },
 
-    /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
-    moveTo(d, dx, dy, { snap = true, shift = false } = {}) {
-      const u = d.unit, R = d.rect;
+    /** Puts the element at left/top (CSS px); an object in the page flow becomes position:relative. */
+    placeAt(el, left, top, flow) {
+      if (flow) el.style.position = 'relative';
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
+    },
+
+    /**
+     * New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap.
+     * A set drag gives {items: [{id, left, top}], x, y}: the members, and the union box's position.
+     */
+    moveTo(d, dx, dy, mods) {
+      const s = this.snapMove(d, dx, dy, mods), R = d.rect;
+      if (d.members) {
+        const items = d.members.map((m) => ({ id: m.id, left: round(m.box.left + s.dx / m.unit), top: round(m.box.top + s.dy / m.unit) }));
+        return { items, x: round(R.x + s.dx), y: round(R.y + s.dy) };
+      }
+      return { left: round(d.box.left + s.dx / d.unit), top: round(d.box.top + s.dy / d.unit), width: round(d.box.width), height: round(d.box.height) };
+    },
+
+    /** The drag delta (stage px) after Shift and the smart guides, which it shows. */
+    snapMove(d, dx, dy, { snap = true, shift = false } = {}) {
+      const R = d.rect;
       if (shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
       let gx = null, gy = null;
       if (snap) {
-        const t = this.targets(d.el);
+        const t = this.targets(d.members ? new Set(d.members.map((m) => m.el)) : d.el);
         const sx = shift && !dx ? null : this.nearest([R.x + dx, R.x + dx + R.w / 2, R.x + dx + R.w], t.xs);
         const sy = shift && !dy ? null : this.nearest([R.y + dy, R.y + dy + R.h / 2, R.y + dy + R.h], t.ys);
         if (sx) { dx += sx.d; gx = sx.line; }
         if (sy) { dy += sy.d; gy = sy.line; }
       }
       this.guides(gx, gy);
-      return { left: round(d.box.left + dx / u), top: round(d.box.top + dy / u), width: round(d.box.width), height: round(d.box.height) };
+      return { dx, dy };
     },
 
     /**
@@ -928,6 +965,7 @@
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
         if (d.toggle) this.toggle(this.keyOf(d.el));
+        else if (d.members) this.select(this.memberOf(this.keyOf(d.el))); // a click on a member selects just it
         else if (!d.handle && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
@@ -936,7 +974,8 @@
         return;
       }
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
-      if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
+      if (r.items) this.postMoves(d.members, r.items, true);
+      else if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
       this.update();
     },
@@ -1057,7 +1096,7 @@
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
-      if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
+      if (!dir || !this.movers()) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
       return true;
     },
@@ -1072,19 +1111,30 @@
       return true;
     },
 
-    /** Moves the selection by (dx, dy) CSS px now; one move message once the keys settle. */
+    /** The selected ids and elements (the set's members, else the one selection) when every one moves, else null. */
+    movers() {
+      const ids = this.set.length ? this.set : this.sel ? [this.sel] : [];
+      const els = ids.map((id) => this.el(id));
+      return ids.length && els.every((el) => el && this.movable(el)) ? ids.map((id, i) => ({ id, el: els[i] })) : null;
+    },
+
+    /**
+     * Moves the selection by (dx, dy) now: CSS px for one object, stage px for a set (each
+     * member's share divided by its unit, so the set moves rigidly). One move (a set:
+     * moveMany) message once the keys settle.
+     */
     nudgeBy(dx, dy) {
-      const el = this.el(this.sel);
-      if (!el || !this.movable(el)) return;
-      const n = this.nudge && this.nudge.el === el ? this.nudge : { el, from: this.box(el), flow: this.inFlow(el) };
-      n.left = (n.left ?? round(n.from.left)) + dx;
-      n.top = (n.top ?? round(n.from.top)) + dy;
-      if (n.flow) el.style.position = 'relative';
-      el.style.left = `${n.left}px`;
-      el.style.top = `${n.top}px`;
+      const ms = this.movers();
+      if (!ms) return;
+      const key = ms.map((m) => m.id).join(' ');
+      if (this.nudge && this.nudge.key !== key) this.flushNudge();
+      const many = this.set.length > 0;
+      const n = this.nudge ?? { key, many, dx: 0, dy: 0, items: ms.map(({ el }) => ({ el, box: this.box(el), flow: this.inFlow(el), unit: many ? this.unit(el) : 1 })) };
+      const sx = n.dx + dx, sy = n.dy + dy;
+      const moved = n.items.map((it) => ({ ...it, left: round(it.box.left + sx / it.unit), top: round(it.box.top + sy / it.unit) }));
+      moved.forEach((it) => this.placeAt(it.el, it.left, it.top, it.flow));
       clearTimeout(n.timer);
-      n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
-      this.nudge = n;
+      this.nudge = { ...n, dx: sx, dy: sy, items: moved, timer: setTimeout(() => this.flushNudge(), this.opts.nudgeDelay) };
       this.update();
     },
 
@@ -1093,9 +1143,17 @@
       if (!n) return;
       clearTimeout(n.timer);
       this.nudge = null;
-      if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
-        this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
-      }
+      this.postMoves(n.items, n.items, n.many);
+    },
+
+    /**
+     * Posts the members' new left/top (items, in the members' order) when any of them changed:
+     * one moveMany for a set, else one move. Each member has its element, start box and flow.
+     */
+    postMoves(members, items, many) {
+      if (!items.some((it, i) => it.left !== round(members[i].box.left) || it.top !== round(members[i].box.top))) return;
+      const out = items.map((it, i) => ({ id: this.keyOf(members[i].el), left: it.left, top: it.top, ...(members[i].flow ? { position: 'relative' } : {}) }));
+      this.post(many ? { type: 'moveMany', items: out } : { type: 'move', ...out[0] });
     },
 
     // --- text -------------------------------------------------------------------------------

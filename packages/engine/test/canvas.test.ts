@@ -1083,6 +1083,102 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('drags the set as one moveMany, snapping the union box to a guide', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    const from = await at(p, 150, 150);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 247, 160); // union right edge 997, 3 px from #h's and #p's left edge 1000
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    const gx = await p.evaluate(() => (document.querySelector('.sc-gx') as HTMLElement).style);
+    expect([gx.display, gx.left]).toEqual(['block', '1000px']);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 200, top: 110 }, { id: 'b', left: 700, top: 410 }] }]);
+    expect(await style(p, 'b')).toMatchObject({ left: '700px', top: '410px' });
+    expect(await C(p, 'selection')).toBe('a');
+    expect(await C(p, 'items')).toHaveLength(2); // the set stays selected
+    await click(p, 750, 450); // a click on a member without a drag selects just that member
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'b', ids: ['b'] }]);
+    await p.close();
+  });
+
+  it('noSnapKey held from the press drags the set unsnapped, even when it is Ctrl', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { (window as any).SageCanvas.opts.noSnapKey = 'ctrlKey'; }); // the Linux app's key
+    const ctrlDrag = async (x: number, y: number, dx: number) => {
+      const from = await at(p, x, y), to = await at(p, x + dx, y + 10);
+      await p.keyboard.down('Control');
+      await p.mouse.move(from.x, from.y);
+      await p.mouse.down();
+      await p.mouse.move(to.x, to.y, { steps: 4 });
+      await p.mouse.up();
+      await p.keyboard.up('Control');
+    };
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await ctrlDrag(150, 150, 97); // on the primary: union right edge 997 stays 3 px short of 1000
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 197, top: 110 }, { id: 'b', left: 697, top: 410 }] }]);
+    await ctrlDrag(750, 450, 3); // on another member: the set still moves as one
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 200, top: 120 }, { id: 'b', left: 700, top: 420 }] }]);
+    expect(await C(p, 'items')).toHaveLength(2);
+    await p.close();
+  });
+
+  it('nudges the set with one settled moveMany', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await p.evaluate(() => { (window as any).SageCanvas.opts.nudgeDelay = 1000; });
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Shift+ArrowDown');
+    await p.waitForTimeout(1200);
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 102, top: 110 }, { id: 'b', left: 602, top: 410 }] }]);
+    expect(await style(p, 'a')).toMatchObject({ left: '102px', top: '110px' });
+    await C(p, 'selectMany', ['a', 'inner']); // a member that cannot move: the arrows go to the film
+    expect(await C(p, 'key', 'ArrowRight', {})).toBe(false);
+    await p.close();
+  });
+
+  it('nudges and drags a set member under a scaled ancestor by the same stage px', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const cam = document.createElement('div'); // a camera: every CSS px inside it is 2 stage px
+      cam.style.cssText = 'position:absolute;left:0;top:0;width:960px;height:540px;transform:scale(2);transform-origin:0 0';
+      cam.appendChild(document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(cam);
+      (window as any).SageCanvas.opts.nudgeDelay = 1000;
+    });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    for (let i = 0; i < 3; i++) await p.keyboard.press('Shift+ArrowRight'); // 30 stage px
+    await p.keyboard.press('ArrowDown');
+    await p.waitForTimeout(1200);
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 130, top: 101 }, { id: 'b', left: 615, top: 401 }] }]);
+    const from = await at(p, 150, 150); // a drag: #b moves by half the stage delta too
+    await p.keyboard.down('Meta');
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 190, 170);
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    await p.mouse.up();
+    await p.keyboard.up('Meta');
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 170, top: 121 }, { id: 'b', left: 635, top: 411 }] }]);
+    await p.close();
+  });
+
+  it('still posts a single move for one selected object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await drag(p, await at(p, 150, 150), 37, 3);
+    expect((await msgs(p)).map((m) => [m.type, m.id, m.left, m.top])).toEqual([['select', 'a', 100, 100], ['move', 'a', 137, 103]]);
+    await p.keyboard.press('ArrowLeft');
+    await p.waitForTimeout(200);
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'a', left: 136, top: 103 }]);
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);
