@@ -28,6 +28,7 @@ export * from './sidecar-client.ts';
 export * from './sidecar-locator.ts';
 export * from './sidecar-protocol.ts';
 export * from './sidecar-supervisor.ts';
+export * from './svg-shapes.ts';
 export * from './talk-folder.ts';
 export * from './talk-package.ts';
 export * from './theme-library.ts';
