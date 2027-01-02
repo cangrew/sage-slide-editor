@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { copyStepsOps, findSteps, insertLifetimeOps, nextChapterStart, removeStepsOps } from '../src/compose.ts';
+import { copyStepsOps, findSteps, insertLifetimeOps, nextChapterStart, removeStepsOps, retargetStepsOps } from '../src/compose.ts';
 import { ISSTA, spineOf } from './helpers.ts';
 
 const issta = JSON.parse(readFileSync(path.join(ISSTA, 'talk.json'), 'utf8'));
@@ -183,5 +183,15 @@ describe('copyStepsOps', () => {
     expect(copyStepsOps(spine, { nope: 'x' })).toEqual([]);
     expect(() => copyStepsOps(spine, { box: 'a b' })).toThrow(/element id/);
     expect(JSON.stringify(spine)).toBe(before);
+  });
+});
+
+describe('retargetStepsOps', () => {
+  it('retargets only the steps whose selector is exactly #id', () => {
+    const spine = withBuilds({ one: [{ sel: '#a', t: 0, preset: 'fade' }, { sel: '#a .x', t: 1 }, { sel: '#b', t: 2 }], two: [{ sel: '#b' }] });
+    expect(retargetStepsOps(spine, 'a', '#a, #a-head-to')).toEqual([
+      { op: 'setBuilds', args: { ref: 'ch.one', builds: [{ sel: '#a, #a-head-to', t: 0, preset: 'fade' }, { sel: '#a .x', t: 1 }, { sel: '#b', t: 2 }] } },
+    ]);
+    expect(retargetStepsOps(spine, 'nope', '#x')).toEqual([]);
   });
 });

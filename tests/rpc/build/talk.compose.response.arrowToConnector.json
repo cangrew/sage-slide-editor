@@ -1,0 +1,98 @@
+{
+  "jsonrpc": "2.0",
+  "id": 75,
+  "result": {
+    "op": {
+      "op": "batch",
+      "args": {
+        "title": "Convert to Connector",
+        "ops": [
+          {
+            "op": "deleteElement",
+            "args": {
+              "id": "c4-x-arrow-0000"
+            }
+          },
+          {
+            "op": "insertSvgElement",
+            "args": {
+              "parent": "c4",
+              "tag": "svg",
+              "attrs": {
+                "id": "c4-x-wires",
+                "class": "x-wires",
+                "style": "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"
+              },
+              "index": 0
+            }
+          },
+          {
+            "op": "insertSvgElement",
+            "args": {
+              "parent": "c4-x-wires",
+              "tag": "path",
+              "attrs": {
+                "id": "c4-x-arrow-0000",
+                "d": "M 100 100 L 400 100",
+                "fill": "none",
+                "stroke": "var(--ink)",
+                "stroke-width": 2,
+                "data-to": "bugchip",
+                "data-to-anchor": "auto",
+                "data-route": "straight",
+                "data-made": "app"
+              }
+            }
+          },
+          {
+            "op": "insertSvgElement",
+            "args": {
+              "parent": "c4-x-wires",
+              "tag": "path",
+              "attrs": {
+                "id": "c4-x-arrow-0000-head-to",
+                "d": "M400 100 L388 106 L388 94 Z",
+                "fill": "var(--ink)",
+                "data-head-of": "c4-x-arrow-0000",
+                "data-head": "to",
+                "data-made": "app"
+              }
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "dfb.needs",
+              "builds": [
+                {
+                  "sel": "#c4-x-arrow-0000, #c4-x-arrow-0000-head-to",
+                  "t": 0,
+                  "preset": "fade",
+                  "dur": 0.6
+                }
+              ]
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "tools.rr",
+              "builds": [
+                {
+                  "sel": "#c4-x-arrow-0000, #c4-x-arrow-0000-head-to",
+                  "t": 0,
+                  "preset": "fade-out",
+                  "dur": 0.6
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "c4-x-arrow-0000",
+      "c4-x-arrow-0000-head-to"
+    ]
+  }
+}
