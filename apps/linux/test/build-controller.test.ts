@@ -359,6 +359,40 @@ describe('BuildController.timing (third review)', () => {
   });
 });
 
+describe('BuildController.timing (fourth review)', () => {
+  it('refuses moving an after entrance behind the exit it would follow', async () => {
+    // Arrange: the entrance starts after #y, so moved into b it starts after the exit at 0 s.
+    const a = [{ sel: '#y', effect: 'in', t: 0 }, { sel: '#x', effect: 'in', start: 'after', t: 0 }];
+    const { store, ctl, applied } = setup(true, spineWith(a, [{ sel: '#x', effect: 'out', t: 0 }]));
+    // Act
+    const ok = await ctl.timing({ id: 'x', appears: { beat: 'c1.b' } });
+    // Assert
+    expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/leave before it appears/);
+  });
+
+  it('drops a dur of 0 when an effect is swapped to a preset', async () => {
+    const { ctl, applied } = setup(true, spineWith([{ sel: '#x', effect: 'in', t: 0, dur: 0 }]));
+    expect(await ctl.timing({ id: 'x', appears: { preset: 'fly-in' } })).toBe(true);
+    expect(applied).toEqual([{ op: 'setBuilds', args: { ref: 'c1.a', builds: [{ sel: '#x', t: 0, preset: 'fly-in' }] } }]);
+  });
+
+  it('refuses a write over a beat holding an invalid step and names it', async () => {
+    const { store, ctl, applied } = setup(true, spineWith([{ sel: '#x', effect: 'in', t: 0 }, { sel: '#y', effect: 'fade', t: 0 }]));
+    expect(await ctl.timing({ id: 'x', appears: { t: 1 } })).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toMatch(/Step 2 of beat c1.a is not valid/);
+  });
+
+  it('applies nothing when only the first step of the beat would be normalized', async () => {
+    const a = [{ sel: '#y', effect: 'in', start: 'with' }, { sel: '#x', effect: 'in', t: 1, start: 'beat' }];
+    const { ctl, applied } = setup(true, spineWith(a));
+    expect(await ctl.timing({ id: 'x', appears: { t: 1 } })).toBe(true);
+    expect(applied).toEqual([]);
+  });
+});
+
 function planTimingThrows(args: Omit<Parameters<typeof planTiming>[1], 'id'>): string {
   const spine = spineWith([{ sel: '#x', preset: 'fly-in', t: 0, params: { from: 'left' } }]);
   try { planTiming(spine, { id: 'x', ...args }, KNOWN); } catch (e) { return (e as Error).message; }

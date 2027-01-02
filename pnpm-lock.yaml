@@ -26,6 +26,9 @@ importers:
       '@sage/app-core':
         specifier: workspace:*
         version: link:../../packages/app-core
+      '@sage/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@sage/sidecar':
         specifier: workspace:*
         version: link:../../packages/sidecar

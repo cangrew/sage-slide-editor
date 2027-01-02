@@ -20,6 +20,8 @@ export function installBuild(app: App): void {
     apply: (op) => app.editing.apply(op),
     // TODO(B6.1c): pass `known` from the catalog state that presets.list loads. Until then every
     // preset is unknown here, so build.timing refuses preset swaps and preset steps.
+    // TODO(A9.5): pass `timingLocked` from the motion slice (lockFor). Until then nothing in main
+    // refuses build.timing for an element Claude's JS animates.
   });
   features.set(app, build);
 

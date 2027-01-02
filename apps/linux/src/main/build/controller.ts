@@ -3,10 +3,11 @@
 // step model's transforms; the other actions arrive in later steps, so for now each one only
 // answers whether it would have run.
 import {
-  addStep, entranceOf, exitOf, moveToBeat, removeExit, replacePreset, setTiming, type Builds, type KnownPresets,
+  addStep, entranceOf, exitOf, moveToBeat, removeExit, replacePreset, resetFirst, setTiming, type Builds, type KnownPresets,
 } from '@sage/app-core/animation-model';
 import type { EditArgs, EditOp, EditResult, LeafEditOp } from '@sage/app-core/edit-protocol';
 import type { SpineSnapshot } from '@sage/app-core/inspector';
+import { checkBuildStep } from '@sage/core/builds';
 import type { AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind, TimingArgs, TimingSide } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
@@ -139,6 +140,8 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     if (side.preset && known.get(side.preset) !== kind) throw new Error(`${side.preset} is not a known ${kind} preset.`);
     const at = place(side, of, kind);
     if (side.preset) out.set(at.ref, replacePreset(builds(at.ref), at.index, side.preset, side.params));
+    // A dur of 0 is valid on an effect step but not on a preset step, so the swap drops it.
+    if (side.preset && (builds(at.ref)[at.index] as { dur?: unknown }).dur === 0) out.set(at.ref, setTiming(builds(at.ref), at.index, { dur: null }));
     if (side.t !== undefined || side.dur !== undefined) out.set(at.ref, setTiming(builds(at.ref), at.index, { t: side.t, dur: side.dur }));
   };
   const unknownStep = (): boolean => readable().some((ref) => hasUnknownPreset(builds(ref), sel, known));
@@ -155,8 +158,20 @@ export function planTiming(spine: SpineSnapshot, args: TimingArgs, known: KnownP
     const fix = args.leaves && args.leaves !== 'never' ? 'a later beat or time for Leaves' : 'an earlier beat or time for Appears';
     throw new Error(`${sel} would leave before it appears; choose ${fix}.`);
   }
-  // A beat whose builds come out the same is not written, so an unchanged plan makes no undo step.
-  return new Map([...out].filter(([ref, next]) => JSON.stringify(next) !== JSON.stringify(original(ref))));
+  // A beat whose builds come out the same (up to the first-step reset every transform makes) is
+  // not written, so an unchanged plan makes no undo step.
+  const same = (next: Builds, ref: string): boolean => [original(ref), resetFirst(original(ref))].some((b) => JSON.stringify(next) === JSON.stringify(b));
+  const written = new Map([...out].filter(([ref, next]) => !same(next, ref)));
+  for (const [ref, next] of written) checkSteps(ref, next);
+  return written;
+}
+
+/** setBuilds replaces the whole beat and the sidecar refuses it over any invalid step (its isBuildStep), so say which one. */
+function checkSteps(ref: string, builds: Builds): void {
+  const valid = (s: unknown): boolean => !!s && typeof s === 'object' && !Array.isArray(s)
+    && typeof (s as { sel?: unknown }).sel === 'string' && checkBuildStep(s as Record<string, unknown>).errors.length === 0;
+  const bad = builds.findIndex((step) => !valid(step));
+  if (bad >= 0) throw new Error(`Step ${bad + 1} of beat ${ref} is not valid; fix or remove it in the Animation pane or talk.json first.`);
 }
 
 /** The beat-relative start of step index: t for a beat step, the previous start plus t for with; after is unknown. */
@@ -169,6 +184,12 @@ function stepStart(builds: Builds, index: number): number | undefined {
   return prev === undefined ? undefined : prev + t;
 }
 
+/** Every step after from up to to starts with or after the one before it, so to starts no earlier than from. */
+const chained = (builds: Builds, from: number, to: number): boolean => builds.slice(from + 1, to + 1).every((s) => {
+  const start = (s as { start?: unknown } | null)?.start;
+  return start === 'with' || start === 'after';
+});
+
 const firstOf = (refs: readonly string[], builds: (ref: string) => Builds, of: Finder, sel: string, known: KnownPresets): At | undefined => {
   for (const ref of refs) {
     const index = of(builds(ref), sel, known);
@@ -179,7 +200,8 @@ const firstOf = (refs: readonly string[], builds: (ref: string) => Builds, of: F
 
 /**
  * Whether sel's first exit plays before its first entrance. Beats are in play order; inside one
- * beat, steps compare by their start in seconds, and an unknown start (after) is never refused.
+ * beat, steps compare by their start in seconds; an unknown start (after) is refused only when
+ * a with and after chain ties the entrance to a later point than the exit.
  */
 function leavesFirst(refs: readonly string[], builds: (ref: string) => Builds, readable: readonly string[], sel: string, known: KnownPresets): boolean {
   const [inAt, outAt] = [firstOf(readable, builds, entranceOf, sel, known), firstOf(readable, builds, exitOf, sel, known)];
@@ -187,6 +209,6 @@ function leavesFirst(refs: readonly string[], builds: (ref: string) => Builds, r
   const beats = refs.indexOf(outAt.ref) - refs.indexOf(inAt.ref);
   if (beats !== 0) return beats < 0;
   const [inT, outT] = [stepStart(builds(inAt.ref), inAt.index), stepStart(builds(outAt.ref), outAt.index)];
-  if (inT === undefined || outT === undefined) return false;
+  if (inT === undefined || outT === undefined) return outAt.index < inAt.index && chained(builds(inAt.ref), outAt.index, inAt.index);
   return inT !== outT ? outT < inT : outAt.index < inAt.index;
 }

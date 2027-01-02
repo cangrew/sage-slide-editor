@@ -144,7 +144,7 @@ function checkIndex(builds: Builds, index: number, end = builds.length - 1): voi
 }
 
 /** A with step anchors at the beat when it is first, so the first row says beat (with a t, as core needs). */
-function resetFirst(builds: readonly unknown[]): unknown[] {
+export function resetFirst(builds: readonly unknown[]): unknown[] {
   const [first, ...rest] = builds;
   if (!isRecord(first) || first.start !== 'with') return [...builds];
   return [{ ...first, start: 'beat', ...(typeof first.t === 'number' ? {} : { t: 0 }) }, ...rest];
