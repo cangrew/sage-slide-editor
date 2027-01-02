@@ -70,10 +70,24 @@ const FLOW = `<!doctype html><html><head><meta charset="utf-8"><link rel="styles
   fit(); addEventListener('resize', fit);
 </script></body></html>`;
 
+// Three boxes in a row with a 200 px gap between #g1 and #g2, and #g4 below #g3 (equal spacing).
+const GAPS = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
+<style>.stage div[id^=g]{position:absolute;top:100px;width:100px;height:100px;background:#c33}</style></head><body>
+<div class="film"><div class="stage"><div class="scene" id="s1">
+  <div id="g1" style="left:100px"></div><div id="g2" style="left:400px"></div>
+  <div id="g3" style="left:900px"></div><div id="g4" style="left:900px;top:300px"></div>
+</div></div></div>
+<script>
+  const stage = document.querySelector('.stage');
+  const fit = () => { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = 'translate(-50%,-50%) scale(' + s + ')'; };
+  fit(); addEventListener('resize', fit);
+</script></body></html>`;
+
 beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-canvas-'));
   fs.writeFileSync(path.join(tmp, 'synthetic.html'), SYNTHETIC);
   fs.writeFileSync(path.join(tmp, 'flow.html'), FLOW);
+  fs.writeFileSync(path.join(tmp, 'gaps.html'), GAPS);
   await run(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'build')]);
   browser = await (ENGINE === 'chromium' ? chromium : webkit).launch();
 });
@@ -1189,6 +1203,98 @@ describe('multi-selection (opts.build)', () => {
     expect(await C(p, 'selectMany', ['a', 'b'])).toBeNull();
     expect(await C(p, 'selection')).toBe('b');
     expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('equal-spacing smart guides', () => {
+  /** The shown .sc-gap markers as [left, top, width, height] in stage px. */
+  const gaps = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll('.sage-canvas-overlay .sc-gap'))
+    .map((n) => (n as HTMLElement).style).filter((s) => s.display === 'block')
+    .map((s) => [s.left, s.top, s.width, s.height].map((v) => parseFloat(v))));
+  async function press(p: Page, x: number, y: number, dx: number, dy: number) {
+    const from = await at(p, x, y), to = await at(p, x + dx, y + dy);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+  }
+
+  it('snaps a drag exactly onto the gap between two neighbours and marks both gaps', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await press(p, 950, 150, -203, 8); // left 697, 3 px from 700: the gap after #g2 equals #g1 to #g2
+    expect(await gaps(p)).toEqual([[200, 158, 200, 0], [500, 158, 200, 0]]);
+    expect(await p.evaluate(() => (document.querySelector('.sc-gx') as HTMLElement).style.display)).toBe('none');
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 700, top: 108 });
+    expect(await gaps(p)).toEqual([]);
+    await press(p, 750, 150, -454, -10); // left 246: centred between #g1 and #g2 at 250 (top 98 snaps to 100)
+    expect(await gaps(p)).toEqual([[200, 150, 50, 0], [350, 150, 50, 0]]);
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 250, top: 100 });
+    await p.close();
+  });
+
+  it('ignores a gap that another object sits inside', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g2')!.insertAdjacentHTML('afterend', '<div id="g5" style="left:550px;width:50px"></div>'));
+    await press(p, 950, 150, -203, 0); // left 697: the 500..700 gap would hold #g5, so no snap to 700
+    expect(await gaps(p)).toEqual([]);
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 697, top: 100 });
+    await p.close();
+  });
+
+  it('leaves connector lines out of the gap rows', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g1')!.insertAdjacentHTML('beforebegin', '<svg id="lines" viewBox="0 0 1920 1080" style="position:absolute;inset:0;width:1920px;height:1080px"><g fill="none" stroke="#333" stroke-width="3"><path id="l1" d="M 250 50 L 250 250"/><path id="l2" d="M 210 120 L 390 180"/><path id="l3" d="M 600 130 L 800 170"/></g></svg>'));
+    await press(p, 950, 150, -203, 0); // left 697: #l1 (0 wide) and #l2 sit between #g1 and #g2, #l3 in the spot
+    expect(await gaps(p)).toEqual([[200, 150, 200, 0], [500, 150, 200, 0]]);
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 700, top: 100 });
+    await p.close();
+  });
+
+  it('keeps the gap markers when a guide line lands on the same spot', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g4')!.insertAdjacentHTML('afterend', '<div id="g6" style="left:700px;top:600px"></div>'));
+    await press(p, 950, 150, -203, 0); // left 697: #g6's left edge and the equal gap are both at 700
+    expect(await gaps(p)).toEqual([[200, 150, 200, 0], [500, 150, 200, 0]]);
+    expect(await p.evaluate(() => (document.querySelector('.sc-gx') as HTMLElement).style.display)).toBe('block');
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 700, top: 100 });
+    await p.close();
+  });
+
+  it('a perpendicular snap never pushes a gap snap into an object left out of the row', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g4')!.insertAdjacentHTML('afterend',
+      '<div id="g7" style="left:720px;top:203px;width:20px;height:20px"></div><div id="g8" style="left:1300px;top:105px;height:10px"></div>'));
+    await press(p, 950, 150, -203, 1); // left 697, top 101: #g7's top (2 away) beats #g8's (4 away)
+    await p.mouse.up();
+    const m = (await msgs(p)).at(-1) as Msg;
+    expect(m.top as number + 100).toBeLessThanOrEqual(203);
+    await p.close();
+  });
+
+  it('noSnapKey drops the gap snap and its markers', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.keyboard.down('Meta');
+    await press(p, 950, 150, -203, 0);
+    expect(await gaps(p)).toEqual([]);
+    await p.mouse.up();
+    await p.keyboard.up('Meta');
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 697, top: 100 });
+    await p.close();
+  });
+
+  it('snaps a set drag by its union box and moves every member with one moveMany', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.selectMany(['g3', 'g4']));
+    await msgs(p);
+    await press(p, 950, 150, -196, 0); // union left 704, 4 px past 700
+    expect(await gaps(p)).toEqual([[200, 250, 200, 0], [500, 250, 200, 0]]);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'g3', left: 700, top: 100 }, { id: 'g4', left: 700, top: 300 }] }]);
     await p.close();
   });
 });
