@@ -42,4 +42,5 @@ export const layoutCommands = [
   cmd('layout.ungroup'),
   // The typed name only: main writes it as data-name (renameOp), so no other attribute is reachable.
   cmd('layers.rename', { id: layerId, name: z.string().max(MAX_RENAME_INPUT) }),
+  cmd('layers.showAll'),
 ] as const;

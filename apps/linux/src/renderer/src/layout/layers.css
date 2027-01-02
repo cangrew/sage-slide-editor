@@ -14,3 +14,7 @@
 .layer-anims:hover { color: var(--text); border-color: var(--accent); }
 .layer-lock { flex: none; padding: 0 4px; font-size: 11px; background: transparent; border: 0; opacity: 0.35; }
 .layer-row:hover .layer-lock, .layer-row.locked .layer-lock { opacity: 1; }
+.layer-row.hidden .layer-name { opacity: 0.35; }
+.layer-eye { flex: none; width: 20px; padding: 0; font-size: 11px; background: transparent; border: 0; color: var(--muted); }
+.layer-eye:hover, .layer-eye[aria-pressed='true'] { color: var(--text); }
+.layers-show-all { display: block; margin: 0 8px 6px auto; font-size: 11px; }

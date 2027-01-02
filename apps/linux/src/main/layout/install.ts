@@ -16,6 +16,7 @@ export function installLayout(app: App): void {
     select: (id) => app.editing.selectObject(id),
     selectMany: (ids) => app.editing.selectMany(ids),
     selectedIds: () => app.editing.selectedIds(),
+    setHidden: async (ids) => app.canvas.overlay?.setHidden(ids),
     log: app.debug,
     editable: () => app.editing.editable,
     stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
@@ -58,5 +59,7 @@ export function installLayout(app: App): void {
     .on('layout.distribute', async (m) => { await arrange.run({ kind: 'distribute', axis: m.axis }); })
     .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); })
     // Ctrl+L is a plain accelerator, so a text field keeps it; a Layers padlock names its ids.
-    .on('layout.lock', async (m) => { if (m.ids || await objectsHaveFocus()) await arrange.lock(m.locked, m.ids); });
+    .on('layout.lock', async (m) => { if (m.ids || await objectsHaveFocus()) await arrange.lock(m.locked, m.ids); })
+    .on('layers.toggleHidden', (m) => layers.toggleHidden(m.id))
+    .on('layers.showAll', () => layers.showAll());
 }

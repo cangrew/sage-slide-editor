@@ -3,7 +3,8 @@
 // Dragging a row onto the upper or lower half of a sibling row restacks it above or below that one.
 // Names come from the talk's files, so they only ever render as text. Double-click or F2 renames
 // a row (data-name); the arrow keys, Home and End move the selection through the tree. The padlock
-// locks a row on the canvas.
+// locks a row on the canvas. The eye hides a row on the canvas for this session only (D6.8); Show
+// All brings them back.
 import { memo, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react';
 import { selectedIds } from '../../../shared/state.ts';
 import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
@@ -18,19 +19,25 @@ const ROW_PAD_PX = 6;
 /** onAnimations opens the Animation pane in Element mode for a row (after selecting it). */
 export function LayersPane({ onAnimations }: { onAnimations: (id: string) => void }) {
   const s = useAppState();
-  const { chapter, rows } = s.layers;
+  const { chapter, rows, hidden } = s.layers;
   const counts = useMemo(() => animationCounts(s.thumbs.spine), [s.thumbs.spine]);
   const now = currentLayerHold(s.document.holds, chapter, s.playback.selectedHold, s.playback.t);
   const selected = new Set(selectedIds(s.editing));
   const dragged = useRef<LayerRowView | null>(null);
+  const off = new Set(hidden);
   if (rows.length === 0) return <div className="placeholder">{emptyText(chapter, s.editing.canEdit)}</div>;
   return (
-    <ul className="layers" role="tree" aria-label="Layers" onKeyDown={navigate}>
-      {rows.map((r) => (
-        <LayerRow key={r.id} row={r} count={counts.get(r.id) ?? 0} selected={selected.has(r.id)}
-          dimmed={isDimmed(r.visible, now)} onAnimations={onAnimations} dragged={dragged} />
-      ))}
-    </ul>
+    <>
+      {off.size > 0 && (
+        <button type="button" className="layers-show-all" onClick={() => send({ type: 'layers.showAll' })}>Show All</button>
+      )}
+      <ul className="layers" role="tree" aria-label="Layers" onKeyDown={navigate}>
+        {rows.map((r) => (
+          <LayerRow key={r.id} row={r} count={counts.get(r.id) ?? 0} selected={selected.has(r.id)}
+            dimmed={isDimmed(r.visible, now)} hidden={off.has(r.id)} onAnimations={onAnimations} dragged={dragged} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -52,7 +59,7 @@ function navigate(e: KeyboardEvent<HTMLUListElement>) {
 }
 
 interface RowProps {
-  row: LayerRowView; count: number; selected: boolean; dimmed: boolean; onAnimations: (id: string) => void;
+  row: LayerRowView; count: number; selected: boolean; dimmed: boolean; hidden: boolean; onAnimations: (id: string) => void;
   /** The row being dragged (shared by the rows; a ref, so a drag re-renders nothing). */
   dragged: MutableRefObject<LayerRowView | null>;
 }
@@ -62,7 +69,7 @@ const canDrop = (from: LayerRowView | null, to: LayerRowView): from is LayerRowV
   from !== null && from.id !== to.id && from.parent === to.parent;
 
 // Memoized: the pane re-renders on every playhead move, a row only when its own props change.
-const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimations, dragged }: RowProps) {
+const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, hidden, onAnimations, dragged }: RowProps) {
   const start = (e: DragEvent) => { dragged.current = row; e.dataTransfer.effectAllowed = 'move'; };
   const over = (e: DragEvent) => { if (canDrop(dragged.current, row)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
   const drop = (e: DragEvent) => {
@@ -79,7 +86,7 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
   const focusBack = (b: HTMLButtonElement | null) => { if (b && refocus.current) { refocus.current = false; b.focus(); } };
   const select = (e: MouseEvent) => send({ type: 'layers.select', id: row.id, additive: e.shiftKey || e.ctrlKey });
   const onKey = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); setRenaming(true); } };
-  const classes = ['layer-row', selected && 'selected', dimmed && 'dimmed', row.locked && 'locked'].filter(Boolean).join(' ');
+  const classes = ['layer-row', selected && 'selected', dimmed && 'dimmed', row.locked && 'locked', hidden && 'hidden'].filter(Boolean).join(' ');
   return (
     <li className={classes} role="treeitem" aria-level={row.depth + 1} aria-selected={selected} data-layer={row.id}
       draggable onDragStart={start} onDragOver={over} onDrop={drop} onDragEnd={() => { dragged.current = null; }}
@@ -91,6 +98,9 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
         <span className="layer-label">{row.label}</span>
         <span className="layer-range">{row.range}</span>
       </button>)}
+      <button type="button" className="layer-eye" aria-pressed={hidden}
+        aria-label={`${hidden ? 'Show' : 'Hide'} #${row.id} on the canvas`} title={hidden ? 'Show on the canvas' : 'Hide on the canvas (not saved)'}
+        onClick={() => send({ type: 'layers.toggleHidden', id: row.id })}>{hidden ? '\u25CB' : '\u25C9'}</button>
       {count > 0 && (
         <button type="button" className="layer-anims" aria-label={`${count} animations of #${row.id}`}
           title={`Show the animations of #${row.id}`} onClick={() => onAnimations(row.id)}>{count}</button>

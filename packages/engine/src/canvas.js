@@ -74,6 +74,7 @@
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
 // (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// setHidden(ids) hides objects in the editor only (a #sc-hidden style; clicks pass over them).
 // Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
@@ -341,7 +342,17 @@
       }
       return o;
     },
-    visible(el) { return this.opacity(el) >= MIN_OPACITY; },
+    /** Shows at this time in the talk: hiding in the editor (setHidden) does not count. */
+    visible(el) { return this.hiddenAt(el) ? this.unhidden(() => this.opacity(el) >= MIN_OPACITY) : this.opacity(el) >= MIN_OPACITY; },
+    /** True when `el` is inside (or is) an element hidden in the editor. */
+    hiddenAt(el) { return this.hidden.length > 0 && !!el.closest(this.hidden.map((id) => `#${id}`).join(', ')); },
+    /** Runs fn with the #sc-hidden style switched off (so styles read as the talk has them). */
+    unhidden(fn) {
+      const css = this._hiddenCss;
+      if (!css || css.disabled) return fn();
+      css.disabled = true;
+      try { return fn(); } finally { css.disabled = false; }
+    },
     /** True when the element draws something itself (text, an image, a background, a border). */
     paints(el) {
       if (el instanceof SVGElement) return this.inks(el);
@@ -501,10 +512,10 @@
     /** Id (or address) of the object a click at a stage point selects from nothing, or null. */
     hitTest(x, y) { return this.keyOf(this.chainAt(x, y)[0]); },
 
-    /** Visible selectable objects that show something, in document order (Tab, snapping). */
+    /** Visible selectable objects that show something and are not hidden in the editor, in document order (Tab, snapping). */
     objects() {
       const shows = (el) => this.paints(el) || [...el.querySelectorAll('*')].some((c) => this.paints(c) && this.visible(c));
-      return [...this.stage.querySelectorAll('[id]')].filter((el) => this.selectable(el) && shows(el));
+      return [...this.stage.querySelectorAll('[id]')].filter((el) => this.selectable(el) && !this.hiddenAt(el) && shows(el));
     },
 
     el(id) { return this.resolve(id); },
@@ -517,9 +528,32 @@
 
     /**
      * True when clicks, the marquee and selectAll pass over the element (the host can still
-     * select it): it is locked. Hiding (D6.8) adds to this.
+     * select it): it is locked or hidden in the editor.
      */
-    hitBlocked(el) { return this.locked(el); },
+    hitBlocked(el) { return this.locked(el) || (!!el.id && this.hidden.includes(el.id)); },
+
+    /** Ids hidden in the editor (setHidden); never written to the talk. */
+    hidden: [],
+    /** The overlay's own #sc-hidden style element, once setHidden made it. */
+    _hiddenCss: null,
+
+    /**
+     * Hides the elements with these ids in the editor only, through a #sc-hidden style element
+     * in the head (their markup is untouched, nothing is posted); [] shows them all again. The
+     * page forgets it on a reload, so the host sets it again. Returns the ids now hidden.
+     */
+    setHidden(ids) {
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && /^[A-Za-z_][\w-]*$/.test(id))) {
+        throw new TypeError('setHidden: ids must be an array of element ids');
+      }
+      this.hidden = [...new Set(ids)];
+      // Kept by reference, never looked up by id: a talk element may use the id sc-hidden too.
+      if (!this._hiddenCss) this._hiddenCss = document.head.appendChild(Object.assign(document.createElement('style'), { id: 'sc-hidden' }));
+      // :not(#\0) twice raises the specificity to three ids, so a talk's id plus class !important rule loses.
+      this._hiddenCss.textContent = this.hidden.map((id) => `:is(#${id}, #${id} *):not(#\\0):not(#\\0) { visibility: hidden !important; }`).join('\n');
+      if (this.on) this.update();
+      return this.hidden;
+    },
 
     /** True when `el` or any ancestor below the stage is hit-blocked (a locked group blocks its children). */
     blockedAt(el) {
@@ -754,10 +788,12 @@
       this._probing = true;
       Object.assign(T, { onRender: null, ui: null, sync: null });
       try {
-        for (const t of times) {
-          T.render(t);
-          els.forEach((el, i) => seen[i].push(this.visible(el) ? '1' : '0'));
-        }
+        this.unhidden(() => {
+          for (const t of times) {
+            T.render(t);
+            els.forEach((el, i) => seen[i].push(this.visible(el) ? '1' : '0'));
+          }
+        });
       } finally {
         try { T.render(t0); } finally {
           Object.assign(T, hooks);

@@ -161,6 +161,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     const set = pending || onReload || id === null ? [] : [id, ...selectedIds(this.state).filter((m) => m !== id)];
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
+    const hidden = this.opts.store.state.layers.hidden; // a reload forgets what Layers hid
+    if (hidden.length) await bridge.setHidden(hidden);
     if (id === null || this.suspended) return;
     const many = pending?.ids && pending.ids.length > 1 ? pending.ids : set;
     const r = many.length > 1 ? await bridge.selectMany(many, true) : null;

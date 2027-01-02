@@ -1128,6 +1128,10 @@ describe('group and ungroup plans (a live-DOM trial)', () => {
     expect(await C(p, 'planUngroup', 'stations')).toMatchObject({ ok: false, reason: 'layout-changed' });
     expect(await html(p)).toBe(before);
     expect(await allMsgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
 describe('marquee and selectAll (opts.build)', () => {
   const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
   const ids = (m: Msg | undefined) => m && { type: m.type, id: m.id, ids: m.ids };
@@ -1528,6 +1532,83 @@ describe('layers snapshot probe', () => {
     expect(row('src1').name).toBe('n'.repeat(80));
     expect(out.dragging).toBeNull();
     expect(out.count).toBe(2000);
+    await p.close();
+  });
+});
+
+describe('setHidden (hide in editor, session only)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('hides the elements through #sc-hidden without touching their markup or posting anything', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const before = await C(p, `document.getElementById('a').outerHTML + document.getElementById('card').outerHTML`);
+    await allMsgs(p);
+    expect(await C(p, `SageCanvas.setHidden(['a', 'card'])`)).toEqual(['a', 'card']);
+    expect(await C(p, `document.getElementById('a').outerHTML + document.getElementById('card').outerHTML`)).toBe(before);
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('hidden');
+    expect(await C(p, `getComputedStyle(document.querySelector('#card .ttl')).visibility`)).toBe('hidden');
+    expect(await C(p, `!!document.querySelector('.stage #sc-hidden')`)).toBe(false);
+    expect(await allMsgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('is not hittable by clicks or selectAll, and shows again when cleared', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `SageCanvas.setHidden(['a', 'card'])`);
+    expect(await hit(p, 150, 150)).toBeNull();
+    expect(await hit(p, 1520, 525)).toBeNull();
+    const all = ((await C(p, `SageCanvas.selectAll()`)) as Msg).ids as string[];
+    expect(all).not.toContain('a');
+    expect(all).not.toContain('card');
+    await C(p, `SageCanvas.setHidden([])`);
+    expect(await hit(p, 150, 150)).toBe('a');
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('visible');
+    await p.close();
+  });
+
+  it('keeps a hidden selection through a revalidate and leaves activeRoot alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `SageCanvas.select('a'); SageCanvas.setHidden(['a', 's1'])`);
+    await C(p, `SageCanvas.revalidate()`);
+    expect(await C(p, `SageCanvas.selection()`)).toBe('a');
+    expect(await C(p, `SageCanvas.activeRoot()`)).toBe('s1');
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('hidden'); // sheet back on
+    await p.close();
+  });
+
+  it('does not change the layers probe bits', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    const bits = () => p.evaluate(() => (window as any).SageCanvas.layers([5, 13.5]).rows.map((r: any) => `${r.id}:${r.bits}`));
+    const before = await bits();
+    await C(p, `SageCanvas.setHidden(['src1', 'c1-eye'])`);
+    expect(await bits()).toEqual(before);
+    await p.close();
+  });
+
+  it('uses its own style even when a talk element has the id sc-hidden', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.querySelector('.stage').insertAdjacentHTML('beforeend', '<p id="sc-hidden">Note</p>')`);
+    const note = await C(p, `document.querySelector('p#sc-hidden').outerHTML`);
+    await C(p, `SageCanvas.setHidden(['a'])`);
+    expect(await C(p, `document.querySelector('p#sc-hidden').outerHTML`)).toBe(note);
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('hidden');
+    await p.close();
+  });
+
+  it('beats a talk rule that shows a child with an id and a class', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.body.insertAdjacentHTML('beforeend', '<style>#card .ttl { visibility: visible !important; }</style>')`);
+    await C(p, `SageCanvas.setHidden(['card'])`);
+    expect(await C(p, `getComputedStyle(document.querySelector('#card .ttl')).visibility`)).toBe('hidden');
+    await p.close();
+  });
+
+  it('keeps hiding across a disable and enable, and refuses bad ids', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `SageCanvas.setHidden(['a'])`);
+    await C(p, `SageCanvas.disable(); SageCanvas.enable({ post: (m) => window.__msgs.push(m), build: true })`);
+    expect(await hit(p, 150, 150)).toBeNull();
+    await expect(C(p, `SageCanvas.setHidden('a')`)).rejects.toThrow(/setHidden/);
+    await expect(C(p, `SageCanvas.setHidden(['a>div'])`)).rejects.toThrow(/setHidden/);
     await p.close();
   });
 });
