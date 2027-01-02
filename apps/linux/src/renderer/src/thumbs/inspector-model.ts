@@ -217,8 +217,10 @@ export function commitQueue(ms: number) {
 /** The step an element appears or leaves with. */
 export interface TimingSideView {
   beat: string;
-  /** The step's delay from the beat start, or null when it has none. */
+  /** The step's own t, or null when it has none: from the beat start, or from the previous step when `relative`. */
   t: number | null;
+  /** The step starts 'with' or 'after' the previous one, so t does not count from the beat start. */
+  relative: boolean;
   preset: string | null;
   label: string;
 }
@@ -230,6 +232,9 @@ export interface TimingModel {
   count: number;
   /** A step of the element names a preset the catalog does not know, so its kind is unknown. */
   unknown: boolean;
+  /** build.timing refuses to create this side's step while a step of unknown kind exists. */
+  appearsLocked: boolean;
+  leavesLocked: boolean;
   /** Every beat, in talk order, for the beat pickers. */
   beats: { ref: string; label: string }[];
 }
@@ -239,7 +244,7 @@ type Finder = (builds: Builds, sel: string, known: KnownPresets) => number;
 
 /** Where element `id` appears and leaves: its first entrance and exit step in talk order. */
 export function timingModel(chapters: readonly SpineChapter[] | null, id: string, known: KnownPresets): TimingModel {
-  if (!chapters) return { appears: null, leaves: null, count: 0, unknown: false, beats: [] };
+  if (!chapters) return { appears: null, leaves: null, count: 0, unknown: false, appearsLocked: false, leavesLocked: false, beats: [] };
   const spine = new SpineSnapshot(chapters);
   const rows = rowsForElement(spine, NO_CUES, id, known);
   const side = (of: Finder): TimingSideView | null => {
@@ -247,14 +252,34 @@ export function timingModel(chapters: readonly SpineChapter[] | null, id: string
       const index = of(spine.locate(ref)?.beat.builds ?? [], `#${id}`, known);
       const row = rows.find((r) => r.origin === 'build' && r.beat === ref && r.index === index);
       if (row?.origin !== 'build') continue;
-      const { t } = row.step as { t?: unknown };
-      return { beat: ref, t: typeof t === 'number' ? t : null, preset: row.preset ?? null, label: row.label };
+      const { t, start } = row.step as { t?: unknown; start?: unknown };
+      const relative = start === 'with' || start === 'after';
+      return { beat: ref, t: typeof t === 'number' ? t : null, relative, preset: row.preset ?? null, label: row.label };
     }
     return null;
   };
   const beats = chapters.flatMap((c) => c.beats.map((b) => ({ ref: `${c.id}.${b.id}`, label: `${c.label}: ${b.label}` })));
   const unknown = rows.some((r) => r.origin === 'build' && r.unknownPreset);
-  return { appears: side(entranceOf), leaves: side(exitOf), count: rows.length, unknown, beats };
+  const appears = side(entranceOf);
+  const leaves = side(exitOf);
+  return { appears, leaves, count: rows.length, unknown, appearsLocked: unknown && !appears, leavesLocked: unknown && !leaves, beats };
+}
+
+/** Mirrors setTiming's clamp (app-core MAX_SECONDS): the largest t a step may carry. */
+const MAX_DELAY = 60;
+
+/** The delay to write for a typed value, clamped as main clamps it, or null when that changes nothing. */
+export function delayToCommit(current: number | null, typed: number): number | null {
+  if (!Number.isFinite(typed)) return null;
+  const t = Math.min(MAX_DELAY, Math.max(0, typed));
+  return t === (current ?? 0) ? null : t;
+}
+
+/** Why a side of Timing is locked: the catalog is still loading or failed, or it does not know a preset. */
+export function timingLockHint(animations: { loading: boolean; status: string | null }): string {
+  if (animations.loading) return 'Loading presets; timing can be edited once they load.';
+  if (animations.status) return `The presets did not load (${animations.status}); reload them to edit timing.`;
+  return 'A step of this element uses a preset the catalog does not know, so this timing cannot be set here.';
 }
 
 // The motion lock lives in shared code, so main refuses build.timing on the same answer.

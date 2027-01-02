@@ -5,8 +5,8 @@ import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol'
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import type { SpineChapter } from '@sage/app-core/inspector';
 import {
-  THEME_TOKENS, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken, opacityAllowed,
-  commitQueue, lockFor, numberToCommit, timingModel, tokenOf, withVisibleBorder,
+  THEME_TOKENS, commitQueue, delayToCommit, fillBorderFromPaint, fillBorderFromStyle, fillBorderOp, fillBorderStyle, inlineFillToken,
+  lockFor, numberToCommit, opacityAllowed, timingLockHint, timingModel, tokenOf, withVisibleBorder,
 } from '../src/renderer/src/thumbs/inspector-model.ts';
 import { isElementId } from '../src/shared/element-id.ts';
 import { knownPresets, presetChoices, type PresetCardView } from '../src/shared/state/animations.ts';
@@ -400,10 +400,11 @@ describe('timingModel', () => {
     // Act
     const m = timingModel(chapters, 'p', knownPresets(CATALOG));
     // Assert
-    expect(m.appears).toStrictEqual({ beat: 'ch.a', t: 0.4, preset: 'fly-in', label: 'fly-in' });
-    expect(m.leaves).toStrictEqual({ beat: 'ch.b', t: null, preset: null, label: 'Disappear' });
+    expect(m.appears).toStrictEqual({ beat: 'ch.a', t: 0.4, relative: false, preset: 'fly-in', label: 'fly-in' });
+    expect(m.leaves).toStrictEqual({ beat: 'ch.b', t: null, relative: false, preset: null, label: 'Disappear' });
     expect(m.count).toBe(3);
     expect(m.unknown).toBe(false);
+    expect([m.appearsLocked, m.leavesLocked]).toStrictEqual([false, false]);
     expect(m.beats).toStrictEqual([{ ref: 'ch.a', label: 'Ch: A' }, { ref: 'ch.b', label: 'Ch: B' }]);
   });
 
@@ -414,11 +415,41 @@ describe('timingModel', () => {
     expect(m.appears).toBeNull();
     expect(m.leaves?.beat).toBe('ch.b');
     expect(m.unknown).toBe(true);
+    // Only the side whose step cannot be found is locked.
+    expect([m.appearsLocked, m.leavesLocked]).toStrictEqual([true, false]);
+  });
+
+  it('marks a delay that counts from the previous step', () => {
+    // Arrange
+    const withPrev: SpineChapter[] = [{ id: 'ch', label: 'Ch', beats: [{ id: 'a', label: 'A', builds: [
+      { sel: '#q', effect: 'in', t: 1 }, { sel: '#p', effect: 'in', start: 'with', t: 0.5 }] }] }];
+    // Act and Assert
+    expect(timingModel(withPrev, 'p', new Map()).appears?.relative).toBe(true);
+    expect(timingModel(withPrev, 'q', new Map()).appears?.relative).toBe(false);
+  });
+
+  it('clamps a typed delay as main does and skips one that changes nothing', () => {
+    // Act and Assert
+    expect(delayToCommit(0.4, -1)).toBe(0);
+    expect(delayToCommit(0.4, 90)).toBe(60);
+    expect(delayToCommit(null, -1)).toBeNull();
+    expect(delayToCommit(0, -1)).toBeNull();
+    expect(delayToCommit(60, 90)).toBeNull();
+    expect(delayToCommit(null, 1.5)).toBe(1.5);
+  });
+
+  it('blames a catalog that is loading or failed before an unknown preset', () => {
+    // Act and Assert
+    expect(timingLockHint({ loading: true, status: null })).toMatch(/Loading presets/);
+    expect(timingLockHint({ loading: false, status: 'Sidecar is down' })).toMatch(/did not load \(Sidecar is down\); reload/);
+    expect(timingLockHint({ loading: false, status: null })).toMatch(/catalog does not know/);
   });
 
   it('has no rows without a spine or for an element nothing builds', () => {
     // Act and Assert
-    expect(timingModel(null, 'p', new Map())).toStrictEqual({ appears: null, leaves: null, count: 0, unknown: false, beats: [] });
+    expect(timingModel(null, 'p', new Map())).toStrictEqual({
+      appears: null, leaves: null, count: 0, unknown: false, appearsLocked: false, leavesLocked: false, beats: [],
+    });
     expect(timingModel(chapters, 'r', new Map()).count).toBe(0);
   });
 
