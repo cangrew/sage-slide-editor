@@ -78,11 +78,55 @@ describe('ClaudeChat', () => {
     expect(new Set(s.entries.map(entryId)).size).toBe(s.entries.length);
   });
 
-  it('ignores claude.turn until the review card lands', () => {
+  const turnFixture = (): JSONValue | undefined =>
+    decodeMessage(fixtureText('claude.turn.notification.json', join(rpcDir, 'claude'))).params;
+
+  it('puts a claude.turn up for review and moves it through accept, revert and conflict', () => {
     const chat = new ClaudeChat();
-    const before = chat.state;
-    chat.apply(ClaudeNotification.turn, decodeMessage(fixtureText('claude.turn.notification.json', join(rpcDir, 'claude'))).params);
-    expect(chat.state).toBe(before);
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    const t = chat.state.lastTurn;
+    expect(t?.status).toBe('review');
+    expect(t?.turn.turn).toBe(3);
+    expect(t).toMatchObject({ reverted: [], conflicts: [] });
+    expect(chat.reviewTurn).toBe(t);
+
+    chat.markConflict(['beats/line.js']);
+    chat.markReverted(['scenes/line.html']);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'review', reverted: ['scenes/line.html'], conflicts: ['beats/line.js'] });
+    expect(t?.reverted).toStrictEqual([]); // The old snapshot is untouched.
+
+    chat.markReverted(['beats/line.js']);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'reverted', reverted: ['scenes/line.html', 'beats/line.js'], conflicts: [] });
+    expect(chat.reviewTurn).toBeUndefined();
+    chat.accept(); // A reverted turn stays reverted.
+    expect(chat.state.lastTurn?.status).toBe('reverted');
+  });
+
+  it('accepts a turn, and ignores marks and undecodable turns', () => {
+    const chat = new ClaudeChat();
+    chat.accept();
+    chat.markReverted(['a']);
+    chat.apply(ClaudeNotification.turn, { turn: 'x' });
+    expect(chat.state.lastTurn).toBeUndefined();
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    chat.accept();
+    expect(chat.state.lastTurn?.status).toBe('accepted');
+    const accepted = chat.state;
+    chat.markReverted(['scenes/line.html']);
+    chat.markConflict(['beats/line.js']);
+    expect(chat.state).toBe(accepted);
+    chat.clear();
+    expect(chat.state.lastTurn).toBeUndefined();
+  });
+
+  it('replaces an unreviewed turn with a later one', () => {
+    const chat = new ClaudeChat();
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    chat.markConflict(['beats/line.js']);
+    const later = { ...(turnFixture() as Record<string, JSONValue>), turn: 4, files: ['talk.json'] };
+    chat.apply(ClaudeNotification.turn, later);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'review', reverted: [], conflicts: [] });
+    expect(chat.state.lastTurn?.turn).toMatchObject({ turn: 4, files: ['talk.json'] });
   });
 
   it('does not follow edits while the canvas is pinned', () => {
