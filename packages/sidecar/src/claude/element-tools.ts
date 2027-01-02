@@ -1,13 +1,14 @@
 // element-tools.ts: the app tools that read and change scene elements (F5a). They run the same
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
-// talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
+// talkCues rows that animate the element; talk_cues lists one beat's rows, marked literal or locked.
+// editReport is the shared report of an element or spine edit.
 import { loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
 import { z } from 'zod';
 import { elementInfo } from '../build/elements.ts';
 import { sceneFiles, sceneFor } from '../edit.ts';
 import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
 import { truncate } from './paths.ts';
-import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
+import { findHold, fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
 
 const MAX_DIAGNOSTICS = 10;
 /** Characters of an element's outerHTML (and of its id list) that one talk_element call returns. */
@@ -28,12 +29,29 @@ export function editReport(head: string, r: EditResult, beat?: string): string {
 
 const span = (c: TalkCue) => (c.start === null ? 'never ran' : `${r3(c.start)}..${r3(c.end ?? c.start)} s`);
 
-/** One motion row: beat, origin and method with its selector, extent, where it is written, and whether it can be edited. */
-function cueLine(c: TalkCue): string {
+/** Origin and method with its selector, extent, and where the row is written. */
+function cueCols(c: TalkCue): string[] {
   const what = `${c.origin === 'build' ? `build ${c.build}` : 'js'} ${c.method}${c.sel ? ` ${c.sel}` : ''}`;
   const where = c.file && c.range ? `${c.file}@${c.range[0]}-${c.range[1]}` : 'talk.json builds';
-  const edit = c.lock ? `locked: ${c.lock}` : `editable: ${c.editable.join(', ') || 'none'}`;
-  return [c.beat, what, span(c), where, edit].join('\t');
+  return [what, span(c), where];
+}
+
+const editable = (c: TalkCue) => `editable: ${c.editable.join(', ') || 'none'}`;
+
+/** One motion row: beat, the cueCols, and whether it can be edited. */
+const cueLine = (c: TalkCue) => [c.beat, ...cueCols(c), c.lock ? `locked: ${c.lock}` : editable(c)].join('\t');
+
+/** One talk_cues row: literal (its fields can be edited in place) or locked (with why), then the cueCols. */
+const literalLine = (c: TalkCue) => [c.lock ? 'locked' : 'literal', ...cueCols(c), c.lock ?? editable(c)].join('\t');
+
+async function describeCues(ctx: ToolContext, key: string): Promise<{ text: string; isError?: boolean }> {
+  const h = findHold((await ctx.layout()).holds, key);
+  if (!h) return { text: `no beat matches "${key}". Call talk_layout for the list.`, isError: true };
+  const talk = loadTalk(ctx.talkRoot);
+  const rows = talkCues(talk, recordTalk(talk), { ref: h.beat });
+  const head = `Motion rows of ${h.beat} ("${h.label}", hold ${h.index}): ${rows.length}.`;
+  if (!rows.length) return { text: head };
+  return { text: [`${head} Columns: literal or locked, origin and method, beat time, source, editable fields or lock.`, ...rows.map(literalLine)].join('\n') };
 }
 
 const buildLine = (b: ElementBuild) => `${b.beat}\tstep ${b.index}\t${JSON.stringify(b.step)}`;
@@ -104,6 +122,19 @@ export function elementTools(ctx: ToolContext): TalkTool[] {
           return text(describeElement(ctx.talkRoot, id));
         } catch (e) {
           return text(errorText(e), true);
+        }
+      },
+    },
+    {
+      name: 'talk_cues',
+      description: 'The JS and build motion rows of one beat (the same rows as talk_element, for the whole beat): each is literal (its listed fields can be edited in place) or locked (with why: loop, conditional, helper, absolute, computed or unparsed; edit the motion file by hand), with its beat time and source range.',
+      shape: { beat: z.string().describe("The beat: 'chapter.beat', its id, its label, or a 1-based hold number") },
+      handler: async (args) => {
+        try {
+          const r = await describeCues(ctx, String(args.beat ?? ''));
+          return text(r.text, r.isError);
+        } catch (e) {
+          return text((e as Error).message, true);
         }
       },
     },

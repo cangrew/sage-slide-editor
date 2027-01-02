@@ -1,11 +1,13 @@
 // talk_element (F5.1): Claude reads one element through the same elementInfo as talk.element,
 // plus the talkCues rows that animate it; editReport is the shared report of element and spine edits.
+// talk_cues (F5.8): one beat's talkCues rows, each marked literal or locked.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { editReport } from '../src/claude/element-tools.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
 import { talkTools, type ToolContext } from '../src/claude/tools.ts';
+import { sageCore } from '../src/sage-core.ts';
 import { summarize } from '../src/claude/translate.ts';
 import type { EditResult } from '../src/protocol.ts';
 import { tempTalk } from './helpers.ts';
@@ -16,16 +18,21 @@ const fail = async (): Promise<never> => { throw new Error('not used'); };
 let cleanup = () => {};
 afterEach(() => cleanup());
 
-function elementTool(root: string) {
+function appTool(root: string, name: string) {
   const ctx: ToolContext = {
-    talkRoot: root, layout: fail, build: fail, materials: () => ({ dirs: [], entries: [] }) as never,
+    talkRoot: root, layout: () => sageCore.layout({ root } as never), build: fail, materials: () => ({ dirs: [], entries: [] }) as never,
     app: { state: fail, goto: fail }, frames: noFrames,
   };
-  const tool = talkTools(ctx).find((t) => t.name === 'talk_element')!;
-  return async (id: string) => {
-    const r = await tool.handler({ id });
+  const tool = talkTools(ctx).find((t) => t.name === name)!;
+  return async (args: Record<string, unknown>) => {
+    const r = await tool.handler(args);
     return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
   };
+}
+
+function elementTool(root: string) {
+  const tool = appTool(root, 'talk_element');
+  return (id: string) => tool({ id });
 }
 
 function talk() {
@@ -125,6 +132,27 @@ describe('talk_element', () => {
     expect(summarize('mcp__talk__talk_element', { id: 'c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
     expect(summarize('mcp__talk__talk_element', { id: ' #c5-eye' }, '/t')).toEqual({ summary: '#c5-eye' });
     expect(summarize('mcp__talk__talk_element', { id: 'a'.repeat(100) }, '/t').summary).toHaveLength(41);
+  });
+});
+
+describe('talk_cues', () => {
+  it('lists one beat\'s rows, marking literal and locked ones', async () => {
+    const r = await appTool(talk(), 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    const lines = r.text.split('\n');
+    expect(lines[0]).toMatch(/^Motion rows of tools\.rr \("[^"]+", hold \d+\): \d+\. Columns: literal or locked, origin and method, beat time, source, editable fields or lock\.$/);
+    expect(lines).toContainEqual(expect.stringMatching(/^literal\tjs in #c5-eye\t0\.4\.\.1\.2 s\tbeats\/tools\.js@\d+-\d+\teditable: t, method, dur[^\t]*$/));
+    expect(lines).toContainEqual(expect.stringMatching(/^locked\tjs [^\t]+\t[^\t]+\tbeats\/tools\.js@\d+-\d+\thelper$/));
+    expect(lines.slice(1).every((l) => /^(literal|locked)\t/.test(l))).toBe(true);
+    expect(r.text).not.toContain('tools.ntr');
+  });
+
+  it('an unknown beat', async () => {
+    expect(await appTool(talk(), 'talk_cues')({ beat: 'nope' })).toEqual({ isError: true, text: 'no beat matches "nope". Call talk_layout for the list.' });
+  });
+
+  it('summarizes its row as the beat', () => {
+    expect(summarize('mcp__talk__talk_cues', { beat: 'tools.rr' }, '/t')).toEqual({ summary: 'tools.rr' });
   });
 });
 
