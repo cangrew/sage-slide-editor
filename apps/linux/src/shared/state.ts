@@ -11,6 +11,8 @@ import { initialClaude, type ClaudeState } from './state/claude.ts';
 import { initialThemes, type ThemesState } from './state/themes.ts';
 import { initialPublish, type PublishState } from './state/publish.ts';
 import { initialPresent, type PresentState } from './state/present.ts';
+import { initialLayers, type LayersState } from './state/layers.ts';
+import { initialAnimations, type AnimationsState } from './state/animations.ts';
 
 
 export interface ChapterView {
@@ -50,11 +52,16 @@ export interface PlaybackState {
   selectedHold: number | null;
 }
 
+/** One member of a multi-selection: its box in stage px and details, as the canvas's info(id) reports them. */
+export type SelectionItem = CanvasObject;
+
 export interface EditingState {
   /** The talk can be edited at all (beat-format, film loaded). */
   canEdit: boolean;
-  /** The object selected on the canvas (rect: where the format bar floats, in canvas px). */
+  /** The object selected on the canvas (rect: where the format bar floats, in canvas px); with a set, its primary. */
   selection: CanvasObject | null;
+  /** Every member when two or more objects are selected, else empty. */
+  multi: readonly SelectionItem[];
   /** The id whose text has the caret. */
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
@@ -83,6 +90,8 @@ export interface AppState {
   themes: ThemesState;
   publish: PublishState;
   present: PresentState;
+  layers: LayersState;
+  animations: AnimationsState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
   /** The banner over the canvas (the last good film stays visible under it). */
@@ -94,9 +103,20 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, textEditing: null, textState: null,
+  canEdit: false, selection: null, multi: [], textEditing: null, textState: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
+
+/** The objects an action on the selection acts on: the set's members, else the one selected object. */
+export function selectedItems(e: EditingState): readonly SelectionItem[] {
+  if (e.multi.length) return e.multi;
+  return e.selection ? [e.selection] : [];
+}
+
+/** The ids an action on the selection acts on (selectedItems' ids). */
+export function selectedIds(e: EditingState): string[] {
+  return selectedItems(e).map((i) => i.id);
+}
 
 export const initialState: AppState = {
   document: emptyDocument,
@@ -108,6 +128,8 @@ export const initialState: AppState = {
   themes: initialThemes,
   publish: initialPublish,
   present: initialPresent,
+  layers: initialLayers,
+  animations: initialAnimations,
   status: null,
   error: null,
 };

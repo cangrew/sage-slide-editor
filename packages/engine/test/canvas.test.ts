@@ -1156,6 +1156,66 @@ describe('marquee and selectAll (opts.build)', () => {
   });
 });
 
+describe('build info (activeRoot, stack, paint)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('reports the visible scene as the active root on a 2-scene page', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="opacity:0"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('s2').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // both show: the one on top
+    await C(p, `document.getElementById('s1').style.opacity = '0'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.display = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBeNull();
+    await p.close();
+  });
+
+  it('stack reports the siblings with their inline z or auto', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('b').style.zIndex = '2'`);
+    const s = await C(p, `SageCanvas.stack('b')`) as { id: string; z: number | string; position: string }[];
+    expect(s.map((x) => x.id)).toEqual(['a', 'b', 'ghost', 'h', 'p', 'blk', 'card', 's1>div:5', 'wrap']);
+    expect(s[0]).toEqual({ id: 'a', z: 'auto', position: 'absolute' });
+    expect(s[1]).toEqual({ id: 'b', z: 2, position: 'absolute' });
+    expect(await C(p, `SageCanvas.stack('card>div.ttl')`)).toEqual([
+      { id: 'card>div.cap', z: 'auto', position: 'static' }, { id: 'card>div.ttl', z: 'auto', position: 'static' }, { id: 'card>div.dsc', z: 'auto', position: 'static' },
+    ]);
+    expect(await C(p, `SageCanvas.stack('nope')`)).toBeNull();
+    await p.close();
+  });
+
+  it('info reports cls, made, paint and root under opts.build only', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
+      Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
+    const a = await C(p, `SageCanvas.info('a')`) as Msg;
+    expect(a).toMatchObject({ cls: 'x-box hot', made: 'app', root: 's1',
+      paint: { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 } });
+    expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
+    expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
+    expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    const plain = await C(q, `SageCanvas.info('a')`) as Msg;
+    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    await q.close();
+  });
+
+  it('paint radius resolves percentages to px and is null for an elliptical corner', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const radius = async (css: string) => {
+      await C(p, `Object.assign(document.getElementById('b').style, ${css})`);
+      return ((await C(p, `SageCanvas.info('b')`)) as { paint: { radius: number | null } }).paint.radius;
+    };
+    expect(await radius(`{ width: '96px', height: '96px', borderRadius: '50%' }`)).toBe(48);
+    expect(await radius(`{ width: '200px', height: '100px', borderRadius: '50%' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
+    await p.close();
+  });
+});
+
 describe('locked objects (data-locked)', () => {
   const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
   const ids = (m: Msg | undefined) => m && { type: m.type, id: m.id, ids: m.ids };
@@ -1264,4 +1324,105 @@ describe('locked objects (data-locked)', () => {
     const a = await at(p, x0, y0), b = await at(p, x1, y1);
     await drag(p, a, b.x - a.x, b.y - a.y);
   }
+});
+
+describe('layers snapshot probe', () => {
+  it('reads each [id] element at each time without painting, restores T.t and posts nothing (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    await p.evaluate(() => {
+      (window as any).SageCanvas.select('c4-h');
+      document.getElementById('src1')!.setAttribute('data-made', 'claude');
+      document.getElementById('src1')!.setAttribute('data-locked', '');
+      document.getElementById('src1')!.setAttribute('data-name', 'First source');
+    });
+    await p.waitForTimeout(50);
+    await allMsgs(p);
+    let renders = 0;
+    await p.exposeFunction('__countRender', () => { renders++; });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.__synced = [];
+      w.__bc = new BroadcastChannel('talk-sync');
+      w.__bc.onmessage = (e: MessageEvent) => w.__synced.push(e.data);
+    });
+    const snap = await p.evaluate(() => {
+      const T = (window as any).T, prev = T.onRender;
+      T.onRender = (t: number) => { (window as any).__countRender(); prev?.(t); };
+      const r = (window as any).SageCanvas.layers([5, 13.5]);
+      T.onRender = prev;
+      return { r, t: T.t, hasSync: typeof T.sync === 'function' };
+    });
+    await p.waitForTimeout(50);
+    expect(await allMsgs(p)).toEqual([]);
+    expect(renders).toBe(0); // the host's render hook does not see the probe
+    expect(snap.hasSync).toBe(true); // the presenter sync is back after the probe
+    expect(await p.evaluate(() => (window as any).__synced)).toEqual([]); // nothing went to a presenter
+    expect(snap.t).toBe(20.5);
+    const { r } = snap;
+    expect(r.times).toEqual([5, 13.5]);
+    const row = (id: string) => r.rows.find((x: any) => x.id === id);
+    expect(row('c1-eye').bits).toBe('01'); // its entrance comes between the two holds
+    expect(row('t-g').bits).toBe('10');
+    expect(row('src1')).toMatchObject({ parent: 'stations', root: 'c4', tag: 'div', made: 'claude', locked: true, name: 'First source' });
+    expect(row('stations')).toMatchObject({ parent: 'c4', root: 'c4', made: null, locked: false, name: null });
+    expect(row('c4')).toMatchObject({ parent: null, root: 'c4' });
+    expect(row('dfb')).toMatchObject({ parent: null, root: 'dfb' });
+    expect(row('wsvg')).toMatchObject({ parent: null, root: 'wsvg' }); // a world layer is a root too
+    expect(row('bugchip').z).toBe(1);
+    expect(r.rows.some((x: any) => x.id === 'slideno')).toBe(false);
+    expect(Math.max(...r.rows.map((x: any) => x.snippet.length))).toBe(80);
+    expect(row('c4').snippet.length).toBe(80);
+    expect(row('c4-eye').snippet).toBe('Building DroidFixBench');
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r); // plain JSON
+    expect(await p.evaluate(() => (window as any).SageCanvas.layers('nope'))).toBeNull();
+    await p.close();
+  });
+
+  it('puts the render hooks back when a render throws during the probe', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    const out = await p.evaluate(() => {
+      const T = (window as any).T, C = (window as any).SageCanvas;
+      const hooks = { onRender: T.onRender, ui: T.ui, sync: T.sync };
+      T.tweens.push({ t: 0, dur: 1, ease: (x: number) => x, fn: () => { throw new Error('boom'); } });
+      let err = '';
+      try { C.layers([5]); } catch (e) { err = (e as Error).message; }
+      T.tweens.pop();
+      return {
+        err, probing: C._probing,
+        same: T.onRender === hooks.onRender && T.ui === hooks.ui && T.sync === hooks.sync,
+      };
+    });
+    expect(out).toEqual({ err: 'boom', probing: false, same: true });
+    await p.close();
+  });
+
+  it('skips empty ids, caps names, snippets and rows by code point, and waits out a drag (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    const out = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, src = document.getElementById('src1')!;
+      src.insertAdjacentHTML('beforeend', '<span id=""><i id="kid">k</i></span><span id="emo"></span>');
+      document.getElementById('emo')!.textContent = 'x'.repeat(79) + '\u{1F600}y';
+      src.setAttribute('data-name', 'n'.repeat(200));
+      const a = C.layers([5]);
+      C.drag = {};
+      const dragging = C.layers([5]);
+      C.drag = null;
+      const many = document.createElement('div');
+      many.innerHTML = Array.from({ length: 2100 }, (_, i) => `<b id="m${i}"></b>`).join('');
+      src.append(many);
+      const b = C.layers([5]);
+      return { rows: a.rows, dragging, count: b.rows.length };
+    });
+    const row = (id: string) => out.rows.find((x: any) => x.id === id);
+    expect(out.rows.some((x: any) => x.id === '')).toBe(false);
+    expect(row('kid').parent).toBe('src1');
+    expect(row('emo').snippet).toBe('x'.repeat(79) + '\u{1F600}');
+    expect(row('src1').name).toBe('n'.repeat(80));
+    expect(out.dragging).toBeNull();
+    expect(out.count).toBe(2000);
+    await p.close();
+  });
 });
