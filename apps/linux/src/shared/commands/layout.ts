@@ -30,4 +30,6 @@ export const layoutCommands = [
   // additive adds the row to the selection (selectMany) instead of replacing it.
   cmd('layers.select', { id: layerId, additive: z.boolean().optional() }),
   cmd('layers.toggleHidden', { id: layerId }),
+  // A row dropped right above or below a sibling row: restacks the painted order (stackPlan).
+  cmd('layers.restack', { id: layerId, over: layerId, above: z.boolean() }),
 ] as const;

@@ -65,6 +65,7 @@ describe('the Format > Arrange submenu', () => {
     const format = menuTemplate(host, initialState).find((m) => m.label === 'F&ormat');
     // Assert
     const items = (format?.submenu ?? []) as MenuItemConstructorOptions[];
-    expect(items.find((i) => i.label === 'Arrange')?.enabled).toBe(false);
+    // Build's Arrange submenu (A8.5) comes first; the layout placeholder follows it.
+    expect(items.filter((i) => i.label === 'Arrange').at(-1)?.enabled).toBe(false);
   });
 });

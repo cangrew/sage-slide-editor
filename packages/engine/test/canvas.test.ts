@@ -1131,6 +1131,8 @@ describe('layers snapshot probe', () => {
     expect(row('dfb')).toMatchObject({ parent: null, root: 'dfb' });
     expect(row('wsvg')).toMatchObject({ parent: null, root: 'wsvg' }); // a world layer is a root too
     expect(row('bugchip').z).toBe(1);
+    expect(row('bugchip').positioned).toBe(true);
+    expect(row('hnlist').positioned).toBe(false);
     expect(r.rows.some((x: any) => x.id === 'slideno')).toBe(false);
     expect(Math.max(...r.rows.map((x: any) => x.snippet.length))).toBe(80);
     expect(row('c4').snippet.length).toBe(80);
