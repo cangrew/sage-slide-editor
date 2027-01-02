@@ -286,7 +286,7 @@ describe('animations controller library copy-in and moveToBeat', () => {
   it('copies a library preset into talk.json before the step, in one batch', async () => {
     const { app, editing, calls } = fakeApp(reply, [fade]);
     await app.commands.dispatch(add);
-    expect(calls).toEqual(['presets.get']);
+    expect(calls).toEqual(['presets.get', 'presets.list']);
     expect(applied(editing)).toEqual([{ op: 'batch', args: { title: 'Add Animation', ops: [
       { op: 'setPreset', args: { id: 'swoosh', preset: swoosh } },
       addStepFor('swoosh'),
@@ -313,6 +313,25 @@ describe('animations controller library copy-in and moveToBeat', () => {
     app.store.patch('animations', { catalog: [{ id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null }] });
     await app.commands.dispatch({ ...add, preset: 'fade-in' });
     expect((applied(editing)[0] as { args: { ops: { args: { id?: string } }[] } }).args.ops[0]!.args.id).toBe('fade-in-2');
+  });
+
+  it('asks the sidecar for the built-ins, so an unloaded catalog does not let the copy shadow one', async () => {
+    const { app, editing, calls } = fakeApp(async (m) => m === 'presets.get'
+      ? { id: 'fade-in', scope: 'library', doc: { ...swoosh, id: 'fade-in' } } : listed, [fade]);
+    expect(app.store.state.animations.catalog).toEqual([]);
+    await app.commands.dispatch({ ...add, preset: 'fade-in' });
+    expect(calls).toContain('presets.list');
+    expect((applied(editing)[0] as { args: { ops: { args: { id?: string } }[] } }).args.ops[0]!.args.id).toBe('fade-in-2');
+  });
+
+  it('refuses a library add when the built-ins cannot be listed', async () => {
+    const { app, editing } = fakeApp(async (m) => {
+      if (m === 'presets.list') throw new Error('list failed');
+      return reply(m);
+    }, [fade]);
+    await app.commands.dispatch(add);
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toContain('list failed');
   });
 
   it('reuses an identical copy the talk already holds', async () => {

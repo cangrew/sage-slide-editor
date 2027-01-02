@@ -60,14 +60,18 @@ export function installAnimationEdits(app: App): void {
 async function libraryCopy(app: App, id: string): Promise<{ id: string; write?: PresetWrite }> {
   const client = app.sidecar.current?.client;
   if (!client) throw new RefusedError('The sidecar is not running.');
+  const service = presetService(client);
   let doc: Preset;
+  let builtins: Set<string>;
   try {
-    ({ doc } = await presetService(client).getPreset({ id, scope: 'library' }));
+    // The built-ins come from the sidecar now, not the catalog slice, which is empty while it loads.
+    const [got, listed] = await Promise.all([service.getPreset({ id, scope: 'library' }), service.listPresets()]);
+    doc = got.doc;
+    builtins = new Set(listed.presets.filter((p) => p.scope === 'builtin').map((p) => p.id));
   } catch (e) {
     throw new RefusedError(`Could not read the library preset ${id}: ${describeEditError(e)}`);
   }
   const talk = app.editing.currentSpine?.presets ?? {};
-  const builtins = new Set(app.store.state.animations.catalog.filter((p) => p.scope === 'builtin').map((p) => p.id));
   if (id.length > MAX_PRESET_ID) throw new RefusedError(`The library preset id ${id} is longer than ${MAX_PRESET_ID} characters.`);
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? id : renamed(id, n);
