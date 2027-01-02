@@ -10,9 +10,11 @@
       "name": "Pulse",
       "category": "emphasis",
       "dur": 0.4,
+      "params": {},
       "calls": [
         {
           "fn": "anim",
+          "at": 0,
           "dur": "dur",
           "kf": [
             {
