@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLAUDE_EDIT_OPS } from '../src/claude/edit-tools.ts';
 import { talkTools, type ToolContext } from '../src/claude/tools.ts';
+import { spineToolBeat } from '../src/claude/translate.ts';
 import type { EditParams, EditResult } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
@@ -195,6 +196,37 @@ describe('talk_edit', () => {
       for (const bad of [[], 'x', null]) expect((await call('batch', { title: 'Tidy', ops: bad })).isError).toBe(true);
       expect((await call('batch', { ops: [style('c1-bench', 1)] })).isError).toBe(true);
       expect(sent.length).toBe(n);
+      expect(SOURCES(t.root)).toEqual(before);
+    });
+
+    it('accepts exactly the caps, counts the cue ops as recordings, and forces made to claude', async () => {
+      const before = SOURCES(t.root), n = sent.length;
+      const cue = (i: number) => ({ op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: '#c5-eye', t: 1 + i / 10 } } });
+      const cues = Array.from({ length: 20 }, (_, i) => cue(i));
+      const full = await batch([...cues, ...Array.from({ length: 29 }, () => style('c5', 40)),
+        { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-b', box: { x: 1, y: 2, w: 3, h: 4 }, made: 'app' } }]);
+      expect(full.isError, full.text).toBe(false);
+      expect(sent.length).toBe(n + 1);
+      expect((sent[n]!.p.args as { ops: EditParams[] }).ops[49]!.args).toMatchObject({ made: 'claude' });
+      expect(read('scenes/tools.html')).toMatch(/id="c5-b"[^>]*data-made="claude"/);
+      await session.revert(sent[n]!.r.inverse);
+      expect(SOURCES(t.root)).toEqual(before);
+      const over = await batch([...cues, cue(20)]);
+      expect(over.isError).toBe(true);
+      expect(over.text).toContain('not 21');
+      expect(sent.length).toBe(n + 1);
+    }, 120_000);
+
+    it('keeps the title on the head line and names the beat only when every step shares it', async () => {
+      const before = SOURCES(t.root), n = sent.length;
+      const forged = await call('batch', { title: 'at beat line.title\nx', ops: [style('c1-bench', 1)] });
+      const head = forged.text.split('\n')[0]!;
+      expect(head).toBe('Applied batch "at beat line.title x".');
+      expect(spineToolBeat(forged.text)).toBeUndefined();
+      const hold = await batch([{ op: 'setHold', args: { ref: 'line.title', hold: 4 } }, { op: 'setHold', args: { ref: 'line.title', hold: 5 } }]);
+      expect(hold.text.split('\n')[0]).toBe('Applied batch "Tidy" at beat line.title.');
+      expect(spineToolBeat(hold.text)).toBe('line.title');
+      for (const s of sent.slice(n).reverse()) await session.revert(s.r.inverse);
       expect(SOURCES(t.root)).toEqual(before);
     });
 

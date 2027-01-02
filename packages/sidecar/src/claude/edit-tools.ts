@@ -65,6 +65,17 @@ function head(op: string, args: Record<string, unknown>): { head: string; beat?:
   return { head: typeof args.id === 'string' ? `Applied ${op} to #${args.id}.` : `Applied ${op}.` };
 }
 
+const MAX_TITLE_IN_HEAD = 80;
+
+/** A batch's head: its title on one line (so it cannot end in a forged 'at beat'), and the beat when every step names the same one. */
+function batchHead(title: string, steps: readonly EditParams[]): { head: string; beat?: string } {
+  const shown = title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_IN_HEAD);
+  const refs = new Set(steps.map((s) => (s.args as { ref?: unknown }).ref));
+  const [ref] = refs;
+  if (refs.size === 1 && typeof ref === 'string') return { head: `Applied batch "${shown}" at beat ${ref}.`, beat: ref };
+  return { head: `Applied batch "${shown}".` };
+}
+
 /** Batch caps: every step costs a compute, and setText and the cue ops each record the talk. */
 export const MAX_CLAUDE_BATCH = 50;
 export const MAX_CLAUDE_RECORDING_OPS = 20;
@@ -112,7 +123,7 @@ async function runEdit(ctx: ToolContext, raw: Record<string, unknown>): Promise<
   if (problems.length) return text(`The ${op} args are not valid:\n${problems.map((p) => `- ${p}`).join('\n')}`, true);
   try {
     const r = await ctx.edit(ready.params);
-    const h = op === 'batch' ? { head: `Applied batch "${String(record(raw.args)?.title)}".` } : head(op, record(raw.args) ?? {});
+    const h = ready.params.op === 'batch' ? batchHead(ready.params.args.title, ready.params.args.ops) : head(op, record(raw.args) ?? {});
     return text(editReport(h.head, r, 'beat' in h ? h.beat : undefined));
   } catch (e) {
     return text(failure(e), true);
