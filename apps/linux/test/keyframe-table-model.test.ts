@@ -1,14 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { PresetEditError, type Keyframe } from '@sage/app-core/preset-editor';
 import {
-  cellValue, checkOffset, impliedOffsets, keyframeColumns, offsetValue, pickableProps,
+  PresetEditError, openDraft, setKeyframeValue, type Keyframe, type PresetDraft,
+} from '@sage/app-core/preset-editor';
+import { PRESET_FORMAT, type Preset } from '@sage/app-core/preset-protocol';
+import {
+  addColumn, cellValue, checkOffset, clearColumn, commitOffset, impliedOffsets, keyframeColumns, offsetValue, pickableProps,
+  shownColumns,
 } from '../src/renderer/src/animations/keyframe-table-model.ts';
+
+const draftOf = (kf: Keyframe[]): PresetDraft => openDraft({
+  format: PRESET_FORMAT, id: 'test', name: 'Test', category: 'entrance', dur: 1, params: {},
+  calls: [{ fn: 'anim', at: 0, dur: 'dur', kf: kf as Preset['calls'][number]['kf'] }],
+});
+const kfOf = (d: PresetDraft) => d.doc.calls[0]!.kf as Keyframe[];
 
 describe('keyframe table columns', () => {
   it('unions the properties of every keyframe in whitelist order, leaving offset to its own row', () => {
     const kf: Keyframe[] = [{ offset: 0, scale: 0.5 }, { opacity: 1, translate: '10px 0' }, { scale: 1 }];
     expect(keyframeColumns(kf)).toEqual(['opacity', 'translate', 'scale']);
     expect(keyframeColumns([{ offset: 0 }, {}])).toEqual([]);
+  });
+
+  it('adds a picked column on the first keyframe and keeps it shown after its last value is blanked', () => {
+    const picked = addColumn(draftOf([{ opacity: 0 }, { opacity: 1 }]), 0, 'rotate');
+    expect(kfOf(picked)[0]!.rotate).toBe('0deg');
+    expect(keyframeColumns(kfOf(picked))).toContain('rotate');
+    const blanked = kfOf(setKeyframeValue(picked, 0, 0, 'rotate', cellValue('')));
+    expect(keyframeColumns(blanked)).toEqual(['opacity']);
+    expect(shownColumns(blanked, ['rotate'])).toEqual(['opacity', 'rotate']);
   });
 
   it('offers the whitelisted properties that are not columns yet', () => {
@@ -20,6 +39,16 @@ describe('keyframe table cells', () => {
   it('turns a cleared cell into undefined so the property is deleted', () => {
     expect(cellValue('')).toBeUndefined();
     expect(cellValue('   ')).toBeUndefined();
+  });
+
+  it('deletes the property from the keyframe on a blank cell, and from every keyframe on a removed column', () => {
+    const kf: Keyframe[] = [{ opacity: 0, scale: 0.5 }, { opacity: 1 }, { scale: 1 }];
+    const blank = kfOf(setKeyframeValue(draftOf(kf), 0, 0, 'scale', cellValue('')));
+    expect(Object.hasOwn(blank[0]!, 'scale')).toBe(false);
+    expect(blank[2]!.scale).toBe(1);
+    const cleared = kfOf(clearColumn(draftOf(kf), 0, kf, 'scale'));
+    cleared.forEach((frame) => expect(Object.hasOwn(frame, 'scale')).toBe(false));
+    expect(cleared.map((frame) => frame.opacity)).toEqual([0, 1, undefined]);
   });
 
   it('keeps numbers as numbers and anything else as CSS text', () => {
@@ -51,6 +80,15 @@ describe('keyframe table offsets', () => {
     expect(offsetValue(' ')).toBeUndefined();
     expect(() => checkOffset(kf, 1, offsetValue('0.45'))).not.toThrow();
     expect(() => checkOffset(kf, 1, offsetValue('abc'))).toThrow(PresetEditError);
+  });
+
+  it('commits offset text, clearing only on a real blank and never on malformed text', () => {
+    const kf: Keyframe[] = [{ offset: 0 }, { offset: 0.2 }, { offset: 1 }];
+    const d = draftOf(kf);
+    expect(kfOf(commitOffset(d, 0, kf, 1, '0.25'))[1]!.offset).toBe(0.25);
+    expect(Object.hasOwn(kfOf(commitOffset(d, 0, kf, 1, ''))[1]!, 'offset')).toBe(false);
+    ['0.25.', '0.2e', '-', '0.4-'].forEach((text) => expect(() => commitOffset(d, 0, kf, 1, text)).toThrow(PresetEditError));
+    expect(kfOf(d)[1]!.offset).toBe(0.2);
   });
 
   it('refuses an offset outside 0..1 or out of order', () => {

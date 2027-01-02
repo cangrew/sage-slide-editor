@@ -1,5 +1,7 @@
 // Pure helpers for the keyframe table (Direct Building B8.4), kept apart from KeyframeTable.tsx so tests can load them.
-import { KEYFRAME_WHITELIST, PresetEditError, type Keyframe, type KeyframeProp } from '@sage/app-core/preset-editor';
+import {
+  KEYFRAME_WHITELIST, PresetEditError, setKeyframeValue, type Keyframe, type KeyframeProp, type PresetDraft,
+} from '@sage/app-core/preset-editor';
 import { numOrText } from './editor-model.ts';
 
 export type ColumnProp = Exclude<KeyframeProp, 'offset'>;
@@ -17,8 +19,26 @@ export const NEW_VALUES: Record<ColumnProp, number | string> = {
 };
 
 /** The union of every keyframe's properties, in whitelist order; offset has its own row. */
-export const keyframeColumns = (kf: readonly Keyframe[]): ColumnProp[] =>
-  COLUMN_PROPS.filter((p) => kf.some((k) => k[p] !== undefined));
+export const keyframeColumns = (kf: readonly Keyframe[]): ColumnProp[] => shownColumns(kf, []);
+
+/** The shown columns: the union plus `kept` (picked columns), so blanking a column's last value to retype it keeps it. */
+export const shownColumns = (kf: readonly Keyframe[], kept: readonly ColumnProp[]): ColumnProp[] =>
+  COLUMN_PROPS.filter((p) => kept.includes(p) || kf.some((k) => k[p] !== undefined));
+
+/** Adds `p` as a column by giving the first keyframe its resting value. */
+export const addColumn = (d: PresetDraft, call: number, p: ColumnProp): PresetDraft =>
+  setKeyframeValue(d, call, 0, p, NEW_VALUES[p]);
+
+/** Removes column `p`: the property leaves every keyframe of the call. */
+export const clearColumn = (d: PresetDraft, call: number, kf: readonly Keyframe[], p: ColumnProp): PresetDraft =>
+  kf.reduce((acc, _, k) => setKeyframeValue(acc, call, k, p, undefined), d);
+
+/** Commits offset text for keyframe `k`: blank clears it, anything unreadable or out of order is refused. */
+export function commitOffset(d: PresetDraft, call: number, kf: readonly Keyframe[], k: number, text: string): PresetDraft {
+  const value = offsetValue(text);
+  checkOffset(kf, k, value);
+  return setKeyframeValue(d, call, k, 'offset', value);
+}
 
 /** The whitelisted properties the picker can still add as columns. */
 export const pickableProps = (columns: readonly ColumnProp[]): ColumnProp[] =>
