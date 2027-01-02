@@ -2,7 +2,7 @@
 // into LoweredCall[], the shape the runtime, the preview and effect steps (A3.6) all play.
 // Param problems fall back to defaults; any evaluation or safe-CSS failure rejects the preset.
 import { evaluate, substitute, isCssColour, PresetError, type Scope, type ScopeValue } from './expr.ts';
-import { cssProblem, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
+import { CALL_FNS, cssProblem, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
 
 /** Keyframe properties applied relative to the element's static value (A3.8, A3.9, B7.1). */
 export const RELATIVE_PROPS = ['opacity', 'rotate', 'scale'] as const;
@@ -10,7 +10,8 @@ export type RelativeProp = (typeof RELATIVE_PROPS)[number];
 export type LoweredKeyframe = Readonly<Record<string, number | string>>;
 
 /** Every fn the runtime dispatches. Presets lower to anim, draw and type; A3.6 effect steps add the rest. */
-export type LoweredFn = PresetCall['fn'] | 'in' | 'out' | 'show' | 'hide' | 'set';
+export const LOWERED_FNS = [...CALL_FNS, 'in', 'out', 'show', 'hide', 'set'] as const;
+export type LoweredFn = (typeof LOWERED_FNS)[number];
 
 export interface LoweredCall {
   fn: LoweredFn;
