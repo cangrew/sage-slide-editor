@@ -142,7 +142,7 @@ const keyIndex = (scene: SourceFile, els: readonly SceneElement[], key: string):
   isAddress(key) ? addressIndex(scene, els, key).at : indexById(scene, els, key);
 
 /** HTML integration points inside an svg: their content parses as HTML. */
-const HTML_POINTS = new Set(['foreignobject', 'title', 'desc']);
+const SVG_HTML_POINTS = new Set(['foreignobject', 'title', 'desc']);
 
 const ancestors = (els: readonly SceneElement[], i: number): number[] =>
   els[i]!.parent < 0 ? [] : [els[i]!.parent, ...ancestors(els, els[i]!.parent)];
@@ -150,7 +150,7 @@ const ancestors = (els: readonly SceneElement[], i: number): number[] =>
 /** True when element `i` sits inside an svg (not through foreignObject, title or desc), or is an x-wires layer. */
 function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
   const tags = ancestors(els, i).map((p) => els[p]!.tag.toLowerCase());
-  const svgAt = tags.indexOf('svg'), htmlAt = tags.findIndex((t) => HTML_POINTS.has(t));
+  const svgAt = tags.indexOf('svg'), htmlAt = tags.findIndex((t) => SVG_HTML_POINTS.has(t));
   if (svgAt >= 0 && (htmlAt < 0 || htmlAt > svgAt)) return true;
   const el = els[i]!;
   return el.tag.toLowerCase() === 'svg' && (el.attrs.get('class') ?? '').split(/\s+/).includes('x-wires');
