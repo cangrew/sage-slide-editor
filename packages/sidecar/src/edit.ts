@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   EditError, applyPatches, assignId, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
@@ -72,7 +72,7 @@ export function runtimeTextKeys(talk: LoadedTalk): string[] {
   const keys = new Set<string>();
   for (const b of rec.beats.values()) for (const c of b.calls) {
     const m = c.method.replace(/^T\./, '');
-    if (m === 'count' || m === 'type' || (m === 'set' && c.keys?.includes('text'))) {
+    if (m === 'count' || m === 'type' || c.fn === 'type' || (m === 'set' && c.keys?.includes('text'))) {
       for (const i of c.targets) { const el = rec.elements[i]; if (el) keys.add(el.key); }
     }
   }
@@ -156,6 +156,7 @@ export function computeEdit(
       case 'setHold': return setHold(spine(), p.args.ref, p.args.hold);
       case 'setNotes': return setNotes(spine(), p.args.ref, p.args.notes);
       case 'setBuilds': return setBuilds(spine(), p.args.ref, p.args.builds);
+      case 'setPreset': return setPreset(spine(), p.args.id, p.args.preset);
       case 'stretchBeat': {
         const r = stretchBeat(spine(), p.args.ref, p.args.factor);
         return { patches: r.patches, inverse: r.inverse, stretch: { stretched: r.stretched, skipped: r.skipped } };

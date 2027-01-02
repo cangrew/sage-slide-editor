@@ -12,9 +12,10 @@
 // tests/rpc/*.json.
 
 import {
-  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
-  checkBuildStep, cssProblem, parsePreset, parseTheme,
-  type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
+  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS,
+  SUB_SELECTOR, checkBuildStep, cssProblem, parsePreset, parseTheme,
+  type CueLock, type CueOptValue, type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox,
+  type PrimitiveKind, type Theme,
 } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
@@ -340,6 +341,8 @@ export interface LeafEditOps {
   setNotes: { ref: string; notes: string | null };
   /** Replaces the beat's builds array (each step `{sel, t?, effect | preset, ...}`); null removes it. */
   setBuilds: { ref: string; builds: BuildStepArgs[] | null };
+  /** Adds or replaces the talk-local preset `id` in talk.json's presets section (a sage-preset/1 doc); null removes it. */
+  setPreset: { id: string; preset: Record<string, unknown> | null };
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
@@ -353,7 +356,7 @@ export interface LeafEditOps {
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -425,11 +428,14 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
-/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
-const isFiniteJson = (v: unknown): boolean =>
-  typeof v === 'number' ? Number.isFinite(v)
-    : Array.isArray(v) ? v.every(isFiniteJson)
-    : isObj(v) ? Object.values(v).every(isFiniteJson)
+/** Nesting bound for untrusted JSON args, matching core's preset MAX_DEPTH, so the walk below cannot overflow the stack. */
+const MAX_JSON_DEPTH = 32;
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null) and nesting stays within MAX_JSON_DEPTH. */
+const isFiniteJson = (v: unknown, depth = 0): boolean =>
+  depth > MAX_JSON_DEPTH ? false
+    : typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every((x) => isFiniteJson(x, depth + 1))
+    : isObj(v) ? Object.values(v).every((x) => isFiniteJson(x, depth + 1))
     : true;
 // t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
 const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
@@ -454,6 +460,8 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setHold: { ref: [true, isStr, 'a string'], hold: [true, nullable((v) => isNum(v) && v >= 0), 'a non-negative number or null'] },
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
   setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
+  // Core setPreset checks the document itself (sage-preset/1 shape, safe CSS, limits) and refuses with bad-preset.
+  setPreset: { id: [true, isStr, 'a string'], preset: [true, nullable((v) => isObj(v) && isFiniteJson(v)), `a preset object (finite numbers, nested at most ${MAX_JSON_DEPTH} deep) or null`] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
@@ -1094,6 +1102,124 @@ export const publishNotificationCheckers: { [N in PublishNotificationName]: (p: 
   'talk.exportProgress': (p) => shape(p, 'params', ['kind', 'done', 'total'], [], (v) => [
     ...oneOf(v.kind, KINDS, 'params.kind'),
     ...want(isInt(v.done) && isInt(v.total) && v.done >= 0 && v.total >= 1 && v.done <= v.total, 'params.done/total: expected 0 <= done <= total, total >= 1'),
+  ]),
+};
+
+// =======================================================================================
+// Motion (Direct Building E2): talk.cues, the JS and build motion rows of the talk (core's
+// talkCues). Fixtures: tests/rpc/motion/, checked by motion-protocol.test.ts; no Swift client.
+// =======================================================================================
+
+export interface CuesParams {
+  /** Keep one beat's rows. */
+  ref?: string;
+  /** Keep the rows that animate this element key (Recording.elements). */
+  target?: string;
+}
+export interface CueLoc { file: string; line: number; col: number }
+/** One motion row (core's TalkCue): a JS call site joined to its recorded calls, or one build step. */
+export interface Cue {
+  beat: string;
+  origin: 'js' | 'build';
+  /** Build rows: the step's index in the beat's builds. */
+  build?: number | undefined;
+  method: string;
+  sel: string | null;
+  /** JS rows: the site's key, talk-relative motion file and character range there. */
+  key?: { method: string; sel: string | null; nth: number; text: string } | undefined;
+  file?: string | undefined;
+  range?: [number, number] | undefined;
+  count: number;
+  calls: number;
+  /** Beat-relative extent of the joined calls; null when none ran. */
+  start: number | null;
+  end: number | null;
+  targets: string[];
+  loc?: CueLoc | undefined;
+  beatLoc?: CueLoc | undefined;
+  lock: CueLock | null;
+  editable: string[];
+  opts: Record<string, CueOptValue>;
+  t: number | null;
+  dur: number | null;
+  /** Some joined call animates opacity. */
+  opacity: boolean;
+}
+export interface CuesResult {
+  cues: Cue[];
+  /** sha256 (hex) of the talk's motion files by talk-relative path; covers every file a row's range points into. */
+  digests: Record<string, string>;
+}
+export interface MotionMethods {
+  /** Reads the talk's motion rows; never writes. */
+  'talk.cues': { params: CuesParams | undefined; result: CuesResult };
+}
+export type MotionMethodName = keyof MotionMethods;
+export const MOTION_METHOD_NAMES: readonly MotionMethodName[] = ['talk.cues'];
+export const CUE_LOCKS = ['loop', 'conditional', 'helper', 'absolute', 'computed', 'unparsed'] as const satisfies readonly CueLock[];
+/** Fails to compile when core adds a lock kind CUE_LOCKS does not list. */
+const locksCovered: Exclude<CueLock, (typeof CUE_LOCKS)[number]> extends never ? true : never = true;
+void locksCovered;
+
+const numOrNull = nullable(isNum);
+const checkLoc = (v: unknown, at: string) => (v === undefined ? [] : shape(v, at, ['file', 'line', 'col'], [], (l) => [
+  ...want(relPath(l.file), `${at}.file: expected a talk-relative path`),
+  ...want(isInt(l.line) && isInt(l.col) && l.line >= 1 && l.col >= 1, `${at}.line/col: expected positive integers`),
+]));
+const checkCueKey = (v: unknown, at: string) => shape(v, at, ['method', 'sel', 'nth', 'text'], [], (k) => [
+  ...strs(k, ['method', 'text'], at),
+  ...want(k.sel === null || isStr(k.sel), `${at}.sel: expected a string or null`),
+  ...want(isInt(k.nth) && k.nth >= 0, `${at}.nth: expected a non-negative integer`),
+]);
+const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
+
+function checkCueRow(c: Record<string, unknown>, at: string): Problems {
+  const js = c.origin === 'js';
+  return [
+    ...oneOf(c.origin, ['js', 'build'], `${at}.origin`),
+    ...want(!js || (c.key !== undefined && c.file !== undefined && c.range !== undefined), `${at}: JS rows need key, file and range`),
+    ...want(js || (isInt(c.build) && c.build >= 0), `${at}.build: expected a step index`),
+    ...want(!js || c.build === undefined, `${at}.build: only build rows carry a step index`),
+    ...want(js || (c.key === undefined && c.file === undefined && c.range === undefined), `${at}: build rows carry no key, file or range`),
+    ...(c.key === undefined ? [] : checkCueKey(c.key, `${at}.key`)),
+    ...want(c.file === undefined || relPath(c.file), `${at}.file: expected a talk-relative path`),
+    ...want(c.range === undefined || isRange(c.range), `${at}.range: expected [start, end] offsets`),
+    ...checkLoc(c.loc, `${at}.loc`), ...checkLoc(c.beatLoc, `${at}.beatLoc`),
+  ];
+}
+
+function checkCue(v: unknown, at: string): Problems {
+  return shape(v, at, ['beat', 'origin', 'method', 'sel', 'count', 'calls', 'start', 'end', 'targets', 'lock', 'editable', 'opts', 't', 'dur', 'opacity'],
+    ['build', 'key', 'file', 'range', 'loc', 'beatLoc'], (c) => [
+      ...strs(c, ['beat', 'method'], at),
+      ...want(c.sel === null || isStr(c.sel), `${at}.sel: expected a string or null`),
+      ...want(isInt(c.count) && c.count >= 0 && isInt(c.calls) && c.calls >= 0, `${at}.count/calls: expected non-negative integers`),
+      ...['start', 'end', 't', 'dur'].flatMap((k) => want(numOrNull(c[k]), `${at}.${k}: expected a number or null`)),
+      ...strList(c.targets, `${at}.targets`), ...strList(c.editable, `${at}.editable`),
+      ...(c.lock === null ? [] : oneOf(c.lock, CUE_LOCKS, `${at}.lock`)),
+      ...want(isObj(c.opts) && Object.values(c.opts).every((o) => o === null || isNum(o) || isStr(o) || isBool(o)), `${at}.opts: expected literal values`),
+      ...want(isBool(c.opacity), `${at}.opacity: expected a boolean`),
+      ...checkCueRow(c, at),
+    ]);
+}
+
+export const motionParamCheckers: { [M in MotionMethodName]: (p: unknown) => Problems } = {
+  'talk.cues': (p) => (p === undefined ? [] : shape(p, 'params', [], ['ref', 'target'], (v) => [
+    ...optStrAt(v, 'ref', 'params'), ...optStrAt(v, 'target', 'params'),
+  ])),
+};
+
+/** Every file a row's range points into needs a digest, so a later edit can tell the row is stale. */
+const missingDigests = (cues: unknown[], digests: Record<string, unknown>): Problems => cues.flatMap((c, i) =>
+  (isObj(c) && isStr(c.file) && !Object.hasOwn(digests, c.file) ? [`result.cues[${i}].file: no digest for '${c.file}'`] : []));
+
+export const motionResultCheckers: { [M in MotionMethodName]: (r: unknown) => Problems } = {
+  'talk.cues': (r) => shape(r, 'result', ['cues', 'digests'], [], (v) => [
+    ...checkList(v.cues, 'result.cues', checkCue),
+    ...(isObj(v.digests)
+      ? Object.entries(v.digests).flatMap(([f, d]) => want(relPath(f) && isStr(d) && /^[0-9a-f]{64}$/.test(d), `result.digests['${f}']: expected a sha256 hex digest`))
+      : ['result.digests: expected an object']),
+    ...(isObj(v.digests) && Array.isArray(v.cues) ? missingDigests(v.cues, v.digests) : []),
   ]),
 };
 

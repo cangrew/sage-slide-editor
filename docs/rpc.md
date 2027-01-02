@@ -196,6 +196,7 @@ interface EditResult {
 | `setHold` | `{ref, hold: number \| null}` (`null`: auto hold) |
 | `setNotes` | `{ref, notes: string \| null}` |
 | `setBuilds` | `{ref, builds: step[] \| null}`: replaces the beat's `builds` array in talk.json (formatting kept); `null` removes the member. Each step is an object with a string `sel`, a number `t` (0 or more; may be left out when `start` is `with` or `after`) and exactly one of `effect` or `preset`, passing core `checkBuildStep` with no errors; every number in the step must be finite; other keys are kept. A bad step refuses the edit (InvalidParams), never the file. Undo title `Timing` |
+| `setPreset` | `{id, preset: object \| null}`: adds or replaces the talk-local preset `id` (a lowercase slug) in talk.json's `presets` section (formatting kept); `null` removes it, and removing the last one removes `presets`. The document must be a valid `sage-preset/1` preset whose `id` matches; core refuses anything else (`bad-preset`, `bad-preset-id`, `bad-presets`). Undo title `Animation Preset` |
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
@@ -343,8 +344,9 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`
   added or `talk_set_notes` changed (or the beat `talk_goto` and `talk_frame` moved to): the canvas
   follows edits unless the user pinned the canvas.
-- `talk_insert_beat` and `talk_set_notes` write through `talk.edit` labelled as Claude's, so
-  their `talk.changed` has `source: 'claude'`.
+- `talk_insert_beat`, `talk_set_notes` and `talk_preset_save` write through `talk.edit` labelled
+  as Claude's, so their `talk.changed` has `source: 'claude'`. A `talk_preset_save` row names no
+  beat.
 - `cost` is this request's spend; `totalCost` is the conversation's spend since the sidecar
   started. `contextTokens` is the context size of the request's last model call.
 - `error.kind: 'budget'` is the SDK's `error_max_budget_usd`: the request hit `maxBudgetUsd`
@@ -437,6 +439,27 @@ All four methods run in the request queue, one at a time with builds and edits.
 | -32020 | PublishFailed | The public cut or the build failed. `data.diagnostics` |
 | -32021 | NotPublished | `site.stage`: `build/public/<slug>.html` does not exist. `data.path` |
 | -32022 | SiteFailed | Not a repository's top folder, a version-control command failed, a YAML file does not parse, nothing to commit |
+
+## Motion (Direct Building E2)
+
+The single feed of JS and build motion rows for the Animation pane, Timing locks and Claude. Its
+own section of `protocol.ts` (`MotionMethods`, `Cue`, `CuesResult`); fixtures in
+`tests/rpc/motion/`, checked by `motion-protocol.test.ts`. There is no Swift
+client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, UnsupportedForKind, InvalidParams |
+
+- A `Cue` is core's `TalkCue`: `{beat, origin: 'js'|'build', build?, method, sel, key?, file?,
+  range?, count, calls, start, end, targets, loc?, beatLoc?, lock, editable, opts, t, dur,
+  opacity}`. JS rows carry `key`, `file` and `range` (the call site); build rows carry `build`,
+  the step's index. `start` and `end` are beat-relative, null when the row never ran. `lock` is
+  null or one of loop, conditional, helper, absolute, computed, unparsed.
+- `ref` keeps one beat's rows, `target` the rows that animate that element key.
+- `digests` holds the sha256 of the talk's motion files by talk-relative path, and must cover
+  every file a row's `range` points into, so a later edit can tell the rows are stale. Nothing
+  is written.
 
 ## Themes and fonts
 

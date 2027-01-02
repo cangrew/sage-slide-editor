@@ -4758,7 +4758,7 @@ Hovering a gallery card plays the effect, and the element returns to its prior c
 **Estimate:** about 150 changed lines.
 
 ##### Scope
-SageCanvas.preview(sel, calls, {loop}) runs el.animate with fill:'none'. It applies LoweredCall.rel with the same rule as the runtime (A3.8 for opacity, A3.9 for rotate and scale): opacity keyframes scaled by the target's inline opacity (1 when unset; never the computed value, which is 0 under .stage [data-a]{opacity:0}, talk.css:65), rotate added to the inline rotate and scale multiplied by the inline scale. It hides the overlay. stopPreview ends it. It posts {type:'preview', state}, any pointer or key stops it, and it sits behind opts.build.
+SageCanvas.preview(sel, calls, {loop}) runs el.animate with fill:'backwards' (a delayed or staggered target shows its first keyframe during its delay; nothing persists after it ends). It applies LoweredCall.rel with the same rule as the runtime (A3.8 for opacity, A3.9 for rotate and scale): opacity keyframes scaled by the target's inline opacity (1 when unset; never the computed value, which is 0 under .stage [data-a]{opacity:0}, talk.css:65), rotate added to the inline rotate and scale multiplied by the inline scale. It hides the overlay. stopPreview ends it. It posts {type:'preview', state}, any pointer or key stops it, and it sits behind opts.build.
 
 ##### Files
 - `packages/engine/src/canvas.js`

@@ -30,7 +30,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
+  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -38,6 +38,11 @@ export const MAX_BATCH_OPS = 200;
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
+/** A JSON object kept exactly as received; z.record would rebuild it and silently drop an own __proto__ key. */
+const presetDocSchema = z.custom<Record<string, unknown>>(
+  (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__'),
+  'a preset object without a __proto__ key',
+);
 const styleValue = z.union([z.number(), z.string()]);
 const arrowPoint = z.object({ x: z.number(), y: z.number() });
 const arrowHead = z.enum(['end', 'both', 'none']);
@@ -71,6 +76,8 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
   // Steps keep every key; the sidecar checks their shape (checkBuildStep).
   op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
+  // The document passes through as received (no rebuild, so an own __proto__ key is refused, not dropped); core setPreset checks it.
+  op('setPreset', z.object({ id: str, preset: presetDocSchema.nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({
@@ -161,7 +168,7 @@ export function editOpElementId(e: EditOp): string | undefined {
 const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
+  setPreset: 'Animation Preset', stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
