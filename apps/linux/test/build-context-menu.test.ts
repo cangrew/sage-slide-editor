@@ -116,7 +116,7 @@ describe('element context menu', () => {
     const commands = { on() { return commands; } };
     const app = {
       store, window: {}, commands, opts: {}, sidecar: {}, canvas: {},
-      editing: { onDelete() {}, onDrop() {}, onMenu(l: typeof onMenu) { onMenu = l; } },
+      editing: { onDelete() {}, onDrop() {}, onPlace() {}, onMenu(l: typeof onMenu) { onMenu = l; } },
       dispatch: async (c: unknown) => { dispatched.push(c); },
     } as unknown as App;
     installBuild(app);
