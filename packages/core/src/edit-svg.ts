@@ -1,11 +1,12 @@
 // edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write. Only allowlisted names
 // with checked values are written (never on*, href or url(...)); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
-// insertSvgElement adds one allowlisted shape (or g, text, tspan) inside an svg or g.
+// insertSvgElement adds one allowlisted shape (or g, text, tspan) inside an svg or g, or an
+// x-wires layer <svg> under an HTML parent.
 import { attrEdit, byId, insertChildPatch, isAddress, isImplicitlyClosed, patchStyle, resolveAddress, styleEdit } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 export type SvgAttrValue = number | string | null;
 
@@ -91,16 +92,23 @@ function checked(name: string, v: SvgAttrValue): string | null {
 /** SVG elements whose children are parsed as HTML. */
 const HTML_POINTS = new Set(['foreignobject', 'desc', 'title']);
 
-/** The element an id or address names; it must be an svg or sit inside one. */
-function svgPart(scene: SourceFile, id: string): SceneElement {
-  const el = isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id);
+const element = (scene: SourceFile, id: string): SceneElement => (isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id));
+
+/** True when `el` is an svg or sits inside one (HTML content of a foreignObject, desc or title is not). */
+function isSvg(scene: SourceFile, el: SceneElement): boolean {
   const els = sceneElements(scene.text);
   let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
   while (i >= 0 && els[i]!.tag.toLowerCase() !== 'svg') {
     i = els[i]!.parent;
     if (i >= 0 && HTML_POINTS.has(els[i]!.tag.toLowerCase())) i = -1; // HTML content, not SVG
   }
-  if (i < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
+  return i >= 0;
+}
+
+/** The element an id or address names; it must be an svg or sit inside one. */
+function svgPart(scene: SourceFile, id: string): SceneElement {
+  const el = element(scene, id);
+  if (!isSvg(scene, el)) throw new EditError('not-svg', `${id} is not an SVG element`);
   return el;
 }
 
@@ -140,7 +148,8 @@ function joinTouching(patches: readonly Patch[]): Patch[] {
   }, []);
 }
 
-/** Tags insertSvgElement writes; each other tag (script, foreignObject, a, use, image, animate, set, style, iframe, svg) is refused. */
+/** Tags insertSvgElement writes inside an svg (plus the x-wires svg under HTML); each other tag
+ *  (script, foreignObject, a, use, image, animate, set, style, iframe) is refused. */
 const SHAPES = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
 const CONTAINERS = new Set(['g', 'text', 'tspan']);
 const CLASS = /^[\w-]{1,64}(?:\s+[\w-]{1,64}){0,15}$/;
@@ -188,9 +197,80 @@ function ownAttr(scene: SourceFile, name: 'id' | 'class', v: SvgAttrValue): stri
   return text;
 }
 
-/** Inserts one SVG part into the svg or g `args.parent` (an id or an element address) in one Edit. */
+const CSS_LENGTH = new RegExp(`^(?:${NUM}(?:px|%|em|rem|vw|vh)?|auto)$`);
+/** The declarations a wire layer's style may carry, and the check each value passes. */
+const LAYER_STYLE: Readonly<Record<string, Check>> = {
+  position: oneOf('absolute', 'relative', 'fixed', 'static'),
+  inset: (v) => { const parts = v.split(/\s+/); return parts.length <= 4 && parts.every((p) => CSS_LENGTH.test(p)); },
+  width: matches(CSS_LENGTH), height: matches(CSS_LENGTH),
+  'pointer-events': oneOf('none', 'auto', 'all', 'visiblePainted', 'painted', 'stroke'),
+  'z-index': matches(/^(?:-?\d{1,6}|auto)$/),
+};
+
+/** The style of a wire layer, rewritten as prop:value;...; each declaration must be on the list. */
+function layerStyle(v: SvgAttrValue): string {
+  if (typeof v !== 'string' || v.length > MAX_VALUE) throw new EditError('bad-style', 'style: expected a string of declarations');
+  const decls = v.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
+    const m = /^([\w-]+)\s*:\s*(.+)$/.exec(d), check = m && Object.hasOwn(LAYER_STYLE, m[1]!) ? LAYER_STYLE[m[1]!] : undefined;
+    if (!m || !check || !check(m[2]!.trim())) throw new EditError('bad-style', `style: ${JSON.stringify(d)} is not allowed on a wire layer`);
+    return `${m[1]}:${m[2]!.trim()}`;
+  });
+  return decls.join(';');
+}
+
+/** The markup of an x-wires layer: an id and a class list with x-wires, an optional restricted style, an end tag. */
+function layerMarkup(scene: SourceFile, attrs: InsertSvgArgs['attrs'], text?: string): string {
+  if (text !== undefined) throw new EditError('bad-element', '<svg> takes no text');
+  const a = Object.fromEntries(Object.entries(attrs ?? {}).filter(([, v]) => v !== undefined));
+  const other = Object.keys(a).find((n) => n !== 'id' && n !== 'class' && n !== 'style');
+  if (other !== undefined) throw new EditError('bad-attr', `${other} is not allowed on a wire layer`);
+  if (a.id === undefined) throw new EditError('bad-value', 'a wire layer needs an id');
+  const id = ownAttr(scene, 'id', a.id!), cls = a.class === undefined ? '' : ownAttr(scene, 'class', a.class);
+  if (!cls.split(/\s+/).includes('x-wires')) throw new EditError('bad-value', 'a wire layer needs the class x-wires');
+  const style = a.style === undefined ? '' : layerStyle(a.style);
+  return `<svg id="${id}" class="${cls}"${style ? ` style="${style}"` : ''}></svg>`;
+}
+
+/** HTML elements whose content is raw text, inert or fallback only, where a layer would corrupt or never render. */
+const NON_ELEMENT_PARENTS: ReadonlySet<string> = new Set([
+  'script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'template',
+  'canvas', 'video', 'audio', 'object', 'picture',
+]);
+
+/** True when `el` is a <math> or sits inside one, where an <svg> tag may parse as MathML. */
+function inMath(els: readonly SceneElement[], el: SceneElement): boolean {
+  for (let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset); i >= 0; i = els[i]!.parent) {
+    if (els[i]!.tag.toLowerCase() === 'math') return true;
+  }
+  return false;
+}
+
+/** Refuses a layer the parser would not keep as a child of `parent` (a table foster-parents it, a select drops it). */
+function checkLanded(scene: SourceFile, parent: SceneElement, patch: Patch, id: string): void {
+  const els = sceneElements(applyPatches(scene.text, [patch], scene.path));
+  const layer = els.find((e) => e.id === id && e.tag === 'svg');
+  const host = layer && layer.parent >= 0 ? els[layer.parent] : undefined;
+  if (!host || host.loc.startOffset !== parent.loc.startOffset) throw new EditError('bad-parent', `a wire layer <svg> would not stay inside <${parent.tag}>`);
+}
+
+/** Inserts an x-wires layer <svg> into the HTML element `args.parent`; a nested svg is refused. */
+function insertLayer(scene: SourceFile, args: InsertSvgArgs): Edit {
+  const html = layerMarkup(scene, args.attrs, args.text);
+  const parent = element(scene, args.parent);
+  if (isSvg(scene, parent)) throw new EditError('bad-parent', `a wire layer <svg> goes under an HTML parent, not <${parent.tag}>`);
+  if (NON_ELEMENT_PARENTS.has(parent.tag.toLowerCase()) || inMath(sceneElements(scene.text), parent)) {
+    throw new EditError('bad-parent', `a wire layer <svg> cannot go inside <${parent.tag}>`);
+  }
+  const patch = insertChildPatch(scene, parent, html, args.index);
+  checkLanded(scene, parent, patch, String(args.attrs!.id));
+  return makeEdit({ [scene.path]: scene.text }, [patch]);
+}
+
+/** Inserts one SVG part into the svg or g `args.parent` (an id or an element address) in one Edit,
+ *  or (tag svg) an x-wires layer into an HTML parent. */
 export function insertSvgElement(scene: SourceFile, args: InsertSvgArgs): Edit {
   const tag = args.tag;
+  if (tag === 'svg') return insertLayer(scene, args);
   const html = svgMarkup(scene, tag, args.attrs, args.text);
   const parent = svgPart(scene, args.parent), ptag = parent.tag.toLowerCase();
   const fits = tag === 'tspan' ? ptag === 'text' : ptag === 'svg' || ptag === 'g';
