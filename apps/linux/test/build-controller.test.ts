@@ -660,8 +660,8 @@ describe('canBuild', () => {
 });
 
 /** The buttons in a rendered toolbar, by test id (the toolbar function is called with the store mocked). */
-function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>> {
-  const found = new Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>>();
+function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; 'aria-pressed'?: boolean; onClick?: () => void }>> {
+  const found = new Map<string, ReactElement<{ disabled?: boolean; 'aria-pressed'?: boolean; onClick?: () => void }>>();
   const walk = (n: ReactNode): void => {
     if (Array.isArray(n)) { n.forEach(walk); return; }
     if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(n)) return;
@@ -686,10 +686,23 @@ describe('the BuildToolbar selftest hook', () => {
     expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.image']);
     expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
     expect(toolbar.sent).toEqual<Command[]>([
-      { type: 'build.insert', kind: 'text' }, { type: 'build.insert', kind: 'box' },
-      { type: 'build.insert', kind: 'ellipse' }, { type: 'build.insertImage' },
+      { type: 'layout.tool', kind: 'text' }, { type: 'layout.tool', kind: 'box' },
+      { type: 'layout.tool', kind: 'ellipse' }, { type: 'layout.tool', kind: 'image' },
     ]);
-    for (const t of BUILD_TOOLS) expect(commandSchema.safeParse(t.command).success).toBe(true);
+    for (const c of toolbar.sent) expect(commandSchema.safeParse(c).success).toBe(true);
+  });
+
+  it('shows the armed tool pressed, and pressing it again disarms', () => {
+    // Arrange
+    const s = buildState(true, false, false);
+    toolbar.state = { ...s, editing: { ...s.editing, tool: 'box' } };
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    buttons.get(buildToolTestId('box'))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => b.props['aria-pressed']).map(([id]) => id)).toEqual(['build.tool.box']);
+    expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
   });
 
   it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {

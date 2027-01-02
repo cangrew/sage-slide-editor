@@ -1,8 +1,10 @@
 // Direct building's menu items, merged into the application menu (main/menu.ts): the Insert menu
-// and Edit > Duplicate.
+// (its shapes arm the draw-to-place tool) and Edit > Duplicate.
 // Arrow and Line join it with the arrow endpoint edits.
 import type { MenuItemConstructorOptions } from 'electron';
 import { canInsert, type AppState } from '../../shared/state.ts';
+import type { CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import { toolCommand } from '../../shared/commands/layout.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 import { isElementId } from './controller.ts';
 
@@ -14,10 +16,12 @@ export function canDuplicate(s: AppState): boolean {
 
 export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
   const enabled = canInsert(s);
+  // Each shape arms its draw-to-place tool (checked while armed; choosing it again disarms).
+  const tool = (label: string, kind: CanvasToolKind): MenuItemConstructorOptions => ({
+    label, type: 'checkbox', checked: s.editing.tool === kind, enabled, click: run(host, toolCommand(s.editing.tool, kind)),
+  });
   const insert: MenuItemConstructorOptions[] = [
-    { label: 'Text', enabled, click: run(host, { type: 'build.insert', kind: 'text' }) },
-    { label: 'Box', enabled, click: run(host, { type: 'build.insert', kind: 'box' }) },
-    { label: 'Ellipse', enabled, click: run(host, { type: 'build.insert', kind: 'ellipse' }) },
+    tool('Text', 'text'), tool('Box', 'box'), tool('Ellipse', 'ellipse'),
     { type: 'separator' },
     // Disabled until the image insert step lands (its handler does nothing yet).
     { label: 'Image…', enabled: false, click: run(host, { type: 'build.insertImage' }) },
@@ -30,5 +34,5 @@ export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
 
 /** The parts of the state the menu depends on (it is rebuilt when they change). */
 export function insertMenuKey(s: AppState): unknown {
-  return [canInsert(s), canDuplicate(s)];
+  return [canInsert(s), canDuplicate(s), s.editing.tool];
 }

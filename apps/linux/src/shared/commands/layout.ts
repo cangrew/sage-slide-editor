@@ -2,7 +2,7 @@
 // This feature's commands (validated by the main process before they run); each acts on the
 // current editing selection, which main owns.
 import { z } from 'zod';
-import { CANVAS_TOOL_KINDS } from '@sage/app-core/inspector-canvas';
+import { CANVAS_TOOL_KINDS, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { cmd } from './common.ts';
 
 // Wire values follow @sage/app-core's arrange vocabulary (center, size); menu labels may say Centre.
@@ -26,3 +26,8 @@ export const layoutCommands = [
   /** Arms a draw-to-place kind on the canvas (null disarms). */
   cmd('layout.tool', { kind: z.enum(CANVAS_TOOL_KINDS).nullable() }),
 ] as const;
+
+/** What choosing a draw-to-place kind sends: arm it, or disarm it when it is already armed. */
+export function toolCommand(armed: CanvasToolKind | null, kind: CanvasToolKind): { type: 'layout.tool'; kind: CanvasToolKind | null } {
+  return { type: 'layout.tool', kind: armed === kind ? null : kind };
+}
