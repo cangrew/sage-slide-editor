@@ -39,7 +39,7 @@ const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
 /** A JSON object kept exactly as received; z.record would rebuild it and silently drop an own __proto__ key. */
-const presetDocSchema = z.custom<Record<string, unknown>>(
+export const presetDocSchema = z.custom<Record<string, unknown>>(
   (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__'),
   'a preset object without a __proto__ key',
 );

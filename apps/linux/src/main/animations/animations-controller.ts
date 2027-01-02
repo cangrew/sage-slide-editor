@@ -12,8 +12,11 @@ import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
 
 type SetCommand = CommandOf<'anim.set'>;
-/** anim.preview, or the preset editor's draft: doc replaces the catalog lookup by preset and scope. */
-export type PreviewRequest = Omit<CommandOf<'anim.preview'>, 'type'> & { doc?: unknown };
+/**
+ * anim.preview, or the preset editor's draft: doc replaces the catalog lookup by preset and scope,
+ * and onRefuse shows why it cannot play in the editor sheet instead of the pane's status.
+ */
+export type PreviewRequest = Omit<CommandOf<'anim.preview'>, 'type'> & { doc?: unknown; onRefuse?: (message: string) => void };
 
 /** A hover waits this long before it expands and plays, so sweeping the gallery plays only the last card. */
 export const PREVIEW_DEBOUNCE_MS = 150;
@@ -69,8 +72,9 @@ async function playPreview(app: App, status: RefusalStatus, m: PreviewRequest, i
   if (!bridge || !client || !app.editing.editable) return endPreview(app);
   const result = await expandForPreview(client, m);
   if (!isCurrent()) return;
+  const refuse = m.onRefuse ?? status.refuse;
   if (typeof result === 'string') {
-    status.refuse(result);
+    refuse(result);
     return endPreview(app);
   }
   status.accepted();
@@ -78,7 +82,7 @@ async function playPreview(app: App, status: RefusalStatus, m: PreviewRequest, i
   app.editing.expectPreview(previewing); // the canvas's 'playing' sets it too, whatever the IPC order
   const started = await bridge.preview(m.target, result, m.loop ?? false);
   if (!isCurrent()) return;
-  if (!started) status.refuse(`${m.preset} cannot be previewed on this element`);
+  if (!started) refuse(`${m.preset} cannot be previewed on this element`);
   app.store.patch('animations', { previewing: started ? previewing : null });
 }
 

@@ -1,8 +1,12 @@
 // The Animation pane and the preset catalog (Direct Building B6).
 // This feature's commands (validated by the main process before they run).
 import { z } from 'zod';
-import { presetSchema, presetScopeSchema } from '@sage/app-core/preset-protocol';
+import { presetScopeSchema } from '@sage/app-core/preset-protocol';
+import { presetDocSchema } from '@sage/app-core/edit-protocol';
 import { cmd, id } from './common.ts';
+
+/** A preset editor draft's key (PresetEditorView.key). */
+const draftKey = z.number().int();
 
 /** A build step's index in its beat's builds array. */
 const index = z.number().int().min(0).max(10_000);
@@ -46,10 +50,12 @@ export const animationsCommands = [
   cmd('anim.previewStop'),
   // The preset editor (B8.2): a draft of a copy of a preset, saved to the talk or the library.
   cmd('preset.editor.open', { id, scope: presetScopeSchema }),
-  cmd('preset.editor.update', { doc: presetSchema }),
+  // key: the draft the sheet edited, so a change sent for a closed draft is dropped. The doc is
+  // not rebuilt (an unknown or reserved member would vanish), so presets.expand reports it.
+  cmd('preset.editor.update', { key: draftKey, doc: presetDocSchema }),
   cmd('preset.editor.validate'),
   cmd('preset.editor.preview', { target: id, loop: z.boolean().optional() }),
-  cmd('preset.editor.saveToTalk'),
-  cmd('preset.editor.saveToLibrary', { replace: z.boolean().optional() }),
+  cmd('preset.editor.saveToTalk', { key: draftKey }),
+  cmd('preset.editor.saveToLibrary', { key: draftKey, replace: z.boolean().optional() }),
   cmd('preset.editor.close'),
 ] as const;
