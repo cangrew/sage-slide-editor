@@ -2,6 +2,7 @@
 // GUI's own, through the same sidecar checks and core edits, so Claude's bytes match the app's.
 // The table is deny by default: presets go through talk_preset_save, beat timing and structure
 // through the beat tools, and anything else not listed here is refused before any write.
+import { checkFragment, sceneElements } from '@sage/core';
 import { z } from 'zod';
 import { editParamCheckers, RpcError, type EditParams, type LeafOpName } from '../protocol.ts';
 import { editReport } from './element-tools.ts';
@@ -24,13 +25,40 @@ function refusal(op: string): string {
   return `talk_edit does not take "${op}". It takes only: ${[...CLAUDE_EDIT_OPS].join(', ')}.`;
 }
 
+// The void tags checkFragment allows; any other element must close itself (in SVG) or have an end tag.
+const VOID: ReadonlySet<string> = new Set(['br', 'img', 'col']);
+
+/** Why setText's html is refused, or null: it must pass checkFragment, carry no data-made, hold no
+ * comment or CDATA, and be balanced (no stray end tag, no unclosed element) so it stays inside #id. */
+function textProblem(html: string): string | null {
+  if (/<[!?]/.test(html)) return 'no comments, CDATA or processing instructions (unsafe-html)';
+  const safe = checkFragment(html, 'element');
+  if (!('ok' in safe)) return `${safe.detail} (unsafe-html)`;
+  const els = sceneElements(html);
+  if (els.some((e) => e.attrs.has('data-made'))) return 'data-made is set only by insertElement and pasteElement (unsafe-attr)';
+  const inSvg = (i: number): boolean => i >= 0 && (els[i]!.tag === 'svg' || inSvg(els[i]!.parent));
+  const isClosed = (e: (typeof els)[number], i: number) => !!e.loc.endTag || VOID.has(e.tag)
+    || (inSvg(i) && html.slice(e.loc.startTag!.startOffset, e.loc.startTag!.endOffset).endsWith('/>'));
+  const ends = html.match(/<\/[A-Za-z]/g)?.length ?? 0;
+  const isBalanced = els.every(isClosed) && ends === els.filter((e) => e.loc.endTag).length;
+  return isBalanced ? null : 'the html is not balanced: every element closes inside it, with no stray end tag (unsafe-html)';
+}
+
+/** Why Claude's args for `op` are refused before the sidecar sees them, or null. */
+function claudeProblem(op: string, args: Record<string, unknown>): string | null {
+  if (op === 'setText' && typeof args.html === 'string') return textProblem(args.html);
+  const isMade = op === 'setAttr' && typeof args.name === 'string' && args.name.toLowerCase() === 'data-made';
+  return isMade ? 'data-made is set only by insertElement and pasteElement (unsafe-attr)' : null;
+}
+
 /** The message of a failed edit, with its EditFailed code (unsafe-attr, no-element, ...) when it has one. */
 function failure(e: unknown): string {
   const code = e instanceof RpcError ? (e.data as { code?: string } | undefined)?.code : undefined;
-  return `${(e as Error).message}${code ? ` (${code})` : ''}`;
+  return `${e instanceof Error ? e.message : String(e)}${code ? ` (${code})` : ''}`;
 }
 
-/** The report's head: the element or the beat the op changed ('at beat' lets the canvas follow). */
+/** The report's head: the element or the beat the op changed ('at beat' lets the canvas follow).
+ * Element ops name only the id, so by design they do not move the canvas. */
 function head(op: string, args: Record<string, unknown>): { head: string; beat?: string } {
   if (typeof args.ref === 'string') return { head: `Applied ${op} at beat ${args.ref}.`, beat: args.ref };
   return { head: typeof args.id === 'string' ? `Applied ${op} to #${args.id}.` : `Applied ${op}.` };
@@ -45,6 +73,8 @@ async function runEdit(ctx: ToolContext, raw: Record<string, unknown>): Promise<
   const params = { op, args };
   const problems = editParamCheckers['talk.edit'](params);
   if (problems.length) return text(`The ${op} args are not valid:\n${problems.map((p) => `- ${p}`).join('\n')}`, true);
+  const refused = claudeProblem(op, args);
+  if (refused) return text(`talk_edit refused ${op}: ${refused}`, true);
   try {
     const r = await ctx.edit(params as EditParams);
     const h = head(op, args);
@@ -61,7 +91,7 @@ export function editTools(ctx: ToolContext): TalkTool[] {
       writes: true,
       description: [
         'Applies one edit op to the talk, the same op the SAGE app\'s GUI sends, written as yours (one undo step, exact inverse). op is one of:',
-        'setText {id, html}, setStyle {id, style: {left?, top?, width?, height?, fontSize?, color?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?, ...}} (numbers are px, null removes),',
+        'setText {id, html} (balanced, safe markup with no data-made), setStyle {id, style: {left?, top?, width?, height?, fontSize?, color?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?, ...}} (numbers are px, null removes),',
         'setAttr {id, name, value: string | true | null} (no on* handlers or script URLs), deleteElement {id}, reorderElement {id, to: front | back | forward | backward | {index}},',
         'insertElement {kind: text | box | ellipse | image | arrow, root, id, box: {x, y, w, h} (arrow: arrow: {from, to, head?, width?} instead), text?, src?, alt?},',
         'pasteElement {id, root, html, dx, dy}, setArrow {id, from: {x, y}, to: {x, y}, head?: end | both | none, width?: 1 to 24},',

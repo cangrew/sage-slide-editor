@@ -141,4 +141,36 @@ describe('talk_edit', () => {
     expect(href.text).toContain('unsafe-attr');
     expect(SOURCES(t.root)).toEqual(before);
   });
+
+  it('refuses unsafe or unbalanced setText html and data-made writes, writing nothing', async () => {
+    const before = SOURCES(t.root), n = sent.length;
+    const bad: [string, Record<string, unknown>, string][] = [
+      ['setText', { id: 't-g', html: '<img src=x onerror=alert(1)><script>alert(2)</script>' }, 'unsafe-html'],
+      ['setText', { id: 't-g', html: '</div></div></div><div class="scene" id="evil">' }, 'unsafe-html'],
+      ['setText', { id: 't-g', html: 'open <b>bold' }, 'unsafe-html'],
+      ['setText', { id: 't-g', html: 'x <!-- eats the rest' }, 'unsafe-html'],
+      ['setText', { id: 't-g', html: '<span data-made="app">x</span>' }, 'unsafe-attr'],
+      ['setAttr', { id: 'c1-eye', name: 'data-made', value: 'app' }, 'unsafe-attr'],
+      ['setAttr', { id: 'c1-eye', name: 'DATA-MADE', value: null }, 'unsafe-attr'],
+    ];
+    for (const [op, args, code] of bad) {
+      const r = await call(op, args);
+      expect(r.isError, JSON.stringify(args)).toBe(true);
+      expect(r.text).toContain(code);
+    }
+    expect(sent.length).toBe(n);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  it('takes setText html with SVG self-closing children', async () => {
+    const r = await call('setText', { id: 't-g', html: 'a<br><svg viewBox="0 0 4 4"><path d="M0 0L4 4"/></svg>' });
+    expect(r.isError, r.text).toBe(false);
+    await session.revert(sent[sent.length - 1]!.r.inverse);
+  });
+
+  it('reports a non-Error rejection by its text', async () => {
+    const odd = talkTools({ ...ctx, edit: async () => { throw 'transport down'; } } as ToolContext).find((x) => x.name === 'talk_edit')!;
+    const r = await odd.handler({ op: 'setHold', args: { ref: 'line.title', hold: 3 } });
+    expect(r.content.map((c) => c.text).join('')).toBe('transport down');
+  });
 });
