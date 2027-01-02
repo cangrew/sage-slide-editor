@@ -1040,6 +1040,7 @@
         }
         return false;
       }
+      if (name === 'Enter' && this.sel && this.isSvgText(this.el(this.sel)) && this.editSvgText(this.sel)) return true; // before the drawing keys: Enter on a text retypes it
       if (name === 'Tab') {
         const objs = this.objects();
         if (!objs.length) return true;
