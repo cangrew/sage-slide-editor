@@ -1,11 +1,15 @@
 // element-tools.ts: the app tools that read and change scene elements (F5a). They run the same
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
-// talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
-import { loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
+// talkCues rows that animate the element; talk_insert_element runs talk.compose's insert with made
+// 'claude' and applies its batch through talk.edit. editReport is the shared report of an element or spine edit.
+import { EditError, PRIMITIVE_KINDS, loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
 import { z } from 'zod';
+import { compose } from '../build/compose.ts';
 import { elementInfo } from '../build/elements.ts';
 import { sceneFiles, sceneFor } from '../edit.ts';
-import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
+import {
+  buildParamCheckers, isElementId, RpcError, type ComposeInsertIntent, type EditParams, type EditResult, type ElementBuild,
+} from '../protocol.ts';
 import { truncate } from './paths.ts';
 import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
 
@@ -95,6 +99,52 @@ function errorText(e: unknown): string {
   return dup ? `${msg.replace(/; name the scene$/, '')}. Read those scene files, or rename one of the ids.` : msg;
 }
 
+const point = z.object({ x: z.number(), y: z.number() });
+const INSERT_SHAPE = {
+  kind: z.enum([...PRIMITIVE_KINDS, 'arrow']).describe('What to add'),
+  beat: z.string().describe("The 'chapter.beat' it appears at; it fades in there and out where its chapter ends (unless its chapter is the last of its cut)"),
+  root: z.string().optional().describe('The .scene root to add it under; default: the only root of the chapter\'s scene'),
+  box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional().describe('Stage box in px (1920x1080); not for an arrow'),
+  at: point.optional().describe('Centre of a default box or arrow, instead of box or from and to'),
+  from: point.optional().describe('Arrow only: the tail, with to'),
+  to: point.optional().describe('Arrow only: the head end, with from'),
+  head: z.enum(['end', 'both', 'none']).optional().describe('Arrow only: arrowheads (default end)'),
+  text: z.string().optional().describe('Text only: its words'),
+  src: z.string().optional().describe('Image only: a talk-relative path such as assets/fig.png'),
+  alt: z.string().optional().describe('Image only: alt text'),
+  natural: z.object({ w: z.number(), h: z.number() }).optional().describe('Image only: its pixel size, to fit the default box'),
+};
+
+/** The insert intent from the tool's arguments, checked as talk.compose checks it. */
+function insertIntent(args: Record<string, unknown>): ComposeInsertIntent | string {
+  const intent = { ...Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)), intent: 'insert' };
+  const problems = buildParamCheckers['talk.compose'](intent);
+  return problems.length ? problems.join('; ') : intent as ComposeInsertIntent;
+}
+
+async function insertHandler(ctx: ToolContext, args: Record<string, unknown>) {
+  if (!ctx.edit) return text('Element edits are not available here.', true);
+  const intent = insertIntent(args);
+  if (typeof intent === 'string') return text(intent, true);
+  const talk = loadTalk(ctx.talkRoot);
+  if (!talk.spine) return text('talk.json cannot be loaded', true);
+  let composed: ReturnType<typeof compose>;
+  try {
+    composed = compose(talk, intent, { made: 'claude' });
+  } catch (e) {
+    if (e instanceof EditError) return text(e.message, true);
+    throw e;
+  }
+  const { op, ids: [id] } = composed;
+  const [insertOp, , exitOp] = op!.args.ops;
+  const root = (insertOp!.args as { root: string }).root;
+  // insertLifetimeOps composes an exit step only when a later chapter of the same cut starts.
+  const exitRef = (exitOp?.args as { ref?: string } | undefined)?.ref;
+  const tail = exitRef ? ` and a fade out at beat ${exitRef}.` : '; it stays to the end of the talk.';
+  const r = await ctx.edit(op as EditParams);
+  return text(editReport(`Inserted #${id} (${intent.kind}) into #${root} at beat ${intent.beat}, with a fade in there${tail}`, r, intent.beat));
+}
+
 export function elementTools(ctx: ToolContext): TalkTool[] {
   return [
     {
@@ -110,6 +160,13 @@ export function elementTools(ctx: ToolContext): TalkTool[] {
           return text(errorText(e), true);
         }
       },
+    },
+    {
+      name: 'talk_insert_element',
+      writes: true,
+      description: 'Adds a text, box, ellipse, image or arrow to the scene of a beat\'s chapter, exactly as the app\'s insert does (marked data-made="claude"), with a build step that fades it in at that beat and out where the chapter ends (no fade out when its chapter is the last of its cut). Give box (or from and to for an arrow), or at to centre the default size. Use this instead of writing new elements into scene files by hand.',
+      shape: INSERT_SHAPE,
+      handler: (args) => insertHandler(ctx, args),
     },
   ];
 }
