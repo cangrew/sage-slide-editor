@@ -795,6 +795,10 @@ describe('Bezier control handles (C2.13)', () => {
     // a T reflects the Q before it: moving that control writes the T as a Q, and the next T keeps its shape
     expect(await p.evaluate(() => (window as any).SageCanvas.pathd.setHandle('M 0 0 Q 10 10 20 0 T 40 0 T 60 0', 1, 'in', 10, 20, 'd', false)))
       .toBe('M 0 0 Q 10 20 20 0 Q 30 -10 40 0 T 60 0');
+    // in a comma-separated implicit S chain, the letter a repeat gains takes the comma's place
+    const chain = await p.evaluate(() => { const P = (window as any).SageCanvas.pathd, c = 'M50,45 C60,30 80,30 95,45 S130,60,140,45,150,30,160,45';
+      return [P.setHandle(c, 1, 'out', 112, 62, 'd', false), P.setHandle(c, 2, 'out', 170, 70, 'd', false)].map((d) => { P.parse(d); return d; }); });
+    expect(chain).toEqual(['M50,45 C60,30 80,30 95,45 C112 62 130,60,140,45 S150,30,160,45', 'M50,45 C60,30 80,30 95,45 S130,60,140,45 C170 70 150,30,160,45']);
     await p.close();
   });
 });

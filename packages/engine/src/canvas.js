@@ -252,6 +252,7 @@
     if (!ext && (sg.letter >= 0 || !i || g[i - 1].U === p.segs[i - 1].cmd.toUpperCase())) return;
     const L = ext ? (sg.cmd === up ? g[i].U : g[i].U.toLowerCase()) : sg.cmd, old = p.tokens[ti].text;
     if (sg.letter >= 0) texts[sg.letter] = L;
+    else if (p.tokens[ti - 1]?.t === 'sep') texts[ti - 1] = texts[ti - 1].replace(/,/g, ' '); // no comma before a letter
     texts[ti] = (sg.letter >= 0 ? '' : L) + (ext ? pdNum(want[0], old) + ' ' + pdNum(want[1], old) + ' ' : '') + texts[ti];
   };
   /** The text of p with geometry g, rewriting only the numbers whose values change. */
