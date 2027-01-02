@@ -41,6 +41,8 @@ export interface ClaudeControllerOptions {
   shell: MaterialsShell;
   /** Applies a turn's inverse as one undoable step (EditSession.performRevert). Without it, reverting is refused. */
   revert?: (inverse: Inverse) => Promise<EditResult>;
+  /** Outlines on the canvas the elements of the turn under review ([] clears them). */
+  mark?: (ids: readonly string[]) => void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -56,6 +58,8 @@ export class ClaudeController implements TalkHooks {
   private talkRoot: string | undefined;
   /** Folders registered for previews (real path to root id), released when the talk closes. */
   private readonly previewRoots = new Map<string, string>();
+  /** The element ids last passed to `mark`. */
+  private marked: readonly string[] = [];
 
   constructor(private readonly opts: ClaudeControllerOptions) {
     this.chat = new ClaudeChat(opts.settings);
@@ -226,5 +230,14 @@ export class ClaudeController implements TalkHooks {
 
   private sync(): void {
     this.opts.store.set('claude', { ...chatView(this.chat.state), materials: this.materials, preview: this.preview });
+    this.syncMarks();
+  }
+
+  /** The turn under review marks its elements; accepting, reverting or dropping it clears them. */
+  private syncMarks(): void {
+    const ids = [...new Set(this.chat.reviewTurn?.turn.elements.map((e) => e.id) ?? [])];
+    if (jsonEqual(ids, this.marked)) return;
+    this.marked = ids;
+    this.opts.mark?.(ids);
   }
 }
