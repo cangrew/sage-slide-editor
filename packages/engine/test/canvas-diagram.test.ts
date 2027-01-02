@@ -745,3 +745,91 @@ describe('node mode and vertex drag (C2.12)', () => {
     await p.close();
   });
 });
+
+describe('add and remove vertices (C2.14)', () => {
+  const click2 = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); };
+  const nodes = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-node'))
+    .filter((h) => h.style.display !== 'none').map((h) => { const r = h.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map(Math.round); }));
+  /** Node mode on the Bezier path with its d set to `d`, the messages dropped. */
+  const onD = async (p: Page, d: string) => {
+    await click2(p, 382, 235);
+    await p.keyboard.press('Enter');
+    await p.evaluate((d) => { document.querySelector('#dia svg > path')!.setAttribute('d', d); (window as any).SageCanvas.update(); }, d);
+    await msgs(p);
+  };
+  const pick = async (p: Page, n: number) => { const [x, y] = (await nodes(p))[n] as [number, number]; await p.mouse.click(x, y); await msgs(p); };
+  const id = 'dia>svg>path';
+
+  it('a double-click splits a line at the nearest point and a curve by de Casteljau, in one svg message', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onD(p, 'M 60 25 L 80 25');
+    await click2(p, 380, 200);
+    expect(await msgs(p)).toEqual([{ type: 'svg', id, attrs: { d: 'M 60 25 L 70 25 L 80 25' } }]);
+    expect(await nodes(p)).toHaveLength(3);
+    await p.evaluate(() => { document.querySelector('#dia svg > path')!.setAttribute('d', 'M 50 45 C 60 30 80 30 95 45'); (window as any).SageCanvas.update(); });
+    await msgs(p);
+    await click2(p, 382, 235);
+    const all = await msgs(p), d: string = (all[0] as any)?.attrs?.d ?? '';
+    expect([all.length, d]).toEqual([1, expect.stringMatching(/^M 50 45 C [\d. ]+ C [\d. ]+ 95 45$/)]);
+    const v = d.split(/[MC ]+/).filter(Boolean).map(Number), t = (v[2]! - 50) / 10; // the first control is lerp(P0, P1, t)
+    const bez = (a: number, b: number, c: number, e: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e;
+    expect([t > 0.4 && t < 0.6, Math.abs(v[6]! - bez(50, 60, 80, 95)) < 0.05, Math.abs(v[7]! - bez(45, 30, 30, 45)) < 0.05]).toEqual([true, true, true]);
+    expect(await nodes(p)).toHaveLength(3);
+    await p.close();
+  });
+
+  it('a double-click splits a polygon edge', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<polygon points="60,25 70,35 80,25" fill="#0c0"/>'));
+    await click2(p, 380, 215);
+    await p.keyboard.press('Enter');
+    await msgs(p);
+    await click2(p, 360, 220);
+    expect(await msgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>polygon', attrs: { points: '60,25 65,30 70,35 80,25' } }]);
+    await p.close();
+  });
+
+  it('a double-click on an arc is refused with a reason', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onD(p, 'M 60 25 A 10 10 0 0 0 80 25'); // the lower half circle, through (70, 35)
+    await click2(p, 380, 240);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id, reason: 'arc' }]);
+    await p.close();
+  });
+
+  it('Delete removes the selected vertex; curves on both sides merge into one C from the outer handles', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onD(p, 'M 60 25 L 70 35 L 80 25');
+    await pick(p, 1);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'svg', id, attrs: { d: 'M 60 25 L 80 25' } }]);
+    await p.evaluate(() => { document.querySelector('#dia svg > path')!.setAttribute('d', 'M 50 45 C 60 30 65 30 70 35 C 75 40 80 30 95 45'); (window as any).SageCanvas.update(); });
+    await pick(p, 1);
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([{ type: 'svg', id, attrs: { d: 'M 50 45 C 60 30 80 30 95 45' } }]);
+    expect(await nodes(p)).toHaveLength(2);
+    await p.close();
+  });
+
+  it('removing a vertex is refused when fewer than 2 would remain', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onD(p, 'M 50 45 C 60 30 80 30 95 45');
+    await pick(p, 0);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'refused', id, reason: 'min-vertices' }]);
+    expect(await p.evaluate(() => document.querySelector('#dia svg > path')!.getAttribute('d'))).toBe('M 50 45 C 60 30 80 30 95 45');
+    await p.close();
+  });
+
+  it('in node mode Delete does not post an element delete, with or without a selected vertex', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true, build: true });
+    await onD(p, 'M 60 25 L 70 35 L 80 25');
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([]);
+    await pick(p, 2);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'svg', id, attrs: { d: 'M 60 25 L 70 35' } }]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.sel)).toBe(id);
+    await p.close();
+  });
+});
