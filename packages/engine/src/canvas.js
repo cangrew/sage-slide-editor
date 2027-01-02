@@ -103,6 +103,8 @@
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
+    /** A drag just ended: the click the browser sends after it is not a stage click. */
+    swallowClick: false,
     opts: null,
     stage: null,
     film: null,
@@ -472,10 +474,11 @@
     /** The objects among `els` that no other one of them contains. */
     outermost(els) { return els.filter((el) => !els.some((o) => o !== el && o.contains(el))); },
 
-    /** The outermost objects that show and are not hit-blocked, whose box lies inside `r` (stage px; null: anywhere). */
+    /** The outermost objects that show and are not hit-blocked, among them those whose box lies inside `r` (stage px; null: all). */
     objectsIn(r) {
       const inside = (b) => !r || (b.x >= r.x - 0.5 && b.y >= r.y - 0.5 && b.x + b.w <= r.x + r.w + 0.5 && b.y + b.h <= r.y + r.h + 0.5);
-      return this.outermost(this.objects().filter((el) => !this.blockedAt(el) && inside(this.rectOf(el))));
+      // Outermost first: a marquee over part of a group does not pull a child out of it.
+      return this.outermost(this.objects().filter((el) => !this.blockedAt(el))).filter((el) => inside(this.rectOf(el)));
     },
 
     // --- selection -----------------------------------------------------------------------
@@ -595,7 +598,7 @@
      * selection (the first new one becomes the primary). Null when nothing changes.
      */
     selectIn(r, add) {
-      const base = !add ? [] : this.set.length ? this.set : [this.memberOf(this.sel)].filter(Boolean);
+      const base = (!add ? [] : this.set.length ? this.set : [this.memberOf(this.sel)]).filter((m) => m && this.el(m)); // drops members gone from the DOM
       const hits = this.objectsIn(r).map((el) => el.id);
       const ids = hits.reduce((acc, id) => this.withMember(acc, id), base);
       if (ids.length === base.length && ids.every((m, i) => m === base[i]) && (add || !this.sel)) return null;
@@ -793,6 +796,7 @@
     },
 
     onDown(e) {
+      this.swallowClick = false; // a drag's click that never came does not eat the next one
       if (e.button !== 0 || this.suspended) return;
       const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h');
       if (this.editing) {
@@ -958,6 +962,7 @@
       e.preventDefault();
       e.stopPropagation();
       this.drag = null;
+      this.swallowClick = d.moved; // a drag released off the stage must not reach its click handler
       this.guides(null, null);
       this.hud(null);
       if (d.marquee) {
@@ -984,8 +989,10 @@
 
     onClick(e) {
       // The engine advances on a stage click; while paused a click only selects.
+      const ended = this.swallowClick;
+      this.swallowClick = false;
       if (this.suspended || this.editing?.el.contains(e.target)) return;
-      if (this.inStage(e) || e.target?.closest?.('.sage-canvas-overlay')) { e.preventDefault(); e.stopPropagation(); }
+      if (ended || this.inStage(e) || e.target?.closest?.('.sage-canvas-overlay')) { e.preventDefault(); e.stopPropagation(); }
     },
 
     /** A double-click goes straight to the deepest text under the pointer, with the word selected. */
