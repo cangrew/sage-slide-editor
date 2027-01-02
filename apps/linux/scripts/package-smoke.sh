@@ -88,8 +88,10 @@ else
   CLEAN+=(DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}")
 fi
 APP_EXIT=0
+# Presets the self-test saves go to a scratch library, never the user's.
+mkdir -p "$WORK/presets"
 "${CLEAN[@]}" SAGE_OPEN="$WORK/issta26" SAGE_SELFTEST="$OUT/selftest" SAGE_SELFTEST_EXPECT_MODE=bundled \
-  SAGE_SELFTEST_CLAUDE_TRACE="$WORK/caption-frame.ndjson" timeout 600 "${RUN[@]}" >"$OUT/app.log" 2>&1 || APP_EXIT=$?
+  SAGE_PRESET_LIBRARY="$WORK/presets" SAGE_SELFTEST_CLAUDE_TRACE="$WORK/caption-frame.ndjson" timeout 600 "${RUN[@]}" >"$OUT/app.log" 2>&1 || APP_EXIT=$?
 check "the app ran its self-test and quit (exit $APP_EXIT)" test "$APP_EXIT" -eq 0 -a -f "$OUT/selftest/result.txt"
 RESULT="$OUT/selftest/result.txt"
 touch "$RESULT"

@@ -3,7 +3,8 @@
 // the beat's lastEnd by its 0.6 s and leaves the element at opacity 1 by the hold; a Pulse
 // preview ends with the element's own style back; Spin on #tc-d4c, rotated 15deg inline, starts
 // at 15deg in the film (A3.9); a built-in saved to the preset library (a temp dir under selftest.sh) is applied, which copies it
-// into talk.json; the copy still validates; undoing every edit restores the sources' hash.
+// into talk.json; the copy validates after with no new diagnostic codes; undoing every edit
+// restores the sources' hash. The library part runs only in a scratch SAGE_PRESET_LIBRARY.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
@@ -21,10 +22,16 @@ const FLY_DUR = 0.6;
 const SPIN_DUR = 1;
 const INLINE_ROTATE = 15;
 const EPS = 0.02;
+/** How far into Fly In the fade is sampled, and the most opacity it may have there. */
+const FADE_AT = 1e-3;
+const FADE_MAX = 0.05;
 /** Fly In, its start, the inline rotate, Spin, the library preset. */
 const EDITS = 5;
 const LAYOUT_JS = 'return Talk.layout.beats.find((b) => b.id === ref)';
 const STYLE_AT_JS = 'T.seek(t); const s = getComputedStyle(document.getElementById(id)); return { opacity: +s.opacity, rotate: s.rotate };';
+/** The peak scale of the element's running scale animations (the preview's), or 1 for none. */
+const PULSE_JS = 'return Math.max(1, ...document.getElementById(id).getAnimations().filter((a) => a.playState !== "finished")'
+  + '.flatMap((a) => a.effect.getKeyframes()).map((k) => parseFloat(k.scale)).filter((n) => n > 0))';
 const STYLE_JS = 'const s = getComputedStyle(document.getElementById(id)); return [s.opacity, s.scale, s.rotate, s.translate, s.transform].join(" ");';
 
 interface BeatLayout { start: number; lastEnd: number; at: number }
@@ -51,7 +58,8 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
   const opened = await waitFor(60, () => booted(app) && app.store.state.document.talk?.root.endsWith('/talk') === true && !!app.editing.currentSpine);
   if (!ctx.check(opened, 'animations: temp copy opened')) return;
   const start = hash(copy);
-  ctx.check(await validates(app, copy, log), 'animations: talkc validate passes on the copy before the edits');
+  const clean = await validate(app, copy, log);
+  ctx.check(!!clean, 'animations: talkc validate passes on the copy before the edits');
   const before = await layout(app);
   if (!ctx.check(!!before, `animations: the film lays out ${REF}`)) return;
 
@@ -62,10 +70,10 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
   log.push(`lastEnd ${before!.lastEnd} -> ${grown?.lastEnd ?? '-'}`);
   ctx.check(added && !!grown && Math.abs(grown.lastEnd - (before!.lastEnd + FLY_DUR)) < EPS,
     `animations: Fly In after the motion grew ${REF}'s lastEnd by ${FLY_DUR} s (${before!.lastEnd} -> ${grown?.lastEnd ?? '-'}; ${status(app)})`);
-  const early = await styleAt(app, 'd4c-out', before!.start + before!.lastEnd + EPS);
+  const early = await styleAt(app, 'd4c-out', before!.start + before!.lastEnd + FADE_AT);
   const held = await styleAt(app, 'd4c-out', before!.at);
-  ctx.check(early.opacity < 0.2 && Math.abs(held.opacity - 1) < 1e-3,
-    `animations: #d4c-out fades in with Fly In (opacity ${early.opacity} at its start, ${held.opacity} at the hold)`);
+  ctx.check(early.opacity < FADE_MAX && Math.abs(held.opacity - 1) < 1e-3,
+    `animations: #d4c-out fades in with Fly In (opacity ${early.opacity} ${FADE_AT} s into it, ${held.opacity} at the hold)`);
 
   await pulsePreview(app, ctx);
 
@@ -82,7 +90,10 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
   await shot(app, ctx, 'animations-canvas.png');
 
   await libraryStep(app, ctx, log, saved);
-  ctx.check(await validates(app, copy, log), 'animations: talkc validate passes on the copy after the edits');
+  const after = await validate(app, copy, log);
+  const fresh = after?.filter((c) => !clean?.includes(c)) ?? [];
+  ctx.check(!!clean && !!after && fresh.length === 0,
+    `animations: talkc validate passes on the copy after the edits with no new diagnostics (${fresh.join(', ') || 'none new'})`);
 
   const total = app.editing.edits.undoStack.length;
   for (let i = 0; i < total; i++) {
@@ -103,16 +114,29 @@ async function pulsePreview(app: App, ctx: SelfTestContext): Promise<void> {
   const own = await style();
   await app.dispatch({ type: 'anim.preview', target: 'd4c-out', preset: 'pulse', scope: 'builtin' });
   const played = await waitFor(5, () => app.store.state.animations.previewing?.presetId === 'pulse');
-  const ended = await waitFor(5, () => app.store.state.animations.previewing === null);
+  // A hidden self-test window may draw no frames, so the swell is read from the element's own
+  // animations (the preview's calls reached it) rather than from its computed scale.
+  const peak = async () => Number(await canvasCall(app, PULSE_JS, { id: 'd4c-out' }));
+  let swell = 1;
+  const ended = await waitFor(5, async () => {
+    if (app.store.state.animations.previewing === null) return true;
+    swell = Math.max(swell, await peak());
+    return false;
+  });
   await sleep(100);
   const after = await style();
-  ctx.check(played && ended && after === own, `animations: a Pulse preview played and restored #d4c-out's style (${String(own)} -> ${String(after)}; ${status(app)})`);
+  const left = await peak();
+  ctx.check(played && swell > 1 && ended && left === 1 && after === own,
+    `animations: a Pulse preview animated #d4c-out (peak scale ${swell}, ${left === 1 ? 'none' : 'some'} left) and restored its style (${String(own)} -> ${String(after)}; ${status(app)})`);
 }
 
 /** Saves the built-in Pulse to the library, then applies the library copy, which talk.json gains. */
 async function libraryStep(app: App, ctx: SelfTestContext, log: string[], saved: string[]): Promise<void> {
   const client = app.sidecar.current?.client;
   if (!ctx.check(!!client, 'animations: the sidecar runs')) return;
+  const scratch = process.env['SAGE_PRESET_LIBRARY'];
+  if (!ctx.check(!!scratch && scratch === app.dirs.presetLibrary,
+    `animations: the preset library is a scratch dir the harness set (SAGE_PRESET_LIBRARY ${scratch ?? 'unset'})`)) return;
   const library = async () => (await presetService(client!).listPresets()).presets.filter((p) => p.scope === 'library');
   const known = new Set((await library()).map((p) => p.id));
   await app.dispatch({ type: 'preset.saveToLibrary', id: 'pulse', scope: 'builtin' });
@@ -148,14 +172,26 @@ function hash(root: string): string {
   return h.digest('hex').slice(0, 16);
 }
 
-/** `talkc validate` on dir exits 0 (no errors), with the talkc the sidecar reports. */
-async function validates(app: App, dir: string, log: string[]): Promise<boolean> {
+/** `talkc validate --json` on dir, with the talkc the sidecar reports: each diagnostic's
+ *  severity and code when it exits 0 (no errors), else undefined. */
+async function validate(app: App, dir: string, log: string[]): Promise<string[] | undefined> {
   const client = app.sidecar.current?.client;
-  if (!client) return false;
+  if (!client) return undefined;
   const r = await setupCheck(client, false);
-  const [cmd, args] = r.mode === 'development' ? [r.nodePath, [r.talkc, 'validate', dir]] : [r.talkc, ['validate', dir]];
+  const argv = ['validate', dir, '--json'];
+  const [cmd, args] = r.mode === 'development' ? [r.nodePath, [r.talkc, ...argv]] : [r.talkc, argv];
   return new Promise((done) => execFile(cmd, args, (e, out, err) => {
-    log.push(`validate: ${e ? `exit ${e.code ?? '?'}` : 'ok'} ${out.trim().split('\n').at(-1) ?? ''}${err ? ` ${err.trim()}` : ''}`);
-    done(!e);
+    const codes = diagnosticCodes(out);
+    log.push(`validate: ${e ? `exit ${e.code ?? '?'}` : 'ok'} [${codes?.join(', ') ?? 'unreadable output'}]${err ? ` ${err.trim()}` : ''}`);
+    done(e ? undefined : codes);
   }));
+}
+
+function diagnosticCodes(json: string): string[] | undefined {
+  try {
+    const { diagnostics } = JSON.parse(json) as { diagnostics: { severity: string; code: string }[] };
+    return diagnostics.map((d) => `${d.severity}:${d.code}`);
+  } catch {
+    return undefined;
+  }
 }
