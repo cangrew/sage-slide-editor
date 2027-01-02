@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
-import { addCommand, askClaude, askClaudeCommand, CREATE_CARD, createCardTitle, galleryCards, galleryItems, GALLERY_TABS, galleryRequests, gallerySections, previewCommand, wrapFocus } from '../src/renderer/src/animations/gallery-model.ts';
+import {
+  addCommand, askClaude, askClaudeCommand, cardKey, CREATE_CARD, createCardTitle, galleryCards, galleryItems, galleryKeyIsOwn, GALLERY_TABS,
+  galleryRequests, gallerySections, nextPreview, previewCommand, previewGone, wrapFocus,
+} from '../src/renderer/src/animations/gallery-model.ts';
 
 const catalog: PresetCardView[] = [
   { id: 'swing', name: 'Swing In', category: 'entrance', scope: 'talk', description: 'A gentle swing', made: 'claude' },
@@ -60,10 +63,35 @@ describe('gallery model', () => {
 
   it('opens the gallery once per animations.show that asks for it', () => {
     const take = galleryRequests();
-    expect(take({ gallery: true, shown: 1 })).toBe(true);
-    expect(take({ gallery: true, shown: 1 })).toBe(false); // a tab switch remounts the pane
-    expect(take({ gallery: false, shown: 2 })).toBe(false);
-    expect(take({ gallery: true, shown: 3 })).toBe(true);
+    expect(take({ gallery: true, shown: 1 }, true)).toBe(true);
+    expect(take({ gallery: true, shown: 1 }, true)).toBe(false); // a tab switch remounts the pane
+    expect(take({ gallery: false, shown: 2 }, true)).toBe(false);
+    expect(take({ gallery: true, shown: 3 }, true)).toBe(true);
+  });
+
+  it('does not open the gallery without a beat and a named element, and still takes the request', () => {
+    const take = galleryRequests();
+    expect(take({ gallery: true, shown: 1 }, false)).toBe(false);
+    expect(take({ gallery: true, shown: 1 }, true)).toBe(false);
+  });
+
+  it('keeps previewing the focused card when the mouse leaves it', () => {
+    expect(nextPreview('builtin.fly-in', 'builtin.fly-in', 'builtin.fly-in')).toBe('builtin.fly-in');
+    expect(nextPreview('builtin.fly-in', 'builtin.fly-in', 'talk.swing')).toBe('talk.swing');
+    expect(nextPreview('builtin.fly-in', 'builtin.fly-in', null)).toBeNull();
+    expect(nextPreview('talk.swing', 'builtin.fly-in', null)).toBe('talk.swing');
+  });
+
+  it('ends a preview whose card the search filtered out', () => {
+    const keys = galleryCards(gallerySections(catalog, 'entrance', 'swing')).map(cardKey);
+    expect(previewGone('builtin.fly-in', keys)).toBe(true);
+    expect(previewGone('talk.swing', keys)).toBe(false);
+    expect(previewGone(null, keys)).toBe(false);
+  });
+
+  it('keeps the arrow, Enter and Space keys from driving the canvas behind the gallery', () => {
+    expect(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' '].every(galleryKeyIsOwn)).toBe(true);
+    expect(galleryKeyIsOwn('a')).toBe(false);
   });
 
   it('ends every category tab with Create with Claude..., whatever the search', () => {

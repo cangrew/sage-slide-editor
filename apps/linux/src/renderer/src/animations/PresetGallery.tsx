@@ -6,9 +6,10 @@ import type { PresetCategory } from '@sage/app-core/animation-model';
 import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { rightTabRequests } from '../App.tsx';
-import { addCommand, askClaude, CREATE_CARD, createCardTitle, galleryCards, galleryItems, gallerySections, GALLERY_TABS, previewCommand, wrapFocus, type GalleryCard } from './gallery-model.ts';
-
-const cardKey = (c: GalleryCard): string => `${c.scope}.${c.id}`;
+import {
+  addCommand, askClaude, cardKey, CREATE_CARD, createCardTitle, galleryCards, galleryItems, galleryKeyIsOwn, gallerySections, GALLERY_TABS,
+  nextPreview, previewCommand, previewGone, wrapFocus, type GalleryCard,
+} from './gallery-model.ts';
 const STEPS: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export function PresetGallery({ beat, elementId, onDone }: { beat: string | null; elementId: string | null; onDone: () => void }) {
@@ -21,17 +22,20 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
   const items = galleryItems(sections); // the cards, then Create with Claude...
   const count = items.length;
   const createAt = items.indexOf(CREATE_CARD);
-  // The previewed card's key: cards are rebuilt each render, so compare keys, not objects.
   const previewed = useRef<string | null>(null);
   const preview = (c: GalleryCard) => { const m = previewCommand(c, elementId); if (m) { previewed.current = cardKey(c); send(m); } };
   const stop = () => { if (previewed.current) send({ type: 'anim.previewStop' }); previewed.current = null; };
   // Leaving card c stops its preview only, falling back to the card that still has focus.
   const leave = (c: GalleryCard) => {
-    if (previewed.current !== cardKey(c)) return;
     const focused = cards[buttons.current.findIndex((b) => b !== null && b === document.activeElement)];
-    if (focused && cardKey(focused) !== cardKey(c)) preview(focused); else stop();
+    const next = nextPreview(previewed.current, cardKey(c), focused ? cardKey(focused) : null);
+    if (next === previewed.current) return;
+    if (focused && next) preview(focused); else stop();
   };
   useEffect(() => stop, []); // however the gallery closes, a running preview ends
+  const keys = cards.map(cardKey);
+  // A previewed card the search filtered out unmounts without a mouseleave: end its preview.
+  useEffect(() => { if (previewGone(previewed.current, keys)) stop(); }, [keys.join('\n')]);
   const add = (c: GalleryCard) => {
     const m = s.editing.canEdit ? addCommand(c, beat, elementId) : null;
     if (!m) return;
@@ -52,7 +56,8 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
     buttons.current[wrapFocus(i, step, count)]?.focus();
   };
   return (
-    <div className="preset-gallery" role="dialog" aria-label="Add Animation" onKeyDown={(e) => { if (e.key === 'Escape') onDone(); }}>
+    <div className="preset-gallery" role="dialog" aria-label="Add Animation"
+      onKeyDown={(e) => { if (e.key === 'Escape') onDone(); else if (galleryKeyIsOwn(e.key)) e.stopPropagation(); }}>
       <Tabs value={category} onChange={setCategory} items={GALLERY_TABS} />
       <input type="search" className="gallery-search" placeholder="Search presets" value={query} autoFocus
         onChange={(e) => setQuery(e.target.value)} />
