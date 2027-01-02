@@ -112,6 +112,32 @@ describe('skill v2 files', () => {
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
   });
 
+  it('engine-api.md documents builds with their start modes', () => {
+    const api = read('references/engine-api.md');
+    const builds = api.slice(api.indexOf('## Builds in talk.json'), api.indexOf('\n## ', api.indexOf('## Builds in talk.json') + 1));
+    expect(builds.length).toBeGreaterThan(200);
+    for (const s of ['effect', 'preset', '"beat"', '"with"', '"after"', 'setBuilds', 'build-step-invalid']) expect(builds, s).toContain(s);
+  });
+
+  it('engine-api.md says which keys each kind of build step reads', () => {
+    const api = read('references/engine-api.md');
+    const builds = api.slice(api.indexOf('## Builds in talk.json'), api.indexOf('\n## ', api.indexOf('## Builds in talk.json') + 1));
+    // lowerEffect gives show and hide no keys, lowerPresetStep forwards only params and dur, and
+    // nothing reads repeat: the doc must not promise them as shared keys.
+    expect(builds).not.toMatch(/Shared keys:[^\n]*(ease|stagger|repeat)/);
+    expect(builds).toMatch(/`show` and `hide` read none of them/);
+    expect(builds).toMatch(/only `params` and `dur` override the preset/);
+    expect(builds).toMatch(/`repeat`[^.]*no effect/);
+  });
+
+  it('engine-api.md documents data-made and the x-arrow element', () => {
+    const api = read('references/engine-api.md');
+    for (const s of ['data-made="app"', 'data-made="claude"', 'x-arrow', 'setArrow']) expect(api, s).toContain(s);
+    const gotchas = read('references/gotchas.md');
+    expect(gotchas).toContain('.stage [data-a] { opacity: 0; }');
+    expect(gotchas).toContain('Timing');
+  });
+
   describe('references/presets.md', () => {
     const doc = read('references/presets.md');
     const fenced = [...doc.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]!) as Record<string, unknown>);
@@ -119,6 +145,26 @@ describe('skill v2 files', () => {
     const keyframes = (p: Record<string, unknown>) => (p.calls as { kf: object[] }[]).flatMap((c) => c.kf);
 
     it('SKILL.md names it', () => expect(read('SKILL.md')).toContain('`references/presets.md`'));
+
+    it('engine-api.md and gotchas.md point to it from their preset sections', () => {
+      const api = read('references/engine-api.md');
+      const start = api.indexOf('## Builds in talk.json');
+      expect(start).toBeGreaterThan(-1);
+      const builds = api.slice(start, api.indexOf('\n## ', start + 1));
+      expect(builds).toContain('`references/presets.md`');
+      expect(builds).toContain('`talk_preset_save`');
+      expect(api).not.toContain('## Build steps and presets');
+      const all = read('references/gotchas.md');
+      const at = all.indexOf('## Presets');
+      expect(at).toBeGreaterThan(-1);
+      const gotchas = all.slice(at, all.indexOf('\n## ', at + 1)).replace(/\s+/g, ' ');
+      for (const s of ['`references/presets.md`', 'shadows the built-in', 'never animates `transform`', 'owned by the JS']) {
+        expect(gotchas, s).toContain(s);
+      }
+      expect(gotchas).toContain('invalid talk preset is ignored');
+      expect(gotchas).not.toContain('notes that it shadows');
+      expect(read('references/presets.md')).not.toContain('validate notes it');
+    });
 
     it('names every built-in id', () => {
       for (const b of BUILTIN_PRESETS) expect(doc, b.id).toContain('`' + b.id + '`');

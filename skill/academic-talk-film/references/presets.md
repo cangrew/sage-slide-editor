@@ -50,7 +50,8 @@ In the gallery it shows under This talk as New from Claude. Then put it on an el
 ```
 
 - `id` is a lowercase slug and equals its key in the talk's `presets` member. A talk preset with
-  a built-in's id shadows the built-in (validate notes it); pick a new id instead.
+  a built-in's id shadows the built-in once it validates (an invalid one is ignored and the
+  built-in plays); pick a new id instead.
 - `category`: `entrance`, `emphasis`, `exit` or `path`. An entrance that touches opacity ends at
   opacity 1.
 - `dur` is the default length in seconds (at most 60); a step's `dur` overrides it.

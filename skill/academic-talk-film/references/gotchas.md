@@ -38,6 +38,17 @@ in another beat, so validate after every structural edit.
 **A hold before the motion ends is allowed, and only a warning.** Use it on purpose (a heat
 map still filling while Kevin talks) and say so in a comment; otherwise move the hold.
 
+**Inline opacity beats `.stage [data-a] { opacity: 0; }`.** An app-made element can carry an
+inline `opacity` (the inspector offers it only when a build brings the element in), and an
+inline style wins over talk.css, so without an entrance the element shows from t = 0 on every
+hold. Never remove the last entrance step of an app-made element: replace it, or delete the
+element. Keep the `data-a` and the entrance together.
+
+**A JS entrance on an app-made element locks its Timing.** Once `beats/*.js` brings an
+app-made element in (`B.in`, `B.show`, a lib helper), the app's Timing and Opacity controls go
+read-only for it and the person can only ask Claude. Animate app-made elements with build steps
+(`setBuilds`), and keep JS for the elements Claude wrote into scenes.
+
 **Element ids are unique across all scenes and layers** (`duplicate-element-id`). Prefix them
 by chapter (`c4-h`, `c4-s`).
 
@@ -59,6 +70,27 @@ brought back with `B.in`.
 **Removing a hold whose content a later hold builds on.** If the next beat only adds to the
 same pane, merge the two beats (move the motion into one registration, keep one spine entry,
 merge the notes) rather than deleting the motion with the beat.
+
+## Presets
+
+The full reference is `references/presets.md`.
+
+**A talk preset with a built-in's id replaces the built-in for the whole talk.** Once it
+validates, it shadows the built-in and every step naming that id plays the talk's version. An
+invalid talk preset is ignored and the built-in plays, with no warning in the film, so check
+that `talk_preset_save` accepted it. Give a new preset a new id unless replacing the built-in
+everywhere is the point.
+
+**Presets compose with the inspector through `rel`, so a preset never animates `transform`.**
+A preset's `opacity`, `rotate` and `scale` are relative to the element's inline values (Fade on
+a box at opacity 0.5 ends at 0.5; Spin on a box rotated 30deg starts at 30deg). A keyframe with
+`transform` is refused. In beats JS the reverse holds: animate `transform`, never the `rotate` or
+`scale` property, which would replace the inspector's value.
+
+**Motion written in beats JS is owned by the JS.** The app locks the Timing and Animation rows
+of JS calls it cannot rewrite (inside a lib helper or a loop); the element lock is the JS entrance
+gotcha above. Edit the JS call itself, or move the motion into a build step, rather than stacking
+a preset on top of JS motion for the same property.
 
 ## Rendering
 
