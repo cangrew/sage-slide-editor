@@ -159,13 +159,21 @@ export function overlayHost(base: FileHost, overlay: ReadonlyMap<string, string>
 export const MAX_BATCH = MAX_BATCH_OPS;
 export type ComputeStep = (talk: LoadedTalk, p: EditParams, guard: RuntimeGuard) => Edit;
 
-/** Refuses a step a batch cannot hold: a nested batch, stretchBeat, or an element op on an address. */
+/** Refuses a step a batch cannot hold: a nested batch or stretchBeat. */
 function refuseStep(p: EditParams) {
   const op = (p as { op: string }).op;
   if (op === 'batch') throw new EditError('batch-nested', 'a batch cannot contain a batch');
   if (op === 'stretchBeat') throw new EditError('batch-op', 'stretchBeat cannot run inside a batch');
+}
+
+/**
+ * Refuses an element op on an address once an earlier step wrote a file it patches: the
+ * address is only safe while it resolves against the text as loaded.
+ */
+function refuseAddress(p: EditParams, e: Edit, written: ReadonlyMap<string, string>) {
   const id = p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr' ? p.args.id : undefined;
-  if (id !== undefined && isAddress(id)) throw new EditError('batch-address', `"${id}" is an element address; give the element an id first`);
+  if (id === undefined || !isAddress(id) || !e.patches.some((x) => written.has(x.file))) return;
+  throw new EditError('batch-address', `"${id}" is an element address in a file an earlier step changed; give the element an id first`);
 }
 
 /** Runs step `i`, naming it in any RpcError or EditError (data.code kept). */
@@ -209,6 +217,7 @@ export function foldEdits(talk: LoadedTalk, ops: readonly EditParams[], compute:
   ops.forEach((p, i) => atStep(i, () => {
     refuseStep(p);
     const e = compute(cur, p, (...args) => { pending.push({ step: i, args }); });
+    refuseAddress(p, e, originals);
     const host = overlayHost(talk.host, overlay);
     const next = new Map(overlay);
     for (const f of new Set(e.patches.map((x) => x.file))) {

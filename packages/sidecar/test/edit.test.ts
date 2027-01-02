@@ -205,9 +205,25 @@ describe('foldEdits (batch over an overlay host)', () => {
     expect(code(() => fold(Array.from({ length: 200 }, () => hold)))).toBeUndefined();
   });
 
-  it('refuses an element op on an address, not a plain id or a non-element id', () => {
-    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-bench>p.sub:1', style: { top: 1 } } }]))?.code).toBe('batch-address');
-    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-eye', style: { top: 100 } } }]))).toBeUndefined();
+  it('folds an address in the first write to its scene, and the inverse restores every byte', () => {
+    const e = fold([
+      { op: 'setAttr', args: { id: 'need1>svg>rect:2', name: 'fill', value: '#f00' } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 4 } },
+    ]);
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['scenes/dfb.html', 'talk.json']);
+    expect(roundTrip(e)['scenes/dfb.html']).toMatch(/<rect id="[^"]+" x="14" y="6"[^>]*fill="#f00"/);
+  });
+
+  it('refuses an address after a write to the same scene, not one in another scene', () => {
+    const bug: EditParams = { op: 'setStyle', args: { id: 'bugchip', style: { left: 900 } } };
+    expect(code(() => fold([bug, { op: 'setAttr', args: { id: 'need1>svg>rect:2', name: 'fill', value: '#f00' } }])))
+      .toMatchObject({ code: 'batch-address', message: expect.stringContaining('step 2') });
+    const after = roundTrip(fold([bug, { op: 'setStyle', args: { id: 'tin>h4', style: { top: 7 } } }]));
+    expect(after['scenes/tools.html']).toContain('<h4 id=');
+    expect(after['scenes/dfb.html']).toContain('left:900px');
+  });
+
+  it('passes a plain id and a non-element id', () => {
     const cue = { op: 'setCue', args: { id: 'line>title' } } as unknown as EditParams;
     const noop = (): Edit => ({ patches: [], inverse: [] });
     expect(code(() => fold([cue], noop))).toBeUndefined();
