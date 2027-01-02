@@ -3,6 +3,7 @@
 // the current editing selection, which main owns.
 import { z } from 'zod';
 import { cmd, id } from './common.ts';
+import { ELEMENT_ID_PATTERN } from '../element-id.ts';
 
 /** What Insert makes in place. An image goes through build.insertImage (a file dialog). */
 export const INSERT_KINDS = ['text', 'box', 'ellipse', 'arrow', 'line'] as const;
@@ -22,7 +23,7 @@ const timingSide = z.object({
 export type TimingSide = z.infer<typeof timingSide>;
 
 /** An element id that is a plain CSS identifier, so '#' + id selects that element only. */
-const elementId = id.regex(/^[A-Za-z_][\w-]*$/, 'an element id is a CSS identifier');
+const elementId = id.regex(ELEMENT_ID_PATTERN, 'an element id is a CSS identifier');
 
 /** Appears is never 'never' (every element appears); Leaves may be, which removes its exit. */
 const timingArgs = { id: elementId, appears: timingSide.optional(), leaves: z.union([z.literal('never'), timingSide]).optional() };

@@ -11,7 +11,11 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { MADE_BY, PRIMITIVE_KINDS, checkBuildStep, parseTheme, type CueLock, type CueOptValue, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
+import {
+  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
+  checkBuildStep, cssProblem, parsePreset, parseTheme,
+  type CueLock, type CueOptValue, type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
+} from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -1508,4 +1512,245 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
     ...strList(f.styles, `${at}.styles`),
     ...fontFiles(f.files, `${at}.files`, 'assets/fonts/'),
   ]))),
+};
+
+// =======================================================================================
+// Presets (sage-preset/1): the built-in, talk and personal library presets the Timing picker
+// offers, one document, and its expansion into the calls the runtime and the preview play.
+// Fixtures: tests/rpc/presets/ (a subfolder: the Mac app has no preset UI), checked by
+// presets-protocol.test.ts and app-core's preset-protocol.ts. Implementation: src/presets/.
+// =======================================================================================
+
+/** Where a preset lives: built into the app, the open talk's presets member, or the personal library.
+ *  The single definition: presets/library.ts aliases it as LibraryScope. */
+export type PresetWireScope = PresetScope | 'library';
+export const PRESET_SCOPES: readonly PresetWireScope[] = ['builtin', 'talk', 'library'];
+
+export interface PresetSummary {
+  id: string;
+  scope: PresetWireScope;
+  name: string;
+  category: Preset['category'];
+  dur: number;
+  description?: string;
+  made?: 'app' | 'claude';
+  /** Library presets: the absolute .sagepreset file. */
+  path?: string;
+}
+export interface PresetsListResult {
+  /** Built-in, then talk, then library presets; a talk preset shadows a built-in of the same id. */
+  presets: PresetSummary[];
+  /** The talk's presets member: `presets.<id>.field: message` for documents that do not parse. */
+  problems: string[];
+  /** Library files skipped, and why. */
+  notes: string[];
+}
+export interface PresetsGetParams { id: string; scope: PresetWireScope }
+export interface PresetsGetResult { id: string; scope: PresetWireScope; doc: Preset; path?: string }
+export interface PresetsExpandParams {
+  /** A preset by id and scope, or ... */
+  id?: string;
+  scope?: PresetWireScope;
+  /** ... a draft document (the preset editor). Exactly one of id, doc. */
+  doc?: unknown;
+  /** Step overrides; bad values fall back to defaults with a problem. */
+  params?: Record<string, unknown>;
+  dur?: number;
+}
+export interface PresetsExpandResult {
+  /** null when any call fails to evaluate (problems say why). */
+  calls: LoweredCall[] | null;
+  problems: string[];
+}
+
+export interface PresetMethods {
+  /** Works with no talk open (built-in and library presets only). */
+  'presets.list': { params: Empty | undefined; result: PresetsListResult };
+  /** PresetInvalid when no preset has that id in that scope. */
+  'presets.get': { params: PresetsGetParams; result: PresetsGetResult };
+  /** PresetInvalid (data.problems) for an unknown id or a doc that does not parse. */
+  'presets.expand': { params: PresetsExpandParams; result: PresetsExpandResult };
+}
+export type PresetMethodName = keyof PresetMethods;
+export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = ['presets.list', 'presets.get', 'presets.expand'];
+/** The preview expands on every debounced change, so it must not wait behind a build. list and get
+ *  are queued so they see the talk's presets after an earlier edit. expand by id with scope 'talk'
+ *  may therefore run against the talk as it was before an edit still in the queue: it can be one
+ *  edit stale, and the preview re-expands on its next debounce. The doc form has no such dependency. */
+export const PRESET_CONCURRENT: readonly PresetMethodName[] = ['presets.expand'];
+
+export const PresetErrorCode = {
+  /** An unknown preset id, or a document that is not valid sage-preset/1. data.problems. */
+  PresetInvalid: -32040,
+} as const;
+
+/** Keeps <id>.sagepreset well under the 255 byte filename limit. */
+const MAX_PRESET_ID = 128;
+const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
+const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
+const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
+const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
+  ...want(presetId(v.id), `${at}.id: expected a preset id`),
+  ...oneOf(v.scope, PRESET_SCOPES, `${at}.scope`),
+  ...want(v.path === undefined || presetPath(v.path), `${at}.path: expected an absolute .sagepreset path`),
+];
+/** Results carry path exactly for library presets. */
+const checkResultPath = (v: Record<string, unknown>, at: string) => v.scope === 'library'
+  ? want(v.path !== undefined, `${at}.path: required for library presets`)
+  : want(v.path === undefined, `${at}.path: only for library presets`);
+const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
+  ...checkScopeAndPath(s, at), ...checkResultPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
+  ...oneOf(s.category, CATEGORIES, `${at}.category`),
+  ...want(isNum(s.dur) && s.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(s.made === undefined || s.made === 'app' || s.made === 'claude', `${at}.made: bad value`),
+]);
+/** A CSS-bound string must pass the same cssProblem guard the expander applies. */
+const safeCss = (v: unknown, at: string): Problems => {
+  if (!isStr(v)) return [`${at}: expected a string`];
+  const problem = cssProblem(v);
+  return problem === null ? [] : [`${at}: ${problem}`];
+};
+const checkKfValue = (x: unknown, at: string) => (isNum(x) ? [] : isStr(x) ? safeCss(x, at) : [`${at}: expected numbers and strings`]);
+const checkKeyframe = (k: unknown, at: string) => shape(k, at, [], [...KEYFRAME_PROPS], (f) =>
+  Object.entries(f).flatMap(([prop, x]) => checkKfValue(x, `${at}.${prop}`)));
+const isSub = (v: unknown) => isStr(v) && v.length <= MAX_SUB && SUB_SELECTOR.test(v);
+const checkLoweredCall = (x: unknown, at: string) => shape(x, at, ['fn', 'at', 'dur', 'kf', 'kind', 'rel'], ['sub', 'ease', 'stagger'], (c) => [
+  ...oneOf(c.fn, LOWERED_FNS, `${at}.fn`),
+  ...want(isNum(c.at) && c.at >= 0, `${at}.at: expected seconds >= 0`),
+  ...want(isNum(c.dur) && c.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(!Array.isArray(c.kf) || c.kf.length > 0, `${at}.kf: expected at least one keyframe`),
+  ...checkList(c.kf, `${at}.kf`, checkKeyframe),
+  ...oneOf(c.kind, CATEGORIES, `${at}.kind`),
+  ...checkList(c.rel, `${at}.rel`, (r, a) => oneOf(r, RELATIVE_PROPS, a)),
+  ...want(!Array.isArray(c.rel) || new Set(c.rel).size === c.rel.length, `${at}.rel: duplicate entries`),
+  ...want(c.sub === undefined || isSub(c.sub), `${at}.sub: expected a class suffix like " .w"`),
+  ...(c.ease === undefined ? [] : safeCss(c.ease, `${at}.ease`)),
+  ...want(c.stagger === undefined || (isNum(c.stagger) && c.stagger >= 0), `${at}.stagger: expected seconds >= 0`),
+]);
+
+export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Problems } = {
+  'presets.list': (p) => checkEmpty(p),
+  'presets.get': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
+  'presets.expand': (p) => shape(p, 'params', [], ['id', 'scope', 'doc', 'params', 'dur'], (v) => {
+    if ((v.id === undefined) === (v.doc === undefined)) return ['params: expected exactly one of id, doc'];
+    return [
+      ...(v.doc === undefined ? checkScopeAndPath(v, 'params') : [
+        ...want(isObj(v.doc), 'params.doc: expected an object'),
+        ...want(v.scope === undefined, 'params.scope: only with id'),
+      ]),
+      ...want(v.params === undefined || isObj(v.params), 'params.params: expected an object'),
+      ...want(v.dur === undefined || (isNum(v.dur) && v.dur > 0 && v.dur <= MAX_SECONDS), `params.dur: expected seconds in (0, ${MAX_SECONDS}]`),
+    ];
+  }),
+};
+
+export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Problems } = {
+  'presets.list': (r) => shape(r, 'result', ['presets', 'problems', 'notes'], [], (v) => [
+    ...checkList(v.presets, 'result.presets', checkSummary),
+    ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
+  ]),
+  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], (v) => [
+    ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+    ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
+  ]),
+  'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
+    ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
+    ...strList(v.problems, 'result.problems'),
+  ]),
+};
+
+// =======================================================================================
+// Build (docs/rpc.md "Build"): reading one element of the open talk, and adding image bytes
+// to its assets/. talk.compose joins this section later. Fixtures: tests/rpc/build/, checked
+// by build-protocol.test.ts. These are not in METHOD_NAMES; their failures are EditFailed
+// with a data.code (no-element, unsupported-image, unsafe-svg, unsafe-asset-dir).
+// =======================================================================================
+
+export interface ElementParams {
+  /** An element id in some scene file, without '#'. */
+  id: string;
+}
+/** A talk.json build step whose sel names the element or one of its descendants. */
+export interface ElementBuild {
+  /** `chapter.beat`. */
+  beat: string;
+  /** Index of the step in that beat's builds. */
+  index: number;
+  step: { sel: string; [key: string]: unknown };
+}
+export interface ElementResult {
+  /** Talk-relative scene file holding the element. */
+  scene: string;
+  /** Id of that scene's root element. */
+  root: string;
+  /** The element's outerHTML as written in the scene file. */
+  html: string;
+  /** The element's id and its descendants' ids, in document order. */
+  ids: string[];
+  /** Its data-made value: made in the app, by Claude, or by hand (null). */
+  made: 'app' | 'claude' | null;
+  builds: ElementBuild[];
+}
+
+export interface AssetsAddParams {
+  /** The original file name, used for the slug only; never read as a path. */
+  name: string;
+  /** The file's bytes, base64. The app reads the file the person chose. */
+  data: string;
+}
+export interface AssetsAddResult {
+  /** Talk-relative: assets/<slug>-<sha8>.<ext>. */
+  path: string;
+  /** Natural size in CSS pixels (an SVG may give fractions). */
+  width: number;
+  height: number;
+  /** The same bytes were already there; nothing was written. */
+  existed: boolean;
+}
+
+export interface BuildMethods {
+  'talk.element': { params: ElementParams; result: ElementResult };
+  'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
+}
+export type BuildMethodName = keyof BuildMethods;
+export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add'];
+
+const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+// Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** The 20 MB decoded cap of an added asset. */
+export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
+const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
+const base64 = (v: unknown) =>
+  typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
+const elementId = (v: unknown) => typeof v === 'string' && ELEMENT_ID.test(v);
+const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
+const posNum = (v: unknown) => isNum(v) && v > 0;
+const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
+  ...strs(b, ['beat'], at),
+  ...want(isInt(b.index) && b.index >= 0, `${at}.index: expected an index`),
+  ...(isObj(b.step) ? want(typeof b.step.sel === 'string', `${at}.step.sel: expected a string`) : [`${at}.step: expected an object`]),
+]);
+
+export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
+  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
+  'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
+    ...want(fileName(v.name), "params.name: expected a file name without '/'"),
+    ...want(base64(v.data), 'params.data: expected base64 of at most 20 MB'),
+  ]),
+};
+
+export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
+  'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
+    ...strs(v, ['scene', 'root', 'html'], 'result'),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
+    ...checkList(v.builds, 'result.builds', checkElementBuild),
+  ]),
+  'assets.add': (r) => shape(r, 'result', ['path', 'width', 'height', 'existed'], [], (v) => [
+    ...want(typeof v.path === 'string' && /^assets\/[^/]+$/.test(v.path) && !v.path.includes('..'), 'result.path: expected assets/<file>'),
+    ...want(posNum(v.width), 'result.width: expected a positive number'),
+    ...want(posNum(v.height), 'result.height: expected a positive number'),
+    ...want(typeof v.existed === 'boolean', 'result.existed: expected a boolean'),
+  ]),
 };

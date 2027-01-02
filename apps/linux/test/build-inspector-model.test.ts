@@ -1,0 +1,340 @@
+// The Fill & Border model (theme tokens, setStyle mapping, the opacity rule), the Timing rows
+// and preset picker, and the controller's talk.element fetch on selection.
+import { describe, expect, it } from 'vitest';
+import type { ElementBuild, ElementResult } from '@sage/app-core/build-protocol';
+import type { CanvasObject } from '@sage/app-core/inspector-canvas';
+import type { SpineChapter } from '@sage/app-core/inspector';
+import {
+  THEME_TOKENS, delayToCommit, fillBorderFromPaint, fillBorderFromStyle, fillBorderStyle, opacityAllowed, timingLockHint, timingModel, tokenOf,
+} from '../src/renderer/src/thumbs/inspector-model.ts';
+import { isElementId } from '../src/shared/element-id.ts';
+import { knownPresets, presetChoices, type PresetCardView } from '../src/shared/state/animations.ts';
+import { initialState, type AppState } from '../src/shared/state.ts';
+import { Store } from '../src/main/state/store.ts';
+import { BuildController, type BuildControllerOptions } from '../src/main/build/controller.ts';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
+
+/**
+ * The hooks the element fetch never calls, as refusing stubs: later building steps add them to
+ * BuildControllerOptions as required, and a spread is not checked for extra properties here.
+ */
+const unusedHooks = {
+  compose: () => Promise.reject(new Error('unused')),
+  composeInsert: () => Promise.reject(new Error('unused')),
+  composeDuplicate: () => Promise.reject(new Error('unused')),
+  clipboard: undefined as never,
+  activeRoot: async () => null,
+  saveText: async () => {},
+  selectAfterReload: () => () => {},
+  apply: async () => undefined,
+  spine: () => undefined,
+};
+
+/** A controller for the element fetch tests, with only the options they use. */
+function fetchController(o: Pick<BuildControllerOptions, 'store' | 'editable' | 'element' | 'log'>): BuildController {
+  return new BuildController({ ...unusedHooks, ...o });
+}
+
+const build = (sel: string, effect = 'in'): ElementBuild => ({ beat: 'ch.b', index: 0, step: { sel, effect } });
+
+describe('theme tokens', () => {
+  it('lists the talk.css colour tokens in order', () => {
+    // Act
+    const names = THEME_TOKENS.map((t) => t.name);
+    // Assert
+    expect(names).toStrictEqual(['--panel', '--bg', '--ink', '--ink-2', '--ink-3', '--line', '--a1', '--a2', '--a3']);
+    expect(THEME_TOKENS[6]!.value).toBe('var(--a1)');
+  });
+
+  it('finds the token a value names', () => {
+    // Act and Assert
+    expect(tokenOf('var(--a2)')?.name).toBe('--a2');
+    expect(tokenOf(' var( --ink-3 ) ')?.name).toBe('--ink-3');
+    expect(tokenOf('var(--android)')).toBeUndefined();
+    expect(tokenOf('#0a84ff')).toBeUndefined();
+  });
+});
+
+describe('fill and border values', () => {
+  it('maps a change to setStyle args', () => {
+    // Act
+    const style = fillBorderStyle({ fill: 'var(--a1)', borderWidth: 2, borderStyle: 'dashed', borderColor: '#ff0000', radius: 12, opacity: 0.5 });
+    // Assert
+    expect(style).toStrictEqual({
+      background: 'var(--a1)', borderWidth: 2, borderStyle: 'dashed', borderColor: '#ff0000', borderRadius: 12, opacity: 0.5,
+    });
+  });
+
+  it('maps only the keys that changed, and null clears one', () => {
+    // Act and Assert
+    expect(fillBorderStyle({ radius: 4 })).toStrictEqual({ borderRadius: 4 });
+    expect(fillBorderStyle({ fill: null })).toStrictEqual({ background: null });
+  });
+
+  it('reads setStyle args back', () => {
+    // Act
+    const values = fillBorderFromStyle({ background: 'var(--a3)', borderRadius: 8, opacity: 1, color: '#000' });
+    // Assert
+    expect(values).toStrictEqual({ fill: 'var(--a3)', radius: 8, opacity: 1 });
+    expect(fillBorderStyle(values)).toStrictEqual({ background: 'var(--a3)', borderRadius: 8, opacity: 1 });
+  });
+
+  it('drops setStyle args of the wrong type', () => {
+    // Act
+    const values = fillBorderFromStyle({ background: 3, borderStyle: 'groove', borderRadius: '8', borderWidth: null, opacity: 0.5 });
+    // Assert
+    expect(values).toStrictEqual({ borderWidth: null, opacity: 0.5 });
+  });
+
+  it('reads the canvas paint, with an unknown border style as none', () => {
+    // Act
+    const values = fillBorderFromPaint({ fill: '#ffffff', borderWidth: 1, borderStyle: 'groove', borderColor: '#000000', radius: null, opacity: 0.8 });
+    // Assert
+    expect(values).toStrictEqual({ fill: '#ffffff', borderWidth: 1, borderStyle: 'none', borderColor: '#000000', radius: null, opacity: 0.8 });
+  });
+});
+
+describe('opacityAllowed', () => {
+  const info = (html: string) => ({ id: 'c5-eye', html });
+
+  it('refuses an element with data-a and no entrance of its own', () => {
+    // Arrange: a build on a descendant does not reveal the element itself.
+    const el = info('<div id="c5-eye" data-a style="left:1px">Hi</div>');
+    // Act and Assert
+    expect(opacityAllowed(el, [])).toBe(false);
+    expect(opacityAllowed(el, [build('#c5-eye .w')])).toBe(false);
+    expect(opacityAllowed(el, [build('#c5-eye', 'out')])).toBe(false);
+  });
+
+  it('allows an element with data-a and an entrance', () => {
+    // Act and Assert
+    expect(opacityAllowed(info('<div id="c5-eye" data-a>Hi</div>'), [build('#c5-eye')])).toBe(true);
+    expect(opacityAllowed(info('<div data-a="" id="c5-eye">Hi</div>'), [build('#x, #c5-eye', 'show')])).toBe(true);
+    expect(opacityAllowed(info('<p id="c5-eye" data-a>Hi</p>'), [build('#c5-eye', 'words')])).toBe(true);
+  });
+
+  it('allows an element without data-a', () => {
+    // Act and Assert
+    expect(opacityAllowed(info('<div id="c5-eye" data-align="x">Hi <span data-a>w</span></div>'), [])).toBe(true);
+    expect(opacityAllowed(info('<div id="c5-eye" title="see data-a">Hi</div>'), [])).toBe(true);
+  });
+
+  it('finds data-a after a quoted value holding ">", and in any case', () => {
+    // Act and Assert
+    expect(opacityAllowed(info('<div id="c5-eye" title="1 > 0" data-a>Hi</div>'), [])).toBe(false);
+    expect(opacityAllowed(info("<div title='a>b' data-a id=\"c5-eye\">Hi</div>"), [])).toBe(false);
+    expect(opacityAllowed(info('<div id="c5-eye" DATA-A>Hi</div>'), [])).toBe(false);
+    expect(opacityAllowed(info('<div id="c5-eye" Data-A="">Hi</div>'), [])).toBe(false);
+  });
+});
+
+describe('BuildController element fetch', () => {
+  const result = (id: string): ElementResult => ({ scene: 'scenes/a.html', root: 'c5', html: `<div id="${id}"></div>`, ids: [id], made: null, builds: [] });
+  const selected = (id: string) => ({ id } as CanvasObject);
+
+  function setup() {
+    const store = new Store<AppState>(initialState);
+    const pending = new Map<string, (r: ElementResult) => void>();
+    const element = (id: string) => new Promise<ElementResult>((resolve) => { pending.set(id, resolve); });
+    const ctl = fetchController({ store, editable: () => true, element });
+    return { store, pending, ctl };
+  }
+
+  it('stores the selected element', async () => {
+    // Arrange
+    const { store, pending, ctl } = setup();
+    store.patch('editing', { selection: selected('a') });
+    // Act
+    const done = ctl.loadElement('a');
+    pending.get('a')!(result('a'));
+    await done;
+    // Assert
+    expect(store.state.editing.element?.ids).toStrictEqual(['a']);
+  });
+
+  it('drops a fetch that a newer selection overtook', async () => {
+    // Arrange
+    const { store, pending, ctl } = setup();
+    store.patch('editing', { selection: selected('a') });
+    const first = ctl.loadElement('a');
+    store.patch('editing', { selection: selected('b') });
+    const second = ctl.loadElement('b');
+    // Act: the newer answer arrives first, the older one after it.
+    pending.get('b')!(result('b'));
+    await second;
+    pending.get('a')!(result('a'));
+    await first;
+    // Assert
+    expect(store.state.editing.element?.ids).toStrictEqual(['b']);
+  });
+
+  it('logs an unexpected failure but not a missing element', async () => {
+    // Arrange
+    const store = new Store<AppState>(initialState);
+    const logged: string[] = [];
+    const failures: Record<string, Error> = {
+      gone: new SidecarError({ kind: 'remote', error: { code: ErrorCode.editFailed, message: 'no element gone' } }),
+      drift: new Error('result.ids: expected an array'),
+    };
+    const element = (id: string) => Promise.reject(failures[id]!);
+    const ctl = fetchController({ store, editable: () => true, element, log: (t) => logged.push(t) });
+    // Act
+    store.patch('editing', { selection: selected('gone') });
+    await ctl.loadElement('gone');
+    store.patch('editing', { selection: selected('drift') });
+    await ctl.loadElement('drift');
+    // Assert
+    expect(store.state.editing.element).toBeNull();
+    expect(logged).toStrictEqual(['build: talk.element drift failed: result.ids: expected an array']);
+  });
+
+  it('clears the element when the selection goes', async () => {
+    // Arrange
+    const { store, pending, ctl } = setup();
+    store.patch('editing', { selection: selected('a') });
+    const done = ctl.loadElement('a');
+    pending.get('a')!(result('a'));
+    await done;
+    // Act
+    store.patch('editing', { selection: null });
+    await ctl.loadElement(null);
+    // Assert
+    expect(store.state.editing.element).toBeNull();
+  });
+
+  it('refetches when the document changes under the same selection', async () => {
+    // Arrange
+    const store = new Store<AppState>(initialState);
+    const asked: string[] = [];
+    const element = async (id: string) => { asked.push(id); return result(id); };
+    const ctl = fetchController({ store, editable: () => true, element });
+    const stop = ctl.watchSelection();
+    store.patch('editing', { selection: selected('a') });
+    store.flush();
+    // Act: a rebuild replaces the document; a playback tick does not.
+    store.patch('playback', { t: 1 });
+    store.flush();
+    store.patch('document', { diagnostics: [] });
+    store.flush();
+    await Promise.resolve();
+    stop();
+    // Assert
+    expect(asked).toStrictEqual(['a', 'a']);
+    expect(store.state.editing.element?.ids).toStrictEqual(['a']);
+  });
+});
+
+const preset = (id: string, category: string, scope: PresetCardView['scope'] = 'builtin'): PresetCardView => ({
+  id, name: id.replace('-', ' '), category, scope, description: null,
+});
+const CATALOG: readonly PresetCardView[] = [
+  preset('fly-in', 'entrance'), preset('fade-out', 'exit'), preset('pulse', 'emphasis'),
+  preset('zoom-in', 'entrance', 'library'), preset('fly-in', 'entrance', 'talk'),
+];
+
+describe('preset picker', () => {
+  it('offers only the presets of one category, a talk preset shadowing its namesake', () => {
+    // Act
+    const entrances = presetChoices(CATALOG, 'entrance');
+    const exits = presetChoices(CATALOG, 'exit');
+    // Assert
+    expect(entrances.map((p) => [p.id, p.scope])).toStrictEqual([['fly-in', 'talk']]);
+    expect(exits.map((p) => p.id)).toStrictEqual(['fade-out']);
+  });
+
+  it('resolves the catalog by id, the talk scope winning', () => {
+    // Act
+    const known = knownPresets([preset('x', 'entrance', 'talk'), preset('x', 'exit', 'builtin')]);
+    // Assert
+    expect([...known]).toStrictEqual([['x', 'entrance']]);
+  });
+
+  it('leaves out a library preset, which core cannot play until it is copied into the talk', () => {
+    // Act
+    const known = knownPresets(CATALOG);
+    // Assert
+    expect(known.has('zoom-in')).toBe(false);
+    expect(presetChoices(CATALOG, 'entrance').some((p) => p.id === 'zoom-in')).toBe(false);
+  });
+
+  it('never lets a library preset shadow the built-in with its id', () => {
+    // Act
+    const known = knownPresets([preset('fly-in', 'entrance'), preset('fly-in', 'exit', 'library')]);
+    // Assert
+    expect(known.get('fly-in')).toBe('entrance');
+    expect(presetChoices([preset('fly-in', 'entrance'), preset('fly-in', 'exit', 'library')], 'exit')).toStrictEqual([]);
+  });
+});
+
+describe('timingModel', () => {
+  const chapters: SpineChapter[] = [{
+    id: 'ch', label: 'Ch', beats: [
+      { id: 'a', label: 'A', builds: [{ sel: '#p', preset: 'fly-in', t: 0.4 }, { sel: '#q', effect: 'in' }] },
+      { id: 'b', label: 'B', builds: [{ sel: '#p', effect: 'out' }, { sel: '#p', preset: 'pulse' }] },
+    ],
+  }];
+
+  it('reads where an element appears and leaves from the spine and catalog', () => {
+    // Act
+    const m = timingModel(chapters, 'p', knownPresets(CATALOG));
+    // Assert
+    expect(m.appears).toStrictEqual({ beat: 'ch.a', t: 0.4, relative: false, preset: 'fly-in', label: 'fly-in' });
+    expect(m.leaves).toStrictEqual({ beat: 'ch.b', t: null, relative: false, preset: null, label: 'Disappear' });
+    expect(m.count).toBe(3);
+    expect(m.unknown).toBe(false);
+    expect([m.appearsLocked, m.leavesLocked]).toStrictEqual([false, false]);
+    expect(m.beats).toStrictEqual([{ ref: 'ch.a', label: 'Ch: A' }, { ref: 'ch.b', label: 'Ch: B' }]);
+  });
+
+  it('finds no entrance in a preset step the catalog does not know', () => {
+    // Act
+    const m = timingModel(chapters, 'p', new Map());
+    // Assert
+    expect(m.appears).toBeNull();
+    expect(m.leaves?.beat).toBe('ch.b');
+    expect(m.unknown).toBe(true);
+    // Only the side whose step cannot be found is locked.
+    expect([m.appearsLocked, m.leavesLocked]).toStrictEqual([true, false]);
+  });
+
+  it('marks a delay that counts from the previous step', () => {
+    // Arrange
+    const withPrev: SpineChapter[] = [{ id: 'ch', label: 'Ch', beats: [{ id: 'a', label: 'A', builds: [
+      { sel: '#q', effect: 'in', t: 1 }, { sel: '#p', effect: 'in', start: 'with', t: 0.5 }] }] }];
+    // Act and Assert
+    expect(timingModel(withPrev, 'p', new Map()).appears?.relative).toBe(true);
+    expect(timingModel(withPrev, 'q', new Map()).appears?.relative).toBe(false);
+  });
+
+  it('clamps a typed delay as main does and skips one that changes nothing', () => {
+    // Act and Assert
+    expect(delayToCommit(0.4, -1)).toBe(0);
+    expect(delayToCommit(0.4, 90)).toBe(60);
+    expect(delayToCommit(null, -1)).toBeNull();
+    expect(delayToCommit(0, -1)).toBeNull();
+    expect(delayToCommit(60, 90)).toBeNull();
+    expect(delayToCommit(null, 1.5)).toBe(1.5);
+  });
+
+  it('blames a catalog that is loading or failed before an unknown preset', () => {
+    // Act and Assert
+    expect(timingLockHint({ loading: true, status: null })).toMatch(/Loading presets/);
+    expect(timingLockHint({ loading: false, status: 'Sidecar is down' })).toMatch(/did not load \(Sidecar is down\); reload/);
+    expect(timingLockHint({ loading: false, status: null })).toMatch(/catalog does not know/);
+  });
+
+  it('has no rows without a spine or for an element nothing builds', () => {
+    // Act and Assert
+    expect(timingModel(null, 'p', new Map())).toStrictEqual({
+      appears: null, leaves: null, count: 0, unknown: false, appearsLocked: false, leavesLocked: false, beats: [],
+    });
+    expect(timingModel(chapters, 'r', new Map()).count).toBe(0);
+  });
+
+  it('shows Timing only for the element ids build.timing accepts', () => {
+    // Act and Assert
+    expect(['p', '_a-1'].map(isElementId)).toStrictEqual([true, true]);
+    expect(['1a', 'a b', '.c', ''].map(isElementId)).toStrictEqual([false, false, false, false]);
+  });
+});
