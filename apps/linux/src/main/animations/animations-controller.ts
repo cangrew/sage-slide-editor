@@ -59,8 +59,8 @@ export function installAnimationPreview(app: App): void {
 async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, isCurrent: () => boolean): Promise<void> {
   const bridge = app.canvas.overlay;
   const client = app.sidecar.current?.client;
-  if (!bridge || !client) return;
-  if (!app.editing.editable) return endPreview(app); // a hover while playing or presenting plays nothing
+  // A hover while playing or presenting, or with no sidecar, plays nothing.
+  if (!bridge || !client || !app.editing.editable) return endPreview(app);
   const result = await expandForPreview(client, m);
   if (!isCurrent()) return;
   if (typeof result === 'string') {
@@ -68,8 +68,12 @@ async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, i
     return endPreview(app);
   }
   status.accepted();
+  const previewing = { target: m.target, presetId: m.preset };
+  app.editing.expectPreview(previewing); // the canvas's 'playing' sets it too, whatever the IPC order
   const started = await bridge.preview(m.target, result, m.loop ?? false);
-  if (isCurrent()) app.store.patch('animations', { previewing: started ? { target: m.target, presetId: m.preset } : null });
+  if (!isCurrent()) return;
+  if (!started) status.refuse(`${m.preset} cannot be previewed on this element`);
+  app.store.patch('animations', { previewing: started ? previewing : null });
 }
 
 async function endPreview(app: App): Promise<void> {
