@@ -13,7 +13,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ClaudeNotification } from '@sage/app-core/claude-protocol';
-import { edit as talkEdit, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
+import { edit as talkEdit, revert as talkRevert, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
 import { presetService } from '@sage/app-core/preset-protocol';
 import { setupCheck } from '@sage/app-core/setup-protocol';
 import { SidecarLocator } from '@sage/app-core/sidecar-locator';
@@ -42,6 +42,8 @@ const PULSE_JS = 'return Math.max(1, ...document.getElementById(id).getAnimation
 const CLAUDE_PRESET = 'selftest-claude-swing';
 const CLAUDE_BASE = 'fly-in';
 const CLAUDE_TURN = 902;
+/** The longest talk_preset_save's child (tsx compiling the sidecar's tools first) may run. */
+const PRESET_SAVE_TIMEOUT_MS = 120_000;
 /** talk_preset_save's handler given only what it reads (talk.json) and an edit answered over stdio. */
 const PRESET_SAVE_JS = String.raw`
 import { readFileSync } from 'node:fs';
@@ -146,15 +148,18 @@ async function claudePresetStep(app: App, ctx: SelfTestContext, copy: string, lo
   const claude = claudeOf(app);
   if (!ctx.check(!!client && !!claude, 'animations: a sidecar and a Claude pane for talk_preset_save') || !client || !claude) return;
   const file = join(copy, 'talk.json');
-  const bytes = () => readFileSync(file, 'utf8');
+  const bytes = () => readFileSync(file);
   const before = bytes();
   const { doc } = await presetService(client).getPreset({ id: CLAUDE_BASE, scope: 'builtin' });
-  const { reply, writes } = await presetSave(app, file, { ...doc, id: CLAUDE_PRESET, name: 'Self-test Swing' }, (op) => talkEdit(client, op));
+  const { reply, writes } = await presetSave(app, file, { ...doc, id: CLAUDE_PRESET, name: 'Self-test Swing' }, (op) => talkEdit(client, op), log);
   log.push(`claude preset: ${reply}`);
-  const stored = (JSON.parse(bytes()) as { presets?: Record<string, { made?: unknown }> }).presets?.[CLAUDE_PRESET];
+  const stored = (JSON.parse(bytes().toString('utf8')) as { presets?: Record<string, { made?: unknown }> }).presets?.[CLAUDE_PRESET];
   const written = writes[0];
   if (!ctx.check(writes.length === 1 && stored?.made === 'claude',
-    `animations: talk_preset_save put ${CLAUDE_PRESET} in talk.json made ${String(stored?.made)} (${reply})`) || !written) return;
+    `animations: talk_preset_save put ${CLAUDE_PRESET} in talk.json made ${String(stored?.made)} (${reply})`) || !written) {
+    await undoWrites(client, writes, log);
+    return;
+  }
 
   claude.notification(ClaudeNotification.turn, { turn: CLAUDE_TURN, files: written.changed, beats: [], elements: [], inverse: written.inverse });
   await app.dispatch({ type: 'animations.reload' });
@@ -167,7 +172,7 @@ async function claudePresetStep(app: App, ctx: SelfTestContext, copy: string, lo
   await app.dispatch({ type: 'claude.turnRevert', turn: CLAUDE_TURN });
   await app.dispatch({ type: 'animations.reload' });
   const gone = await waitFor(10, () => !shown() && !app.store.state.animations.newFromClaude.includes(CLAUDE_PRESET));
-  const same = bytes() === before;
+  const same = bytes().equals(before);
   log.push(`claude preset revert: talk.json ${same ? 'equal' : 'differs'}, turn ${turn()}`);
   ctx.check(same && gone && turn() === 'reverted',
     `animations: Revert on Claude's turn removed ${CLAUDE_PRESET} byte for byte (talk.json ${same ? 'equal' : 'differs'}, ${gone ? 'gone' : 'still listed'})`);
@@ -179,21 +184,51 @@ async function claudePresetStep(app: App, ctx: SelfTestContext, copy: string, lo
  * not bundle) in the checkout's node: each edit it makes arrives as a line, is applied with apply
  * and its result written back; the last line is the tool's reply.
  */
-async function presetSave(app: App, talkJson: string, preset: unknown, apply: (op: EditOp) => Promise<EditResult>): Promise<{ reply: string; writes: EditResult[] }> {
+async function presetSave(app: App, talkJson: string, preset: unknown, apply: (op: EditOp) => Promise<EditResult>, log: string[]): Promise<{ reply: string; writes: EditResult[] }> {
   const repo = SidecarLocator.repoRoot(app.locator), node = SidecarLocator.node(app.locator);
   if (!repo || !node) return { reply: 'no checkout or node to run the handler in', writes: [] };
   const child = spawn(node, ['--import', 'tsx', '--input-type=module', '-e', PRESET_SAVE_JS, talkJson, JSON.stringify(preset)],
-    { cwd: join(repo, 'packages/sidecar'), stdio: ['pipe', 'pipe', 'inherit'] });
+    { cwd: join(repo, 'packages/sidecar'), stdio: ['pipe', 'pipe', 'inherit'], signal: AbortSignal.timeout(PRESET_SAVE_TIMEOUT_MS) });
+  const exited = new Promise<string>((done) => {
+    child.once('error', (e) => done(String(e)));
+    child.once('close', (code, signal) => done(`exit ${signal ?? code}`));
+  });
+  child.stdin.on('error', (e) => log.push(`claude preset: handler stdin ${String(e)}`));
   const writes: EditResult[] = [];
-  let reply = 'the handler gave no reply';
-  for await (const line of createInterface({ input: child.stdout })) {
-    const msg = JSON.parse(line) as { edit?: EditOp; reply?: { content: { text: string }[]; isError?: boolean } };
-    if (msg.reply) reply = `${msg.reply.isError ? 'error: ' : ''}${msg.reply.content.map((c) => c.text).join(' ').replace(/\s+/g, ' ')}`;
-    if (!msg.edit) continue;
-    const answer = await apply(msg.edit).then((result) => { writes.push(result); return { result }; }, (e: unknown) => ({ error: String(e) }));
-    child.stdin.write(`${JSON.stringify(answer)}\n`);
+  let reply: string | undefined;
+  try {
+    for await (const line of createInterface({ input: child.stdout })) {
+      const msg = parseLine(line);
+      if (!msg) { log.push(`claude preset: skipped handler output ${line.slice(0, 200)}`); continue; }
+      if (msg.reply) reply = `${msg.reply.isError ? 'error: ' : ''}${msg.reply.content.map((c) => c.text).join(' ').replace(/\s+/g, ' ')}`;
+      if (!msg.edit) continue;
+      const answer = await apply(msg.edit).then((result) => { writes.push(result); return { result }; }, (e: unknown) => ({ error: String(e) }));
+      child.stdin.write(`${JSON.stringify(answer)}\n`);
+    }
+  } finally {
+    child.stdin.end();
+    child.kill();
   }
-  return { reply, writes };
+  return { reply: reply ?? `the handler gave no reply (${await exited})`, writes };
+}
+
+type HandlerLine = { edit?: EditOp; reply?: { content: { text: string }[]; isError?: boolean } };
+
+/** One line of the handler's stdout as a message, or undefined for anything else it printed. */
+function parseLine(line: string): HandlerLine | undefined {
+  try {
+    const msg: unknown = JSON.parse(line);
+    return msg !== null && typeof msg === 'object' ? msg as HandlerLine : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reverts the handler's writes, newest first, so a failed check leaves the copy as it was. */
+async function undoWrites(client: Parameters<typeof talkRevert>[0], writes: EditResult[], log: string[]): Promise<void> {
+  for (const w of [...writes].reverse()) {
+    await talkRevert(client, w.inverse).catch((e: unknown) => log.push(`claude preset: reverting a write failed: ${String(e)}`));
+  }
 }
 
 /** A Pulse preview at the hold plays and then leaves #d4c-out with its own style. */
