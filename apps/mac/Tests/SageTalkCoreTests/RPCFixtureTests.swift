@@ -109,6 +109,35 @@ enum RPCFixtures {
         #expect(seen == Set(EditOp.allNames))
     }
 
+    @Test func batchDecodeRefusesABlankTitle() throws {
+        let hold = #"{"op":"setHold","args":{"ref":"a.b","hold":1}}"#
+        let batch = { (title: String) in Data(#"{"op":"batch","args":{"title":"\#(title)","ops":[\#(hold)]}}"#.utf8) }
+        #expect(try JSONDecoder().decode(EditOp.self, from: batch("Group")) == .batch(title: "Group", ops: [.setHold(ref: "a.b", hold: 1)]))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("")) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("  ")) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch("\\uFEFF")) }
+        #expect(try JSONDecoder().decode(EditOp.self, from: batch("\\u0085")) == .batch(title: "\u{0085}", ops: [.setHold(ref: "a.b", hold: 1)]))
+    }
+
+    @Test func batchDecodeRefusesAnEmptyOrOversizedOpList() throws {
+        let hold = #"{"op":"setHold","args":{"ref":"a.b","hold":1}}"#
+        let batch = { (count: Int) in
+            Data(#"{"op":"batch","args":{"title":"G","ops":[\#(Array(repeating: hold, count: count).joined(separator: ","))]}}"#.utf8)
+        }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch(0)) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: batch(EditOp.maxBatchOps + 1)) }
+        let full = try JSONDecoder().decode(EditOp.self, from: batch(EditOp.maxBatchOps))
+        #expect(full == .batch(title: "G", ops: Array(repeating: .setHold(ref: "a.b", hold: 1), count: EditOp.maxBatchOps)))
+    }
+
+    @Test func pasteDecodeRefusesAnUnknownMaker() throws {
+        let paste = { (made: String) in
+            Data(#"{"op":"pasteElement","args":{"id":"pz","root":"c5","html":"<div></div>","dx":0,"dy":0,"made":"\#(made)"}}"#.utf8)
+        }
+        #expect(try JSONDecoder().decode(EditOp.self, from: paste("claude")) == .pasteElement(id: "pz", root: "c5", html: "<div></div>", dx: 0, dy: 0, made: .claude))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: paste("robot")) }
+    }
+
     @Test func editOpsKeepExplicitNulls() throws {
         let op = EditOp.setStyle(id: "a", style: StyleArgs(left: .set(.px(10)), fontSize: .remove))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
@@ -116,6 +145,11 @@ enum RPCFixtures {
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(json.utf8)) == op)
         let hold = String(decoding: try JSONEncoder().encode(EditOp.setHold(ref: "a.b", hold: nil)), as: UTF8.self)
         #expect(hold.contains(#""hold":null"#))
+        let clear = EditOp.setBuilds(ref: "a.b", builds: nil)
+        let builds = String(decoding: try JSONEncoder().encode(clear), as: UTF8.self)
+        #expect(builds.contains(#""builds":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
+        #expect(clear.title == "Timing")
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
@@ -131,6 +165,16 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(color: .set(.css("red")))).title == "Text Color")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(textAlign: .set(.css("left")))).title == "Alignment")
         #expect(EditOp.setStyle(id: "a", style: .px(left: 1, top: 2)).title == "Move")
+        #expect(EditOp.setArrow(id: "a", from: ArrowPoint(x: 0, y: 0), to: ArrowPoint(x: 9, y: 9)).title == "Edit Arrow")
+    }
+
+    @Test func insertElementArrowDecodesTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.insertElement-arrow.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let arrow = InsertElementArgs.Arrow(from: ArrowPoint(x: 200, y: 300), to: ArrowPoint(x: 600, y: 300), head: "both", width: 4)
+        #expect(op == .insertElement(InsertElementArgs(kind: .arrow, root: "c5", id: "c5-arrow", arrow: arrow, made: .claude)))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""arrow":"#) && !json.contains(#""box""#))
     }
 
     @Test func parseErrorKeepsNullId() throws {
