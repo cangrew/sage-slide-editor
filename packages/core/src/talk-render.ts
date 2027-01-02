@@ -5,6 +5,10 @@
 //                           clause). Typical causes: a later beat's first opacity animation
 //                           starts from a visible keyframe and fills backwards, or a theme
 //                           rule overrides `[data-a] { opacity: 0 }`.
+//   connector-stale (warning) a connector path's d no longer meets its elements: it differs
+//                           from the route SageCanvas.wires.routeOf draws for it now (an element
+//                           was moved or resized by hand). Checked once per chapter, at its first
+//                           hold, with canvas.js from the engine folder; skipped when it is missing.
 //
 // At each hold the page is seeked (@sage/render), every `[data-a]` element under the stage
 // whose effective opacity (own times every ancestor's) exceeds 0.05, that is displayed and
@@ -14,7 +18,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compileTalk } from './compile.ts';
+import { compileTalk, defaultEngineDir } from './compile.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { sceneElements } from './html.ts';
 import type { LoadedTalk } from './load.ts';
@@ -74,15 +78,22 @@ export function firstTouch(rec: Recording): Map<string, number> {
   return m;
 }
 
+type IdLocation = { file: string; text: string; offset: number };
+
+/** Where each id lives in the sources (its first element), for a precise location. */
+function idLocations(talk: LoadedTalk): Map<string, IdLocation> {
+  const where = new Map<string, IdLocation>();
+  const files = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene ?? null];
+  for (const f of files) if (f) for (const el of sceneElements(f.text)) if (el.id && !where.has(el.id)) where.set(el.id, { file: f.path, text: f.text, offset: el.loc.startOffset });
+  return where;
+}
+
 /** The ghost-visible check against a loaded film. One diagnostic per element (its first hold). */
 export async function ghostVisible(talk: LoadedTalk, rec: Recording, film: FrameProbe): Promise<Diagnostic[]> {
   const touch = firstTouch(rec);
   const D: (Diagnostic & { holds: number })[] = [];
   const seen = new Map<string, Diagnostic & { holds: number }>();
-  // where an id lives in the sources, for a precise location
-  const where = new Map<string, { file: string; text: string; offset: number }>();
-  const files = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene ?? null];
-  for (const f of files) if (f) for (const el of sceneElements(f.text)) if (el.id && !where.has(el.id)) where.set(el.id, { file: f.path, text: f.text, offset: el.loc.startOffset });
+  const where = idLocations(talk);
   for (const h of film.holds()) {
     await film.seek(h.at);
     for (const v of await film.evaluate(visibleDataA, GHOST_OPACITY)) {
@@ -96,6 +107,63 @@ export async function ghostVisible(talk: LoadedTalk, rec: Recording, film: Frame
     }
   }
   return D.map(({ holds, ...d }) => (holds > 1 ? { ...d, message: `${d.message}; visible at ${holds} holds` } : d));
+}
+
+/** How far (a connector's user units) a number in d may sit from its route before it counts as stale. */
+export const STALE_TOLERANCE = 0.5;
+
+export interface StaleWire { key: string; id: string | null; d: string; route: string }
+
+/** Runs in the page (with SageCanvas loaded): rendered connectors under the stage whose d differs from their route. */
+function staleWires(tolerance: number): StaleWire[] {
+  const stage = document.querySelector('.stage');
+  const wires = (window as unknown as { SageCanvas?: { wires: { routeOf(p: SVGPathElement): string | null } } }).SageCanvas?.wires;
+  if (!stage || !wires) return [];
+  const tokens = (d: string) => d.match(/[a-df-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? [];
+  const same = (a: string, b: string) => {
+    const x = tokens(a), y = tokens(b);
+    return x.length === y.length && x.every((t, i) => (/^[a-z]$/i.test(t) ? t === y[i] : Math.abs(+t - +y[i]!) <= tolerance));
+  };
+  const key = (el: Element) => {
+    const parts: string[] = [];
+    for (let e: Element | null = el; e && e !== stage; e = e.parentElement) {
+      if (e.id) return ['#' + e.id, ...parts].join('/');
+      const p: Element | null = e.parentElement;
+      parts.unshift(String(p ? Array.prototype.indexOf.call(p.children, e) : 0));
+    }
+    return ['', ...parts].join('/');
+  };
+  const out: StaleWire[] = [];
+  for (const p of stage.querySelectorAll<SVGPathElement>('path[data-from], path[data-to]')) {
+    const route = wires.routeOf(p), d = p.getAttribute('d') ?? '';
+    if (route !== null && !same(d, route)) out.push({ key: key(p), id: p.id || null, d, route });
+  }
+  return out;
+}
+
+/** canvas.js from the engine folder, or null when it is missing. */
+export function canvasSource(engineDir: string = defaultEngineDir()): string | null {
+  const file = path.join(engineDir, 'canvas.js');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+
+/** The connector-stale check: loads canvas.js into the film, then checks each chapter at its first hold. One warning per connector. */
+export async function connectorStale(talk: LoadedTalk, film: FrameProbe, canvas: string): Promise<Diagnostic[]> {
+  await film.evaluate((src) => { if (!('SageCanvas' in window)) (0, eval)(src); }, canvas);
+  const where = idLocations(talk), seen = new Set<string>(), D: Diagnostic[] = [];
+  const holds = film.holds();
+  for (const c of talk.spine?.chapters ?? []) {
+    const h = holds.find((x) => x.id?.startsWith(`${c.id}.`));
+    if (!h) continue;
+    await film.seek(h.at);
+    for (const w of await film.evaluate(staleWires, STALE_TOLERANCE)) {
+      if (seen.has(w.key)) continue;
+      seen.add(w.key);
+      const name = w.id ? `#${w.id}` : `the connector at ${w.key || '(stage)'}`;
+      D.push(diag('connector-stale', 'warning', `${name} no longer meets its elements: d is "${w.d}", its route is "${w.route}"`, { ...(w.id ? where.get(w.id) ?? {} : {}), beat: h.id }));
+    }
+  }
+  return D;
 }
 
 export interface RenderValidateOptions { public?: boolean }
@@ -123,6 +191,8 @@ export async function validateRendered(talk: LoadedTalk, opts: RenderValidateOpt
     const film = await openFilm(html);
     try {
       const D = await ghostVisible(talk, rec, film);
+      const canvas = canvasSource();
+      if (canvas !== null) D.push(...(await connectorStale(talk, film, canvas)));
       for (const e of film.errors()) D.push(diag('render-page-error', 'error', `the film threw in the browser: ${e.split('\n')[0]}`, {}));
       return D;
     } finally { await film.close(); }

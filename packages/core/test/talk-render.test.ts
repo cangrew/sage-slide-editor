@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.ts';
+import { DEFAULT_ENGINE_DIR } from '../src/compile.ts';
 import { loadTalk } from '../src/load.ts';
 import { elementKey } from '../src/record.ts';
 import { validateRendered } from '../src/talk-render.ts';
@@ -72,6 +73,35 @@ describe('ghost-visible', () => {
     expect(await validateRendered(t)).toEqual([]);
     expect(await validateRendered(t, { public: true })).toEqual([]);
   }, 120_000);
+});
+
+/** Two boxes and a straight connector from #p's right to #q's left, drawn for #q at left `qx`. */
+const wired = (qx: number) => `<div class="scene" id="s">${A}
+<div id="p" style="position:absolute;left:100px;top:100px;width:100px;height:100px"></div>
+<div id="q" style="position:absolute;left:${qx}px;top:100px;width:100px;height:100px"></div>
+<svg style="position:absolute;left:0;top:0" width="1920" height="1080" viewBox="0 0 1920 1080"><path id="w" d="M 200 150 L 400 150" data-from="p" data-from-anchor="right" data-to="q" data-to-anchor="left" stroke="black"/></svg></div>`;
+
+describe('connector-stale', () => {
+  it('one warning when a connected element has moved', async () => {
+    const ds = await check(talk(wired(500)));
+    expect(ds).toMatchObject([{ code: 'connector-stale', severity: 'warning', file: 'scenes/c.html', line: 4, beat: 'c.x', message: '#w no longer meets its elements: d is "M 200 150 L 400 150", its route is "M 200 150 L 500 150"' }]);
+  }, 60_000);
+
+  it('none when unmodified', async () => {
+    expect(await check(talk(wired(400)))).toEqual([]);
+  }, 60_000);
+
+  it('skipped when canvas.js is missing from the engine folder', async () => {
+    const engine = fs.mkdtempSync(path.join(os.tmpdir(), 'talkc-engine-'));
+    tmps.push(engine);
+    fs.cpSync(DEFAULT_ENGINE_DIR, engine, { recursive: true });
+    fs.rmSync(path.join(engine, 'canvas.js'));
+    const was = process.env.SAGE_ENGINE_DIR;
+    process.env.SAGE_ENGINE_DIR = engine;
+    try { expect(await check(talk(wired(500)))).toEqual([]); } finally {
+      if (was === undefined) delete process.env.SAGE_ENGINE_DIR; else process.env.SAGE_ENGINE_DIR = was;
+    }
+  }, 60_000);
 });
 
 describe('talkc validate --render', () => {
