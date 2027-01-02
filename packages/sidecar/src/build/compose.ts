@@ -227,11 +227,11 @@ export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app',
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
-/** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
-export function composeAt(root: string, intent: ComposeIntent): ComposeResult | ComposeDeleteResult {
+/** talk.compose against the talk on disk, with made 'app' over RPC ('claude' from Claude's tools); refusals are EditFailed. */
+export function composeAt(root: string, intent: ComposeIntent, o: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return intent.intent === 'delete' ? compose(talk, intent) : compose(talk, intent); } catch (e) {
+  try { return intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }

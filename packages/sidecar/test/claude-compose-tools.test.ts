@@ -1,0 +1,103 @@
+// talk_compose (F5.11): Claude's insert, delete and duplicate intents run the GUI's compose in
+// process with made 'claude', then talk.edit as Claude; an image comes from assets/ or is copied in.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { composeAt } from '../src/build/compose.ts';
+import { addAsset } from '../src/build/assets.ts';
+import type { FrameRenderer } from '../src/claude/frames.ts';
+import { talkTools, type ToolContext } from '../src/claude/tools.ts';
+import { applyEdit } from '../src/edit.ts';
+import type { EditParams, EditResult } from '../src/protocol.ts';
+import { tempTalk } from './helpers.ts';
+
+const noFrames: FrameRenderer = { render: async () => ({ errors: [] }), close: async () => {} };
+const fail = async (): Promise<never> => { throw new Error('not used'); };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
+let cleanups: (() => void)[] = [];
+afterEach(() => { cleanups.forEach((c) => c()); cleanups = []; vi.restoreAllMocks(); });
+
+function talk() {
+  const t = tempTalk();
+  cleanups.push(t.cleanup);
+  return t.root;
+}
+
+const edited = (root: string) => async (p: EditParams): Promise<EditResult> => ({ ...applyEdit(root, null, p, 'claude'), ok: true, diagnostics: [] });
+
+function composeTool(root: string, dirs: string[] = []) {
+  const host = {
+    root, kind: 'beatFormat' as const,
+    computedEdit: async (_m: string, _f: readonly string[], _make: unknown, bins: readonly { rel: string; content: Buffer }[] = []) => {
+      for (const b of bins) { fs.mkdirSync(path.dirname(path.join(root, b.rel)), { recursive: true }); fs.writeFileSync(path.join(root, b.rel), b.content); }
+      return { inverse: { patches: [], digests: {} }, changed: bins.map((b) => b.rel), ok: true, diagnostics: [] } as EditResult;
+    },
+  };
+  const ctx: ToolContext = {
+    talkRoot: root, layout: fail, build: fail, materials: () => ({ dirs, entries: [], diagnostics: [] }),
+    app: { state: fail, goto: fail }, frames: noFrames, edit: edited(root), addAsset: (p) => addAsset(host, p, 'claude'),
+  };
+  const tool = talkTools(ctx).find((t) => t.name === 'talk_compose')!;
+  return async (args: Record<string, unknown>) => {
+    const r = await tool.handler(args);
+    return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
+  };
+}
+
+const read = (root: string, f: string) => fs.readFileSync(path.join(root, f), 'utf8');
+
+describe('talk_compose', () => {
+  it('duplicate bytes equal the GUI composite apart from data-made', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const mine = talk(), gui = talk();
+    const r = await composeTool(mine)({ intent: 'duplicate', ids: ['c5-eye'] });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain('#c5-x-box-0000');
+    const composed = composeAt(gui, { intent: 'duplicate', ids: ['c5-eye'] });
+    applyEdit(gui, null, composed.op as EditParams);
+    for (const f of ['scenes/tools.html', 'talk.json']) {
+      expect(read(mine, f).replaceAll('data-made="claude"', 'data-made="app"'), f).toBe(read(gui, f));
+    }
+    expect(read(mine, 'scenes/tools.html')).toContain('data-made="claude"');
+  });
+
+  it('inserts and deletes through compose, reporting the ids and the beat', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const root = talk(), run = composeTool(root);
+    const ins = await run({ intent: 'insert', kind: 'text', beat: 'tools.d4c', text: 'Hi' });
+    expect(ins.text.split('\n')[0]).toBe('Inserted #c5-x-text-0000 at beat tools.d4c.');
+    const del = await run({ intent: 'delete', ids: ['c5-x-text-0000'] });
+    expect(del.isError, del.text).toBe(false);
+    expect(read(root, 'scenes/tools.html')).not.toContain('c5-x-text-0000');
+  });
+
+  it('an image from materials is copied; a path outside readRoots and a symlink escape are refused', async () => {
+    const root = talk(), mats = path.join(path.dirname(root), 'paper'), out = path.join(path.dirname(root), 'elsewhere');
+    fs.mkdirSync(mats); fs.mkdirSync(out);
+    fs.writeFileSync(path.join(mats, 'fig.png'), PNG);
+    fs.writeFileSync(path.join(out, 'secret.png'), PNG);
+    fs.symlinkSync(path.join(out, 'secret.png'), path.join(mats, 'link.png'));
+    const run = composeTool(root, [mats]);
+    const ok = await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', from: path.join(mats, 'fig.png') });
+    expect(ok.isError, ok.text).toBe(false);
+    const copied = fs.readdirSync(path.join(root, 'assets')).find((f) => f.startsWith('fig-'));
+    expect(copied).toBeDefined();
+    expect(read(root, 'scenes/tools.html')).toContain(`assets/${copied}`);
+    for (const from of [path.join(out, 'secret.png'), path.join(mats, 'link.png')]) {
+      const r = await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', from });
+      expect(r, from).toEqual({ isError: true, text: expect.stringContaining('outside the talk and its materials') });
+    }
+    const bad = await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', src: '../elsewhere/secret.png' });
+    expect(bad).toEqual({ isError: true, text: expect.stringContaining('an existing assets/ file') });
+  });
+
+  it('an unknown intent is refused', async () => {
+    const root = talk(), before = read(root, 'scenes/tools.html');
+    for (const intent of ['id', 'move', undefined]) {
+      const r = await composeTool(root)({ intent, root: 'c5', kind: 'box' });
+      expect(r).toEqual({ isError: true, text: expect.stringMatching(/^intent: expected insert, delete or duplicate/) });
+    }
+    expect(read(root, 'scenes/tools.html')).toBe(before);
+  });
+});
