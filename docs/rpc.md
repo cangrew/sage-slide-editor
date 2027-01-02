@@ -194,9 +194,12 @@ interface EditResult {
 | `moveBeat` | `{ref, chapter, index}` (index after removal); across chapters the registration moves and is renamed |
 | `setHold` | `{ref, hold: number \| null}` (`null`: auto hold) |
 | `setNotes` | `{ref, notes: string \| null}` |
+| `setBuilds` | `{ref, builds: step[] \| null}`: replaces the beat's `builds` array in talk.json (formatting kept); `null` removes the member. Each step is an object with a string `sel`, a number `t` (0 or more; may be left out when `start` is `with` or `after`) and exactly one of `effect` or `preset`, passing core `checkBuildStep` with no errors; every number in the step must be finite; other keys are kept. A bad step refuses the edit (InvalidParams), never the file. Undo title `Timing` |
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
+| `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`) |
+| `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
   `#id`. `scene` names it explicitly. An id that only exists in generated DOM is EditFailed
@@ -229,7 +232,28 @@ interface EditResult {
 | -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
 
-Fixtures: `talk.edit.request.<op>[-variant].json` (one per op), `talk.edit.response[.variant].json`,
+### Batch
+
+`batch` applies its `ops` in order, each against the talk as the earlier steps left it (in
+memory: nothing is written until every step succeeds), across scene files, `talk.json` and
+motion files. It returns one inverse over every touched file, so one undo takes the whole batch
+back; `title` is the undo menu's name for it and must not be empty or whitespace only
+(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too, and
+all three count blank by JS `String.prototype.trim`). The params checker reports a bad step at
+`params.args.ops[i]`. A step that fails is EditFailed with its message prefixed `step i` (from
+1) and the step's own `data.code`; these are refused with codes:
+
+- `batch-nested`: a step is itself a batch (also InvalidParams at the checker)
+- `batch-op`: a `stretchBeat` step
+- `batch-address`: a step whose element `id` is an element address (give it an id first);
+  steps without an element id, or whose id is not an address, pass
+- `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
+  schema and the Swift decoder refuse it too)
+
+The runtime-text guard records the talk once per batch, and again only after a step changed a
+motion file.
+
+Fixtures: `talk.edit.request.<op>[-variant].json` (one per op; `insertElement-claude` carries `made: 'claude'`), `talk.edit.response[.variant].json`,
 `talk.revert.{request,response}.json`, `talk.built.notification.edit.json`,
 `error.edit-failed.json`, `error.edit-conflict.json`.
 
@@ -410,6 +434,27 @@ All four methods run in the request queue, one at a time with builds and edits.
 | -32020 | PublishFailed | The public cut or the build failed. `data.diagnostics` |
 | -32021 | NotPublished | `site.stage`: `build/public/<slug>.html` does not exist. `data.path` |
 | -32022 | SiteFailed | Not a repository's top folder, a version-control command failed, a YAML file does not parse, nothing to commit |
+
+## Motion (Direct Building E2)
+
+The single feed of JS and build motion rows for the Animation pane, Timing locks and Claude. Its
+own section of `protocol.ts` (`MotionMethods`, `Cue`, `CuesResult`); fixtures in
+`tests/rpc/motion/`, checked by `motion-protocol.test.ts`. There is no Swift
+client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, UnsupportedForKind, InvalidParams |
+
+- A `Cue` is core's `TalkCue`: `{beat, origin: 'js'|'build', build?, method, sel, key?, file?,
+  range?, count, calls, start, end, targets, loc?, beatLoc?, lock, editable, opts, t, dur,
+  opacity}`. JS rows carry `key`, `file` and `range` (the call site); build rows carry `build`,
+  the step's index. `start` and `end` are beat-relative, null when the row never ran. `lock` is
+  null or one of loop, conditional, helper, absolute, computed, unparsed.
+- `ref` keeps one beat's rows, `target` the rows that animate that element key.
+- `digests` holds the sha256 of the talk's motion files by talk-relative path, and must cover
+  every file a row's `range` points into, so a later edit can tell the rows are stale. Nothing
+  is written.
 
 ## Themes and fonts
 
