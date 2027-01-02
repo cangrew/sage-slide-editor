@@ -52,8 +52,11 @@ export function primaryFamily(css: string): string {
   return name === '' ? 'Font' : name;
 }
 
-/** How Claude's last turn touched an element: it made the element, or it changed one already there. */
-export type TurnChangeKind = 'added' | 'changed';
+/**
+ * How Claude's last turn touched an element. The wire only says who made the element (its data-made
+ * value), not whether this turn created it, so 'claudeMade' means the turn changed an element Claude made.
+ */
+export type TurnChangeKind = 'claudeMade' | 'changed';
 
 export interface TurnNote {
   turn: number;
@@ -67,8 +70,10 @@ export function turnNote(turn: LastTurnView | null, id: string): TurnNote | unde
   if (turn?.status !== 'review') return undefined;
   const el = turn.elements.find((e) => e.id === id);
   if (!el) return undefined;
-  const kind: TurnChangeKind = el.made === 'claude' ? 'added' : 'changed';
-  const where = el.beat === undefined ? '' : `${kind === 'added' ? ' to' : ' in'} ${el.beat}`;
-  const text = `Claude ${kind} this element${where} in its last turn.`;
+  const kind: TurnChangeKind = el.made === 'claude' ? 'claudeMade' : 'changed';
+  const where = el.beat === undefined ? '' : ` in ${el.beat}`;
+  const text = kind === 'claudeMade'
+    ? `Claude changed this element it made${where === '' ? '' : `,${where},`} in its last turn.`
+    : `Claude changed this element${where} in its last turn.`;
   return { turn: turn.turn, kind, ...(el.beat !== undefined ? { beat: el.beat } : {}), text };
 }

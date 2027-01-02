@@ -49,16 +49,21 @@ describe('turnNote', () => {
     elements: [{ id: 'c5-new', beat: 'line.title', made: 'claude' }, { id: 'c5-eye', beat: 'line.title', made: 'app' }, { id: 'loose' }],
   };
 
-  it('says Claude added an element it made and changed one it did not, with the beat when known', () => {
+  it('says Claude changed an element it made or one it did not, with the beat when known', () => {
     // Act
     const notes = ['c5-new', 'c5-eye', 'loose'].map((id) => turnNote(turn, id));
 
     // Assert
     expect(notes).toEqual([
-      { turn: 4, kind: 'added', beat: 'line.title', text: 'Claude added this element to line.title in its last turn.' },
+      { turn: 4, kind: 'claudeMade', beat: 'line.title', text: 'Claude changed this element it made, in line.title, in its last turn.' },
       { turn: 4, kind: 'changed', beat: 'line.title', text: 'Claude changed this element in line.title in its last turn.' },
       { turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.' },
     ]);
+  });
+
+  it('names an element Claude made without a beat', () => {
+    const loose: LastTurnView = { ...turn, elements: [{ id: 'mine', made: 'claude' }] };
+    expect(turnNote(loose, 'mine')?.text).toBe('Claude changed this element it made in its last turn.');
   });
 
   it('shows no note for an element the turn left alone or a turn no longer under review', () => {
