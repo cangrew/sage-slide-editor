@@ -117,7 +117,10 @@ export async function ghostVisible(talk: LoadedTalk, rec: Recording, film: Frame
 /** How far (a connector's user units) a number in d may sit from its route before it counts as stale. */
 export const STALE_TOLERANCE = 0.5;
 
-export interface StaleWire { key: string; id: string | null; d: string; route: string; isStale: boolean }
+/** A head path naming a connector (data-head-of), with its d redrawn on the connector's route (null when it cannot be). */
+export interface WireHead { id: string | null; d: string | null }
+
+export interface StaleWire { key: string; id: string | null; d: string; route: string; isStale: boolean; heads: WireHead[] }
 
 /** The longest d or route a connector-stale message quotes. */
 export const WIRE_TEXT_MAX = 120;
@@ -132,11 +135,11 @@ export function wireText(s: string): string {
  * Runs in the page (with SageCanvas loaded): cancels every animation under the stage with a transform
  * keyframe (the next seek revives it), so the connectors and their elements are at rest, then returns the
  * rendered connectors inside one of the root ids (all of them for null), each with its d, its route and
- * whether they differ.
+ * whether they differ, and its heads redrawn on the route (their width kept).
  */
 function staleWires({ tolerance, roots }: { tolerance: number; roots: string[] | null }): StaleWire[] {
   const stage = document.querySelector('.stage');
-  const wires = (window as unknown as { SageCanvas?: { wires: { routeOf(p: SVGPathElement): string | null } } }).SageCanvas?.wires;
+  const wires = (window as unknown as { SageCanvas?: { wires: { routeOf(p: SVGPathElement): string | null; headPath(d: string, end?: string, size?: number): string | null } } }).SageCanvas?.wires;
   if (!stage || !wires) return [];
   const tokens = (d: string) => d.match(/[a-df-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? [];
   const same = (a: string, b: string) => {
@@ -158,11 +161,16 @@ function staleWires({ tolerance, roots }: { tolerance: number; roots: string[] |
     for (let e: Element | null = el; e && e !== stage; e = e.parentElement) if (roots.includes(e.id)) return true;
     return false;
   };
+  const head = (h: SVGPathElement, route: string): WireHead => {
+    const n = (h.getAttribute('d')?.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? []).map(Number), size = Math.hypot(n[2]! - n[4]!, n[3]! - n[5]!);
+    try { return { id: h.id || null, d: wires.headPath(route, h.getAttribute('data-head') ?? 'to', size > 0 ? size : undefined) }; } catch { return { id: h.id || null, d: null }; }
+  };
+  const headsOf = (id: string, route: string) => [...stage.querySelectorAll<SVGPathElement>('path[data-head-of]')].filter((h) => h.getAttribute('data-head-of') === id).map((h) => head(h, route));
   const out: StaleWire[] = [];
   for (const p of stage.querySelectorAll<SVGPathElement>('path[data-from], path[data-to]')) {
     if (!inRoots(p)) continue;
     const route = wires.routeOf(p), d = p.getAttribute('d') ?? '';
-    if (route !== null) out.push({ key: key(p), id: p.id || null, d, route, isStale: !same(d, route) });
+    if (route !== null) out.push({ key: key(p), id: p.id || null, d, route, isStale: !same(d, route), heads: p.id ? headsOf(p.id, route) : [] });
   }
   return out;
 }
@@ -190,14 +198,14 @@ async function loadCanvas(film: FrameProbe, canvas: string): Promise<string | nu
 const rootIds = (f: SourceFile | null): string[] => (f ? sceneElements(f.text).flatMap((e) => (e.parent === -1 && e.id ? [e.id] : [])) : []);
 
 /**
- * The connector-stale check: loads canvas.js into the film, then judges each chapter's connectors at its
- * first hold (the layers file's with the first chapter's), and any left over (under a root without an id)
- * at the first hold. One warning per connector.
+ * Loads canvas.js into the film, then collects each chapter's connectors at its first hold (the layers
+ * file's with the first chapter's), and any left over (under a root without an id) at the first hold,
+ * each once with the hold it was judged at. A string says why the check cannot run.
  */
-export async function connectorStale(talk: LoadedTalk, film: FrameProbe, canvas: string): Promise<Diagnostic[]> {
+async function collectWires(talk: LoadedTalk, film: FrameProbe, canvas: string): Promise<(StaleWire & { beat?: string })[] | string> {
   const skipped = await loadCanvas(film, canvas);
-  if (skipped !== null) return [diag('connector-check-skipped', 'warning', `connectors were not checked: ${skipped}`)];
-  const where = idLocations(talk), seen = new Set<string>(), D: Diagnostic[] = [];
+  if (skipped !== null) return skipped;
+  const seen = new Set<string>(), out: (StaleWire & { beat?: string })[] = [];
   const holds = film.holds();
   const passes = [
     ...talk.chapters.map((c, i) => ({ hold: holds.find((x) => x.id?.startsWith(`${c.id}.`)), roots: [...(i === 0 ? rootIds(talk.layers) : []), ...rootIds(c.scene)] })),
@@ -209,15 +217,57 @@ export async function connectorStale(talk: LoadedTalk, film: FrameProbe, canvas:
     for (const w of await film.evaluate(staleWires, { tolerance: STALE_TOLERANCE, roots })) {
       if (seen.has(w.key)) continue;
       seen.add(w.key);
-      if (!w.isStale) continue;
-      const name = w.id ? `#${w.id}` : `the connector at ${w.key || '(stage)'}`;
-      D.push(diag('connector-stale', 'warning', `${name} no longer meets its elements: d is "${wireText(w.d)}", its route is "${wireText(w.route)}"`, { ...(w.id ? where.get(w.id) ?? {} : {}), ...(roots && hold.id ? { beat: hold.id } : {}) }));
+      out.push({ ...w, ...(roots && hold.id ? { beat: hold.id } : {}) });
     }
   }
-  return D;
+  return out;
+}
+
+/** The connector-stale check: one warning per connector whose d differs from its route. */
+export async function connectorStale(talk: LoadedTalk, film: FrameProbe, canvas: string): Promise<Diagnostic[]> {
+  const wires = await collectWires(talk, film, canvas);
+  if (typeof wires === 'string') return [diag('connector-check-skipped', 'warning', `connectors were not checked: ${wires}`)];
+  const where = idLocations(talk);
+  return wires.filter((w) => w.isStale).map((w) => {
+    const name = w.id ? `#${w.id}` : `the connector at ${w.key || '(stage)'}`;
+    return diag('connector-stale', 'warning', `${name} no longer meets its elements: d is "${wireText(w.d)}", its route is "${wireText(w.route)}"`, { ...(w.id ? where.get(w.id) ?? {} : {}), ...(w.beat ? { beat: w.beat } : {}) });
+  });
+}
+
+/** A stale connector and the source file that holds its id (null when it has no id there). */
+export interface StaleConnector { wire: StaleWire; file: SourceFile | null }
+
+/** What staleConnectors found: the build's diagnostics when it failed, or why the check could not run. */
+export type StaleResult = { ok: true; stale: StaleConnector[] } | { ok: false; diagnostics: Diagnostic[] };
+
+/** Builds the talk, renders it, and lists its stale connectors with their source files (for talkc reroute). */
+export async function staleConnectors(talk: LoadedTalk): Promise<StaleResult> {
+  if (!talk.spine || !talk.dir) return { ok: false, diagnostics: talk.diagnostics };
+  const canvas = canvasSource();
+  if (canvas === null) return { ok: false, diagnostics: [diag('connector-check-skipped', 'error', 'canvas.js is missing from the engine folder')] };
+  const r = await withFilm(talk, {}, async (film) => collectWires(talk, film, canvas));
+  if (!r.ok) return r;
+  if (typeof r.value === 'string') return { ok: false, diagnostics: [diag('connector-check-skipped', 'error', `connectors were not checked: ${r.value}`)] };
+  const files = [talk.layers, ...talk.chapters.map((c) => c.scene)].filter((f): f is SourceFile => f !== null);
+  const fileOf = (id: string | null) => (id ? files.find((f) => sceneElements(f.text).some((e) => e.id === id)) ?? null : null);
+  return { ok: true, stale: r.value.filter((w) => w.isStale).map(({ beat: _, ...wire }) => ({ wire, file: fileOf(wire.id) })) };
 }
 
 export interface RenderValidateOptions { public?: boolean }
+
+type FilmResult<T> = { ok: true; value: T } | { ok: false; diagnostics: Diagnostic[] };
+
+/** Builds the talk (or its public file) into a temporary folder and runs `use` on it in headless Chromium. */
+async function withFilm<T>(talk: LoadedTalk, opts: RenderValidateOptions, use: (film: FrameProbe & { errors(): string[] }) => Promise<T>): Promise<FilmResult<T>> {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'talkc-render-'));
+  try {
+    const r = opts.public ? publishTalk(talk.dir!, { outDir: tmp, slug: 'public' }) : compileTalk(talk.dir!, { outDir: tmp });
+    if (!r.ok) return { ok: false, diagnostics: opts.public ? r.diagnostics.filter((d) => d.severity === 'error') : r.diagnostics };
+    const { openFilm } = await import('@sage/render');
+    const film = await openFilm(r.outFile!);
+    try { return { ok: true, value: await use(film) }; } finally { await film.close(); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
 
 /**
  * Build the talk (or its public file) into a temporary folder, open it in headless Chromium and
@@ -225,27 +275,12 @@ export interface RenderValidateOptions { public?: boolean }
  */
 export async function validateRendered(talk: LoadedTalk, opts: RenderValidateOptions = {}): Promise<Diagnostic[]> {
   if (!talk.spine || !talk.dir) return [];
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'talkc-render-'));
-  try {
-    let html: string;
-    if (opts.public) {
-      const r = publishTalk(talk.dir, { outDir: tmp, slug: 'public' });
-      if (!r.ok) return r.diagnostics.filter((d) => d.severity === 'error');
-      html = r.outFile!;
-    } else {
-      const r = compileTalk(talk.dir, { outDir: tmp });
-      if (!r.ok) return r.diagnostics;
-      html = r.outFile!;
-    }
-    const rec = recordTalk(talk, opts);
-    const { openFilm } = await import('@sage/render');
-    const film = await openFilm(html);
-    try {
-      const D = await ghostVisible(talk, rec, film);
-      const canvas = canvasSource();
-      if (canvas !== null) D.push(...(await connectorStale(talk, film, canvas)));
-      for (const e of film.errors()) D.push(diag('render-page-error', 'error', `the film threw in the browser: ${e.split('\n')[0]}`, {}));
-      return D;
-    } finally { await film.close(); }
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  const r = await withFilm(talk, opts, async (film) => {
+    const D = await ghostVisible(talk, recordTalk(talk, opts), film);
+    const canvas = canvasSource();
+    if (canvas !== null) D.push(...(await connectorStale(talk, film, canvas)));
+    for (const e of film.errors()) D.push(diag('render-page-error', 'error', `the film threw in the browser: ${e.split('\n')[0]}`, {}));
+    return D;
+  });
+  return r.ok ? r.value : r.diagnostics;
 }
