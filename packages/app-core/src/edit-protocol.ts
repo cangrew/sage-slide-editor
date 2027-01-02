@@ -32,11 +32,14 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'batch',
+  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'pasteElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
 export const MAX_BATCH_OPS = 200;
+/** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
+export const MAX_PASTE_HTML = 256 * 1024;
+const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
@@ -76,6 +79,7 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
   })),
+  op('pasteElement', z.object({ id: str, root: str, html: pasteHtml, dx: z.number(), dy: z.number(), made: opt(z.enum(['app', 'claude'])) })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -147,15 +151,15 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, deleteElement, reorderElement) edits: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, deleteElement, reorderElement) edits, an id or an address; pasteElement's new id. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'deleteElement' || e.op === 'reorderElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', pasteElement: 'Paste',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */

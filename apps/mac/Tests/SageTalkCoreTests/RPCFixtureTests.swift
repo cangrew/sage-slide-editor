@@ -130,6 +130,14 @@ enum RPCFixtures {
         #expect(full == .batch(title: "G", ops: Array(repeating: .setHold(ref: "a.b", hold: 1), count: EditOp.maxBatchOps)))
     }
 
+    @Test func pasteDecodeRefusesAnUnknownMaker() throws {
+        let paste = { (made: String) in
+            Data(#"{"op":"pasteElement","args":{"id":"pz","root":"c5","html":"<div></div>","dx":0,"dy":0,"made":"\#(made)"}}"#.utf8)
+        }
+        #expect(try JSONDecoder().decode(EditOp.self, from: paste("claude")) == .pasteElement(id: "pz", root: "c5", html: "<div></div>", dx: 0, dy: 0, made: .claude))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: paste("robot")) }
+    }
+
     @Test func editOpsKeepExplicitNulls() throws {
         let op = EditOp.setStyle(id: "a", style: StyleArgs(left: .set(.px(10)), fontSize: .remove))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)

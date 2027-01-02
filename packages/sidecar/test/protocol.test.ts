@@ -91,6 +91,13 @@ describe('editing fixtures', () => {
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });
+  it('cap pasteElement html at 256 KB', () => {
+    const check = paramCheckers['talk.edit'];
+    const paste = (html: string) => ({ op: 'pasteElement', args: { id: 'p', root: 'c5', html, dx: 0, dy: 0 } });
+    expect(check(paste('<div></div>'))).toEqual([]);
+    expect(check(paste('x'.repeat(256 * 1024 + 1)))).toEqual(['params.args.html: expected a string of at most 256 KB']);
+    expect(check({ ...paste('<b></b>'), args: { ...paste('<b></b>').args, made: 'robot' } })).toEqual(["params.args.made: expected 'app' or 'claude'"]);
+  });
   it('check each batch step and refuse nesting and empty ops', () => {
     const check = paramCheckers['talk.edit'];
     const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } };
