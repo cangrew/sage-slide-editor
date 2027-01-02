@@ -109,8 +109,67 @@
 
   // The inline opacity a build keeps: entrances and emphasis end there instead of at 1.
   const inlineOp = (el) => { const v = parseFloat(el.style.opacity); return Number.isFinite(v) ? v : 1; };
-  const scaleKf = (kf, op) => kf.map((k) => (typeof k.opacity === 'number' ? { ...k, opacity: k.opacity * op } : k));
   const isScaled = (c) => (c.kind === 'entrance' || c.kind === 'emphasis') && (c.rel || []).includes('opacity');
+
+  // rel rotate and scale (A3.9), as canvas.js previews them (B7.1): a z rotation adds to the
+  // inline rotate, a scale multiplies the inline scale. A call composes a property only when
+  // every keyframe value of it parses; one that does not (calc(), var()) plays it absolute.
+  const NUM = '[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?';
+  const ANGLE = new RegExp(`^(?:z\\s+|0\\s+0\\s+1\\s+)?(${NUM})(deg|turn|rad|grad)$`, 'i');
+  const FACTOR = new RegExp(`^(${NUM})(%?)$`, 'i');
+  const DEG = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
+  const degrees = (v) => {
+    const s = String(v).trim();
+    if (s === 'none') return 0;
+    const m = ANGLE.exec(s);
+    return m ? Number(m[1]) * DEG[m[2].toLowerCase()] : NaN;
+  };
+  const factor = (tok) => { const m = FACTOR.exec(tok); return m ? Number(m[1]) / (m[2] ? 100 : 1) : NaN; };
+  const scales = (v) => {
+    const s = String(v).trim();
+    if (s === 'none') return [1];
+    const n = s ? s.split(/\s+/).map(factor) : [];
+    return n.length <= 3 && n.every(Number.isFinite) ? n : [];
+  };
+  const mulScale = (a, b) => {
+    const at = (n, i) => (n.length === 1 && i < 2 ? n[0] : n[i] ?? 1);
+    return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => at(a, i) * at(b, i)).join(' ');
+  };
+
+  // Which of rotate and scale one call composes: rel lists it, the call is an anim (draw and
+  // type never play those keyframes) and every keyframe value of it parses.
+  function relProps(c) {
+    const rel = c.fn === 'anim' ? c.rel || [] : [];
+    const parses = (p, ok) => rel.includes(p) && (c.kf || []).every((k) => k[p] === undefined || ok(k[p]));
+    return {
+      rotate: parses('rotate', (v) => Number.isFinite(degrees(v))),
+      scale: parses('scale', (v) => scales(v).length > 0),
+    };
+  }
+
+  // What one element's keyframes compose with: op 1, rotate 0 and scale null change nothing.
+  function staticOf(el, c, props) {
+    const rotate = props.rotate ? degrees(el.style.rotate) : NaN;
+    const scale = props.scale ? scales(el.style.scale) : [];
+    return {
+      op: isScaled(c) ? inlineOp(el) : 1,
+      rotate: Number.isFinite(rotate) ? rotate : 0,
+      scale: scale.some((n) => n !== 1) ? scale : null,
+    };
+  }
+  const isNeutral = (st) => st.op === 1 && st.rotate === 0 && !st.scale;
+  const NEUTRAL = { op: 1, rotate: 0, scale: null };
+
+  function relKey(k, st) {
+    const out = { ...k };
+    if (st.op !== 1 && typeof k.opacity === 'number') out.opacity = k.opacity * st.op;
+    const b = k.rotate === undefined ? NaN : degrees(k.rotate);
+    if (st.rotate !== 0 && Number.isFinite(b)) out.rotate = `${st.rotate + b}deg`;
+    const s = k.scale === undefined ? [] : scales(k.scale);
+    if (st.scale && s.length) out.scale = mulScale(st.scale, s);
+    return out;
+  }
+  const relKf = (kf, st) => (isNeutral(st) ? kf : kf.map((k) => relKey(k, st)));
 
   // Only SVG geometry (path, line, ...) has a length to draw; T.draw throws on anything else.
   // The other matches still end the call at + dur, as the recorder counts every match.
@@ -121,17 +180,17 @@
   }
 
   // One lowered call through B. It plays once on the whole selector when the keyframes keep
-  // their values, else once per element at its own opacity with the stagger moved into t.
+  // their values, else once per element at its own static values with the stagger moved into t.
   function playCall(B, sel, t, c) {
-    const play = (s, at, op, timing) => {
+    const play = (s, at, st, timing) => {
       const o = { ...c.opts, dur: c.dur, ...timing };
-      const opt = op !== 1 ? { op } : {};
+      const opt = st.op !== 1 ? { op: st.op } : {};
       switch (c.fn) {
         case 'in': return B.in(s, at, { ...o, ...opt });
         case 'out': return B.out(s, at, o);
         case 'show': return B.show(s, at, opt);
         case 'hide': return B.hide(s, at);
-        case 'anim': return B.anim(s, at, c.dur, op !== 1 ? scaleKf(c.kf, op) : c.kf, timing);
+        case 'anim': return B.anim(s, at, c.dur, relKf(c.kf, st), timing);
         case 'draw': return drawCall(B, s, at, c);
         case 'type': return B.type(s, at, c.dur);
         case 'set': return B.set(s, at, c.opts || {});
@@ -140,8 +199,10 @@
     const stagger = c.stagger || 0;
     const timing = { ...(c.ease ? { ease: c.ease } : {}), ...(stagger ? { stagger } : {}) };
     const els = B.els(sel);
-    if (!isScaled(c) || els.every((el) => inlineOp(el) === 1)) return play(sel, t, 1, timing);
-    els.forEach((el, i) => play(el, t + i * stagger, inlineOp(el), { ...timing, stagger: 0 }));
+    const props = relProps(c);
+    const statics = els.map((el) => staticOf(el, c, props));
+    if (statics.every(isNeutral)) return play(sel, t, NEUTRAL, timing);
+    els.forEach((el, i) => play(el, t + i * stagger, statics[i], { ...timing, stagger: 0 }));
   }
 
   // A selector (or a preset's sub selector) that is not valid CSS skips its step, as in the recorder.
