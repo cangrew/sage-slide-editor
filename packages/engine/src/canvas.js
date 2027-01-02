@@ -32,7 +32,8 @@
 //   {type: 'rebind'}                                            an in-place edit replaced parts the
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
-//   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'svg-text-parts', 'svg-text-rotated': SVG text
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -61,6 +62,8 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// SVG text (editSvgText): an input over the text's client box retypes it live; Enter or a press
+// elsewhere commits one text message (the characters HTML-escaped), Escape restores it.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -72,6 +75,10 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
+  /** True when a 2D matrix only scales (positively) and translates: no rotation, skew or flip. */
+  const straight = (m) => Math.abs(m.b) + Math.abs(m.c) <= 1e-6 * (Math.abs(m.a) + Math.abs(m.d)) && m.a > 0 && m.d > 0;
+  /** Characters as HTML text: the setText html for typed plain text. */
+  const escapeText = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
@@ -90,6 +97,8 @@
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
+    /** The SVG text being retyped in the overlay input: {el, input, orig, start, size}; null when none. */
+    svgEdit: null,
     /** The key of the drawing (an svg) whose parts a click selects, under opts.diagram; null outside one. */
     scope: null,
     opts: null,
@@ -132,8 +141,7 @@
 
     disable() {
       if (!this.on) return;
-      this.flushNudge();
-      if (this.editing) this.commitText();
+      this.leaveText();
       for (const [target, type, fn] of this.listeners()) target.removeEventListener(type, fn, true);
       const T = window.T;
       if (T && this.prev) {
@@ -200,6 +208,7 @@
     leaveText() {
       this.flushNudge();
       if (this.editing) this.commitText();
+      if (this.svgEdit) this.commitSvgText();
     },
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
@@ -215,7 +224,7 @@
      * exists and shows, and report its state at the new time; otherwise clear it.
      */
     revalidate() {
-      if (!this.on || this.suspended || this.editing || this.drag) return;
+      if (!this.on || this.suspended || this.editing || this.svgEdit || this.drag) return;
       const s = this.scopeEl(); // an entered drawing that stopped showing is left, clearing its part
       if (this.scope && !(s && this.visible(s))) { this.exitScope(); this.select(null); return; }
       if (!this.sel) return;
@@ -517,7 +526,7 @@
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
-      if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      if (id !== this.sel) this.leaveText();
       this.sel = id;
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
@@ -591,17 +600,18 @@
     update() {
       const o = this.overlay;
       if (!o) return;
+      if (this.svgEdit) this.placeSvgInput(this.svgEdit);
       o.style.display = this.suspended ? 'none' : 'block';
       o.style.transform = this.stage.style.transform;
       const k = this.geom().k;
       o.style.setProperty('--sc-px', `${1 / k}px`);
       const el = this.el(this.sel), box = o.querySelector('.sc-box');
       const hs = o.querySelectorAll('.sc-h');
-      const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
+      const hv = this.hover && this.hover !== this.sel && !this.editing && !this.svgEdit && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
-      box.classList.toggle('sc-editing', !!this.editing);
+      box.classList.toggle('sc-editing', !!(this.editing || this.svgEdit));
       const show = this.movable(el) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
@@ -695,6 +705,7 @@
 
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
+      if (this.svgEdit) { if (e.target === this.svgEdit.input) return; this.commitSvgText(); }
       const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
@@ -890,13 +901,13 @@
 
     onClick(e) {
       // The engine advances on a stage click; while paused a click only selects.
-      if (this.suspended || this.editing?.el.contains(e.target)) return;
+      if (this.suspended || this.editing?.el.contains(e.target) || e.target === this.svgEdit?.input) return;
       if (this.inStage(e) || e.target?.closest?.('.sage-canvas-overlay')) { e.preventDefault(); e.stopPropagation(); }
     },
 
     /** A double-click goes straight to the deepest text under the pointer, with the word selected. */
     onDblClick(e) {
-      if (this.suspended || !this.inStage(e)) return;
+      if (this.suspended || !this.inStage(e) || e.target === this.svgEdit?.input) return;
       e.preventDefault();
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
@@ -979,6 +990,9 @@
 
     onKey(e) {
       if (this.suspended) return;
+      // the SVG text input takes every key the canvas leaves it, and the engine none of them
+      // (save the Enter that ends an IME composition, which the input keeps)
+      if (this.svgEdit) { if (!e.isComposing && e.keyCode !== 229 && this.key(e.key, { shift: e.shiftKey })) e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (e.metaKey || e.ctrlKey) {
         // Cmd-B/I/U format the text (the selected range while editing, else the whole object).
         const cmd = !e.altKey && !e.shiftKey && { b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()];
@@ -1002,6 +1016,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
+      if (this.svgEdit) return this.svgKey(name, shift);
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -1230,6 +1245,128 @@
         }
         t.replaceWith(f);
       }
+    },
+
+    // --- SVG text --------------------------------------------------------------------------
+
+    isSvgText(el) { return el instanceof SVGElement && (el.localName === 'text' || el.localName === 'tspan'); },
+    /**
+     * Why an SVG text cannot be retyped in place, or null: 'svg-text-parts' when it holds elements
+     * (tspans: each one is retyped by itself), 'svg-text-rotated' when the input could not lie over it.
+     */
+    svgTextRefusal(el) { return el.children.length ? 'svg-text-parts' : this.axisAligned(el) ? null : 'svg-text-rotated'; },
+    /**
+     * True when nothing between the element and the page rotates, skews or flips it: each
+     * ancestor's computed transform, rotate and scale, each SVG element's transform attribute,
+     * a text's per-glyph rotate attribute, and a textPath (the glyphs follow a curve).
+     */
+    axisAligned(el) {
+      for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+        if (n.localName === 'textPath' || (this.isSvgText(n) && /[1-9]/.test(n.getAttribute('rotate') ?? ''))) return false;
+        const cs = getComputedStyle(n);
+        if (cs.rotate && cs.rotate !== 'none' && parseFloat(cs.rotate) !== 0) return false;
+        if (cs.scale && cs.scale.includes('-')) return false;
+        if (cs.transform && cs.transform !== 'none' && !straight(new DOMMatrix(cs.transform))) return false;
+        const own = n.transform?.baseVal?.consolidate?.();
+        if (own && !straight(own.matrix)) return false;
+      }
+      return true;
+    },
+
+    /**
+     * Retypes the SVG text #id (a <text> or <tspan> holding only characters) in an input over its
+     * client box; the drawing follows the typing. Refuses (with a message) a text holding tspans
+     * and one that is not axis-aligned. True when the input is up.
+     */
+    editSvgText(id) {
+      const el = this.el(id);
+      if (!this.on || this.suspended || !el || !this.isSvgText(el) || !this.visible(el) || el.closest('defs')) return false;
+      if (this.svgEdit?.el === el) return true;
+      const reason = this.svgTextRefusal(el);
+      if (reason) { this.post({ type: 'refused', id: this.keyOf(el), reason }); return false; }
+      if (this.el(this.sel) !== el) this.select(this.keyOf(el));
+      this.leaveText();
+      const input = Object.assign(document.createElement('input'), { className: 'sc-svg-text', spellcheck: false, value: this.shownText(el) });
+      input.style.cssText = 'position:fixed;z-index:2147483647;box-sizing:border-box;margin:0;padding:0;border:0;' +
+        'outline:1px solid #0a84ff;background:rgba(255,255,255,0.92);color:#000;line-height:1';
+      const ed = { el, input, orig: el.textContent, start: input.value };
+      input.addEventListener('input', () => { el.textContent = input.value; this.update(); });
+      document.body.appendChild(input);
+      this.svgEdit = ed;
+      input.focus({ preventScroll: true });
+      input.select();
+      this.update();
+      this.post({ type: 'editing', id: this.keyOf(el) });
+      return true;
+    },
+
+    /**
+     * The text as the drawing shows it, since an input drops line breaks: those at the ends go,
+     * and one inside becomes a space with its neighbours (each its own space when white-space
+     * preserves them, as xml:space does).
+     */
+    shownText(el) {
+      const t = el.textContent;
+      if (/^(pre|break-spaces)/.test(getComputedStyle(el).whiteSpace)) return t.replace(/\r\n?|\n/g, ' ');
+      return t.replace(/^\s*[\r\n]\s*|\s*[\r\n]\s*$/g, '').replace(/\s*[\r\n]\s*/g, ' ');
+    },
+
+    /** Escape restores, Enter commits, and the arrows move (Shift: extend) the caret, which the Mac menu would take. */
+    svgKey(name, shift) {
+      if (name === 'Escape') { this.cancelSvgText(); return true; }
+      if (name === 'Enter') { this.commitSvgText(); return true; }
+      if (name !== 'ArrowLeft' && name !== 'ArrowRight') return false;
+      const i = this.svgEdit.input, d = name === 'ArrowLeft' ? -1 : 1, s = i.selectionStart, e = i.selectionEnd;
+      const back = i.selectionDirection === 'backward', anchor = back ? e : s;
+      const focus = !shift && s !== e ? (d < 0 ? s : e) : Math.max(0, Math.min(i.value.length, (back ? s : e) + d));
+      if (shift) i.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
+      else i.setSelectionRange(focus, focus);
+      return true;
+    },
+
+    /**
+     * Lays the input over the text's client box, at the font size the text is drawn at (its
+     * client height over its bbox height). An empty text is measured holding one character.
+     */
+    placeSvgInput(ed) {
+      const t = ed.el.textContent, empty = !t.trim();
+      if (empty) ed.el.textContent = 'x';
+      const b = ed.el.getBoundingClientRect(), bb = ed.el.getBBox?.(), cs = getComputedStyle(ed.el);
+      if (empty) ed.el.textContent = t;
+      const size = bb?.height ? parseFloat(cs.fontSize) * (b.height / bb.height) : 0;
+      Object.assign(ed.input.style, {
+        left: `${b.left}px`, top: `${b.top}px`, width: `${(empty ? 0 : b.width) + size}px`, height: `${b.height}px`,
+        fontSize: `${size}px`, fontFamily: cs.fontFamily, fontWeight: cs.fontWeight, fontStyle: cs.fontStyle,
+      });
+    },
+
+    /** Ends the SVG text edit: posts and returns the text message when the typing changed it, else null. */
+    commitSvgText() {
+      const ed = this.endSvgText();
+      if (!ed) return null;
+      const text = ed.input.value;
+      if (text === ed.start) return this.cancelSvgText(ed);
+      const msg = { type: 'text', id: this.keyOf(ed.el), html: escapeText(text) };
+      this.post(msg);
+      this.update();
+      return msg;
+    },
+
+    /** Ends the SVG text edit (or takes one just ended) and puts the text back as it was; null. */
+    cancelSvgText(ed = this.endSvgText()) {
+      if (!ed) return null;
+      if (ed.el.textContent !== ed.orig) ed.el.textContent = ed.orig;
+      this.update();
+      return null;
+    },
+
+    endSvgText() {
+      const ed = this.svgEdit;
+      if (!ed) return null;
+      this.svgEdit = null;
+      ed.input.remove();
+      this.post({ type: 'editing', id: null });
+      return ed;
     },
 
     onSelectionChange() {
