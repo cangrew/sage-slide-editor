@@ -62,22 +62,28 @@ function installPainter(app: App, run: (task: () => Promise<void>) => Promise<vo
     const painter = s.animations.painter;
     const targets = ids.filter((id) => id !== painter?.source);
     if (!painter || targets.length === 0) return; // painting onto the source alone does nothing
-    if (!painter.sticky) store.patch('animations', { painter: null });
-    void run(() => paint(app, status, painter.source, targets));
+    // A one-shot Painter is used up only by a paint that passes its checks: a refusal keeps it armed.
+    const disarm = () => { if (!painter.sticky) store.patch('animations', { painter: null }); };
+    run(() => paint(app, status, painter.source, targets, disarm)).catch((e) => status.refuse(describeEditError(e)));
   });
 }
 
 const PLAIN_ID = /^[A-Za-z_][\w-]*$/;
 
-async function paint(app: App, status: RefusalStatus, source: string, targets: string[]): Promise<void> {
+async function paint(app: App, status: RefusalStatus, source: string, targets: string[], disarm: () => void): Promise<void> {
   let op: EditOp | null;
   let skipped: JsRow[];
+  const unnamed = targets.filter((id) => !PLAIN_ID.test(id));
   try {
     checkEditable(app);
     const spine = app.editing.currentSpine;
     const client = app.sidecar.current?.client;
     if (!spine || !client) throw new RefusedError('The talk is not ready to paint animations.');
-    const copied = copyAnimations(spine, await cues(client), source, targets);
+    const named = targets.filter((id) => PLAIN_ID.test(id));
+    if (named.length === 0) throw new RefusedError(unnamedStatus(unnamed));
+    const copied = copyAnimations(spine, await cues(client), source, named);
+    // The sidecar rejects a setBuilds with an invalid step in it, and with it the whole batch.
+    copied.edits.forEach((e) => requireValidSteps(e.builds));
     const ops = copied.edits.map((e) => ({ op: 'setBuilds', args: { ref: e.beat, builds: e.builds.length > 0 ? e.builds : null } }));
     op = ops.length > 0 ? { op: 'batch', args: { title: 'Animation Painter', ops } } as EditOp : null;
     skipped = copied.jsRows;
@@ -85,10 +91,14 @@ async function paint(app: App, status: RefusalStatus, source: string, targets: s
     status.refuse(e instanceof RefusedError || e instanceof RangeError ? e.message : describeEditError(e));
     return;
   }
-  if (skipped.length > 0) status.refuse(skippedStatus(skipped));
+  disarm();
+  const notes = [...(skipped.length > 0 ? [skippedStatus(skipped)] : []), ...(unnamed.length > 0 ? [unnamedStatus(unnamed)] : [])];
+  if (notes.length > 0) status.refuse(notes.join(' '));
   else status.accepted();
   if (op) await app.editing.apply(op);
 }
+
+const unnamedStatus = (ids: readonly string[]) => `Give ${ids.map((id) => `"${id}"`).join(', ')} a plain id to paint ${ids.length === 1 ? 'it' : 'them'}.`;
 
 const LOCK_REASONS: Readonly<Record<string, string>> = {
   loop: 'in a loop', conditional: 'in a condition', helper: 'in a helper', absolute: 'at an absolute time',

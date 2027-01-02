@@ -34,6 +34,17 @@ describe('animations menu', () => {
     expect(h.sent).toEqual([{ type: 'animations.show' }]);
   });
 
+  it('enables Format > Animation Painter only when the canvas can edit a selection', () => {
+    const painterItem = (canEdit: boolean) => {
+      const s = withTalk();
+      const h = host({ ...s, editing: { ...s.editing, canEdit, selection: { id: 'need1' } as never } });
+      const format = menuTemplate(h, h.store.state).find((m) => m.label === 'F&ormat');
+      return (format?.submenu as MenuItemConstructorOptions[]).find((i) => i.label === 'Animation Painter');
+    };
+    expect(painterItem(true)?.enabled).toBe(true);
+    expect(painterItem(false)?.enabled).toBe(false);
+  });
+
   it('disables Show Animations without a talk', () => {
     expect(viewItem(host(initialState), 'Show Animations')?.enabled).toBe(false);
   });

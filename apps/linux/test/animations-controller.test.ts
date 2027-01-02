@@ -377,6 +377,50 @@ describe('Animation Painter', () => {
     expect(app.store.state.animations.painter).toEqual({ source: 'need1', sticky: false });
   });
 
+  it('refuses a paint onto a beat with an invalid step, and stays armed', async () => {
+    const { app, editing, select } = painter();
+    (editing as { currentSpine: unknown }).currentSpine = new SpineSnapshot([{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds: [builds[0], 'oops'] }] }]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2');
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('Remove the invalid step first.');
+    expect(app.store.state.animations.painter).toEqual({ source: 'need1', sticky: false });
+  });
+
+  it('keeps a one-shot Painter armed when the paint is refused', async () => {
+    const { app, editing, select } = painter();
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    app.store.patch('playback', { playing: true });
+    await select('need2');
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.painter).toEqual({ source: 'need1', sticky: false });
+    app.store.patch('playback', { playing: false });
+    await select('need3');
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('paints the named targets and reports the ones without a plain id', async () => {
+    const { app, editing, select } = painter();
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2', '3col');
+    const batch = batchOf(editing.apply.mock.calls[0]);
+    expect(batch.ops[0]?.args.builds.map((b) => b.sel)).toEqual(['#need1', '#need2', '#other']);
+    expect(app.store.state.animations.status).toBe('Give "3col" a plain id to paint it.');
+  });
+
+  it('reports a failed apply on the status line instead of leaving it unhandled', async () => {
+    const { app, editing, select } = painter();
+    editing.apply.mockRejectedValueOnce(new Error('canvas gone'));
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2');
+    await settle();
+    expect(app.store.state.animations.status).toMatch(/canvas gone/);
+  });
+
   it('refuses to arm without a named element selected', async () => {
     const { app } = painter();
     await app.commands.dispatch({ type: 'anim.paintArm' });
