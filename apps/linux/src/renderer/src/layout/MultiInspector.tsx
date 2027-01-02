@@ -3,13 +3,14 @@
 // Fill & Border styles every painted member as one undo step, showing the primary's paint.
 import { useState } from 'react';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
+import { styleAllRefusal } from '@sage/app-core/arrange';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { SelectionItem } from '../../../shared/state.ts';
-import { send } from '../store.ts';
+import { send, useAppState } from '../store.ts';
 import { applyEdit, Hint, NumberField, Row, Section } from '../thumbs/inspector-controls.tsx';
 import { FillBorderSection } from '../thumbs/FillBorderSection.tsx';
 import { fillBorderFromPaint, type FillBorder } from '../thumbs/inspector-model.ts';
-import { multiTitle, paintedMembers, setFillBorderOp, setMovers, unionMoveOp, unionOrigin } from './multi-model.ts';
+import { multiTitle, paintedMembers, setFillBorderOp, setMovers, shownFillToken, unionMoveOp, unionOrigin } from './multi-model.ts';
 
 /** Applies the edit `make` builds; the reason when it is refused (too many members for one edit, or one not placed). */
 function applyOrReason(make: () => EditOp | undefined): string | null {
@@ -25,16 +26,19 @@ function applyOrReason(make: () => EditOp | undefined): string | null {
 /** Fill & Border for the painted members, showing the primary's paint (else the first member's). */
 function SetFillBorder({ items, primary }: { items: readonly SelectionItem[]; primary?: string }) {
   const [refused, setRefused] = useState<string | null>(null);
+  const element = useAppState().editing.element;
   const members = paintedMembers(items);
   const shown = members.find((i) => i.id === primary) ?? members[0];
   if (!shown?.paint) return null;
   const ids = members.map((i) => i.id);
+  const unstylable = styleAllRefusal(ids);
+  if (unstylable) return <Section title="Fill & Border"><Hint>Cannot style the set: {unstylable}.</Hint></Section>;
   const commit = (change: Partial<FillBorder>) => setRefused(applyOrReason(() => setFillBorderOp(items, change)));
   return (
     <>
       {/* Opacity stays off: whether each member starts hidden (data-a) is known only for the primary. */}
       <FillBorderSection ids={ids} values={fillBorderFromPaint(shown.paint)} computedBorderStyle={shown.paint.borderStyle}
-        opacityAllowed={null} onCommit={commit} />
+        activeToken={shownFillToken(element, shown.id, primary)} opacityAllowed={null} onCommit={commit} />
       {refused && <Hint>Cannot style the set: {refused}.</Hint>}
     </>
   );

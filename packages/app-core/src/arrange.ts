@@ -123,6 +123,13 @@ export function arrangeOp(items: ArrangeItem[], c: ArrangeCommand, stage: StageS
   return itemsEditOp(VERBS[c.kind], out);
 }
 
+/** Why styleAll refuses these ids (too many for one batch, a repeat or an address); undefined when it accepts them. */
+export function styleAllRefusal(ids: readonly string[]): string | undefined {
+  if (ids.length <= 1) return undefined;
+  if (ids.length > MAX_BATCH_OPS) return `styling ${ids.length} objects; at most ${MAX_BATCH_OPS} fit in one edit`;
+  return isCanvasMemberIds([...ids]) ? undefined : 'a set can be styled only by unique element ids, not addresses';
+}
+
 /**
  * One undo step giving every id the same inline style (Fill & Border for a set): a plain setStyle
  * for one id, one batch titled like that setStyle for more, undefined without ids. Throws when the
@@ -130,7 +137,7 @@ export function arrangeOp(items: ArrangeItem[], c: ArrangeCommand, stage: StageS
  */
 export function styleAll(ids: readonly string[], style: StyleArgs): EditOp | undefined {
   if (ids.length <= 1) return ids[0] === undefined ? undefined : { op: 'setStyle', args: { id: ids[0], style } };
-  if (ids.length > MAX_BATCH_OPS) throw new Error(`styling ${ids.length} objects; at most ${MAX_BATCH_OPS} fit in one edit`);
-  if (!isCanvasMemberIds([...ids])) throw new Error('a set can be styled only by unique element ids, not addresses');
+  const refused = styleAllRefusal(ids);
+  if (refused) throw new Error(refused);
   return { op: 'batch', args: { title: styleTitle(style), ops: ids.map((id) => ({ op: 'setStyle', args: { id, style } })) } };
 }

@@ -1,9 +1,10 @@
 // The multi-selection inspector's model: the header, and the set's union X/Y as one move
 // through arrange's unionMove (packages/app-core/src/arrange.ts).
 import { arrangeItem, arrangeOp, type ArrangeItem, unionOf } from '@sage/app-core/arrange';
+import type { ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { SelectionItem } from '../../../shared/state.ts';
-import { fillBorderOp, isBorderless, withVisibleBorder, type FillBorder } from '../thumbs/inspector-model.ts';
+import { fillBorderOp, inlineFillToken, withVisibleBorder, type FillBorder, type ThemeToken } from '../thumbs/inspector-model.ts';
 
 /** A move ignores the stage size (only align to the slide reads it). */
 const MOVE_STAGE = { width: 0, height: 0 };
@@ -40,17 +41,24 @@ export function unionMoveOp(items: readonly SelectionItem[], to: { x?: number; y
   return arrangeOp(movers, { kind: 'move', ...to }, MOVE_STAGE);
 }
 
-/** The members Fill & Border styles: painted ones, less arrows (their stroke has its own section). */
+/** The members Fill & Border styles: painted ones, less arrows (their stroke has its own section) and addresses (a batch carries element ids only). */
 export const paintedMembers = (items: readonly SelectionItem[]): SelectionItem[] =>
-  items.filter((i) => i.paint && i.tag !== 'x-arrow');
+  items.filter((i) => i.paint && i.tag !== 'x-arrow' && !i.id.includes('>'));
 
 /**
  * One undo step applying a Fill & Border change to every painted member. A border width or colour
- * also sets solid when any member draws no border, as the single inspector does for that member,
- * so no member gets an invisible border (a dashed member then turns solid too: one style for all).
+ * also sets solid on each member that draws no border, as the single inspector does, so no member
+ * gets an invisible border and a dashed member keeps its dashes. Throws when styleAll refuses the set.
  */
 export function setFillBorderOp(items: readonly SelectionItem[], change: Partial<FillBorder>): EditOp | undefined {
   const members = paintedMembers(items);
-  const anyBorderless = members.some((m) => isBorderless(m.paint?.borderStyle ?? 'none'));
-  return fillBorderOp(members.map((m) => m.id), anyBorderless ? withVisibleBorder('none', change) : change);
+  const own = members.flatMap((m) => fillBorderOp([m.id], withVisibleBorder(m.paint?.borderStyle ?? 'none', change)) ?? []);
+  const set = fillBorderOp(members.map((m) => m.id), change);
+  if (set?.op !== 'batch') return own[0];
+  return { op: 'batch', args: { ...set.args, ops: own.flatMap((o) => (o.op === 'batch' ? o.args.ops : [o])) } };
+}
+
+/** The theme token the shown member's inline fill names: talk.element is the primary's, so only when the shown member is the primary. */
+export function shownFillToken(element: ElementResult | null, shownId: string, primary?: string): ThemeToken | undefined {
+  return element && shownId === primary && element.ids[0] === shownId ? inlineFillToken(element.html) : undefined;
 }

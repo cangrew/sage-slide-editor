@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  align, type AlignEdge, type AlignTarget, arrangeItem, type ArrangeItem, arrangeOp, distribute, matchSize, styleAll, unionMove, unionOf,
+  align, type AlignEdge, type AlignTarget, arrangeItem, type ArrangeItem, arrangeOp, distribute, matchSize, styleAll, styleAllRefusal, unionMove, unionOf,
 } from '../src/arrange.ts';
 import { MAX_BATCH_OPS } from '../src/edit-protocol.ts';
 import type { CanvasItem } from '../src/inspector-canvas.ts';
@@ -151,5 +151,12 @@ describe('styleAll', () => {
     expect(() => styleAll(['a', 'g1>div.t'], style)).toThrow();
     expect(() => styleAll(['a', 'a'], style)).toThrow();
     expect(() => styleAll(Array.from({ length: MAX_BATCH_OPS + 1 }, (_, n) => `n${n}`), style)).toThrow();
+  });
+
+  it('names the refusal before any edit, so the inspector can say so up front', () => {
+    expect(styleAllRefusal(['need1', 'need2'])).toBeUndefined();
+    expect(styleAllRefusal(['g1>div.t'])).toBeUndefined();
+    expect(styleAllRefusal(['a', 'g1>div.t'])).toMatch(/not addresses/);
+    expect(styleAllRefusal(Array.from({ length: MAX_BATCH_OPS + 1 }, (_, n) => `n${n}`))).toMatch(/at most 200/);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { canvasObject } from '@sage/app-core/inspector-canvas';
-import { multiTitle, setFillBorderOp, unionMoveOp, unionOrigin } from '../src/renderer/src/layout/multi-model.ts';
+import type { ElementResult } from '@sage/app-core/build-protocol';
+import { multiTitle, paintedMembers, setFillBorderOp, shownFillToken, unionMoveOp, unionOrigin } from '../src/renderer/src/layout/multi-model.ts';
 
 /** A top-level absolute object: its CSS box is its stage box. */
 const top = (id: string, left: number, top: number) =>
@@ -76,10 +77,30 @@ describe('set Fill & Border', () => {
   const bare = canvasObject({ id: 'need2', paint: paint('none') });
   const arrow = canvasObject({ id: 'a1', tag: 'x-arrow', paint: paint('none') });
 
-  it('sets solid with a border width when any painted member draws no border', () => {
-    const style = { borderWidth: 3, borderStyle: 'solid' };
+  it('sets solid with a border width on the painted member that draws no border', () => {
     expect(setFillBorderOp([solid, bare], { borderWidth: 3 })).toStrictEqual({ op: 'batch', args: { title: expect.any(String),
-      ops: ['need1', 'need2'].map((id) => ({ op: 'setStyle', args: { id, style } })) } });
+      ops: [{ op: 'setStyle', args: { id: 'need1', style: { borderWidth: 3 } } },
+        { op: 'setStyle', args: { id: 'need2', style: { borderWidth: 3, borderStyle: 'solid' } } }] } });
+  });
+
+  it('sets solid only on the borderless members, so a dashed member keeps its dashes, in one batch', () => {
+    const dashed = canvasObject({ id: 'need1', paint: paint('dashed') });
+    expect(setFillBorderOp([dashed, bare], { borderColor: '#ff0000' })).toStrictEqual({ op: 'batch', args: { title: expect.any(String),
+      ops: [{ op: 'setStyle', args: { id: 'need1', style: { borderColor: '#ff0000' } } },
+        { op: 'setStyle', args: { id: 'need2', style: { borderColor: '#ff0000', borderStyle: 'solid' } } }] } });
+  });
+
+  it('leaves addresses out of the styled members', () => {
+    const part = canvasObject({ id: 'g1>div.t', paint: paint('solid') });
+    expect(paintedMembers([solid, part]).map((m) => m.id)).toEqual(['need1']);
+  });
+
+  it('marks the primary inline fill token only when the shown member is the primary', () => {
+    const el: ElementResult = { scene: 'scenes/dfb.html', root: 'dfb', html: '<div id="need1" style="background:var(--a1)"></div>', ids: ['need1'], made: null, builds: [] };
+    expect(shownFillToken(el, 'need1', 'need1')?.name).toBe('--a1');
+    expect(shownFillToken(el, 'need2', 'need1')).toBeUndefined();
+    expect(shownFillToken(el, 'need1', undefined)).toBeUndefined();
+    expect(shownFillToken(null, 'need1', 'need1')).toBeUndefined();
   });
 
   it('leaves the style alone when every member has a border, and skips arrows', () => {
