@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { groupElements } from '../src/edit.ts';
+import { groupElements, ungroupElement } from '../src/edit.ts';
 import { sceneElements } from '../src/html.ts';
 import { applyPatches, EditError } from '../src/patch.ts';
 
@@ -95,5 +95,105 @@ describe('groupElements', () => {
     const text = '<div id="s">\r\n  <p id="a">a</p>\r\n  <p id="b">b</p>\r\n</div>\r\n';
     const { out } = groupAndCheck(text, { ids: ['a', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { a: two, b: two } });
     expect(out.replace(/\r\n/g, '')).not.toContain('\n');
+  });
+});
+
+describe('ungroupElement', () => {
+  const ungroup = (text: string, opts: Parameters<typeof ungroupElement>[1]) => {
+    const e = ungroupElement(file(text), opts);
+    const out = applyPatches(text, e.patches);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+    return out;
+  };
+  const refusal = (text: string, opts: Parameters<typeof ungroupElement>[1]) => {
+    try { ungroupElement(file(text), opts); } catch (e) { return e instanceof EditError ? e.code : String(e); }
+    return 'accepted';
+  };
+  const wrap = (style: string, inner: string) => `<div id="s">\n  <div id="g" class="x-group" style="${style}">${inner}</div>\n</div>`;
+  const ab = '\n    <p id="a" style="left:0px;top:0px">a</p>\n    <p id="b" style="left:9px;top:0px">b</p>\n  ';
+  const pos = { a: { left: 1, top: 2 }, b: { left: 10, top: 2 } };
+
+  it('undoes a group of #need1 and #need2 in dfb.html byte for byte', () => {
+    const text = fs.readFileSync(DFB, 'utf8');
+    const g = groupElements(file(text), {
+      ids: ['need1', 'need2'], id: 'needs', box: { left: 420, top: 300, width: 920, height: 260 },
+      children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } },
+    }, new Set());
+    const grouped = applyPatches(text, g.patches);
+    const out = ungroup(grouped, { id: 'needs', children: { need1: { left: 420, top: 300 }, need2: { left: 1180, top: 300 } } });
+    expect(out).toBe(text);
+  });
+
+  it('accepts #stations and moves its children into its parent', () => {
+    const text = fs.readFileSync(DFB, 'utf8');
+    const kids = ['src1', 'src2', 'src3', 'strack', 'bugcard', 'stn1', 'stn2', 'stn3', 'stn4', 'stn5'];
+    const children = Object.fromEntries(kids.map((id, i) => [id, { left: 120 + i, top: 250 }]));
+    const out = ungroup(text, { id: 'stations', children });
+    const els = sceneElements(out);
+    const at = (id: string) => els.findIndex((x) => x.id === id);
+    expect(at('stations')).toBe(-1);
+    expect(kids.every((id) => els[at(id)]!.parent === els[at('fifty')]!.parent)).toBe(true);
+    expect(out).toContain('\n    <div class="src" id="src1" data-a style="left:120px;top:250px">');
+    expect(els[at('src2')]!.attrs.get('style')).toBe('left:121px;top:250px');
+    expect(els[at('strack')]!.attrs.get('style')).toBe('left:123px;top:250px');
+  });
+
+  it('keeps inline children inline', () => {
+    const text = '<div id="s"><div id="g" style="left:5px"><i id="a">a</i> <i id="b">b</i></div></div>';
+    expect(ungroup(text, { id: 'g', children: { a: { left: 5, top: 0 }, b: { left: 6, top: 0 } } }))
+      .toBe('<div id="s"><i id="a" style="left:5px;top:0px">a</i> <i id="b" style="left:6px;top:0px">b</i></div>');
+  });
+
+  it('refuses text in the wrapper', () => {
+    expect(refusal(wrap('left:1px', `${ab}tail`), { id: 'g', children: pos })).toBe('group-text');
+    expect(refusal(wrap('left:1px', `<!-- c -->${ab}`), { id: 'g', children: pos })).toBe('group-text');
+  });
+
+  it('refuses a child without an id', () => {
+    expect(refusal(wrap('left:1px', `${ab}<p>c</p>`), { id: 'g', children: pos })).toBe('child-no-id');
+  });
+
+  it('refuses extra style keys on the wrapper', () => {
+    expect(refusal(wrap('left:1px;opacity:.5', ab), { id: 'g', children: pos })).toBe('group-styled');
+    expect(refusal(wrap('left:1px;rotate:10deg', ab), { id: 'g', children: pos })).toBe('group-rotated');
+    expect(refusal(wrap('transform:rotate(3deg)', ab), { id: 'g', children: pos })).toBe('group-rotated');
+  });
+
+  it('refuses wrapper styles that hide a declaration in a comment or an escape', () => {
+    expect(refusal(wrap('left:1px/*(*/;opacity:.5', ab), { id: 'g', children: pos })).toBe('group-styled');
+    expect(refusal(wrap("left:1px/*'*/;rotate:10deg;/*'*/", ab), { id: 'g', children: pos })).toBe('group-rotated');
+    expect(refusal(wrap('left:1px\\(;transform:rotate(3deg)', ab), { id: 'g', children: pos })).toBe('group-rotated');
+    expect(refusal(wrap('left:calc(1px)', ab), { id: 'g', children: pos })).toBe('group-styled');
+    expect(refusal(wrap('ROTATE:10deg', ab), { id: 'g', children: pos })).toBe('group-rotated');
+  });
+
+  it('refuses an ungroup that the parser would move under another parent', () => {
+    const text = '<div id="s"><p id="x">x<div id="g"><span id="a">a</span></div></p></div>';
+    expect(refusal(text, { id: 'g', children: { a: { left: 1, top: 2 } } })).toBe('bad-parent');
+  });
+
+  it('keeps blank lines and each gap\'s own line endings', () => {
+    const text = '<div id="s">\n  <div id="g">\n    <p id="a">a</p>\n\n    <p id="b">b</p>\r\n    <p id="c">c</p>\n  </div>\n</div>';
+    const out = ungroup(text, { id: 'g', children: { ...pos, c: pos.a } });
+    expect(out).toContain('top:2px">a</p>\n\n  <p id="b"');
+    expect(out).toContain('top:2px">b</p>\r\n  <p id="c"');
+  });
+
+  it('refuses a children map that does not match the children', () => {
+    expect(refusal(wrap('left:1px', ab), { id: 'g', children: { a: pos.a } })).toBe('bad-children');
+    expect(refusal(wrap('left:1px', ab), { id: 'g', children: { ...pos, c: pos.a } })).toBe('bad-children');
+    expect(refusal(wrap('left:1px', ab), { id: 'g', children: { a: pos.a, b: { left: 1 } as never } })).toBe('bad-children');
+  });
+
+  it('refuses a wrapper that is not a div', () => {
+    const svg = '<div id="s"><svg id="g" width="10"><rect id="a" x="1"/></svg></div>';
+    expect(refusal(svg, { id: 'g', children: { a: pos.a } })).toBe('bad-parent');
+    const tbody = '<table id="s"><tbody id="g"><tr id="a"><td>x</td></tr></tbody></table>';
+    expect(refusal(tbody, { id: 'g', children: { a: pos.a } })).toBe('bad-parent');
+  });
+
+  it('refuses a missing wrapper and an empty one', () => {
+    expect(refusal(wrap('left:1px', ab), { id: 'nope', children: pos })).toBe('no-element');
+    expect(refusal(wrap('left:1px', ' '), { id: 'g', children: {} })).toBe('no-members');
   });
 });
