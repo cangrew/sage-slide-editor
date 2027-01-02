@@ -205,6 +205,17 @@ describe('preset editor controller', () => {
     expect(refused.editor()?.status).toContain('fly-in-copy is already in the library');
   });
 
+  it('revalidates before either save, and refuses a draft whose problems have not reached the sheet yet', async () => {
+    const f = await opened((m, p) => (m === 'presets.expand' ? { calls: null, problems: ['calls.0.at: not a number'] } : defaultReply(m, p)));
+    await f.update({ ...copy, dur: 'bad' });
+    expect(f.editor()?.problems).toEqual([]);
+    await f.saveToTalk();
+    await f.saveToLibrary();
+    expect(f.app.editing.apply).not.toHaveBeenCalled();
+    expect(f.of('presets.save')).toHaveLength(0);
+    expect(f.editor()?.problems).toEqual(['calls.0.at: not a number']);
+  });
+
   it('closes the draft, dropping a validation still waiting', async () => {
     const f = await opened();
     await f.app.commands.dispatch({ type: 'preset.editor.close' });

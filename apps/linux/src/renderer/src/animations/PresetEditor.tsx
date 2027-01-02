@@ -8,6 +8,7 @@ import {
 import type { Preset } from '@sage/app-core/preset-protocol';
 import type { PresetEditorView } from '../../../shared/state/animations.ts';
 import { Note, Sheet } from '../publish/Sheet.tsx';
+import { numOrText } from './editor-model.ts';
 import { send } from '../store.ts';
 import './animations.css';
 
@@ -18,12 +19,6 @@ const CATEGORIES = ['entrance', 'emphasis', 'exit', 'path'] as const;
 const FNS = ['anim', 'draw', 'type'] as const;
 const NEW_PARAM: Param = { type: 'number', default: 0 };
 
-/** A time field holds seconds or an expression such as "dur". Text becomes a number only when it
- *  round-trips exactly, so a half-typed "1." or "1.50" keeps its dot and zeros while typing. */
-const numOrText = (s: string): number | string => {
-  const t = s.trim();
-  return t !== '' && String(Number(t)) === t ? Number(t) : s;
-};
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const freshName = (params: Preset['params']): string => {
   let n = 1;
@@ -57,7 +52,7 @@ export function PresetEditor({ view, target, canEdit }: { view: PresetEditorView
         <Calls calls={draft.doc.calls} edit={edit} />
         {error && <Note tone="error" icon="!">{error}</Note>}
         {problems.length > 0 && (
-          <ul className="preset-problems" role="alert">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          <ul className="preset-problems" role="alert">{problems.map((p, i) => <li key={`${i}:${p}`}>{p}</li>)}</ul>
         )}
         {view.status && <p className="anim-status" role="status">{view.status}</p>}
       </div>

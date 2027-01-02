@@ -29,10 +29,14 @@ export function installPresetEditor(app: App, preview: (m: PreviewRequest) => vo
     if (!client) throw new Error('The sidecar is not running.');
     return presetService(client);
   };
-  /** Saves the draft; the outcome shows in its sheet, and a saved preset joins the catalog. */
+  /** Saves the draft once it validates; the outcome shows in its sheet, and a saved preset joins the
+   *  catalog. It revalidates first: the sheet's problems lag an edit by the debounce. */
   const save = async (key: number, task: (d: PresetDraft) => Promise<string>): Promise<void> => {
     const d = draft;
     if (!d || d.key !== key) return;
+    const problems = await expandProblems(d);
+    if (problems.length > 0) return patch(key, { problems });
+    if (draft?.key !== key) return; // closed or reopened while it validated
     try {
       patch(key, { status: await task(d) });
       await app.commands.dispatch({ type: 'animations.reload' });
