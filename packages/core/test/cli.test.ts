@@ -18,6 +18,12 @@ function tmpTalk(motion: string) {
   return dir;
 }
 
+/** #p and #q with a straight connector #w from #p's right to #q's left, drawn for #q at left 400. */
+const WIRED = (qx: number) => `<div class="scene" id="s"><h1 id="h" data-a>x</h1>
+<div id="p" style="position:absolute;left:100px;top:100px;width:100px;height:100px"></div>
+<div id="q" style="position:absolute;left:${qx}px;top:100px;width:100px;height:100px"></div>
+<svg id="layer" style="position:absolute;left:0;top:0" width="1920" height="1080" viewBox="0 0 1920 1080"><path id="w" d="M 200 150 L 400 150" data-from="p" data-from-anchor="right" data-to="q" data-to-anchor="left" stroke="black"/></svg></div>`;
+
 describe('talkc', () => {
   it('usage errors exit 2', () => {
     const a = io();
@@ -125,5 +131,47 @@ describe('talkc', () => {
       expect(bad.o.err[0]).toMatch(/^talkc: cannot read/);
       expect(main(['theme', dir], io().io)).toBe(2);
     } finally { fs.rmSync(dir, { recursive: true }); }
+  });
+
+  describe('reroute', () => {
+    const scene = (dir: string) => fs.readFileSync(path.join(dir, 'scenes/c.html'), 'utf8');
+
+    it('fixes the stale copy', async () => {
+      const dir = tmpTalk("B.in('#h', 0);");
+      try {
+        fs.writeFileSync(path.join(dir, 'scenes/c.html'), WIRED(500));
+        const a = io();
+        expect(await main(['reroute', dir], a.io)).toBe(0);
+        expect(a.o.out).toEqual(['rerouted #w in scenes/c.html', 'rerouted 1 connector']);
+        expect(scene(dir)).toBe(WIRED(500).replace('L 400 150', 'L 500 150'));
+        expect(await main(['reroute', dir, '--check'], io().io)).toBe(0);
+      } finally { fs.rmSync(dir, { recursive: true }); }
+    }, 60_000);
+
+    it('--check exit codes: 1 and no write when a connector is stale, 0 when none is', async () => {
+      const dir = tmpTalk("B.in('#h', 0);");
+      try {
+        fs.writeFileSync(path.join(dir, 'scenes/c.html'), WIRED(500));
+        const a = io();
+        expect(await main(['reroute', dir, '--check'], a.io)).toBe(1);
+        expect(a.o.out).toEqual(['stale #w in scenes/c.html', '1 stale connector']);
+        expect(scene(dir)).toBe(WIRED(500));
+        fs.writeFileSync(path.join(dir, 'scenes/c.html'), WIRED(400));
+        const b = io();
+        expect(await main(['reroute', dir, '--check'], b.io)).toBe(0);
+        expect(b.o.out).toEqual(['0 stale connectors']);
+        expect(await main(['reroute', dir, 'extra'], io().io)).toBe(2);
+      } finally { fs.rmSync(dir, { recursive: true }); }
+    }, 60_000);
+
+    it('a no-op without connectors', async () => {
+      const dir = tmpTalk("B.in('#h', 0);");
+      try {
+        const before = scene(dir), a = io();
+        expect(await main(['reroute', dir], a.io)).toBe(0);
+        expect(a.o.out).toEqual(['rerouted 0 connectors']);
+        expect(scene(dir)).toBe(before);
+      } finally { fs.rmSync(dir, { recursive: true }); }
+    }, 60_000);
   });
 });
