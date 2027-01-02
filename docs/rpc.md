@@ -243,13 +243,17 @@ all three count blank by JS `String.prototype.trim`). The params checker reports
 
 - `batch-nested`: a step is itself a batch (also InvalidParams at the checker)
 - `batch-op`: a `stretchBeat` step
-- `batch-address`: a step whose element `id` is an element address (give it an id first);
-  steps without an element id, or whose id is not an address, pass
+- `batch-address`: an element op (setText, setStyle, setAttr) on an element address in a file
+  an earlier step of the batch already changed (give it an id first); an address in the batch's
+  first write to its file, steps without an element id, and ids that are not addresses pass.
+  A batch does not report `assigned`: after a batch holding an address, reload the canvas
+  rather than adopt the new id
 - `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
   schema and the Swift decoder refuse it too)
 
 The runtime-text guard records the talk once per batch, and again only after a step changed a
-motion file.
+motion file. A setText step on an address is also checked under its old key against the talk as
+loaded, since after the edit its rewritten children may be gone.
 
 Fixtures: `talk.edit.request.<op>[-variant].json` (one per op), `talk.edit.response[.variant].json`,
 `talk.revert.{request,response}.json`, `talk.built.notification.edit.json`,
