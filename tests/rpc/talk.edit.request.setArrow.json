@@ -1,0 +1,21 @@
+{
+  "jsonrpc": "2.0",
+  "id": 63,
+  "method": "talk.edit",
+  "params": {
+    "op": "setArrow",
+    "args": {
+      "id": "arrow-1",
+      "from": {
+        "x": 200,
+        "y": 300
+      },
+      "to": {
+        "x": 480.5,
+        "y": 120
+      },
+      "head": "both",
+      "width": 4
+    }
+  }
+}

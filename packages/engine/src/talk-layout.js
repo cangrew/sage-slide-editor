@@ -76,7 +76,7 @@
       in: (sel, t, o) => (T.in(sel, a(t), o), undefined),
       out: (sel, t, o) => (T.out(sel, a(t), o), undefined),
       anim: (sel, t, dur, kf, o) => (T.anim(sel, a(t), dur, kf, o), undefined),
-      show: (sel, t) => (T.show(sel, a(t)), undefined),
+      show: (sel, t, o) => (T.show(sel, a(t), o), undefined),
       hide: (sel, t) => (T.hide(sel, a(t)), undefined),
       words: (sel, t, o) => (T.words(sel, a(t), o), undefined),
       count: (sel, t, dur, to, o) => (T.count(sel, a(t), dur, to, o), undefined),
@@ -122,10 +122,11 @@
         const id = ch.id + '.' + b.id;
         seen.add(id);
         const fn = beats.get(id);
-        if (!fn) diagnostics.push({ beat: id, code: 'no-motion-registered' });
+        if (!fn && !b.builds?.length) diagnostics.push({ beat: id, code: 'no-motion-registered' });
         const start = cursor;
         lastEnd = start; curBeat = id;
-        if (fn) fn(makeB(T, start, set, noteEnd));
+        const B = makeB(T, start, set, noteEnd); // built even without fn: builds run on it too
+        if (fn) fn(B);
         curBeat = null;
         const rel = r6(lastEnd - start);
         const hold = b.hold ?? r6(rel + holdPad);

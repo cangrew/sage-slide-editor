@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 72,
+  "method": "talk.compose",
+  "params": {
+    "intent": "insert",
+    "kind": "text",
+    "beat": "tools.d4c",
+    "text": "New text"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "id": 73,
+  "result": {
+    "op": {
+      "op": "batch",
+      "args": {
+        "title": "Delete",
+        "ops": [
+          {
+            "op": "deleteElement",
+            "args": {
+              "id": "c5-eye"
+            }
+          }
+        ]
+      }
+    },
+    "jsRefs": [
+      {
+        "beat": "tools.rr",
+        "file": "beats/tools.js",
+        "range": [
+          596,
+          637
+        ],
+        "method": "in",
+        "sel": "#c5-eye"
+      },
+      {
+        "beat": "results.rq1",
+        "file": "beats/results.js",
+        "range": [
+          261,
+          359
+        ],
+        "method": "out",
+        "sel": "#c5-ph, .toolmini, .station, .lanebox, #c5-total, #c5-eye"
+      }
+    ]
+  }
+}
