@@ -66,7 +66,8 @@
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 // Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
-// data-to-anchor data-route]> whose ends name element or drawing part ids; anchors follow the rest transforms
+// data-to-anchor data-route data-gap]> whose ends name element or drawing part ids (route straight, elbow or
+// curve; gap pulls attached ends back, in the path's units); anchors follow the rest transforms
 // (scales, turns) of the element and its ancestors, not an entrance's (an opacity fade changes nothing).
 (function () {
   'use strict';
@@ -160,7 +161,36 @@
     const local = (n) => (drivesTransform(n) ? DOMMatrix.fromMatrix(n.transform?.baseVal.consolidate()?.matrix) : restMatrix(n, true));
     return chain.reduce((m, n) => m.multiply(local(n)), DOMMatrix.fromMatrix(root.getCTM() ?? undefined));
   };
-  const ROUTES = { straight: (a, b) => `M ${a.x} ${a.y} L ${b.x} ${b.y}` };
+  /** The bend of an elbow, or the controls of a curve, along the dominant axis from a to b. */
+  const mids = (a, b) => {
+    const h = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y), mx = r2((a.x + b.x) / 2), my = r2((a.y + b.y) / 2);
+    return h ? [{ x: mx, y: a.y }, { x: mx, y: b.y }] : [{ x: a.x, y: my }, { x: b.x, y: my }];
+  };
+  /** Each route's points from a to b: a polyline, or a cubic's a, c1, c2, b. */
+  const ROUTES = {
+    straight: (a, b) => ({ pts: [a, b] }),
+    elbow: (a, b) => ({ pts: a.x === b.x || a.y === b.y ? [a, b] : [a, ...mids(a, b), b] }),
+    curve: (a, b) => ({ pts: [a, ...mids(a, b), b], cubic: true }),
+  };
+  /** The shift that pulls pts[i] toward pts[j] by gap, at most half their distance. */
+  const pull = (pts, i, j, gap) => {
+    const dx = pts[j].x - pts[i].x, dy = pts[j].y - pts[i].y, len = Math.hypot(dx, dy), k = len && Math.min(gap, len / 2) / len;
+    return { x: dx * k, y: dy * k };
+  };
+  /** The route with its attached ends pulled back by their gaps along their first legs (a cubic's control moves with its end). */
+  const withGaps = ({ pts, cubic }, gaps) => {
+    const n = pts.length, s = [pull(pts, 0, 1, gaps[0]), pull(pts, n - 1, n - 2, gaps[1])];
+    const side = (at) => (at === 0 || (cubic && at === 1) ? 0 : at === n - 1 || (cubic && at === n - 2) ? 1 : -1);
+    return { cubic, pts: pts.map((q, at) => (side(at) < 0 ? q : { x: r2(q.x + s[side(at)].x), y: r2(q.y + s[side(at)].y) })) };
+  };
+  const dOf = ({ pts: [a, ...rest], cubic }) => {
+    const xy = (q) => `${q.x} ${q.y}`;
+    return cubic ? `M ${xy(a)} C ${rest.map(xy).join(' ')}` : `M ${xy(a)}${rest.map((q) => ` L ${xy(q)}`).join('')}`;
+  };
+  /** data-gap: a non-negative number of the path's user units, else 0. */
+  const gapOf = (path) => { const g = Number(path.getAttribute('data-gap') ?? 0); return Number.isFinite(g) && g > 0 ? g : 0; };
+  const HEAD_SIZE = 10;
+  const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 
   const wires = {
     /** {kind: 'auto'} (also when missing), {kind: 'named', name, fx, fy}, {kind: 'fraction', fx, fy}, or null when invalid. */
@@ -239,7 +269,23 @@
       const ref = (e) => e.free ?? wires.anchorPoint(e.el, e.auto ? 'center' : e.anchor);
       const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
       const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
-      return p && q ? draw(p, q) : null;
+      const gap = gapOf(path);
+      return p && q ? dOf(withGaps(draw(p, q), ends.map((e) => (e.el ? gap : 0)))) : null;
+    },
+    /**
+     * A triangle head (size long and wide, in d's units) at the 'to' or 'from' end of a route's d,
+     * pointing out along its last leg (a cubic's control); null when d has no leg.
+     */
+    headPath(d, end = 'to', size = HEAD_SIZE) {
+      if (end !== 'to' && end !== 'from') throw new Error(`headPath: end must be 'to' or 'from', not ${end}`);
+      const nums = String(d ?? '').match(NUMBER)?.map(Number) ?? [];
+      const pts = Array.from({ length: nums.length >> 1 }, (_, i) => ({ x: nums[2 * i], y: nums[2 * i + 1] }));
+      const ordered = end === 'to' ? pts : pts.toReversed(), tip = ordered.at(-1);
+      const back = tip && ordered.findLast((q) => q.x !== tip.x || q.y !== tip.y);
+      if (!back) return null;
+      const len = Math.hypot(tip.x - back.x, tip.y - back.y), ux = (tip.x - back.x) / len, uy = (tip.y - back.y) / len;
+      const bx = tip.x - ux * size, by = tip.y - uy * size, nx = (-uy * size) / 2, ny = (ux * size) / 2;
+      return `M ${r2(tip.x)} ${r2(tip.y)} L ${r2(bx + nx)} ${r2(by + ny)} L ${r2(bx - nx)} ${r2(by - ny)} Z`;
     },
   };
 

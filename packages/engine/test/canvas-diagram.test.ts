@@ -433,3 +433,59 @@ describe('connector geometry (C5.1)', () => {
     await p.close();
   });
 });
+
+describe('connector routes, gap and heads (C5.14)', () => {
+  const bare = () => open(path.join(tmp, 'diagram.html'), { enable: false });
+  const route = (p: Page, id: string) => p.evaluate((id) => (window as any).SageCanvas.wires.routeOf(document.getElementById(id)), id);
+  const addWires = (p: Page, html: string) => p.evaluate((html) => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend', html), html);
+  /** A page with #lo (left 400, top 900, 100 x 100) under #dia (left 100, top 100, 400 x 200); #bare is 1200, 150, 100 x 100. */
+  const page = async () => {
+    const p = await bare();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="lo" style="position:absolute;left:400px;top:900px;width:100px;height:100px"></div>'));
+    return p;
+  };
+  const wire = (id: string, route: string, from: string, to: string, extra = '') =>
+    `<path id="${id}" data-route="${route}" data-from="dia" data-from-anchor="${from}" data-to="${to.split(':')[0]}" data-to-anchor="${to.split(':')[1]}" ${extra} d="M 0 0"/>`;
+
+  it('draws elbow and curve routes along the dominant axis', async () => {
+    const p = await page();
+    await addWires(p, wire('e1', 'elbow', 'right', 'bare:bottom') + wire('e2', 'elbow', 'bottom', 'lo:top') + wire('e3', 'elbow', 'right', 'bare:left') +
+      wire('c1', 'curve', 'right', 'bare:bottom') + wire('c2', 'curve', 'bottom', 'lo:top'));
+    expect(await route(p, 'e1')).toBe('M 500 200 L 875 200 L 875 250 L 1250 250');
+    expect(await route(p, 'e2')).toBe('M 300 300 L 300 600 L 450 600 L 450 900');
+    expect(await route(p, 'e3')).toBe('M 500 200 L 1200 200'); // aligned ends need no bend
+    expect(await route(p, 'c1')).toBe('M 500 200 C 875 200 875 250 1250 250');
+    expect(await route(p, 'c2')).toBe('M 300 300 C 300 600 450 600 450 900');
+    await p.close();
+  });
+
+  it('pulls attached ends back by data-gap in the layer units, never a free end', async () => {
+    const p = await page();
+    await addWires(p, wire('g1', 'straight', 'right', 'bare:left', 'data-gap="10"') + wire('g2', 'elbow', 'right', 'bare:bottom', 'data-gap="10"') +
+      wire('g3', 'curve', 'right', 'bare:bottom', 'data-gap="10"') + wire('g4', 'straight', 'right', 'bare:left', 'data-gap="1000"') +
+      wire('g5', 'straight', 'right', 'bare:left', 'data-gap="-5"') + wire('g6', 'straight', 'right', 'bare:left', 'data-gap="abc"') +
+      '<path id="g7" data-from="dia" data-gap="10" d="M 0 0 L 1000 600"/>');
+    expect(await route(p, 'g1')).toBe('M 510 200 L 1190 200');
+    expect(await route(p, 'g2')).toBe('M 510 200 L 875 200 L 875 250 L 1240 250');
+    expect(await route(p, 'g3')).toBe('M 510 200 C 885 200 865 250 1240 250');
+    expect(await route(p, 'g4')).toBe('M 850 200 L 850 200'); // at most half the end's first leg
+    for (const id of ['g5', 'g6']) expect(await route(p, id)).toBe('M 500 200 L 1200 200');
+    expect(await route(p, 'g7')).toBe('M 483.68 304.96 L 1000 600');
+    await p.evaluate(() => document.getElementById('s1-x-wires')!.setAttribute('viewBox', '0 0 960 540'));
+    expect(await route(p, 'g1')).toBe('M 260 100 L 590 100');
+    await p.close();
+  });
+
+  it('points a head path outward along the end of the route', async () => {
+    const p = await bare();
+    const head = (d: string, end?: string, size?: number) => p.evaluate(([d, end, size]) => (window as any).SageCanvas.wires.headPath(d, end, size), [d, end, size] as const);
+    expect(await head('M 500 200 L 1200 200')).toBe('M 1200 200 L 1190 205 L 1190 195 Z');
+    expect(await head('M 500 200 L 1200 200', 'from')).toBe('M 500 200 L 510 195 L 510 205 Z');
+    expect(await head('M 300 300 L 300 600 L 450 600 L 450 900', 'to')).toBe('M 450 900 L 445 890 L 455 890 Z');
+    expect(await head('M 300 300 C 300 600 450 600 450 900', 'from')).toBe('M 300 300 L 305 310 L 295 310 Z');
+    expect(await head('M 0 0 L 30 40', 'to', 20)).toBe('M 30 40 L 10 30 L 26 18 Z');
+    expect(await head('M 0 0 C 0 10 20 0 20 0')).toBe('M 20 0 L 13.29 8.94 L 8.82 0 Z'); // c2 on the tip: the tangent comes from c1
+    for (const d of ['M 5 5', 'M 5 5 L 5 5', '']) expect(await head(d)).toBeNull();
+    await p.close();
+  });
+});
