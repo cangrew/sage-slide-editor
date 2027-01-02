@@ -11,3 +11,7 @@
 .claude-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d97757; }
 .layer-anims { flex: none; min-width: 20px; padding: 0 6px; font-size: 11px; border-radius: 9px; color: var(--muted); }
 .layer-anims:hover { color: var(--text); border-color: var(--accent); }
+.layer-row.hidden .layer-name { opacity: 0.35; }
+.layer-eye { flex: none; width: 20px; padding: 0; font-size: 11px; background: transparent; border: 0; color: var(--muted); }
+.layer-eye:hover, .layer-eye[aria-pressed='true'] { color: var(--text); }
+.layers-show-all { display: block; margin: 0 8px 6px auto; font-size: 11px; }

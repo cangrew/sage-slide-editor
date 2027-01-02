@@ -124,6 +124,11 @@ export class CanvasBridge {
     return parsed(await this.safe(body, { times }));
   }
 
+  /** Hides exactly these ids on the canvas for this session (D6.8); false when the page did not. */
+  async setHidden(ids: readonly string[]): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.setHidden && SageCanvas.setHidden([...ids]));', { ids })) === true;
+  }
+
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
   async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;

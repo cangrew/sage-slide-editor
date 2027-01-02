@@ -11,6 +11,7 @@ export function installLayout(app: App): void {
     select: (id) => app.editing.selectObject(id),
     selectMany: (ids) => app.editing.selectMany(ids),
     selectedIds: () => app.editing.selectedIds(),
+    setHidden: async (ids) => app.canvas.overlay?.setHidden(ids),
     log: app.debug,
   });
   layers.start();
@@ -19,5 +20,7 @@ export function installLayout(app: App): void {
   app.talk.addHooks({ rebuilt: (b) => { if (!b.holds) void layers.refresh(); } });
   app.commands
     .on('layers.refresh', () => layers.refresh())
-    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false));
+    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false))
+    .on('layers.toggleHidden', (m) => layers.toggleHidden(m.id))
+    .on('layers.showAll', () => layers.showAll());
 }

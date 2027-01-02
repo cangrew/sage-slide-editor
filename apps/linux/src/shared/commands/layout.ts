@@ -30,4 +30,5 @@ export const layoutCommands = [
   // additive adds the row to the selection (selectMany) instead of replacing it.
   cmd('layers.select', { id: layerId, additive: z.boolean().optional() }),
   cmd('layers.toggleHidden', { id: layerId }),
+  cmd('layers.showAll'),
 ] as const;

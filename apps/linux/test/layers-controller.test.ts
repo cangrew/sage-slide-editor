@@ -1,6 +1,8 @@
 // LayersController: when it probes, how it validates the page's snapshot, and Layers selection.
 import { describe, expect, it } from 'vitest';
+import type { CanvasBridge as Bridge } from '../src/main/canvas/canvas-bridge.ts';
 import { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
+import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import type { FilmHost } from '../src/main/films/film-host.ts';
 import { LayersController, parseLayersSnapshot } from '../src/main/layout/layers-controller.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -19,7 +21,7 @@ const snapshot = (times: readonly number[]) => ({
 });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(answer: (times: readonly number[]) => unknown = snapshot, selected = ['stations']) {
+function setup(answer: (times: readonly number[]) => unknown = snapshot, selected = ['stations'], hides = true) {
   const store = new Store<AppState>(initialState);
   const calls: string[] = [];
   const probes: (readonly number[])[] = [];
@@ -30,6 +32,7 @@ function setup(answer: (times: readonly number[]) => unknown = snapshot, selecte
     select: async (id) => { calls.push(`select ${id}`); },
     selectMany: async (ids) => { calls.push(`selectMany ${ids.join(',')}`); },
     selectedIds: () => selected,
+    setHidden: async (ids) => { calls.push(`hide ${ids.join(',')}`); return hides; },
     log: (t) => { calls.push(`log ${t}`); },
   });
   ctl.start();
@@ -166,5 +169,75 @@ describe('CanvasBridge.layers', () => {
     const film = (result: unknown) => ({ call: async () => result }) as unknown as FilmHost;
     expect(await new CanvasBridge(film(JSON.stringify({ times: [1], rows: [] }))).layers([1])).toEqual({ times: [1], rows: [] });
     expect(await new CanvasBridge(film(null)).layers([1])).toBeNull();
+  });
+});
+
+describe('LayersController hide in editor', () => {
+  it('toggles a row hidden on the canvas and in the slice, and sends no edit', async () => {
+    const { store, ctl, calls, boot } = setup();
+    await boot();
+    await ctl.toggleHidden('stations');
+    await ctl.toggleHidden('fifty-n');
+    expect(store.state.layers.hidden).toEqual(['stations', 'fifty-n']);
+    await ctl.toggleHidden('stations');
+    expect(store.state.layers.hidden).toEqual(['fifty-n']);
+    await ctl.showAll();
+    expect(store.state.layers.hidden).toEqual([]);
+    expect(calls).toEqual(['hide stations', 'hide stations,fifty-n', 'hide fifty-n', 'hide ']);
+    await expect(ctl.toggleHidden('nope')).rejects.toThrow(/not in the Layers panel/);
+  });
+
+  it('keeps the hidden rows on a refresh of the chapter and shows them on a chapter change', async () => {
+    const { store, ctl, calls, set, boot } = setup((t) => (t.length === 1 ? { times: t, rows: [row('i1', null, 'i1', '1')] } : snapshot(t)));
+    await boot();
+    await ctl.toggleHidden('src1');
+    await ctl.refresh();
+    expect(store.state.layers.hidden).toEqual(['src1']);
+    await set({ selectedHold: 1, t: 0 });
+    expect(store.state.layers.hidden).toEqual([]);
+    expect(calls).toEqual(['hide src1', 'hide ']);
+  });
+
+  it('logs when the page refuses to hide', async () => {
+    const { ctl, calls, boot } = setup(snapshot, ['stations'], false);
+    await boot();
+    await ctl.toggleHidden('stations');
+    expect(calls).toEqual(['hide stations', 'log layers: the canvas did not hide stations']);
+  });
+
+  it('forgets a hidden id that is no longer a row on a refresh', async () => {
+    let gone = false;
+    const answer = (t: readonly number[]) => (gone ? { times: t, rows: snapshot(t).rows.filter((r) => r.id !== 'fifty-n') } : snapshot(t));
+    const { store, ctl, calls, boot } = setup(answer);
+    await boot();
+    await ctl.toggleHidden('fifty-n');
+    await ctl.toggleHidden('src1');
+    gone = true;
+    await ctl.refresh();
+    expect(store.state.layers.hidden).toEqual(['src1']);
+    expect(calls).toEqual(['hide fifty-n', 'hide fifty-n,src1', 'hide src1']);
+  });
+
+  it('is reapplied when the canvas reloads', async () => {
+    const store = new Store<AppState>(initialState);
+    store.update((s) => ({ ...s, editing: { ...s.editing, canEdit: true }, layers: { ...s.layers, hidden: ['src1'] } }));
+    const calls: string[] = [];
+    const bridge = {
+      enable: async () => { calls.push('enable'); return null; },
+      setHidden: async (ids: readonly string[]) => { calls.push(`hide ${ids.join(',')}`); return true; },
+    } as unknown as Bridge;
+    const opts = { store, script: () => 'canvas.js' } as unknown as EditingOptions;
+    new EditingController(opts).booted(bridge);
+    await tick();
+    expect(calls).toEqual(['enable', 'hide src1']);
+  });
+});
+
+describe('CanvasBridge.setHidden', () => {
+  it('passes the ids to the page', async () => {
+    const seen: unknown[] = [];
+    const film = { call: async (body: string, args: unknown) => { seen.push(body.includes('setHidden'), args); return true; } } as unknown as FilmHost;
+    expect(await new CanvasBridge(film).setHidden(['a'])).toBe(true);
+    expect(seen).toEqual([true, { ids: ['a'] }]);
   });
 });
