@@ -3,7 +3,7 @@
 // talk.compose turning an insert or id intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
 
 import { z } from 'zod';
-import { leafEditOpSchema } from './edit-protocol.ts';
+import { leafEditOpSchema, pasteHtml } from './edit-protocol.ts';
 import type * as W from '../../sidecar/src/protocol.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 
@@ -75,9 +75,16 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     from: point.exactOptional(), to: point.exactOptional(), head: z.enum(['end', 'both', 'none']).exactOptional(), at: point.exactOptional(),
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
-  z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({ intent: z.literal('id'), root: elementId, kind: z.enum([...kind.options, 'group']), made }),
   z.strictObject({ intent: z.literal('delete'), ids: z.array(z.union([elementId, address])).min(1), made }),
+  z.strictObject({
+    intent: z.literal('duplicate'), ids: z.array(elementId).min(1).max(200).exactOptional(), html: pasteHtml.exactOptional(), root: elementId.exactOptional(),
+    dx: z.number().exactOptional(), dy: z.number().exactOptional(), steps: z.boolean().exactOptional(), made,
+  }),
 ]).superRefine((p, ctx) => {
+  if (p.intent === 'duplicate' && (p.ids ? p.html !== undefined : p.html === undefined || p.root === undefined)) {
+    ctx.addIssue({ code: 'custom', message: 'a duplicate takes ids or html with a root' });
+  }
   if (p.intent !== 'insert') return;
   for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
   if (p.kind === 'image' && p.src === undefined) ctx.addIssue({ code: 'custom', path: ['src'], message: 'an image needs a src' });
@@ -86,8 +93,11 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
 const composedBatch = z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) });
 const jsRef = z.object({ beat: str, file: str, range: z.tuple([index, index]).refine(([a, b]) => a <= b, 'expected [start, end]'), method: str, sel: str.nullable() });
 const stepRef = z.object({ beat: str, index, sel: str });
-/** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
-export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }) satisfies z.ZodType<ComposeResult>;
+/** The composed talk.edit batch, its steps as talk.edit's own schema reads them, and `ids` naming the elements it creates. */
+export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }).superRefine((r, ctx) => {
+  const created = (r.op?.args.ops ?? []).flatMap((o) => (o.op === 'insertElement' || o.op === 'pasteElement' ? [o.args.id] : []));
+  if (r.op && JSON.stringify(created) !== JSON.stringify(r.ids)) ctx.addIssue({ code: 'custom', path: ['ids'], message: 'expected the ids of the new elements' });
+}) satisfies z.ZodType<ComposeResult>;
 /** A delete's op (a batch, or one deleteElement on an address) and the references it leaves. */
 export const composeDeleteResultSchema = z.object({
   op: z.union([composedBatch, z.object({ op: z.literal('deleteElement'), args: z.object({ id: str }) })]),
