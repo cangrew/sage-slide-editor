@@ -1136,6 +1136,24 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('nudges a set member under a scaled ancestor by the same stage px', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const cam = document.createElement('div'); // a camera: every CSS px inside it is 2 stage px
+      cam.style.cssText = 'position:absolute;left:0;top:0;width:960px;height:540px;transform:scale(2);transform-origin:0 0';
+      cam.appendChild(document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(cam);
+      (window as any).SageCanvas.opts.nudgeDelay = 1000;
+    });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    for (let i = 0; i < 3; i++) await p.keyboard.press('Shift+ArrowRight'); // 30 stage px
+    await p.keyboard.press('ArrowDown');
+    await p.waitForTimeout(1200);
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 130, top: 101 }, { id: 'b', left: 615, top: 401 }] }]);
+    await p.close();
+  });
+
   it('still posts a single move for one selected object', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await drag(p, await at(p, 150, 150), 37, 3);

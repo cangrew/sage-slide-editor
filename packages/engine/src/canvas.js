@@ -1116,17 +1116,23 @@
       return ids.length && els.every((el) => el && this.movable(el)) ? ids.map((id, i) => ({ id, el: els[i] })) : null;
     },
 
-    /** Moves the selection by (dx, dy) CSS px now; one move (a set: moveMany) message once the keys settle. */
+    /**
+     * Moves the selection by (dx, dy) now: CSS px for one object, stage px for a set (each
+     * member's share divided by its unit, so the set moves rigidly). One move (a set:
+     * moveMany) message once the keys settle.
+     */
     nudgeBy(dx, dy) {
       const ms = this.movers();
       if (!ms) return;
       const key = ms.map((m) => m.id).join(' ');
       if (this.nudge && this.nudge.key !== key) this.flushNudge();
-      const n = this.nudge ?? { key, many: this.set.length > 0, items: ms.map(({ el }) => ({ el, box: this.box(el), flow: this.inFlow(el) })) };
-      const moved = n.items.map((it) => ({ ...it, left: (it.left ?? round(it.box.left)) + dx, top: (it.top ?? round(it.box.top)) + dy }));
+      const many = this.set.length > 0;
+      const n = this.nudge ?? { key, many, dx: 0, dy: 0, items: ms.map(({ el }) => ({ el, box: this.box(el), flow: this.inFlow(el), unit: many ? this.unit(el) : 1 })) };
+      const sx = n.dx + dx, sy = n.dy + dy;
+      const moved = n.items.map((it) => ({ ...it, left: round(it.box.left + sx / it.unit), top: round(it.box.top + sy / it.unit) }));
       moved.forEach((it) => this.placeAt(it.el, it.left, it.top, it.flow));
       clearTimeout(n.timer);
-      this.nudge = { ...n, items: moved, timer: setTimeout(() => this.flushNudge(), this.opts.nudgeDelay) };
+      this.nudge = { ...n, dx: sx, dy: sy, items: moved, timer: setTimeout(() => this.flushNudge(), this.opts.nudgeDelay) };
       this.update();
     },
 
