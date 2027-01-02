@@ -31,10 +31,11 @@ function fakeApp(reply: (method: string, params?: unknown) => unknown) {
   };
   const store = new Store(initialState);
   const app = {
-    store, commands: new CommandRegistry(), window: null,
+    store, commands: new CommandRegistry(), window: null, watchKeys: () => undefined,
     editing: {
       editable: true, spineStale: false,
       apply: vi.fn(async (_op: unknown) => ({ ok: true })), expectPreview: vi.fn(),
+      onPath: () => undefined, onOverlayEnabled: () => undefined,
     },
     talk: { addHooks: () => {} },
     sidecar: { current: { client } },
