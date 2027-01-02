@@ -161,16 +161,29 @@
     const local = (n) => (drivesTransform(n) ? DOMMatrix.fromMatrix(n.transform?.baseVal.consolidate()?.matrix) : restMatrix(n, true));
     return chain.reduce((m, n) => m.multiply(local(n)), DOMMatrix.fromMatrix(root.getCTM() ?? undefined));
   };
-  /** The bend of an elbow, or the controls of a curve, along the dominant axis from a to b. */
-  const mids = (a, b) => {
-    const h = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y), mx = r2((a.x + b.x) / 2), my = r2((a.y + b.y) / 2);
-    return h ? [{ x: mx, y: a.y }, { x: mx, y: b.y }] : [{ x: a.x, y: my }, { x: b.x, y: my }];
+  /** The axis an attached end leaves its box along: 'h' on a left or right edge, 'v' on a top or bottom one, else null. */
+  const legAxis = (a) => (!a || a.kind === 'auto' ? null : a.fx === 0 || a.fx === 1 ? 'h' : a.fy === 0 || a.fy === 1 ? 'v' : null);
+  /** Each end's leg axis, an end with none taking the dominant axis from a to b. */
+  const legAxes = (a, b, axes) => {
+    const dom = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? 'h' : 'v';
+    return axes.map((x) => x ?? dom);
   };
-  /** Each route's points from a to b: a polyline, or a cubic's a, c1, c2, b. */
+  /** The controls of a curve: each leaves its end along that end's axis, to the midline. */
+  const controls = (a, b, axes) => {
+    const [s, t] = legAxes(a, b, axes), mx = r2((a.x + b.x) / 2), my = r2((a.y + b.y) / 2);
+    return [s === 'h' ? { x: mx, y: a.y } : { x: a.x, y: my }, t === 'h' ? { x: mx, y: b.y } : { x: b.x, y: my }];
+  };
+  /** The bends of an elbow: two on the midline when both ends share an axis, else one corner. */
+  const bends = (a, b, axes) => {
+    const [s, t] = legAxes(a, b, axes);
+    if (s === t) return controls(a, b, axes);
+    return [s === 'h' ? { x: b.x, y: a.y } : { x: a.x, y: b.y }];
+  };
+  /** Each route's points from a to b (axes: each end's leg axis or null): a polyline, or a cubic's a, c1, c2, b. */
   const ROUTES = {
     straight: (a, b) => ({ pts: [a, b] }),
-    elbow: (a, b) => ({ pts: a.x === b.x || a.y === b.y ? [a, b] : [a, ...mids(a, b), b] }),
-    curve: (a, b) => ({ pts: [a, ...mids(a, b), b], cubic: true }),
+    elbow: (a, b, axes) => ({ pts: a.x === b.x || a.y === b.y ? [a, b] : [a, ...bends(a, b, axes), b] }),
+    curve: (a, b, axes) => ({ pts: [a, ...controls(a, b, axes), b], cubic: true }),
   };
   /** The shift that pulls pts[i] toward pts[j] by gap, at most half their distance. */
   const pull = (pts, i, j, gap) => {
@@ -270,7 +283,8 @@
       const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
       const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
       const gap = gapOf(path);
-      return p && q ? dOf(withGaps(draw(p, q), ends.map((e) => (e.el ? gap : 0)))) : null;
+      const axes = ends.map((e) => (e.el && !e.auto ? legAxis(wires.parseAnchor(e.anchor)) : null));
+      return p && q ? dOf(withGaps(draw(p, q, axes), ends.map((e) => (e.el ? gap : 0)))) : null;
     },
     /**
      * A triangle head (size long and wide, in d's units) at the 'to' or 'from' end of a route's d,
