@@ -171,8 +171,8 @@ export interface ChangedParams {
   source: ChangeSource;
   /**
    * With source 'claude': the paths only Claude wrote this turn from their before-text, so an undo
-   * entry for them may survive (talk.revert rebases across Claude's disjoint edits). A hint: the step
-   * is logged when the turn ends, and talk.revert still verifies the chain and may conflict. Absent when none.
+   * entry for them may survive (talk.revert rebases across Claude's disjoint edits, also before the
+   * turn ends). A hint: talk.revert still verifies the chain and may conflict. Absent when none.
    */
   rebasable?: string[];
 }

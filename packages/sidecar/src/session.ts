@@ -167,11 +167,20 @@ export class Session {
     return this.afterWrite(t, applyComputed(t.root, t.watcher, files, make, binaries, author), author);
   }
 
-  /** talk.revert: apply an inverse, rebased across Claude's logged writes; EditConflict when it cannot be. */
+  /**
+   * talk.revert: apply an inverse, rebased across Claude's logged writes and the open turn's
+   * settled ones (talk.changed calls them rebasable before the turn ends); EditConflict when it cannot be.
+   */
   async revert(inv: Inverse): Promise<EditResult> {
     this.requireBeatFormat('talk.revert');
     const t = this.requireTalk();
-    return this.afterWrite(t, applyInverse(t.root, t.watcher, inv, t.writeLog));
+    return this.afterWrite(t, applyInverse(t.root, t.watcher, inv, this.logWithOpenTurn(t)));
+  }
+
+  /** The write log plus the open turn's steps so far, leaving out writes still awaiting their PostToolUse. */
+  private logWithOpenTurn(t: OpenTalk): WriteLog {
+    const record = t.recorder.peek(talkReader(t.root));
+    return logTurn(t.writeLog, { ...record, files: record.files.filter((f) => !t.awaiting.has(f.rel)) });
   }
 
   private async afterWrite(t: OpenTalk, a: Applied, author: WriteAuthor = 'app'): Promise<EditResult> {
@@ -309,7 +318,8 @@ export class Session {
   /**
    * A Claude talk.changed, listing as rebasable the paths only Claude wrote this turn from existing
    * text: logTurn chains their step from the turn's before-text, extending the old chain or starting
-   * a fresh one when another writer moved the file between turns.
+   * a fresh one when another writer moved the file between turns. talk.revert chains the open
+   * turn's steps the same way, so an undo before the turn ends rebases too.
    */
   private claudeChanged(t: OpenTalk, paths: string[]): ChangedParams {
     const rebasable = paths.filter((f) => t.recorder.cleanBefore(f) !== null);

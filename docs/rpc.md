@@ -114,9 +114,11 @@ After each batch the sidecar sends:
    from existing text. Their write log gains a step from the turn's before-text, extending the
    logged chain or starting a fresh one when the app or another writer changed the file between
    turns. An undo entry for such a path may survive the change, since `talk.revert` can rebase it
-   across Claude's disjoint edits. The flag is a hint: the step is logged only when the turn ends
-   (a later write in the same turn can still drop the chain), and `talk.revert` verifies the chain
-   and may answer `EditConflict`. The field is absent when no path qualifies, and on `app` and
+   across Claude's disjoint edits. The step is logged when the turn ends, and before that
+   `talk.revert` chains the open turn's settled writes the same way, so an undo mid-turn rebases
+   too (a write still awaiting its PostToolUse is left out). The flag is a hint: a later write in
+   the same turn can still drop the chain, and `talk.revert` verifies the chain and may answer
+   `EditConflict`. The field is absent when no path qualifies, and on `app` and
    `external` notifications.
 2. A rebuild, then `talk.built` with `trigger: "change"`. Change-triggered builds coalesce while
    one is queued.

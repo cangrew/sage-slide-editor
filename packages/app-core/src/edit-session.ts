@@ -3,7 +3,7 @@
 // app owns. Undo sends the inverse back (talk.revert), whose own inverse becomes the redo. The
 // stack holds only the human's edits. An external change (a terminal, Claude) to some files
 // drops only the entries it invalidates, transitively (pruneStacks); one with no paths clears
-// both stacks. A file Claude changed in a logged turn (rebasable) keeps its topmost entry per
+// both stacks. A file Claude changed in a turn (rebasable, ended or not) keeps its topmost entry per
 // stack, which relies on talk.revert's rebase and may still conflict. The sidecar refuses an
 // inverse whose files changed anyway (EditConflict), which prunes the files in its data.files
 // (or clears both stacks when the data is missing).

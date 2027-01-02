@@ -113,6 +113,13 @@ export class ClaudeTurnRecorder {
 
   /** Reads every captured file's after-text, classifies the files and resets the recorder. */
   finish(readAfter: ReadFile): TurnRecord {
+    const record = this.peek(readAfter);
+    this.reset();
+    return record;
+  }
+
+  /** The turn so far as finish would record it, without ending it (talk.revert mid-turn). */
+  peek(readAfter: ReadFile): TurnRecord {
     const record: TurnRecord = { turn: this.turn, files: [], excluded: [] };
     let total = 0;
     for (const [rel, entry] of this.entries) {
@@ -129,7 +136,6 @@ export class ClaudeTurnRecorder {
     for (const [rel, who] of this.others) {
       if (who === 'external' && !this.entries.has(rel)) record.excluded.push({ rel, reason: 'external' });
     }
-    this.reset();
     return record;
   }
 
