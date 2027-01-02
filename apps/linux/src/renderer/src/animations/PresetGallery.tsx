@@ -38,6 +38,8 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
     send(m);
     onDone();
   };
+  // Right-click: Duplicate & Edit opens the preset editor on a copy (B8.3).
+  const edit = (c: GalleryCard) => { stop(); send({ type: 'preset.editor.open', id: c.id, scope: c.scope }); onDone(); };
   const onKey = (e: KeyboardEvent, i: number) => {
     const step = STEPS[e.key];
     if (step === undefined) return;
@@ -58,10 +60,10 @@ export function PresetGallery({ beat, elementId, onDone }: { beat: string | null
             const i = cards.indexOf(c);
             return (
               <button key={c.id} type="button" className="gallery-card" data-id={`animations.gallery.${cardKey(c)}`}
-                ref={(b) => { buttons.current[i] = b; }} title={c.description ?? c.name}
+                ref={(b) => { buttons.current[i] = b; }} title={`${c.description ?? c.name} (right-click to Duplicate & Edit)`}
                 aria-disabled={!s.editing.canEdit || !addCommand(c, beat, elementId)}
                 onMouseEnter={() => preview(c)} onFocus={() => preview(c)} onMouseLeave={() => leave(c)} onBlur={() => leave(c)}
-                onKeyDown={(e) => onKey(e, i)} onClick={() => add(c)}>
+                onKeyDown={(e) => onKey(e, i)} onClick={() => add(c)} onContextMenu={(e) => { e.preventDefault(); edit(c); }}>
                 {c.name}
                 {c.claude && <span className="claude-badge" title="Made by Claude">Claude</span>}
               </button>

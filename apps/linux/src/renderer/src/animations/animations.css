@@ -1,0 +1,9 @@
+/* The preset editor sheet (B8.3). Colours come from styles.css's variables; the sheet frame from publish.css. */
+.preset-editor select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 6px; }
+.preset-editor .field-row input { flex: 1; }
+.preset-editor input[type="number"] { flex: 0 0 90px; }
+.preset-param code { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.preset-calls { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 6px; }
+.preset-calls input { flex: 0 1 80px; }
+.preset-add { align-self: flex-start; }
+.preset-problems { margin: 0; padding: 8px 8px 8px 28px; color: var(--warn); border: 1px solid var(--warn); border-radius: var(--radius); }

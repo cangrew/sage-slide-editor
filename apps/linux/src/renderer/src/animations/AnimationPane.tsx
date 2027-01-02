@@ -6,6 +6,7 @@ import { useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
+import { PresetEditor } from './PresetEditor.tsx';
 import { PresetGallery } from './PresetGallery.tsx';
 import { galleryRequests } from './gallery-model.ts';
 import { animTarget, isCatalogReady, paneRows, rowView, type PaneMode } from './animations-view.ts';
@@ -39,6 +40,7 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
           </ol>
         )}
       {s.animations.status && <p className="anim-status" role="status">{s.animations.status}</p>}
+      {s.animations.editor && <PresetEditor view={s.animations.editor} target={elementId} canEdit={s.editing.canEdit} />}
     </div>
   );
 }
