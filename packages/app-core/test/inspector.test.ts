@@ -169,6 +169,10 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
     expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
+    const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
+    expect(del).toStrictEqual({ type: 'delete', id: 'b' });
+    expect(canvasMessageEditOp(del)).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -177,6 +181,28 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage(null)).toBeUndefined();
     expect(parseCanvasMessage([1])).toBeUndefined();
     expect(canvasMessageNeedsReload(move)).toBe(false);
+  });
+
+  it('parses connect, and drops an oversized or malformed one', () => {
+    const connect = { kind: 'canvas', type: 'connect', root: 's1', from: 'a', to: 'b', anchors: { from: 'auto', to: 'auto' }, d: 'M 278.57 200 L 600 404.55', heads: ['to'] };
+    const { kind, ...want } = connect;
+    const m = parseCanvasMessage(connect)!;
+    expect(m).toStrictEqual(want);
+    expect(canvasMessageEditOp(m)).toBeUndefined();
+    const oneEnd = { type: 'connect', root: 's1', to: 'b', anchors: { to: '0.5,0' }, d: 'M 1500 200 L 900 440', heads: [] };
+    expect(parseCanvasMessage(oneEnd)).toStrictEqual(oneEnd);
+    const named = { ...oneEnd, anchors: { to: 'top-left' }, d: 'M 1 2 C 3 4 5 6 7 8 L 9 0' };
+    expect(parseCanvasMessage(named)).toStrictEqual(named);
+    const bad: Record<string, unknown>[] = [
+      { from: undefined, to: undefined, anchors: {} }, // no attached end
+      { root: 'x'.repeat(257) }, { from: 'x'.repeat(257) }, // key length
+      { anchors: { from: 'x'.repeat(65), to: 'auto' } }, { anchors: { from: 'auto' } }, { anchors: { from: 'auto', to: 'auto', via: 'auto' } },
+      { d: 'M 1 2' + ' L 3 4'.repeat(700) }, { d: 'M NaN 2 L 3 4' }, { d: 'M 1e999 2 L 3 4' }, { d: 'M 1 2 Z' }, { d: 7 },
+      { heads: ['to', 'nope'] }, { heads: 'to' }, { heads: ['to', 'to'] }, { root: 5 },
+      { d: 'M 1 2 C 3 4' }, { d: 'M 1 2 L 3 4 5' }, { anchors: { from: 'auto', to: '" onmouseover="x' } }, { anchors: { from: 'auto', to: '2,0' } },
+      { root: '' }, { from: 'a>b' }, { to: 'a b' }, { to: '1a' },
+    ];
+    for (const b of bad) expect(parseCanvasMessage({ ...connect, ...b })).toBeUndefined();
   });
 
   it('parses a select with and without svg info, and drops an oversized or malformed svg block', () => {

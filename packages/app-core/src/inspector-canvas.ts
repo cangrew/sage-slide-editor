@@ -131,8 +131,23 @@ export type CanvasMessage =
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
+  /** Building: Delete or Backspace asked to delete the selected object. */
+  | { type: 'delete'; id: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
-  | { type: 'playing'; playing: boolean };
+  | { type: 'playing'; playing: boolean }
+  /** A connector drawn with the tool: from and to (at least one) the ids its ends attach to, d its route in stage px. */
+  | { type: 'connect' } & CanvasConnect;
+
+export interface CanvasConnect {
+  root: string;
+  from?: string;
+  to?: string;
+  /** The attached ends' anchors ('auto', a name or a fraction), keyed like from and to. */
+  anchors: { from?: string; to?: string };
+  d: string;
+  /** The ends that carry an arrowhead. */
+  heads: ('from' | 'to')[];
+}
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
@@ -166,6 +181,26 @@ const objectSchema = z.object({
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
+
+// A connect message is bounded too: short keys and anchors, and a d of M, L and C commands over
+// plain numbers (so always finite) within an attribute value's length.
+const CONNECT_MAX_KEY = 256;
+const CONNECT_MAX_ANCHOR = 64;
+const CONNECT_NUMBER = String.raw`(?: -?\d{1,9}(?:\.\d{1,6})?)`;
+const CONNECT_D = new RegExp(`^M${CONNECT_NUMBER}{2}(?: L(?:${CONNECT_NUMBER}{2})+| C(?:${CONNECT_NUMBER}{6})+)*$`);
+// Ids the engine can resolve (no whitespace, no '>' address), and its anchor grammar (wires.parseAnchor).
+const CONNECT_ID = /^[A-Za-z_][\w:.-]*$/;
+const CONNECT_FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+const CONNECT_ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${CONNECT_FRACTION}\\s*,\\s*${CONNECT_FRACTION})$`);
+const connectKey = z.string().max(CONNECT_MAX_KEY).regex(CONNECT_ID);
+const connectAnchor = z.string().max(CONNECT_MAX_ANCHOR).regex(CONNECT_ANCHOR);
+const connectSchema = z.object({
+  root: connectKey, from: connectKey.exactOptional(), to: connectKey.exactOptional(),
+  anchors: z.strictObject({ from: connectAnchor.exactOptional(), to: connectAnchor.exactOptional() }),
+  d: z.string().max(SVG_MAX_VALUE).regex(CONNECT_D),
+  heads: z.array(z.enum(['from', 'to'])).max(2).refine((h) => new Set(h).size === h.length, 'each end once'),
+}).refine((c) => (c.from !== undefined || c.to !== undefined) &&
+  (c.from !== undefined) === (c.anchors.from !== undefined) && (c.to !== undefined) === (c.anchors.to !== undefined), 'an anchor for each attached end');
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -228,7 +263,12 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
+    case 'connect': {
+      const c = connectSchema.safeParse(body);
+      return c.success ? { type: 'connect', ...c.data } : undefined;
+    }
     default: return undefined;
   }
 }
