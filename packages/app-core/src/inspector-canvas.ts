@@ -14,6 +14,12 @@ export interface CanvasRect {
   h: number;
 }
 
+/** A point in stage px. */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
 /** An element's computed text formatting, as the canvas reports it. */
 export interface CanvasTextInfo {
   bold: boolean;
@@ -192,6 +198,8 @@ export type CanvasMessage =
   | { type: 'refused'; id: string; reason: string }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
+  /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
+  | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean }
   /** The multi-selection changed (empty: cleared). */
@@ -209,6 +217,7 @@ export type CanvasMessage =
   /** A draw with the armed tool ended outside any visible scene (the overlay disarmed itself). */
   | { type: 'placeRefused' };
 
+const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
@@ -349,6 +358,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       if (id === undefined) return body.reason === 'no-scene' ? { type: 'placeRefused' } : undefined;
       return { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'arrow': {
+      const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
+      return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     case 'selection': {
       const ids = idsSchema.safeParse(body.ids);

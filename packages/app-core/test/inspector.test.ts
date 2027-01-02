@@ -221,6 +221,11 @@ describe('canvas messages', () => {
     expect(del).toStrictEqual({ type: 'delete', id: 'b' });
     expect(canvasMessageEditOp(del)).toBeUndefined();
     expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
+    const arrow = parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } })!;
+    expect(arrow).toStrictEqual({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } });
+    expect(canvasMessageEditOp(arrow)).toBeUndefined(); // hosts ignore it until A8.10
+    expect(parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200 }, to: { x: 1, y: 2 } })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'arrow', from: { x: 1, y: 2 }, to: { x: 3, y: 4 } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();

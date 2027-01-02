@@ -25,7 +25,9 @@ import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import { ObjectClipboard } from '../src/main/build/clipboard.ts';
-import type { EditOp } from '@sage/app-core/edit-protocol';
+import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 
 // The toolbar's renderer store: a state the tests set, and the commands it sends.
 const toolbar = vi.hoisted(() => ({ state: undefined as unknown, sent: [] as unknown[] }));
@@ -335,6 +337,21 @@ describe('BuildController.insert', () => {
     expect(store.state.status).toBe(PLAYING_STATUS);
   });
 
+  it.each([
+    ['arrow', { kind: 'arrow' }, 'c5-arrow'],
+    ['line', { kind: 'arrow', head: 'none' }, 'c5-arrow'],
+  ] as const)('composes Insert %s as an arrow at the beat and selects it after the reload', async (kind, shape, id) => {
+    // Arrange
+    const { store, ctl, composed, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert(kind);
+    // Assert
+    expect(done).toBe(true);
+    expect(composed).toEqual([{ intent: 'insert', ...shape, beat: 'tools.d4c', root: 'c5' }]);
+    expect(pending).toEqual([[id, false]]);
+  });
+
   it('asks for a hold when none with a beat is selected', async () => {
     // Arrange
     const { store, ctl, calls } = setup(true);
@@ -359,11 +376,17 @@ describe('the Insert menu', () => {
 
   const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
 
-  it('lists Text, Box, Ellipse and Image... (disabled until the image step lands)', () => {
+  it('lists Text, Box, Ellipse, Arrow, Line and Image... (disabled until the image step lands)', async () => {
+    // Arrange
+    const sent: Command[] = [];
+    const h = { ...host, dispatch: async (c: Command) => { sent.push(c); } } as MenuHost;
     // Act
-    const items = insertMenu(host, at({})).insert ?? [];
+    const items = insertMenu(h, at({})).insert ?? [];
+    for (const i of items.filter((x) => x.label === 'Arrow' || x.label === 'Line')) (i.click as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
     // Assert
-    expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Image…']);
+    expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Arrow', 'Line', 'Image…']);
+    expect(sent).toEqual<Command[]>([{ type: 'build.insert', kind: 'arrow' }, { type: 'build.insert', kind: 'line' }]);
     expect(shapes(items).every((i) => i.enabled)).toBe(true);
     expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(false);
   });
@@ -444,6 +467,94 @@ describe('the canvas delete message', () => {
     ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
     // Assert
     expect(asked).toEqual(['c5-eye']);
+  });
+});
+
+describe('the canvas arrow message', () => {
+  const ARR = { ...SELECTED, id: 'arr', tag: 'svg' };
+  const MSG = { kind: 'canvas', type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  function arrowEditing(refuse?: string, edit?: () => Promise<EditResult>) {
+    const e = editing();
+    const sent: EditOp[] = [];
+    e.ctl.edits.service = {
+      edit: async (op) => {
+        sent.push(op);
+        if (edit) return edit();
+        if (refuse) throw new SidecarError({ kind: 'remote', error: { code: ErrorCode.editFailed, message: refuse, data: { code: 'arrow-edited' } } });
+        return { ok: true, diagnostics: [], changed: ['s.html'], inverse: { patches: [{ file: 's.html', range: [0, 1], newText: 'a' }], digests: {} } }; },
+      revert: async () => { throw new Error('unused'); },
+    };
+    e.store.patch('editing', { canEdit: true, selection: ARR });
+    const calls: unknown[] = [];
+    const bridge = { enable: async (_s: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...ARR, id } : null; } } as unknown as CanvasBridge;
+    return { ...e, sent, calls, bridge };
+  }
+
+  it('gives one setArrow edit for the selected arrow, then reselects it after the reload', async () => {
+    // Arrange
+    const { store, ctl, sent, calls, bridge } = arrowEditing();
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    store.patch('editing', { selection: null }); // the reload's own messages may clear it
+    ctl.booted(bridge);
+    await settle();
+    // Assert
+    expect(sent).toEqual<EditOp[]>([{ op: 'setArrow', args: { id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } } }]);
+    expect(ctl.edits.undoStack.map((u) => u.title)).toEqual(['Edit Arrow']);
+    expect(calls).toEqual([['enable', 'arr']]);
+    expect(store.state.editing.selection?.id).toBe('arr');
+  });
+
+  it('is ignored for an id that is not selected', async () => {
+    // Arrange
+    const { ctl, sent } = arrowEditing();
+    // Act
+    ctl.canvasMessage({ ...MSG, id: 'other' });
+    await settle();
+    // Assert
+    expect(sent).toEqual([]);
+  });
+
+  it('shows a refused setArrow\'s reason in the status line', async () => {
+    // Arrange
+    const { store, ctl, sent } = arrowEditing('#arr was edited by hand; edit its markup instead');
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    // Assert
+    expect(sent).toHaveLength(1);
+    expect(store.state.status).toBe('Cannot edit: #arr was edited by hand; edit its markup instead');
+    expect(store.state.error).toBeNull();
+    expect(ctl.edits.undoStack).toEqual([]);
+  });
+
+  it('keeps no pending selection after a setArrow that changed nothing (no reload follows)', async () => {
+    // Arrange
+    const unchanged = async (): Promise<EditResult> => ({ ok: true, diagnostics: [], changed: [], inverse: { patches: [], digests: {} } });
+    const { store, ctl, calls, bridge } = arrowEditing(undefined, unchanged);
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    store.patch('editing', { selection: { ...SELECTED, id: 'b' } }); // then box #b is clicked
+    ctl.booted(bridge); // a later edit's reload
+    await settle();
+    // Assert
+    expect(ctl.edits.undoStack).toEqual([]);
+    expect(calls).toEqual([['enable', 'b']]);
+  });
+
+  it('puts a setArrow failure that is not a refusal in the error field', async () => {
+    // Arrange
+    const died = async (): Promise<EditResult> => { throw new Error('the sidecar exited'); };
+    const { store, ctl } = arrowEditing(undefined, died);
+    // Act
+    ctl.canvasMessage(MSG);
+    await settle();
+    // Assert
+    expect(store.state.error).toBe('the sidecar exited');
+    expect(store.state.status).not.toBe('the sidecar exited');
   });
 });
 
