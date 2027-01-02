@@ -534,7 +534,7 @@ and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, 
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
-| `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}} \| {op: 'deleteSvgParts', args: {keys}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
@@ -557,10 +557,15 @@ and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, 
   (required) and `alt`; only a text `text`. The id intent returns a
   fresh id only. A delete of ids gives one `batch[deleteElement..., setBuilds...]`: each element
   (an id inside another one's subtree goes with it) and the steps that target it or a descendant.
-  One address (an id-less element, which a batch cannot hold) gives a plain `deleteElement` on the
+  One HTML address (an id-less element, which a batch cannot hold) gives a plain `deleteElement` on the
   address, and `stepRefs` lists the build steps it leaves: those targeting an id inside it, and in
-  its scene's beats those naming a class of it or of a descendant; they stay. Repeated keys count
-  once; an address with any other key is refused with `compose-address-multi`. `jsRefs` are the motion
+  its scene's beats those naming a class of it or of a descendant; they stay. SVG parts, x-wires
+  layers and connectors (each with the `data-head-of` paths that name it), by id or by address, become
+  one `deleteSvgParts` per scene, written first so its addresses resolve against the text as loaded.
+  That op is returned plain when it is the only op; with steps or HTML ids it goes in a
+  `batch[deleteSvgParts..., deleteElement..., setBuilds...]`, and an SVG delete returns no `stepRefs`.
+  Repeated keys count once; an HTML address with any other key is refused with
+  `compose-address-multi`. `jsRefs` are the motion
   file sites (`range` in `file`) whose recorded calls animate a deleted element; they stay too.
   Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
   process with `'claude'`.
