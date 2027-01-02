@@ -181,6 +181,16 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
+When Claude edits the talk through `talk_edit`, the group and SVG part ops are the GUI's own:
+
+- `groupElements {ids, id, box, children}` wraps sibling elements in a `div.x-group` marked
+  `data-made="claude"`; `ungroupElement {id, children}` removes it and reverts byte for byte.
+  Both are refused when the beat's motion would select other elements afterwards.
+- `setSvgAttrs {id, attrs}`, `insertSvgElement {parent, tag, attrs?, text?, index?}` and
+  `deleteSvgParts {keys}` (ids or addresses, all in one scene) edit inside an SVG drawing. An
+  inserted part is always `data-made="claude"`; `script`, `foreignObject`, `on*` attributes,
+  `href` and `javascript:` values are refused.
+
 ## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play

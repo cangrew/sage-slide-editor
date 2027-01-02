@@ -49,10 +49,10 @@ describe('talk_edit', () => {
   }, 60_000);
   afterAll(async () => { await session.close(); t.cleanup(); });
 
-  it('is a write tool over the thirteen leaf ops and nothing else', () => {
+  it('is a write tool over the eighteen leaf ops and nothing else', () => {
     expect(tool.writes).toBe(true);
-    expect([...CLAUDE_EDIT_OPS].sort()).toEqual(['deleteCue', 'deleteElement', 'insertCue', 'insertElement', 'pasteElement', 'reorderElement',
-      'setArrow', 'setAttr', 'setBuilds', 'setCue', 'setHold', 'setStyle', 'setText']);
+    expect([...CLAUDE_EDIT_OPS].sort()).toEqual(['deleteCue', 'deleteElement', 'deleteSvgParts', 'groupElements', 'insertCue', 'insertElement', 'insertSvgElement',
+      'pasteElement', 'reorderElement', 'setArrow', 'setAttr', 'setBuilds', 'setCue', 'setHold', 'setStyle', 'setSvgAttrs', 'setText', 'ungroupElement']);
   });
 
   const cases: { op: string; args: Record<string, unknown>; file: string; has?: string }[] = [
@@ -68,6 +68,8 @@ describe('talk_edit', () => {
     { op: 'setCue', args: { ref: 'tools.rr', key: EYE, set: { t: 0.6 } }, file: 'beats/tools.js', has: "B.in('#c5-eye', 0.6, { dur: 0.8, y: 14 })" },
     { op: 'deleteCue', args: { ref: 'tools.rr', key: TIN }, file: 'beats/tools.js' },
     { op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: '#c5-eye', t: 1.5, dur: 0.5 } }, file: 'beats/tools.js', has: 'B.in("#c5-eye", 1.5, { dur: 0.5 });' },
+    { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4 } }, file: 'scenes/dfb.html', has: 'stroke="#d93b2b" stroke-width="4"' },
+    { op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'need1>svg>rect:2'] }, file: 'scenes/dfb.html' },
   ];
 
   it.each(cases)('$op writes as Claude and its inverse restores every byte', async ({ op, args, file, has }) => {
@@ -98,6 +100,62 @@ describe('talk_edit', () => {
     await call('pasteElement', { id: 'pq', root: 'c5', html: '<div data-made="app">x</div>', dx: 0, dy: 0 });
     expect(read('scenes/tools.html')).toMatch(/id="pq"[^>]*data-made="claude"/);
     await session.revert(sent[sent.length - 1]!.r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  const NEEDS = { ids: ['need1', 'need2'], id: 'needs', box: { left: 420, top: 300, width: 920, height: 260 },
+    children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } } };
+
+  it('groups #need1 and #need2 as Claude\'s, and ungroupElement reverts byte for byte', async () => {
+    const before = SOURCES(t.root);
+    const g = await call('groupElements', { ...NEEDS, made: 'app' });
+    expect(g.isError, g.text).toBe(false);
+    expect(sent[sent.length - 1]!.p.args).toMatchObject({ made: 'claude' });
+    expect(read('scenes/dfb.html')).toMatch(/id="needs"[^>]*data-made="claude"/);
+    const u = await call('ungroupElement', { id: 'needs', children: { need1: { left: 420, top: 300 }, need2: { left: 1180, top: 300 } } });
+    expect(u.isError, u.text).toBe(false);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  it('brings the motion guard\'s refusal back to Claude as an error, writing nothing', async () => {
+    const js = path.join(t.root, 'beats/dfb.js'), original = fs.readFileSync(js, 'utf8');
+    fs.writeFileSync(js, original.replace("'#c4-h, #bugchip, #need1, #need2, #need3, #need4, #need5, #needlines'", "'#c4-h, #bugchip, #c4 > .needg, #needlines'"));
+    try {
+      const before = SOURCES(t.root), n = sent.length;
+      const r = await call('groupElements', NEEDS);
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain('motion-selection-changed');
+      expect(sent.length).toBe(n);
+      expect(SOURCES(t.root)).toEqual(before);
+    } finally { fs.writeFileSync(js, original); }
+  });
+
+  it('forces data-made to claude on insertSvgElement, and its inverse restores every byte', async () => {
+    const before = SOURCES(t.root);
+    const r = await call('insertSvgElement', { parent: 'need1>svg', tag: 'rect', attrs: { id: 'need1-box', x: 10, y: 12, width: 40, height: 30, 'data-made': 'app' } });
+    expect(r.isError, r.text).toBe(false);
+    expect(read('scenes/dfb.html')).toMatch(/<rect id="need1-box"[^>]*data-made="claude"/);
+    await session.revert(sent[sent.length - 1]!.r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  it('refuses script, foreignObject, on* and javascript: SVG parts and attributes, writing nothing', async () => {
+    const before = SOURCES(t.root), n = sent.length;
+    const bad: [string, Record<string, unknown>][] = [
+      ['insertSvgElement', { parent: 'need1>svg', tag: 'script', text: 'alert(1)' }],
+      ['insertSvgElement', { parent: 'need1>svg', tag: 'foreignObject' }],
+      ['insertSvgElement', { parent: 'need1>svg', tag: 'rect', attrs: { onload: 'alert(1)' } }],
+      ['insertSvgElement', { parent: 'need1>svg', tag: 'g', attrs: { href: ' JavaScript:alert(1)' } }],
+      ['setSvgAttrs', { id: 'nl1', attrs: { onload: 'alert(1)' } }],
+      ['setSvgAttrs', { id: 'nl1', attrs: { 'xlink:href': 'javascript:alert(1)' } }],
+      ['setSvgAttrs', { id: 'nl1', attrs: { 'data-made': 'app' } }],
+    ];
+    for (const [op, args] of bad) {
+      const r = await call(op, args);
+      expect(r.isError, JSON.stringify(args)).toBe(true);
+      expect(r.text, JSON.stringify(args)).toContain('talk_edit refused');
+    }
+    expect(sent.length).toBe(n);
     expect(SOURCES(t.root)).toEqual(before);
   });
 
