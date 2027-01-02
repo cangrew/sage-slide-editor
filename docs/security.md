@@ -112,7 +112,7 @@ layout message and probe answer is checked in main before any edit is sent. Test
 |---|---|---|
 | selection | at most 500 (`MAX_CANVAS_ITEMS`) distinct element ids, no addresses, no empty id | "hostile selection messages" |
 | moveMany, resizeMany, rotateMany | 1 to 200 (`MAX_BATCH_OPS`) items with distinct ids, never addresses (a batch cannot carry them); left, top, width and height finite numbers; position relative, absolute or static | "hostile %s batches"; Linux "performs nothing for %s" |
-| rotate, rotateMany rotate | a finite number from -360 to 360, or null; a lone rotate applies only to the one selected, rotatable object (no set), else the page reloads | "hostile rotate messages"; Linux "a rotate of a set member", "of an unselected object", the not-rotatable baseline |
+| rotate, rotateMany rotate | a finite number from -360 to 360, or null; a lone rotate applies only to the one selected, rotatable object (no set), else the page reloads | "hostile rotate messages"; Linux "a rotate of a set member", "of an unselected object", the foreign-id and not-rotatable baseline |
 | place | tool text, box, ellipse or image with a box of finite numbers and non-negative size, or arrow with finite x1, y1, x2, y2; a non-empty root; applied only when that tool is armed in main | "hostile place and tool messages"; Linux "drops a place with an unknown kind" |
 | tool | one of the place kinds, or null | same |
 | layers snapshot | at most 2000 rows (`MAX_LAYER_ROWS`), names and snippets at most 120 code points, raw ids at most 256 chars, tag and kind at most 40, made app, claude or null, finite times and z, bits one per probed time; else the whole snapshot is dropped. A row whose id or root is not an element id is left out | "hostile layers snapshots" |

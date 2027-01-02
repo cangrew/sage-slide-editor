@@ -39,6 +39,9 @@ describe('the editing controller with hostile messages', () => {
     h.ctl.canvasMessage(canvas({ type: 'moveMany', items: two }));
     await settle();
     h.store.patch('editing', { selection: item('need1', { rotatable: true }), multi: [] });
+    h.ctl.canvasMessage(canvas({ type: 'rotate', id: 'evil', rotate: 45 })); // not the selection: dropped
+    await settle();
+    expect(h.ops.map((o) => o.op)).toEqual(['batch']);
     h.ctl.canvasMessage(canvas({ type: 'rotate', id: 'need1', rotate: 45 }));
     h.store.patch('editing', { selection: item('need2', { rotatable: false }) });
     h.ctl.canvasMessage(canvas({ type: 'rotate', id: 'need2', rotate: 45 })); // not rotatable: dropped
