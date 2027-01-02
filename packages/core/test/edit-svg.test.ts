@@ -47,13 +47,14 @@ describe('setSvgAttrs', () => {
     expect(() => run('nl1', { d: 'M20 12H140a10 10 0 0 1 10 10V72Z', points: '0,0 10,10', transform: 'translate(10 20) rotate(45)',
       'stroke-dasharray': '4 2', 'stroke-linecap': 'round', 'font-size': '24px', 'font-weight': 700, 'text-anchor': 'middle',
       'data-from': 'need1', 'data-to-anchor': 'left', 'data-route': 'elbow', 'data-gap': 6, 'data-made': 'claude' })).not.toThrow();
+    for (const d of ['M0 0a1 1 0 011 1', 'm0,0A5 5 0 1,0 9 9z', 'M0 0a1 1 0 0 1 1 1 2 2 0 1120 2']) expect(() => run('nl1', { d })).not.toThrow();
   });
 
   it('refuses event handlers, links, url( and javascript: values, unknown names and bad values', () => {
     const cases: [Record<string, SvgAttrValue>, RegExp][] = [
       [{ onclick: 'x()' }, /event handler/], [{ onload: null }, /event handler/], [{ href: '#a' }, /not allowed/],
       [{ 'xlink:href': '#a' }, /not allowed/], [{ fill: 'url(#g)' }, /url\(/], [{ 'data-route': 'javascript:alert(1)' }, /javascript:/],
-      [{ filter: 'blur(2px)' }, /not allowed/], [{ x: Number.NaN }, /finite/], [{ d: 'M 0 0 L 5' }, /path/], [{ d: 'X 0 0' }, /path/],
+      [{ filter: 'blur(2px)' }, /not allowed/], [{ x: Number.NaN }, /finite/], [{ d: 'M 0 0 L 5' }, /path/], [{ d: 'X 0 0' }, /path/], [{ d: 'M0 0a1 1 0 211 1' }, /path/],
       [{ fill: 'red"' }, /colour/], [{ 'data-made': 'user' }, /app or claude/], [{ transform: 'translate(1) evil' }, /transform/],
     ];
     for (const [attrs, re] of cases) expect(() => run('nl1', attrs)).toThrow(re);

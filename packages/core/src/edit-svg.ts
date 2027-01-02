@@ -25,15 +25,23 @@ type Check = (v: string) => boolean;
 const oneOf = (...words: string[]): Check => (v) => words.includes(v);
 const matches = (re: RegExp): Check => (v) => re.test(v);
 
-/** True when `d` is move-first path data whose commands each take whole sets of numbers. */
+const COMMAND = /[\s,]*([MmLlHhVvCcSsQqTtAaZz])/y, NUMBER = new RegExp(`[\\s,]*${NUM}`, 'y');
+const FLAG = /[\s,]*[01]/y, END = /[\s,]*$/y;
+
+/** True when `d` is move-first path data whose commands each take whole sets of numbers.
+ *  Arc flags are one character each, so the compact `a1 1 0 011 1` that SVGO writes passes. */
 function isPathData(d: string): boolean {
-  const tokens = d.match(new RegExp(`[A-Za-z]|${NUM}|[\\s,]+`, 'g')) ?? [];
-  if (tokens.join('') !== d) return false;
-  const parts = tokens.filter((t) => !/^[\s,]+$/.test(t));
-  if (!/^[Mm]$/.test(parts[0] ?? '')) return false;
-  // each command with the count of numbers after it (a number becomes '#')
-  const runs = parts.map((t) => (/^[A-Za-z]$/.test(t) ? t : '#')).join('').split(/(?=[A-Za-z])/).map((r) => [r[0]!.toLowerCase(), r.length - 1] as const);
-  return runs.every(([c, n]) => PATH_ARGS[c] !== undefined && (c === 'z' ? n === 0 : n > 0 && n % PATH_ARGS[c]! === 0));
+  let at = 0, cmd = '', n = 0;
+  const take = (re: RegExp): RegExpExecArray | null => { re.lastIndex = at; const m = re.exec(d); if (m) at = re.lastIndex; return m; };
+  for (;;) {
+    const per = PATH_ARGS[cmd] ?? 0, isFlag = cmd === 'a' && (n % 7 === 3 || n % 7 === 4);
+    if (per > 0 && take(isFlag ? FLAG : NUMBER)) { n += 1; continue; }
+    if (cmd !== '' && (per === 0 ? n !== 0 : n === 0 || n % per !== 0)) return false;
+    const next = take(COMMAND);
+    if (!next) return cmd !== '' && take(END) !== null;
+    if (cmd === '' && next[1] !== 'M' && next[1] !== 'm') return false;
+    cmd = next[1]!.toLowerCase(); n = 0;
+  }
 }
 
 const isList = (v: string, even = false) => LIST.test(v) && (!even || v.trim().split(/[\s,]+/).length % 2 === 0);
