@@ -19,7 +19,8 @@
 //                                 scope (opts.diagram only): the entered drawing's key, or null
 //    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
 //                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
-//                                 axisAligned, textEditable, connector: null}
+//                                 axisAligned, textEditable, connector}; connector: a path with
+//                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -64,6 +65,9 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
+// data-to-anchor data-route]> whose ends name element or drawing part ids; anchors follow the rest transforms
+// (scales, turns) of the element and its ancestors, not an entrance's (an opacity fade changes nothing).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -97,6 +101,148 @@
     return '#' + hex2(m[1]) + hex2(m[2]) + hex2(m[3]);
   };
 
+  const ANCHORS = { center: [0.5, 0.5], top: [0.5, 0], right: [1, 0.5], bottom: [0.5, 1], left: [0, 0.5],
+    'top-left': [0, 0], 'top-right': [1, 0], 'bottom-left': [0, 1], 'bottom-right': [1, 1] };
+  const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+  const FRACTION_ANCHOR = new RegExp(`^(${FRACTION})\\s*,\\s*(${FRACTION})$`);
+  const ANGLE_UNIT = { deg: 1, rad: 180 / Math.PI, turn: 360, grad: 0.9 };
+  /** Degrees of a computed rotate value ("30deg", "z 0.5turn"); none, or a 3D axis, counts as 0. */
+  const rotateDeg = (v) => {
+    const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+)(deg|rad|turn|grad)$/.exec(String(v || '').trim());
+    return m ? parseFloat(m[1]) * ANGLE_UNIT[m[2]] : 0;
+  };
+  const cssMatrix = (v) => new DOMMatrix(!v || v === 'none' ? undefined : v);
+  /** Degrees of rotation in a matrix or a computed transform (an entrance's translate and scale have none). */
+  const matrixDeg = (v) => { const m = typeof v === 'string' ? cssMatrix(v) : v; return (Math.atan2(m.b, m.a) * 180) / Math.PI; };
+  /** True when every used corner radius (CSS scales overlapping ones down) spans half the box on both axes: the element draws an ellipse. */
+  const roundCorners = (cs, w, h) => {
+    const px = (v, l) => (v.endsWith('%') ? (parseFloat(v) * l) / 100 : parseFloat(v) || 0);
+    const r = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((c) => { const [x, y = x] = cs[`border${c}Radius`].split(' '); return [px(x, w), px(y, h)]; });
+    const f = Math.min(1, w / (r[0][0] + r[1][0]), w / (r[2][0] + r[3][0]), h / (r[0][1] + r[3][1]), h / (r[1][1] + r[2][1]));
+    return r.every(([x, y]) => r2(x * f) >= r2(w / 2) && r2(y * f) >= r2(h / 2));
+  };
+  /** A point in the user units of node (a connector path) in stage px; null when node is not rendered. */
+  const fromUser = (node, q) => {
+    const g = C.geom(), m = node.getScreenCTM(), c = m && new DOMPoint(q.x, q.y).matrixTransform(m);
+    return c ? { x: (c.x - g.x) / g.k, y: (c.y - g.y) / g.k } : null;
+  };
+  /** True when a running or filling animation (an entrance, say; not an opacity fade) drives n's transform. */
+  const drivesTransform = (n) => n.getAnimations().some((a) => a.effect?.getKeyframes().some((k) => 'transform' in k));
+  /** n's rest transform about its origin: the rotate property and, unless an animation drives it, the transform (only its turn when one does); whole: as drawn now. */
+  const restMatrix = (n, whole = false) => {
+    const cs = getComputedStyle(n), [ox, oy] = cs.transformOrigin.split(' ').map(parseFloat);
+    const t = !whole && drivesTransform(n) ? new DOMMatrix().rotate(matrixDeg(cs.transform)) : cssMatrix(cs.transform);
+    return new DOMMatrix().translate(ox, oy).rotate(rotateDeg(cs.rotate)).multiply(t).translate(-ox, -oy);
+  };
+  /** Where an outermost svg's box sits in its parent p, in p's CSS px: its drawn centre mapped back through p's drawn chain, less n's own transform. */
+  const svgOffset = (n, p) => {
+    const a = C.rectOf(n), o = restChain(p, true).inverse().transformPoint({ x: a.x + a.w / 2, y: a.y + a.h / 2 });
+    const c = restMatrix(n, true).transformPoint({ x: n.clientWidth / 2, y: n.clientHeight / 2 });
+    return [o.x - c.x || 0, o.y - c.y || 0]; // 0 when p is drawn flat (an entrance at scale 0)
+  };
+  /** The matrix from n's CSS box px to stage px at rest (whole: as drawn now): layout offsets and each box's transform, up to the stage. */
+  const restChain = (n, whole = false) => {
+    const stage = C.stage || document.querySelector('.stage');
+    let m = new DOMMatrix();
+    while (n && n !== stage) {
+      const svg = n instanceof SVGElement, p = svg ? n.parentElement : n.offsetParent, edge = p && p !== stage;
+      const [dx, dy] = svg ? svgOffset(n, p) : [n.offsetLeft + (edge ? p.clientLeft : 0), n.offsetTop + (edge ? p.clientTop : 0)];
+      m = new DOMMatrix().translate(dx, dy).multiply(restMatrix(n, whole)).multiply(m);
+      n = p;
+    }
+    return m;
+  };
+  /** A drawing part's CTM in root's user units at rest: getCTM, rebuilt from the transforms at rest (the attribute, for an animated node) when an animation drives one on the way. */
+  const partCTM = (el, root) => {
+    const chain = [];
+    for (let n = el; n && n !== root; n = n.parentElement) chain.unshift(n);
+    if (!chain.some(drivesTransform)) return el.getCTM() ?? new DOMMatrix();
+    const local = (n) => (drivesTransform(n) ? DOMMatrix.fromMatrix(n.transform?.baseVal.consolidate()?.matrix) : restMatrix(n, true));
+    return chain.reduce((m, n) => m.multiply(local(n)), DOMMatrix.fromMatrix(root.getCTM() ?? undefined));
+  };
+  const ROUTES = { straight: (a, b) => `M ${a.x} ${a.y} L ${b.x} ${b.y}` };
+
+  const wires = {
+    /** {kind: 'auto'} (also when missing), {kind: 'named', name, fx, fy}, {kind: 'fraction', fx, fy}, or null when invalid. */
+    parseAnchor(v) {
+      const s = String(v ?? 'auto').trim();
+      if (s === 'auto') return { kind: 'auto' };
+      if (Object.hasOwn(ANCHORS, s)) return { kind: 'named', name: s, fx: ANCHORS[s][0], fy: ANCHORS[s][1] };
+      const m = FRACTION_ANCHOR.exec(s);
+      return m ? { kind: 'fraction', fx: +m[1], fy: +m[2] } : null;
+    },
+    /**
+     * The element's box at rest {w, h, m, angle, round}: w and h in box px, m from box px to stage
+     * px, composed from layout offsets and the rest transforms of the element and its ancestors
+     * (scales, and turns such as D's rotate key), so an animation's transform is left out; angle
+     * (degrees) is m's turn, round marks an ellipse. A part inside a drawing takes its bbox mapped
+     * into the outermost svg, whose offset is read in its parent's own frame.
+     */
+    restBox(el) {
+      if (el instanceof SVGElement && el.ownerSVGElement) {
+        let root = el.ownerSVGElement;
+        while (root.ownerSVGElement) root = root.ownerSVGElement;
+        const bb = el.getBBox(), cs = getComputedStyle(root); // getCTM starts at root's content box
+        const m = restChain(root).translate(parseFloat(cs.paddingLeft), parseFloat(cs.paddingTop)).multiply(partCTM(el, root)).translate(bb.x, bb.y);
+        return { w: bb.width, h: bb.height, m, angle: matrixDeg(m), round: /^(circle|ellipse)$/.test(el.localName) };
+      }
+      const cs = getComputedStyle(el), svg = el instanceof SVGElement, m = restChain(el);
+      const w = svg ? el.clientWidth : el.offsetWidth, h = svg ? el.clientHeight : el.offsetHeight;
+      return { w, h, m, angle: matrixDeg(m), round: !svg && roundCorners(cs, w, h) };
+    },
+    /** The anchor (a string or a parsed one) of el in stage px; auto, or an invalid one, faces toward (else the centre). */
+    anchorPoint(el, anchor, toward) {
+      const b = wires.restBox(el), a = typeof anchor === 'object' && anchor ? anchor : wires.parseAnchor(anchor);
+      const out = (lx, ly) => b.m.transformPoint({ x: lx, y: ly });
+      const onEdge = (dx, dy) => { // from the centre along a box-local direction to the outline
+        const k = b.round ? 1 / Math.hypot((2 * dx) / b.w, (2 * dy) / b.h) : Math.min(b.w / 2 / Math.abs(dx), b.h / 2 / Math.abs(dy));
+        return out(b.w / 2 + dx * k, b.h / 2 + dy * k);
+      };
+      let p = out(b.w / 2, b.h / 2);
+      if (!a || a.kind === 'auto') {
+        const t = toward && b.m.inverse().transformPoint(toward), vx = t ? t.x - b.w / 2 : 0, vy = t ? t.y - b.h / 2 : 0;
+        if (vx || vy) p = onEdge(vx, vy);
+      } else if (a.kind === 'named' && b.round && a.name !== 'center') p = onEdge((a.fx - 0.5) * b.w, (a.fy - 0.5) * b.h);
+      else p = out(a.fx * b.w, a.fy * b.h);
+      return { x: r2(p.x), y: r2(p.y) };
+    },
+    /** A stage point in the user units of node (a connector path or its layer), rounded to 0.01. */
+    toLayer(node, p) {
+      const g = C.geom(), m = node.getScreenCTM?.();
+      const q = m && new DOMPoint(g.x + p.x * g.k, g.y + p.y * g.k).matrixTransform(m.inverse());
+      return q ? { x: r2(q.x), y: r2(q.y) } : null;
+    },
+    /** The connector model of a path with data-from or data-to, or null. */
+    model(el) {
+      if (!(el instanceof SVGPathElement) || !(el.hasAttribute('data-from') || el.hasAttribute('data-to'))) return null;
+      const at = (n) => el.getAttribute(n), id = (n) => ((at(n)?.length ?? 0) <= SVG_MAX_VALUE && at(n)) || null;
+      // within the select schema's bounds, like paint: an over-long anchor or route reads "other"
+      return { from: id('data-from'), to: id('data-to'), fromAnchor: paintText(at('data-from-anchor') ?? 'auto'),
+        toAnchor: paintText(at('data-to-anchor') ?? 'auto'), route: paintText(at('data-route') ?? 'straight') };
+    },
+    /**
+     * The d a connector path should have now, in its own user units: each attached end at its
+     * anchor, a free end where the path ends today. Null for a missing target, no attached end,
+     * a route not drawn here, or a path not rendered (display none).
+     */
+    routeOf(path) {
+      const m = wires.model(path), draw = m && Object.hasOwn(ROUTES, m.route) && ROUTES[m.route];
+      if (!draw || !path.getClientRects().length) return null; // not rendered
+      const ends = [[m.from, m.fromAnchor, 0], [m.to, m.toAnchor, 1]].map(([id, anchor, last]) => {
+        const el = id ? document.getElementById(id) : null;
+        if (id && !el?.getClientRects().length) return null; // missing, or not rendered
+        if (el) return { el, anchor, auto: !['named', 'fraction'].includes(wires.parseAnchor(anchor)?.kind) };
+        const q = path.getTotalLength() > 0 && fromUser(path, path.getPointAtLength(last ? path.getTotalLength() : 0));
+        return q ? { free: q } : null;
+      });
+      if (ends.includes(null) || ends.every((e) => e.free)) return null; // a free end needs a drawn d
+      const ref = (e) => e.free ?? wires.anchorPoint(e.el, e.auto ? 'center' : e.anchor);
+      const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
+      const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
+      return p && q ? draw(p, q) : null;
+    },
+  };
+
   const C = {
     on: false,
     /** The film is playing: the overlay is hidden and every event goes to the engine. */
@@ -107,6 +253,8 @@
     editing: null,
     /** The key of the drawing (an svg) whose parts a click selects, under opts.diagram; null outside one. */
     scope: null,
+    /** Connector geometry (C5b). */
+    wires,
     opts: null,
     stage: null,
     film: null,
@@ -244,7 +392,7 @@
     // --- geometry ----------------------------------------------------------------------
 
     geom() {
-      const r = this.stage.getBoundingClientRect();
+      const r = (this.stage || document.querySelector('.stage')).getBoundingClientRect(); // wires work before enable()
       return { x: r.left, y: r.top, k: r.width / W || 1 };
     },
     toStage(cx, cy) { const g = this.geom(); return { x: (cx - g.x) / g.k, y: (cy - g.y) / g.k }; },
@@ -541,7 +689,7 @@
         },
         axisAligned: this.axisAligned(el),
         textEditable: tag === 'text' && el.children.length === 0,
-        connector: null,
+        connector: wires.model(el),
       };
     },
     /**

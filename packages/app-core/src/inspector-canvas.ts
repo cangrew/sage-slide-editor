@@ -51,7 +51,8 @@ export interface CanvasSvgInfo {
   axisAligned: boolean;
   /** A text with no tspan parts: it can be retyped in place. */
   textEditable: boolean;
-  connector: null;
+  /** A connector path's ends (element ids), anchors and route; null for any other part. */
+  connector: { from: string | null; to: string | null; fromAnchor: string; toAnchor: string; route: string } | null;
 }
 
 /** The selected object as the canvas reports it (stage px). */
@@ -150,7 +151,9 @@ const svgInfoSchema = z.object({
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.string().max(SVG_MAX_VALUE))
     .refine((a) => Object.keys(a).length <= SVG_MAX_ATTRS, 'too many attributes'),
   paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
-  truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
+  truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(),
+  connector: z.object({ from: z.string().max(SVG_MAX_VALUE).nullable(), to: z.string().max(SVG_MAX_VALUE).nullable(),
+    fromAnchor: paintText, toAnchor: paintText, route: paintText }).nullable(),
 });
 /** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
 const attrsFit = (svg: unknown): boolean =>
