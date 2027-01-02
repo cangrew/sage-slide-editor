@@ -707,4 +707,23 @@ describe('node mode and vertex drag (C2.12)', () => {
     expect(await p.evaluate(() => (window as any).SageCanvas.sel)).not.toBe('dia>svg>path');
     await p.close();
   });
+  it('Escape during a vertex drag waits for the release, which posts one message; vertex 0 drags too', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const errors: string[] = [];
+    p.on('pageerror', (err) => errors.push(err.message));
+    await onPath(p);
+    await p.keyboard.press('Enter');
+    await msgs(p);
+    const v = await node(p, 0);
+    await p.mouse.move(v.x, v.y);
+    await p.mouse.down();
+    await p.mouse.move(v.x + 20, v.y - 10, { steps: 3 });
+    await p.keyboard.press('Escape');
+    await p.mouse.move(v.x + 40, v.y - 20, { steps: 3 });
+    await p.mouse.up();
+    expect(errors).toEqual([]);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 60 40 C 70 25 80 30 95 45' } }]);
+    expect(await mode(p)).toMatchObject({ key: 'dia>svg>path', sel: 0 });
+    await p.close();
+  });
 });

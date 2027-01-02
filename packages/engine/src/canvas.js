@@ -1348,7 +1348,7 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
-      if (d.node) return this.dragNode(d, dx, dy, mods, e);
+      if (d.node != null) return this.dragNode(d, dx, dy, mods, e);
       if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
       if (d.svg && d.handle.startsWith('end')) return this.endSvg(d, dx, dy, mods, e);
       if (d.svg) return this.resizeSvg(d, dx, dy, mods, e);
@@ -1750,8 +1750,8 @@
       });
     },
     /** The d or points text `from` with vertex n moved by (dx, dy) stage px, at the source precision. */
-    nodeText(el, from, n, dx, dy) {
-      const a = this.nodes.attr, v = PATHD.nodes(from, a)[n];
+    nodeText(el, from, n, dx, dy, a) {
+      const v = PATHD.nodes(from, a)[n];
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
       const u = (x, y) => Number((x + Number(y.toFixed(dp))).toFixed(6));
       return PATHD.setNode(from, n, u(v.x, (inv.a * dx + inv.c * dy) * k), u(v.y, (inv.b * dx + inv.d * dy) * k), a);
@@ -1762,7 +1762,7 @@
       if (!pts[n]) return;
       this.nodes = { ...this.nodes, sel: n };
       this.startDrag(e, el, null, { was: true });
-      Object.assign(this.drag, { node: n, pts, canMove: true, svg: { [a]: el.getAttribute(a) } });
+      Object.assign(this.drag, { node: n, attr: a, pts, canMove: true, svg: { [a]: el.getAttribute(a) } });
       this.update();
     },
     /** A vertex drag: Shift keeps it on the shared angle step, else it snaps onto another vertex. */
@@ -1770,8 +1770,8 @@
       const o = d.pts[d.node], p = { x: o.x + dx, y: o.y + dy }, lim = NODE_SNAP / this.geom().k;
       const near = mods.snap && !mods.shift && d.pts.filter((q, i) => i !== d.node && Math.hypot(q.x - p.x, q.y - p.y) <= lim)
         .sort((q, r) => Math.hypot(q.x - p.x, q.y - p.y) - Math.hypot(r.x - p.x, r.y - p.y))[0];
-      const q = mods.shift ? this.stepHead(o, p) : near || p, a = this.nodes.attr, from = d.svg[a];
-      const text = this.nodeText(d.el, from, d.node, q.x - o.x, q.y - o.y);
+      const q = mods.shift ? this.stepHead(o, p) : near || p, a = d.attr, from = d.svg[a];
+      const text = this.nodeText(d.el, from, d.node, q.x - o.x, q.y - o.y, a);
       d.attrs = text === from ? {} : { [a]: text };
       d.el.setAttribute(a, text);
       this.guides(near ? near.x : null, near ? near.y : null);
@@ -1783,7 +1783,7 @@
       const el = this.el(this.sel), a = this.nodes.attr, i = this.nodes.sel;
       const n = this.nudge?.el === el && this.nudge.node === i ? this.nudge : { el, node: i, svg: { [a]: el.getAttribute(a) }, dx: 0, dy: 0 };
       n.dx += dx; n.dy += dy;
-      const text = this.nodeText(el, n.svg[a], i, n.dx, n.dy);
+      const text = this.nodeText(el, n.svg[a], i, n.dx, n.dy, a);
       n.attrs = text === n.svg[a] ? {} : { [a]: text };
       el.setAttribute(a, text);
       clearTimeout(n.timer);
@@ -1842,7 +1842,7 @@
       }
       if (!this.sel) return false;
       if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
-      if (name === 'Escape' && this.nodes) { this.exitNodes(); return true; }
+      if (name === 'Escape' && this.nodes) { if (!this.drag) this.exitNodes(); return true; }
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter' && this.enterNodes()) return true;
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
