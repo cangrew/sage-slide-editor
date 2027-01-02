@@ -2,8 +2,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkBuildStep } from '../../core/src/builds.ts';
 import {
-  addStep, entranceOf, exitOf, moveStep, moveToBeat, removeExit, removeStep, replacePreset, rowsForBeat, rowsForElement,
-  setParams, setStart, setTiming, timelineFor,
+  addStep, entranceOf, isColour, exitOf, moveStep, moveToBeat, removeExit, removeStep, replacePreset, rowsForBeat, rowsForElement,
+  setOptions, setParams, setStart, setTiming, timelineFor,
 } from '../src/animation-model.ts';
 import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
 import { SpineSnapshot } from '../src/inspector.ts';
@@ -184,6 +184,25 @@ describe('edit transforms', () => {
     expect(exitOf(frozen([{ sel: '#p', effect: 'hide', t: 0 }]), '#p', known)).toBe(0);
     expect(removeExit(builds(), '#p', known)).toStrictEqual([builds()[0], builds()[1]]);
     expect(removeExit(builds(), '#q', known)).toStrictEqual(builds());
+  });
+});
+
+describe('setOptions', () => {
+  const builds = () => Object.freeze([Object.freeze({ sel: '#p', effect: 'in', t: 0, ease: 'in', stagger: 0.1, repeat: 2 })]);
+
+  it('sets, clamps and removes options, leaving undefined keys and its input alone', () => {
+    const b = builds();
+    expect(setOptions(b, 0, { ease: 'out', repeat: 3, stagger: 0.2 })).toStrictEqual([{ sel: '#p', effect: 'in', t: 0, ease: 'out', stagger: 0.2, repeat: 3 }]);
+    expect(setOptions(b, 0, { stagger: 90 })).toStrictEqual([{ sel: '#p', effect: 'in', t: 0, ease: 'in', stagger: 60, repeat: 2 }]);
+    expect(setOptions(b, 0, { ease: null, repeat: undefined })).toStrictEqual([{ sel: '#p', effect: 'in', t: 0, stagger: 0.1, repeat: 2 }]);
+    expect(b).toStrictEqual(builds());
+  });
+});
+
+describe('isColour', () => {
+  it('accepts what core\'s isCssColour accepts, up to 256 characters', () => {
+    expect(['#fff', 'rgb(1, 2, 3)', 'hsla(10deg 50% 50% / 0.5)', 'red', 'var(--accent)'].every(isColour)).toBe(true);
+    expect(['', 'red blue', 'url(x)', 'var(--Bad)', 'rgb()', 3, `${'a'.repeat(257)}`].some(isColour)).toBe(false);
   });
 });
 

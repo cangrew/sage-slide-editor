@@ -3,7 +3,7 @@
 // through app.editing, so each is one undo step. Refused while the film plays, presenting or
 // while another edit is still queued (its result is not in the spine yet).
 import {
-  addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
+  addStep, moveStep, removeStep, replacePreset, setOptions, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../shared/commands.ts';
@@ -42,14 +42,17 @@ function serialized(): (task: () => Promise<void>) => Promise<void> {
   };
 }
 
-/** Applies each field of anim.set in turn: preset, start, timing, then params. */
+/** Applies each field of anim.set in turn: preset, start, timing, params, then ease, repeat and stagger. */
 function setStep(builds: Builds, m: SetCommand): unknown[] {
   if (m.index >= builds.length) throw new RangeError(`no build step at index ${m.index}`); // even with no fields
   const withPreset = m.preset === undefined ? [...builds] : replacePreset(builds, m.index, m.preset);
   const withStart = m.start === undefined ? withPreset : setStart(withPreset, m.index, m.start);
   const timing = { ...(m.t === undefined ? {} : { t: m.t }), ...(m.dur === undefined ? {} : { dur: m.dur }) };
   const timed = Object.keys(timing).length > 0 ? setTiming(withStart, m.index, timing) : withStart;
-  return m.params === undefined ? timed : setParams(timed, m.index, m.params);
+  const withParams = m.params === undefined ? timed : setParams(timed, m.index, m.params);
+  const { ease, repeat, stagger } = m;
+  const hasOptions = [ease, repeat, stagger].some((v) => v !== undefined);
+  return hasOptions ? setOptions(withParams, m.index, { ease, repeat, stagger }) : withParams;
 }
 
 function requireValidSteps(builds: Builds): Builds {
