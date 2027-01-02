@@ -8,7 +8,7 @@ vi.mock('electron', () => ({ Menu: {} }));
 const { commandSchema } = await import('../src/shared/commands.ts');
 const { initialState } = await import('../src/shared/state.ts');
 const { Store } = await import('../src/main/state/store.ts');
-const { insertShape, NO_SCOPE_STATUS } = await import('../src/main/diagram/install.ts');
+const { insertShape, NO_SCOPE_STATUS, STALE_PLACE_STATUS } = await import('../src/main/diagram/install.ts');
 const { diagramMenu } = await import('../src/main/diagram/menu.ts');
 const { EditingController, SVG_TEXT_STATUS } = await import('../src/main/canvas/editing-controller.ts');
 const { SHAPE_KINDS } = await import('../src/shared/commands/diagram.ts');
@@ -102,7 +102,7 @@ describe('diagram.insertShape', () => {
   it('places a drawn shape at its user-unit box in the parent the canvas chose (C4.7)', async () => {
     const geometry = async (kind: 'rect' | 'line', box: { x: number; y: number; width: number; height: number }) => {
       const r = rig();
-      await insertShape(r.deps, kind, { parent: 'need1>svg', box });
+      await insertShape(r.deps, kind, { scope: 'need1>svg', parent: 'need1>svg', box });
       const { parent, attrs } = (r.applied[0] as { args: { parent: string; attrs: Record<string, unknown> } }).args;
       const keys = kind === 'rect' ? ['x', 'y', 'width', 'height'] : ['x1', 'y1', 'x2', 'y2'];
       return [parent, ...keys.map((k) => attrs[k])];
@@ -112,6 +112,22 @@ describe('diagram.insertShape', () => {
     // a click draws nothing: the default size (160 x 100 stage px at half a unit each) from the press
     expect(await geometry('rect', { x: 10, y: 5, width: 0, height: 0 })).toEqual(['need1>svg', 10, 5, 80, 50]);
     expect(await geometry('line', { x: 10, y: 5, width: 0, height: 0 })).toEqual(['need1>svg', 10, 5, 90, 5]);
+  });
+
+  it('refuses a drawn shape whose scope or parent is not the entered drawing (C4.7 review)', async () => {
+    const box = { x: 0, y: 0, width: 10, height: 10 };
+    for (const placed of [
+      { scope: 'other>svg', parent: 'other>svg', box },
+      { scope: 'need1>svg', parent: 'other>svg', box },
+      { scope: 'need1>svg', parent: 'need1>svgx', box },
+    ]) {
+      const r = rig();
+      expect(await insertShape(r.deps, 'rect', placed)).toBe(false);
+      expect(r.applied).toEqual([]);
+      expect(r.store.state.status).toBe(STALE_PLACE_STATUS);
+    }
+    const r = rig();
+    expect(await insertShape(r.deps, 'rect', { scope: 'need1>svg', parent: 'need1>svg>g>g', box })).toBe(true);
   });
 });
 

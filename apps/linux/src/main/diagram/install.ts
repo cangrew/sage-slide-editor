@@ -14,6 +14,7 @@ import type { Store } from '../state/store.ts';
 type ComposeKind = Extract<ComposeParams, { intent: 'id' }>['kind'];
 
 export const NO_SCOPE_STATUS = 'Enter a drawing (Edit > Enter Drawing) to insert a shape into it.';
+export const STALE_PLACE_STATUS = 'The drawing changed while the shape was drawn; draw it again.';
 
 /** The id kind talk.compose names each shape by. */
 const COMPOSE_KINDS: Readonly<Record<ShapeKind, ComposeKind>> = {
@@ -46,15 +47,21 @@ function neighbourPaint(s: AppState, scale: number): ShapePaint {
 }
 
 /**
- * A shape drawn with the canvas tool inside the entered drawing (C4.7): the insert parent and the
- * drawn box in its user units (a line's keeps the drag's direction), as canvas.js placeScope posts them.
+ * A shape drawn with the canvas tool inside the entered drawing (C4.7): the drawing's
+ * scope, the insert parent and the drawn box in its user units (a line's keeps the drag's
+ * direction), as canvas.js placeScope posts them.
  */
 export interface PlacedShape {
+  scope: string;
   parent: string;
   box: ShapeBox;
 }
 
 const isLine = (kind: ShapeKind): boolean => kind === 'line' || kind === 'arrow';
+
+/** The drawn shape belongs to the drawing entered now: its scope, and its parent inside it (the page is untrusted). */
+const placedIn = (placed: PlacedShape, info: DiagramInfo): boolean =>
+  placed.scope === info.scope && (placed.parent === info.scope || placed.parent.startsWith(`${info.scope}>`));
 
 /** The default-size box at the drawing's centre, or the drawn one; a click (nothing drawn) takes the default size there. */
 function shapeBox(kind: ShapeKind, info: DiagramInfo, placed?: PlacedShape): ShapeBox {
@@ -84,6 +91,7 @@ export async function insertShape(d: ShapeInsertDeps, kind: ShapeKind, placed?: 
   if (!d.editable()) return refuse(NOT_EDITABLE_STATUS);
   const info = await d.diagramInfo();
   if (!info) return refuse(NO_SCOPE_STATUS);
+  if (placed && !placedIn(placed, info)) return refuse(STALE_PLACE_STATUS);
   let op: EditOp, id: string;
   try {
     id = await d.freshId(info.scope.split('>')[0]!, COMPOSE_KINDS[kind]);

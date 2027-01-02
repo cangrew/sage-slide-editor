@@ -491,6 +491,34 @@ describe('draw-to-place inside a drawing (C4.7)', () => {
     await p.close();
   });
 
+  it('a box drawn in a rotated g goes in the drawing, a line keeps the g (C4.7 review)', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { width: 960, height: 540, diagram: true });
+    await C(p, 'enterDiagram', 'dia>svg');
+    await p.evaluate(() => document.querySelector('#dia svg > g')!.setAttribute('transform', 'rotate(45)'));
+    await C(p, 'select', 'dia>svg>g>rect');
+    await C(p, 'setTool', 'box');
+    // an axis-aligned rect in the rotated g would not cover the drag, so the box uses the svg's units
+    const [m] = await draw(p, [140, 120], [340, 220]);
+    expect(m).toMatchObject({ parent: 'dia>svg', user: { x: 10, y: 5, width: 50, height: 25 } });
+    await C(p, 'select', 'dia>svg>g>rect');
+    await C(p, 'setTool', 'arrow');
+    const [l] = await draw(p, [140, 120], [340, 220]);
+    expect(l).toMatchObject({ parent: 'dia>svg>g' });
+    await p.close();
+  });
+
+  it('keeps a thin drawn box non-zero in a heavily scaled g (C4.7 review)', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { width: 960, height: 540, diagram: true });
+    await C(p, 'enterDiagram', 'dia>svg');
+    await p.evaluate(() => document.querySelector('#dia svg > g')!.setAttribute('transform', 'scale(250)'));
+    await C(p, 'select', 'dia>svg>g>rect');
+    await C(p, 'setTool', 'box');
+    // 200x2 stage px at a thousandth of a unit each: 0.2 by 0.002, not rounded flat to 0
+    const [m] = await draw(p, [140, 120], [340, 122]);
+    expect(m).toMatchObject({ parent: 'dia>svg>g', user: { x: 0.04, y: 0.02, width: 0.2, height: 0.002 } });
+    await p.close();
+  });
+
   it('user-unit line endpoints in a scaled svg, keeping the drag\'s direction', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await C(p, 'enterDiagram', 'dia>svg');

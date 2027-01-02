@@ -741,27 +741,36 @@
       if (!s) return null;
       const part = this.sel && this.el(this.sel), g = this.inScope(part) ? part.closest('g') : null;
       const drawn = g && s.contains(g) && !g.closest('defs,marker,clipPath,mask,pattern,symbol');
-      const inv = (el) => { const m = el.getScreenCTM(); return m && m.a * m.d - m.b * m.c ? m : null; };
-      const parent = drawn && inv(g) ? g : s, ctm = inv(parent);
+      const parent = drawn && this.invCTM(g) ? g : s, ctm = this.invCTM(parent);
       return ctm ? { s, parent, ctm } : null;
+    },
+
+    /** The element's screen CTM when it is invertible, else null. */
+    invCTM(el) {
+      const m = el.getScreenCTM();
+      return m && m.a * m.d - m.b * m.c ? m : null;
     },
 
     /** A stage point in the user units of the element whose screen CTM is `ctm`. */
     toUser(p, ctm) {
       const g = this.geom(), u = new DOMPoint(g.x + p.x * g.k, g.y + p.y * g.k).matrixTransform(ctm.inverse());
-      return { x: r2(u.x), y: r2(u.y) };
+      return { x: u.x, y: u.y };
     },
 
     /**
      * A place message's drawing fields for a draw from a to b (stage px): the scope, the insert
      * parent and user, the box from a to b in the parent's user units (signed, so a line keeps
-     * its direction). None outside a drawing.
+     * its direction). A box in a rotated or skewed g goes in the drawing, where an axis-aligned
+     * rect covers the drag. Values keep 6 significant digits, so a thin box in a heavily scaled
+     * drawing does not round flat. None outside a drawing.
      */
-    placeScope(a, b) {
+    placeScope(a, b, isBox) {
       const t = this.insertParent();
       if (!t) return {};
-      const u = this.toUser(a, t.ctm), v = this.toUser(b, t.ctm);
-      return { scope: this.scope, parent: this.keyOf(t.parent), user: { x: u.x, y: u.y, width: r2(v.x - u.x), height: r2(v.y - u.y) } };
+      const turned = isBox && (t.ctm.b || t.ctm.c) && t.parent !== t.s && this.invCTM(t.s);
+      const parent = turned ? t.s : t.parent, ctm = turned || t.ctm;
+      const u = this.toUser(a, ctm), v = this.toUser(b, ctm), sig = (n) => Number(n.toPrecision(6));
+      return { scope: this.scope, parent: this.keyOf(parent), user: { x: sig(u.x), y: sig(u.y), width: sig(v.x - u.x), height: sig(v.y - u.y) } };
     },
 
     /**
@@ -1343,7 +1352,7 @@
       if (d.done) return d.done(d);
       const r = d.result, box = !r.width || !r.height ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : r;
       const corner = { x: box.left + box.width, y: box.top + box.height };
-      this.post({ type: 'place', tool: d.kind, root: d.root, box, ...this.placeScope({ x: box.left, y: box.top }, corner) });
+      this.post({ type: 'place', tool: d.kind, root: d.root, box, ...this.placeScope({ x: box.left, y: box.top }, corner, true) });
     },
 
     // --- keyboard -------------------------------------------------------------------------
