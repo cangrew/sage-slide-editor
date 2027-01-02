@@ -106,6 +106,24 @@ describe('talk.edit on a temp copy', () => {
     expect(built.slice(nBuilt).every((b) => b.trigger === 'edit')).toBe(true);
   }, 30_000);
 
+  it('group then ungroup restores every byte, and each inverse undoes its step', async () => {
+    await quiet([changed, built]);
+    const before = SOURCES(t.root);
+    const g = await s.edit({ op: 'groupElements', args: { ids: ['c1-bench', 'c1-ui'], id: 'c1-pair', box: { left: 120, top: 236, width: 1500, height: 794 },
+      children: { 'c1-bench': { left: 0, top: 644 }, 'c1-ui': { left: 0, top: 0 } } } });
+    const grouped = SOURCES(t.root);
+    const u = await s.edit({ op: 'ungroupElement', args: { id: 'c1-pair', children: { 'c1-bench': { left: 120, top: 880 }, 'c1-ui': { left: 120, top: 236 } } } });
+    expect(editResultCheckers['talk.edit'](u)).toEqual([]);
+    expect(u.changed).toEqual(['scenes/line.html']);
+    expect(SOURCES(t.root)).toEqual(before);
+    await s.revert(u.inverse);
+    expect(SOURCES(t.root)).toEqual(grouped);
+    await s.revert(g.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+    await expect(s.edit({ op: 'ungroupElement', args: { id: 'c1-eye', children: {} } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-members' } });
+    await quiet([changed, built]);
+  }, 30_000);
+
   it('an edit that changes nothing writes nothing and does not build', async () => {
     const nBuilt = built.length;
     const r = await s.edit({ op: 'setStyle', args: { id: 'c1-eye', style: { left: 120 } } });

@@ -260,6 +260,16 @@ public struct GroupArgs: Equatable, Sendable {
     }
 }
 
+/// ungroupElement: the wrapper's id and each child's place in the wrapper's parent.
+public struct UngroupArgs: Equatable, Sendable {
+    public var id: String
+    public var children: [String: GroupArgs.Point]
+    public var scene: String?
+    public init(id: String, children: [String: GroupArgs.Point], scene: String? = nil) {
+        self.id = id; self.children = children; self.scene = scene
+    }
+}
+
 /// One talk.edit operation (`{op, args}` on the wire).
 public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
@@ -275,6 +285,7 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
     case groupElements(GroupArgs)
+    case ungroupElement(UngroupArgs)
 
     /// The element an element op (setText, setStyle, setAttr) edits: an id or an address.
     public var elementId: String? {
@@ -299,11 +310,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
         case .groupElements: "groupElements"
+        case .ungroupElement: "ungroupElement"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "groupElements"]
+                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "groupElements",
+                                  "ungroupElement"]
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
@@ -331,6 +344,9 @@ public enum EditOp: Codable, Equatable, Sendable {
             self = .groupElements(GroupArgs(ids: try a.decode([String].self, forKey: .ids), id: try a.decode(String.self, forKey: .id),
                                             box: try a.decode(GroupArgs.Box.self, forKey: .box), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
                                             made: try a.decodeIfPresent(String.self, forKey: .made), scene: try a.decodeIfPresent(String.self, forKey: .scene)))
+        case "ungroupElement":
+            self = .ungroupElement(UngroupArgs(id: try a.decode(String.self, forKey: .id), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                               scene: try a.decodeIfPresent(String.self, forKey: .scene)))
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }
     }
@@ -368,6 +384,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .groupElements(let g):
             try a.encode(g.ids, forKey: .ids); try a.encode(g.id, forKey: .id); try a.encode(g.box, forKey: .box)
             try a.encode(g.children, forKey: .children); try a.encodeIfPresent(g.made, forKey: .made); try a.encodeIfPresent(g.scene, forKey: .scene)
+        case .ungroupElement(let u):
+            try a.encode(u.id, forKey: .id); try a.encode(u.children, forKey: .children); try a.encodeIfPresent(u.scene, forKey: .scene)
         }
     }
 
@@ -387,6 +405,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
         case .groupElements: "Group"
+        case .ungroupElement: "Ungroup"
         }
     }
 }

@@ -336,9 +336,14 @@ export interface EditOps {
     ids: string[]; id: string; box: { left: number; top: number; width: number; height: number };
     children: Record<string, { left: number; top: number }>; made?: 'app' | 'claude'; scene?: string;
   };
+  /**
+   * Removes the wrapper div `id`, keeping its children in its place: `children` gives each
+   * child's left and top in the wrapper's parent, one entry per child.
+   */
+  ungroupElement: { id: string; children: Record<string, { left: number; top: number }>; scene?: string };
 }
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements'];
+export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements', 'ungroupElement'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -418,6 +423,10 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
     box: [true, isBox, '{left, top, width, height} as finite numbers, width and height non-negative'],
     children: [true, (v) => isObj(v) && Object.values(v).every(isPoint), '{id: {left, top}}'],
     made: [false, (v) => v === 'app' || v === 'claude', 'app or claude'], scene: [false, isStr, 'a string'],
+  },
+  ungroupElement: {
+    id: [true, isStr, 'a string'], children: [true, (v) => isObj(v) && Object.values(v).every(isPoint), '{id: {left, top}}'],
+    scene: [false, isStr, 'a string'],
   },
 };
 

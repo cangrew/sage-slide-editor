@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
-  setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
@@ -143,6 +143,7 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
       case 'groupElements': return groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk));
+      case 'ungroupElement': return ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args);
     }
   } catch (e) { return failed(e); }
 }

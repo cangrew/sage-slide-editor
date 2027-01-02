@@ -198,6 +198,7 @@ interface EditResult {
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
 | `groupElements` | `{ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}, made?: 'app' \| 'claude', scene?}`: wraps the sibling elements `ids` in `<div id class="x-group" data-made style>` at `box` (parent coordinates, px), each member moved inside in document order at its `children` place. The wrapper takes the last member's place; `made` defaults to `app`; `scene` defaults to the one holding `ids[0]`. EditFailed `bad-ids`, `bad-id`, `bad-box`, `bad-made`, `bad-children`, `duplicate-member`, `no-members`, `no-element`, `duplicate-element`, `id-taken`, `not-siblings`, `nested-member`, `in-svg`, `bad-parent` |
+| `ungroupElement` | `{id, children: {[id]: {left, top}}, scene?}`: removes the wrapper div `id`'s tags, keeping its children in its place, each rebased to its `children` place (the wrapper's parent coordinates, px); `children` names exactly the wrapper's child elements. `scene` defaults to the one holding `id`. EditFailed `no-element`, `duplicate-element`, `bad-parent`, `group-rotated`, `group-styled`, `no-members`, `child-no-id`, `group-text`, `bad-children` |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
   `#id`. `scene` names it explicitly. An id that only exists in generated DOM is EditFailed
