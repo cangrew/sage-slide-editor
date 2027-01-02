@@ -53,5 +53,8 @@ export const canDetach = (c: ConnectorView, end: ConnectorEnd): boolean =>
 export const detachChange = (end: ConnectorEnd): ConnectorChange =>
   ({ attrs: { [`data-${end}`]: null, [`data-${end}-anchor`]: null }, reroute: false });
 
+/** Attach (C5.7) is offered on a plain path: a connector is a path with data-from or data-to. */
+export const canAttach = (svg: CanvasSvgInfo): boolean => svg.kind === 'path' && !svg.connector;
+
 /** Reroute: the d redrawn from the connector's attributes as they are. */
 export const REROUTE: ConnectorChange = { attrs: {}, reroute: true };

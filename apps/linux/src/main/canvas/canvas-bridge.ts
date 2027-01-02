@@ -8,6 +8,11 @@ import {
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
+/** A head path for insertSvgElement: its svg or g parent (an id or address) and its attributes. */
+export interface HeadInsert { parent: string; attrs: Record<string, string> }
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStrings = (v: unknown): boolean => isRecord(v) && Object.values(v).every((x) => typeof x === 'string');
+
 const objectFrom = (json: unknown): CanvasObject | null => {
   if (typeof json !== 'string') return null;
   try {
@@ -104,6 +109,27 @@ export class CanvasBridge {
       const m = parseCanvasMessage({ kind: 'canvas', type: 'wire', id, end: 'to', attrs: { ...attrs, d }, heads });
       return (m && canvasMessageEditOp(m)) ?? null;
     } catch { return null; }
+  }
+
+  /** The connector attributes that attach plain path `id` where it is drawn (canvas.js attachGuess), or null. */
+  attachGuess(id: string): Promise<Record<string, string> | null> {
+    return this.ask('attachGuess(id)', { id }, (v): v is Record<string, string> => isStrings(v));
+  }
+
+  /** A new head for connector `id`'s end ({parent, attrs} for insertSvgElement), or null. */
+  headInsert(id: string, end: 'from' | 'to'): Promise<HeadInsert | null> {
+    return this.ask('headInsert(id, end)', { id, end }, (v): v is HeadInsert => isRecord(v) && typeof v.parent === 'string' && isStrings(v.attrs));
+  }
+
+  /** The id or address of connector `id`'s head at end, or null when it has none. */
+  headKey(id: string, end: 'from' | 'to'): Promise<string | null> {
+    return this.ask('headKey(id, end)', { id, end }, (v): v is string => typeof v === 'string');
+  }
+
+  /** SageCanvas.<call>'s answer when it has the checked shape (the page runs talk JS), else null. */
+  private async ask<T>(call: string, args: Record<string, unknown>, ok: (v: unknown) => v is T): Promise<T | null> {
+    const r = await this.safe(`return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.${call}) : null;`, args);
+    try { const v: unknown = typeof r === 'string' ? JSON.parse(r) : null; return ok(v) ? v : null; } catch { return null; }
   }
 
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */

@@ -2,11 +2,12 @@
 // From/To anchor, Route, Gap or Detach change writes (applied here by core's setSvgAttrs).
 import { describe, expect, it } from 'vitest';
 import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
-import { setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
+import { deleteSvgParts, insertSvgElement, setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
 import { applyPatches } from '../../../packages/core/src/patch.ts';
 import {
-  anchorChange, anchorChoices, canDetach, connectorView, detachChange, gapChange, NAMED_ANCHORS, routeChange, type ConnectorChange,
+  anchorChange, anchorChoices, canAttach, canDetach, connectorView, detachChange, gapChange, NAMED_ANCHORS, routeChange, type ConnectorChange,
 } from '../src/renderer/src/thumbs/connector-model.ts';
+import { attachEdit, headOffEdit, headOnEdit } from '../src/main/diagram/install.ts';
 
 const D = 'M 905 500 L 650 420';
 const SCENE = `<svg id="lines"><path id="nl1" d="${D}" data-from="need1" data-to="bugchip" data-to-anchor="left" data-route="elbow"/></svg>`;
@@ -73,5 +74,39 @@ describe('connector model', () => {
     const c = connectorView(svg({}, WIRE))!, toOnly = connectorView(svg({}, { ...WIRE, from: null }))!;
     expect([canDetach(c, 'from'), canDetach(c, 'to')]).toStrictEqual([true, true]);
     expect([canDetach(toOnly, 'from'), canDetach(toOnly, 'to')]).toStrictEqual([false, false]);
+  });
+});
+
+describe('attaching a line and its arrowheads (C5.7)', () => {
+  const LINE = '<svg id="needlines"><g stroke="#c7c7cc"><path id="nl1" d="M 905 500 L 650 420"/><path data-head-of="nl1" d="M 650 420 L 660 425 L 660 415 Z"/></g></svg>';
+  const file = { path: 'scenes/dfb.html', text: LINE };
+  const GUESS = { 'data-from': 'bugchip', 'data-from-anchor': '0.1333,0.5', 'data-to': 'need1', 'data-to-anchor': '0.8846,0.6' };
+
+  it('offers Attach on a plain path only', () => {
+    expect(canAttach(svg({ d: 'M 0 0 L 1 1' }, null))).toBe(true);
+    expect(canAttach(svg({}, WIRE))).toBe(false);
+    expect(canAttach({ ...svg({}, null), kind: 'line' })).toBe(false);
+  });
+
+  it('attach is one setSvgAttrs, no batch, that keeps nl1\'s id and d', () => {
+    const op = attachEdit('nl1', GUESS)!;
+    expect(op).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: GUESS } });
+    const out = applyPatches(LINE, setSvgAttrs(file, op.args.id, op.args.attrs).patches);
+    expect(out).toContain('<path id="nl1" d="M 905 500 L 650 420" data-from="bugchip" data-from-anchor="0.1333,0.5" data-to="need1" data-to-anchor="0.8846,0.6"/>');
+    // an id-less line goes by its address, which the edit gives an id
+    expect(attachEdit('needlines>g>path', GUESS)?.args.id).toBe('needlines>g>path');
+    expect(attachEdit('nl1', null)).toBeNull();
+  });
+
+  it('head on inserts one head path with an id; head off deletes an id-less head by its address', () => {
+    const attrs = { id: 'nl1-head', d: 'M 650 420 L 660 425 L 660 415 Z', fill: '#c7c7cc', 'data-head-of': 'nl1', 'data-head': 'to' };
+    const on = headOnEdit({ parent: 'needlines>g', attrs })!;
+    expect(on).toStrictEqual({ op: 'insertSvgElement', args: { parent: 'needlines>g', tag: 'path', attrs } });
+    expect(applyPatches(LINE, insertSvgElement(file, on.args).patches)).toContain('<path id="nl1-head" d="M 650 420 L 660 425 L 660 415 Z" fill="#c7c7cc" data-head-of="nl1" data-head="to"/>');
+    expect(headOnEdit(null)).toBeNull();
+    const off = headOffEdit('needlines>g>path:1')!;
+    expect(off).toStrictEqual({ op: 'deleteSvgParts', args: { keys: ['needlines>g>path:1'] } });
+    expect(applyPatches(LINE, deleteSvgParts(file, off.args.keys).patches)).not.toContain('data-head-of');
+    expect(headOffEdit(null)).toBeNull();
   });
 });

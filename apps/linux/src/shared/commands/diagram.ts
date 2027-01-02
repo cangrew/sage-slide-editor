@@ -14,4 +14,7 @@ export type ConnectorAttrs = z.infer<typeof connectorAttrsSchema>;
 export const diagramCommands = [
   // reroute: the connector's d (and its heads') is redrawn for the new attributes in the same edit
   cmd('diagram.connector', { id, attrs: connectorAttrsSchema, reroute: z.boolean() }),
+  // attach a plain path where it is drawn; an arrowhead on or off at one end of a connector
+  cmd('diagram.attach', { id }),
+  cmd('diagram.head', { id, end: z.enum(['from', 'to']), on: z.boolean() }),
 ] as const;

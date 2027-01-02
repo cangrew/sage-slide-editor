@@ -1279,6 +1279,61 @@
         return [{ id: h.id, d: hd }];
       });
     },
+    /**
+     * The connector attributes that attach plain path `key` (an id or address) where it is drawn: each
+     * end over an object takes it and the anchor its point is on (a named one within 0.5 stage px, else
+     * a fraction to 4 places), so its route keeps d. Null for a connector or when no end is over one.
+     */
+    attachGuess(key) {
+      const path = this.el(key);
+      if (!(path instanceof SVGPathElement) || wires.model(path) || !path.getClientRects().length) return null;
+      const pts = this.endPoints(path), attrs = {};
+      for (const end of END_HANDLES) {
+        const el = pts[end] && this.objectAt(path, pts[end]);
+        if (el) Object.assign(attrs, { [`data-${end}`]: el.id, [`data-${end}-anchor`]: this.exactAnchor(el, pts[end]) });
+      }
+      return Object.keys(attrs).length ? attrs : null;
+    },
+    /** The innermost object with a usable id drawn at stage point p, leaving out path and what holds it. */
+    objectAt(path, p) {
+      const g = this.geom();
+      for (const e of document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)) {
+        for (let n = e; n && n !== this.stage && this.stage.contains(n); n = n.parentElement) {
+          if (!n.contains(path) && WIRE_ID.test(n.id) && this.selectable(n)) return n;
+        }
+      }
+      return null;
+    },
+    /** The anchor of el at stage point p: a named one within 0.5 px, else p's fraction of its rest box to 4 places. */
+    exactAnchor(el, p) {
+      const named = Object.keys(ANCHORS).find((name) => { const q = wires.anchorPoint(el, name); return Math.hypot(q.x - p.x, q.y - p.y) <= 0.5; });
+      if (named) return named;
+      const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
+      const f = (v, len) => Math.round((len ? Math.min(1, Math.max(0, v / len)) : 0.5) * 1e4) / 1e4;
+      return `${f(t.x, b.w)},${f(t.y, b.h)}`;
+    },
+    /** The id or address of connector #id's head at end (data-head-of the id; data-head 'from', else 'to'), or null. */
+    headKey(id, end) {
+      const h = [...document.querySelectorAll('path[data-head-of]')]
+        .find((n) => n.getAttribute('data-head-of') === id && (n.getAttribute('data-head') === 'from' ? 'from' : 'to') === end);
+      return h ? this.keyOf(h) : null;
+    },
+    /**
+     * A new head for connector #id's end: {parent, attrs} for insertSvgElement, with a free id, the
+     * line's stroke colour as its fill and the head d on its d; null for no connector or a d headPath cannot read.
+     */
+    headInsert(id, end) {
+      const path = document.getElementById(id), parent = path && this.keyOf(path.parentElement);
+      if (!wires.model(path) || !parent) return null;
+      let d;
+      try { d = wires.headPath(path.getAttribute('d'), end); } catch { return null; }
+      if (!d) return null;
+      const base = `${id}-${end === 'from' ? 'tail' : 'head'}`;
+      let hid = base;
+      for (let i = 2; document.getElementById(hid); i++) hid = `${base}-${i}`;
+      const c = toHex(getComputedStyle(path).stroke);
+      return { parent, attrs: { id: hid, d, fill: /^#[0-9a-f]{6}$/i.test(c) ? c : 'currentColor', 'data-head-of': id, 'data-head': end } };
+    },
     /** Posts a dragged end's attach or detach: the connector's attrs and its heads' d. */
     dropEnd(d) {
       if (d.moved && d.wire) this.post({ type: 'wire', id: this.keyOf(d.el), end: d.end, ...d.wire });
