@@ -486,9 +486,9 @@
       };
     },
 
-    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    /** What building needs to know about an element: its class, who made it, its paint, scene and stage place. */
     buildInfo(el) {
-      const cs = getComputedStyle(el);
+      const cs = getComputedStyle(el), r = this.rectOf(el);
       return {
         cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
         paint: {
@@ -496,6 +496,7 @@
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
         root: el.closest('.scene')?.id || null,
+        place: { stage: { x: r2(r.x), y: r2(r.y), w: r2(r.w), h: r2(r.h) }, unit: this.unit(el), flow: this.inFlow(el) },
       };
     },
 

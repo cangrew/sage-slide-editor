@@ -70,7 +70,12 @@ export interface CanvasObject {
   paint?: CanvasPaint;
   /** Under opts.build: the id of its .scene; absent outside a scene. */
   root?: string;
+  /** Under opts.build: where it sits on the stage, for arrange (canvas rectOf, unit and inFlow). */
+  place?: CanvasPlace;
 }
+
+/** An object's stage box (stage px), stage px per CSS px, and whether it sits in the page flow. */
+export interface CanvasPlace { stage: CanvasRect; unit: number; flow: boolean }
 
 /** The formatting at the text selection while the caret is in an element's text. */
 export interface CanvasTextState {
@@ -162,6 +167,7 @@ const objectSchema = z.object({
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
   cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
+  place: z.object({ stage: rectSchema, unit: z.number(), flow: z.boolean() }).nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -186,6 +192,9 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
+/** Whether members obey the moveMany and resizeMany rules: finite numbers, unique element ids, known positions. */
+export const canvasItemsValid = (items: CanvasItem[]): boolean =>
+  (items.some((i) => i.width !== undefined) ? resizeItemsSchema : moveItemsSchema).safeParse(items).success;
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -193,13 +202,14 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, cls, made, paint, root, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, place, ...rest } = r.data;
   return {
     ...rest,
     ...(cls != null ? { cls } : {}),
     ...(made != null ? { made } : {}),
     ...(paint != null ? { paint } : {}),
     ...(root != null ? { root } : {}),
+    ...(place != null ? { place } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
@@ -288,7 +298,7 @@ function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
 }
 
 /** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
-function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+export function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
   if (items.length === 1) return itemSetStyle(items[0]!);
   return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
 }

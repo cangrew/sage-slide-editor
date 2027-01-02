@@ -242,6 +242,11 @@ describe('canvas messages', () => {
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
     });
     expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    const place = { stage: { x: 100, y: 500, w: 200, h: 60 }, unit: 1, flow: true };
+    expect(parseCanvasMessage({ ...base, place })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, place }),
+    });
+    expect(parseCanvasMessage({ ...base, place: { ...place, unit: null } })).toBeUndefined();
     const elliptical = { ...paint, radius: null };
     expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
