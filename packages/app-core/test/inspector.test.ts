@@ -391,6 +391,14 @@ describe('rename (data-name)', () => {
     expect(renameOp('fifty-n', ' \t ')).toStrictEqual({ op: 'setAttr', args: { id: 'fifty-n', name: 'data-name', value: null } });
   });
 
+  it('removes invisible format characters but keeps emoji joiners', () => {
+    expect(renameOp('a', '\u200b').args).toHaveProperty('value', null);
+    expect(renameOp('a', '\u200d\u200d').args).toHaveProperty('value', null);
+    expect(layerName('\u200fevil\u200e\u00ad\u2060\u061c\u180e\ufeff')).toBe('evil');
+    expect(layerName('a\u2028b\u2029c')).toBe('abc');
+    expect(layerName('\u{1F469}\u200d\u{1F4BB} dev')).toBe('\u{1F469}\u200d\u{1F4BB} dev');
+  });
+
   it('cannot set another attribute', () => {
     for (const text of ['onclick', 'id', 'src']) {
       expect(renameOp('a', text)).toStrictEqual({ op: 'setAttr', args: { id: 'a', name: 'data-name', value: text } });

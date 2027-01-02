@@ -3,7 +3,6 @@
 // Names come from the talk's files, so they only ever render as text. Double-click or F2 renames
 // a row (data-name); the arrow keys, Home and End move the selection through the tree.
 import { memo, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { MAX_LAYER_NAME } from '@sage/app-core/edit-protocol';
 import { selectedIds } from '../../../shared/state.ts';
 import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
@@ -55,14 +54,17 @@ interface RowProps {
 // Memoized: the pane re-renders on every playhead move, a row only when its own props change.
 const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimations }: RowProps) {
   const [renaming, setRenaming] = useState(false);
+  const refocus = useRef(false); // Enter or Escape closed the field: focus comes back to the row
+  const done = (keyboard: boolean) => { refocus.current = keyboard; setRenaming(false); };
+  const focusBack = (b: HTMLButtonElement | null) => { if (b && refocus.current) { refocus.current = false; b.focus(); } };
   const select = (e: MouseEvent) => send({ type: 'layers.select', id: row.id, additive: e.shiftKey || e.ctrlKey });
   const onKey = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); setRenaming(true); } };
   const classes = ['layer-row', selected && 'selected', dimmed && 'dimmed', row.locked && 'locked'].filter(Boolean).join(' ');
   return (
     <li className={classes} role="treeitem" aria-level={row.depth + 1} aria-selected={selected} data-layer={row.id}
       style={{ paddingLeft: ROW_PAD_PX + row.depth * INDENT_PX }}>
-      {renaming ? <RenameField row={row} done={() => setRenaming(false)} /> : (
-      <button type="button" className="layer-name" onClick={select} onDoubleClick={() => setRenaming(true)} onKeyDown={onKey}
+      {renaming ? <RenameField row={row} done={done} /> : (
+      <button type="button" className="layer-name" ref={focusBack} onClick={select} onDoubleClick={() => setRenaming(true)} onKeyDown={onKey}
         title={`#${row.id} (${row.tag}), ${row.range}${row.locked ? ', locked on the canvas' : ''}. Double-click to rename`}>
         {row.made === 'claude' && <span className="claude-dot" role="img" aria-label="Made by Claude" title="Made by Claude" />}
         <span className="layer-label">{row.label}</span>
@@ -77,22 +79,22 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
 });
 
 /** The inline rename field: Enter or leaving it renames (when the text changed), Escape cancels. */
-function RenameField({ row, done }: { row: LayerRowView; done: () => void }) {
+function RenameField({ row, done }: { row: LayerRowView; done: (keyboard: boolean) => void }) {
   const closed = useRef(false); // Enter or Escape closed it: the blur as it unmounts does nothing
-  const close = () => { closed.current = true; done(); };
+  const close = (keyboard: boolean) => { closed.current = true; done(keyboard); };
   const commit = (e: FocusEvent<HTMLInputElement> | KeyboardEvent<HTMLInputElement>) => {
     if (closed.current) return;
     const name = e.currentTarget.value;
-    close();
+    close(e.type === 'keydown');
     if (name !== row.label) send({ type: 'layers.rename', id: row.id, name });
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     e.stopPropagation();
     if (e.key === 'Enter') commit(e);
-    else if (e.key === 'Escape') close();
+    else if (e.key === 'Escape') close(true);
   };
   return (
-    <input className="layer-rename" aria-label={`Name of #${row.id}`} defaultValue={row.label} maxLength={MAX_LAYER_NAME}
+    <input className="layer-rename" aria-label={`Name of #${row.id}`} defaultValue={row.label}
       autoFocus onFocus={(e) => e.currentTarget.select()} onKeyDown={onKey} onBlur={commit} />
   );
 }
