@@ -117,22 +117,6 @@ or any CSS easing such as `steps(24)`.
   terminal) is a pair of steps in the beats where it opens and closes.
 - A step counts as motion ending at its time for the beat's hold seeding.
 
-## Build steps and presets
-
-A beat in `talk.json` may carry `builds`: steps that play one effect or preset on one element,
-after the beat's JS, in order, and counted toward the beat's automatic hold.
-
-```json
-{ "id": "claim", "label": "Claim", "hold": 6,
-  "builds": [ { "sel": "#c2-stat", "preset": "swing-in", "params": { "angle": 8 }, "start": "after", "t": 0.2 } ] }
-```
-
-A step names exactly one of `effect` or `preset`; `start` is `beat`, `with` or `after`. A
-`preset` id resolves to the talk's own `presets` member first, then the built-ins. In the SAGE
-app, change steps with `talk_builds` and presets with `talk_preset_save`, never by hand-editing
-`talk.json`. The preset document, the expression and property rules, the built-in ids and the
-start modes are in `references/presets.md`.
-
 ## Builds in talk.json
 
 A beat may also carry declarative build steps, `"builds": [...]`, next to its `hold`. They are
@@ -166,6 +150,8 @@ what the app's Timing section and Animation pane write; a talk without builds pl
 - A bad step (both `effect` and `preset`, neither, an unknown effect, a bad `start`, a missing
   `t`, a time out of range, an unknown ease) is `build-step-invalid` at the step's line in
   talk.json, and is skipped; an unknown key is `build-step-unknown-key`.
+- A `preset` id resolves to the talk's own `presets` member first, then the built-ins. Change
+  presets with `talk_preset_save`; the full reference is `references/presets.md`.
 
 ## Timing rules
 

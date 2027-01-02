@@ -148,8 +148,12 @@ describe('skill v2 files', () => {
 
     it('engine-api.md and gotchas.md point to it from their preset sections', () => {
       const api = read('references/engine-api.md');
-      expect(api).toContain('## Build steps and presets');
-      expect(api.slice(api.indexOf('## Build steps and presets'))).toContain('`references/presets.md`');
+      const start = api.indexOf('## Builds in talk.json');
+      expect(start).toBeGreaterThan(-1);
+      const builds = api.slice(start, api.indexOf('\n## ', start + 1));
+      expect(builds).toContain('`references/presets.md`');
+      expect(builds).toContain('`talk_preset_save`');
+      expect(api).not.toContain('## Build steps and presets');
       const gotchas = read('references/gotchas.md').replace(/\s+/g, ' ');
       expect(gotchas).toContain('`references/presets.md`');
       expect(gotchas).toContain('shadows the built-in');
