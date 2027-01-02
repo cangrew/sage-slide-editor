@@ -224,12 +224,18 @@
      */
     revalidate() {
       if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (this.set.length) { this.revalidateSet(); return; }
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
-      if (this.set.length) return;
       const msg = this.selectMsg(this.sel);
       const key = JSON.stringify(msg);
       if (key !== this._lastInfo) { this._lastInfo = key; this.post(msg); }
+    },
+
+    /** Drops the set's members that are gone or hidden; the rest stay selected. */
+    revalidateSet() {
+      const kept = this.set.filter((m) => { const el = this.el(m); return el && this.visible(el); });
+      if (kept.length !== this.set.length) this.selectSet(kept, kept.includes(this.sel) ? this.sel : kept[0] ?? null);
     },
 
     // --- geometry ----------------------------------------------------------------------
@@ -516,10 +522,11 @@
       });
     },
 
-    /** The id a set holds for an id or address: the nearest selectable element with an id, or null. */
+    /** The id a set holds for an id or address (its nearest ancestor with an id), when selectable, else null. */
     memberOf(key) {
-      for (let n = this.el(key); n && n !== this.stage; n = n.parentElement) if (n.id && this.selectable(n)) return n.id;
-      return null;
+      let n = this.el(key);
+      while (n && n !== this.stage && !n.id) n = n.parentElement;
+      return this.selectable(n) ? n.id : null;
     },
 
     /** ids with id added, without nesting: it replaces the members inside it; inside a member, ids as they are. */
@@ -534,6 +541,7 @@
       if (!this.on || !this.opts.build) return null;
       const id = this.memberOf(key);
       if (!id) return null;
+      if (!this.set.length && this.sel !== id && this.memberOf(this.sel) === id) return null; // inside the drilled-in object
       const ids = (this.set.length ? this.set : [this.memberOf(this.sel)]).filter((m) => m && this.el(m)); // drops members gone from the DOM
       const next = ids.includes(id) ? ids.filter((m) => m !== id) : this.withMember(ids, id);
       if (next === ids) return null;
@@ -544,9 +552,11 @@
     /** (opts.build) Selects the objects (ids or addresses; the first is the primary). `silent` as for select. */
     selectMany(keys, { silent = false } = {}) {
       if (!this.on || !this.opts.build) return null;
-      if (!Array.isArray(keys)) throw new TypeError('selectMany: ids must be an array');
-      const ids = keys.map((k) => this.memberOf(k)).filter(Boolean).reduce((acc, id) => this.withMember(acc, id), []);
-      return this.selectSet(ids, ids[0] ?? null, { silent });
+      if (!Array.isArray(keys) || !keys.every((k) => typeof k === 'string')) throw new TypeError('selectMany: ids must be an array of strings');
+      const members = keys.map((k) => this.memberOf(k)).filter(Boolean);
+      const ids = members.reduce((acc, id) => this.withMember(acc, id), []);
+      const primary = ids.find((m) => this.el(m).contains(this.el(members[0]))) ?? null; // the member covering the first
+      return this.selectSet(ids, primary, { silent });
     },
 
     /** Selects the set ids with its primary; fewer than two is a plain selection. */

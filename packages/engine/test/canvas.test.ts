@@ -944,7 +944,7 @@ describe('multi-selection (opts.build)', () => {
     await msgs(p);
     expect(ids(await C(p, 'toggle', 'card'))).toEqual({ type: 'selection', id: 'card', ids: ['a', 'card'] });
     expect(await C(p, 'toggle', 'ttl')).toBeNull(); // #card already covers it
-    expect(ids(await C(p, 'selectMany', ['ttl', 'b', 'card']))).toEqual({ type: 'selection', id: 'b', ids: ['b', 'card'] });
+    expect(ids(await C(p, 'selectMany', ['ttl', 'b', 'card']))).toEqual({ type: 'selection', id: 'card', ids: ['b', 'card'] }); // card took the first key's place
     expect((await msgs(p)).map((x) => x.type)).toEqual(['selection', 'selection']);
     await p.close();
   });
@@ -975,6 +975,41 @@ describe('multi-selection (opts.build)', () => {
     await C(p, 'selectMany', ['a', 'b'], { silent: true });
     await p.evaluate(() => document.getElementById('b')!.remove());
     expect(ids(await C(p, 'toggle', 'h'))).toEqual({ type: 'selection', id: 'h', ids: ['a', 'h'] });
+    await p.close();
+  });
+
+  it('drops a named object that does not show instead of taking its container', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { const t = document.querySelector<HTMLElement>('#card .ttl')!; t.id = 'ttl'; t.style.opacity = '0'; });
+    expect(ids(await C(p, 'selectMany', ['ttl', 'b']))).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    await expect(C(p, 'selectMany', [1, 'a'])).rejects.toThrow('selectMany: ids must be an array of strings');
+    await p.close();
+  });
+
+  it('revalidates every member: a hidden one leaves the set, the rest stay', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.opacity = '0'; });
+    await C(p, 'revalidate');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'a', ids: ['a'] }]);
+    await p.evaluate(() => { document.getElementById('b')!.style.opacity = '1'; });
+    await C(p, 'selectMany', ['a', 'b', 'h'], { silent: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.opacity = '0'; }); // the primary
+    await C(p, 'revalidate');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'b', ids: ['b', 'h'] }]);
+    await C(p, 'revalidate'); // nothing changed: no message
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps a drilled-in address when Shift-clicking inside the same object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'card>div.ttl');
+    await msgs(p);
+    expect(await C(p, 'toggle', 'card>div.dsc')).toBeNull();
+    expect(await C(p, 'toggle', 'card>div.ttl')).toBeNull();
+    expect(await C(p, 'selection')).toBe('card>div.ttl');
+    expect(await msgs(p)).toEqual([]);
     await p.close();
   });
 
