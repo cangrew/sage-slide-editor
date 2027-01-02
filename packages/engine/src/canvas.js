@@ -19,6 +19,9 @@
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'moveMany', items: [{id, left, top[, position]}]}    (opts.build) the same for a set
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
+//   {type: 'resizeMany', items: [{id, left, top, width, height[, position]}]}  (opts.build) a union
+//                                                               handle drag ended, or an x-group's
+//                                                               (its children follow the group)
 //                                                               position 'relative': the object
 //                                                               was in the page flow
 //   {type: 'text', id, html[, rebind]}                          in-place text committed (changed); rebind:
@@ -73,7 +76,10 @@
 // object replaces the members inside it, and one inside a member is refused. Each member has a
 // light outline (.sc-m), the box goes around their union and has handles only when every member
 // moves; Escape clears the set and Tab collapses it to the primary. Dragging a member moves the
-// whole set (its union box snaps) and arrows nudge it, each posting one moveMany.
+// whole set (its union box snaps) and arrows nudge it, each posting one moveMany. A union handle
+// scales every member's box about the anchor (Option: the centre; Shift keeps the aspect) into
+// one resizeMany; an .x-group scales its positioned children with it, alone or in a set. The
+// union handles hide while any member has a non-zero rotate (the set can still move).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -655,7 +661,7 @@
       // a set's box and handles go around the union of its members; they resize only if all move
       const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = (members.length ? members.every((m) => this.movable(m)) : this.movable(el)) && !this.editing;
+      const show = (members.length ? members.every((m) => this.movable(m) && !this.rotated(m)) : this.movable(el)) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -677,6 +683,18 @@
         return n;
       });
       [...pool, ...added].forEach((n, i) => this.place(n, members[i] ?? null));
+    },
+
+    /** True when the element has a non-zero computed CSS rotate. */
+    rotated(el) {
+      const r = getComputedStyle(el).rotate;
+      return !!r && r !== 'none' && parseFloat(r.split(' ').pop()) !== 0;
+    },
+
+    /** (opts.build) An .x-group's positioned children with an id, which scale with it. */
+    groupKids(el) {
+      if (!this.opts.build || !el.classList?.contains('x-group')) return [];
+      return [...el.children].filter((c) => c.id && this.movable(c) && !this.inFlow(c)).map((c) => ({ el: c, box: this.box(c), flow: false }));
     },
 
     /** The stage px rect {x, y, w, h} around the elements' boxes. */
@@ -778,7 +796,9 @@
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
-      if (handle && this.set.length) return; // the set's union handles resize nothing yet
+      // the union handles scale the set; a lone x-group's scale its children too
+      const sel = this.sel && this.el(this.sel);
+      if (handle && sel && (this.set.length || this.groupKids(sel).length)) return this.startDrag(e, sel, handle.dataset.h, { was: true, group: true });
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -827,9 +847,9 @@
 
     startDrag(e, el, handle, { was = false, deeper = null, toggle = false, group = false } = {}) {
       // a set drag moves every member by the same stage delta, each in its own CSS px
-      const members = group ? this.set.filter((id) => this.el(id)).map((id) => {
+      const members = group ? (this.set.length ? this.set : [this.sel]).filter((id) => this.el(id)).map((id) => {
         const m = this.el(id);
-        return { id, el: m, box: this.box(m), unit: this.unit(m), flow: this.inFlow(m) };
+        return { id, el: m, box: this.box(m), unit: this.unit(m), flow: this.inFlow(m), rect: this.rectOf(m), kids: this.groupKids(m) };
       }) : null;
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle, members,
@@ -858,8 +878,14 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
-      const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
+      const r = d.handle ? (d.members ? this.resizeSet(d, dx, dy, mods) : this.resizeTo(d, dx, dy, mods)) : this.moveTo(d, dx, dy, mods);
       d.result = r;
+      if (r.sized) {
+        r.sized.forEach((it) => { this.placeAt(it.el, it.left, it.top, it.flow); it.el.style.width = `${it.width}px`; it.el.style.height = `${it.height}px`; });
+        this.hud(`W ${r.width}   H ${r.height}`, e.clientX, e.clientY);
+        this.update();
+        return;
+      }
       if (r.items) {
         r.items.forEach((it, i) => this.placeAt(d.members[i].el, it.left, it.top, d.members[i].flow));
         this.hud(`X ${r.x}   Y ${r.y}`, e.clientX, e.clientY);
@@ -947,6 +973,24 @@
       return { left, top, width: Math.max(1, round(left + w) - left), height: Math.max(1, round(top + hh) - top) };
     },
 
+    /**
+     * (opts.build) A union handle drag: the union box resizes as one box (resizeTo), and each
+     * member's box scales with it about the anchor; an x-group's children scale in its own px.
+     * Gives {sized: [{el, flow, left, top, width, height}], width, height} (the union's size).
+     */
+    resizeSet(d, dx, dy, mods) {
+      const R = d.rect, els = new Set(d.members.map((m) => m.el));
+      const u = this.resizeTo({ ...d, el: els, box: { left: R.x, top: R.y, width: R.w, height: R.h }, unit: 1 }, dx, dy, mods);
+      const fx = u.width / R.w, fy = u.height / R.h;
+      const scaled = (b, left, top) => ({ left: round(left), top: round(top), width: Math.max(1, round(b.width * fx)), height: Math.max(1, round(b.height * fy)) });
+      const sized = d.members.flatMap((m) => {
+        const x = u.left + (m.rect.x - R.x) * fx, y = u.top + (m.rect.y - R.y) * fy;
+        const own = { el: m.el, flow: m.flow, ...scaled(m.box, m.box.left + (x - m.rect.x) / m.unit, m.box.top + (y - m.rect.y) / m.unit) };
+        return [own, ...m.kids.map((c) => ({ el: c.el, flow: c.flow, ...scaled(c.box, c.box.left * fx, c.box.top * fy) }))];
+      });
+      return { sized, width: u.width, height: u.height };
+    },
+
     onUp(e) {
       if (this.textDrag) {
         e.preventDefault();
@@ -965,7 +1009,7 @@
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
         if (d.toggle) this.toggle(this.keyOf(d.el));
-        else if (d.members) this.select(this.memberOf(this.keyOf(d.el))); // a click on a member selects just it
+        else if (d.members && !d.handle) this.select(this.memberOf(this.keyOf(d.el))); // a click on a member selects just it
         else if (!d.handle && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
@@ -975,6 +1019,7 @@
       }
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
       if (r.items) this.postMoves(d.members, r.items, true);
+      else if (r.sized) this.post({ type: 'resizeMany', items: r.sized.map((it) => ({ id: this.keyOf(it.el), left: it.left, top: it.top, width: it.width, height: it.height, ...(it.flow ? { position: 'relative' } : {}) })) });
       else if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
       this.update();

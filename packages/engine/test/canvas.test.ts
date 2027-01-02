@@ -1179,6 +1179,89 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  /** Drags a union handle with Cmd held (no snapping), and Shift or Alt when given. */
+  async function resizeSet(p: Page, h: string, dx: number, dy: number, key?: string) {
+    if (key) await p.keyboard.down(key);
+    await drag(p, await handle(p, h), dx, dy, true);
+    if (key) await p.keyboard.up(key);
+  }
+
+  it('a union handle scales each member about the anchor into one resizeMany; Shift keeps the aspect', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']); // union 100,100 800 x 500
+    await msgs(p);
+    await resizeSet(p, 'se', 80, 10, 'Shift'); // width +10% leads: 880 x 550
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 220, height: 110 },
+      { id: 'b', left: 650, top: 430, width: 330, height: 220 },
+    ] }]);
+    expect(await style(p, 'b')).toEqual({ left: '650px', top: '430px', width: '330px', height: '220px' });
+    expect(await C(p, 'items')).toHaveLength(2); // the set stays selected
+    await resizeSet(p, 'e', -88, 40); // only the width: 792 of 880
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 198, height: 110 },
+      { id: 'b', left: 595, top: 430, width: 297, height: 220 },
+    ] }]);
+    await p.close();
+  });
+
+  it('Alt scales the set about the centre of the union box', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await resizeSet(p, 'se', 80, 50, 'Alt'); // both sides move: 960 x 600 about (500, 350)
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 20, top: 50, width: 240, height: 120 },
+      { id: 'b', left: 620, top: 410, width: 360, height: 240 },
+    ] }]);
+    await p.close();
+  });
+
+  it('scales the children of an x-group with it, in a set and on its own', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const g = document.createElement('div');
+      g.id = 'g';
+      g.className = 'x-group';
+      g.style.cssText = 'position:absolute;left:600px;top:50px;width:400px;height:200px';
+      g.innerHTML = '<div id="c1" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>'
+        + '<div id="c2" style="position:absolute;left:200px;top:100px;width:200px;height:100px;background:#3cc"></div>';
+      document.getElementById('s1')!.appendChild(g);
+    });
+    await C(p, 'selectMany', ['a', 'g']); // union 100,50 900 x 200
+    await msgs(p);
+    await resizeSet(p, 'se', 90, 20); // x 1.1, y 1.1
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 105, width: 220, height: 110 },
+      { id: 'g', left: 650, top: 50, width: 440, height: 220 },
+      { id: 'c1', left: 0, top: 0, width: 110, height: 55 },
+      { id: 'c2', left: 220, top: 110, width: 220, height: 110 },
+    ] }]);
+    expect(await style(p, 'c2')).toEqual({ left: '220px', top: '110px', width: '220px', height: '110px' });
+    await C(p, 'select', 'g'); // a lone group resizes with its children too
+    await msgs(p);
+    await resizeSet(p, 'se', 220, 110); // 660 x 330 of 440 x 220
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'g', left: 650, top: 50, width: 660, height: 330 },
+      { id: 'c1', left: 0, top: 0, width: 165, height: 83 },
+      { id: 'c2', left: 330, top: 165, width: 330, height: 165 },
+    ] }]);
+    await p.close();
+  });
+
+  it('hides the union handles when a member has an inline rotate; the set still moves', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await p.evaluate(() => { document.getElementById('b')!.style.rotate = '0deg'; (window as any).SageCanvas.update(); });
+    expect((await chrome(p)).h).toHaveLength(8); // a zero angle keeps them
+    await p.evaluate(() => { document.getElementById('b')!.style.rotate = '30deg'; (window as any).SageCanvas.update(); });
+    expect((await chrome(p)).h).toEqual([]);
+    await msgs(p);
+    await drag(p, await at(p, 150, 150), 20, 10, true);
+    expect((await msgs(p)).map((m) => m.type)).toEqual(['moveMany']);
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);
