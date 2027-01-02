@@ -77,7 +77,7 @@ export interface ChatState {
 }
 
 /** Tools whose finished row names a beat Claude changed: file edits and the app's spine tools. */
-export const EDITING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'talk_insert_beat', 'talk_set_notes', 'talk_insert_element', 'talk_delete_element', 'talk_builds', 'talk_edit', 'talk_compose']);
+export const EDITING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'talk_insert_beat', 'talk_set_notes', 'talk_insert_element', 'talk_delete_element', 'talk_builds', 'talk_edit', 'talk_compose', 'talk_preset_save']);
 
 /** The KeyValueStore key remembering the chosen model across launches. */
 export const MODEL_KEY = 'claude.model';

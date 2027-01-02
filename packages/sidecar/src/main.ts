@@ -127,10 +127,12 @@ themeMethod('fonts.search', (p) => themer.searchFonts(p));
 themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
 
+// One preset library: presets.* over RPC and the Claude pane's preset reads share it.
+const presetLibrary = new PresetLibrary();
 // --- Presets (sage-preset/1) ------------------------------------------------------------------
 // No talk needed: with none open the talk scope is empty. expand skips the queue (the preview);
 // the writes are queued and touch only the library folder.
-const presets = new PresetReader(new PresetLibrary(), async () =>
+const presets = new PresetReader(presetLibrary, async () =>
   session.root && session.kind === 'beatFormat' ? ((await session.spine()) as { presets?: unknown }).presets : undefined);
 function presetMethod<M extends PresetMethodName>(name: M, fn: (params: never) => unknown) {
   peer.handle(name, (params) => {
@@ -167,6 +169,7 @@ function claudeBridge(): ClaudeBridge {
     edit: (p) => session.edit(p, 'claude'),
     addAsset: (p) => addAsset(session, p, 'claude'),
     themer,
+    presets: presetLibrary,
     expectWrite: (rel, content, author) => session.expectWrite(rel, content, author),
     notify: (m, p) => peer.notify(m, p),
     request: (m, p, timeoutMs) => peer.request(m, p, timeoutMs),
