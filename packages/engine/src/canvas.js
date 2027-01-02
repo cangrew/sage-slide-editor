@@ -1292,14 +1292,24 @@
         const el = pts[end] && this.objectAt(path, pts[end]);
         if (el) Object.assign(attrs, { [`data-${end}`]: el.id, [`data-${end}-anchor`]: this.exactAnchor(el, pts[end]) });
       }
-      return Object.keys(attrs).length ? attrs : null;
+      return Object.keys(attrs).length && this.routeKeeps(path, attrs) ? attrs : null;
     },
-    /** The innermost object with a usable id drawn at stage point p, leaving out path and what holds it. */
+    /** Whether path's straight route with attrs set draws its d to within 0.5 (so a curve or elbow is refused). */
+    routeKeeps(path, attrs) {
+      const d = path.getAttribute('d'), shape = (s) => ({ cmds: s.replace(/[^MLCZ]/gi, ''), nums: s.match(/-?[\d.]+(?:e-?\d+)?/gi)?.map(Number) ?? [] });
+      const was = Object.keys(attrs).map((n) => [n, path.getAttribute(n)]);
+      for (const [n, v] of Object.entries(attrs)) path.setAttribute(n, v);
+      let route;
+      try { route = wires.routeOf(path); } finally { for (const [n, v] of was) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); } }
+      const a = shape(d ?? ''), b = shape(route ?? '');
+      return !!route && a.cmds.toUpperCase() === b.cmds.toUpperCase() && a.nums.length === b.nums.length && a.nums.every((v, i) => Math.abs(v - b.nums[i]) <= 0.5);
+    },
+    /** The innermost object with a usable id drawn at stage point p, leaving out path, what holds it, heads and connectors. */
     objectAt(path, p) {
       const g = this.geom();
       for (const e of document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)) {
         for (let n = e; n && n !== this.stage && this.stage.contains(n); n = n.parentElement) {
-          if (!n.contains(path) && WIRE_ID.test(n.id) && this.selectable(n)) return n;
+          if (!n.contains(path) && !n.hasAttribute('data-head-of') && !wires.model(n) && WIRE_ID.test(n.id) && this.selectable(n)) return n;
         }
       }
       return null;

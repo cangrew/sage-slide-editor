@@ -37,7 +37,7 @@ async function attach(app: App, m: CommandOf<'diagram.attach'>): Promise<void> {
   if (!overlay) { app.store.set('error', `Pause the film to attach #${m.id}.`); return; }
   const op = attachEdit(m.id, await overlay.attachGuess(m.id));
   if (op) await app.editing.apply(op);
-  else app.store.set('error', `Neither end of ${m.id} is over an object with an id.`);
+  else app.store.set('error', `Neither end of ${m.id} is over an object with an id, or its d is not one straight line.`);
 }
 
 /** An arrowhead on or off at one end of a connector. */

@@ -742,6 +742,20 @@ describe('attaching existing lines and arrowheads (C5.7)', () => {
     await p.close();
   });
 
+  it('attachGuess skips the line\'s own id\'d head in a hit-testable svg, and refuses a two-leg d', async () => {
+    const p = await opened();
+    const guess = await p.evaluate(() => {
+      const nl1 = document.getElementById('nl1')!, C = (window as any).SageCanvas;
+      Object.assign(document.getElementById('needlines')!.style, { pointerEvents: 'auto', zIndex: '2' }); // over #need1
+      nl1.insertAdjacentHTML('afterend', `<path id="nl1-head" data-head-of="nl1" fill="#c7c7cc" stroke-width="20" d="${C.wires.headPath('M 905 500 L 650 420', 'to')}"/>`);
+      const head = C.attachGuess('nl1');
+      nl1.setAttribute('d', 'M 905 500 L 650 500 L 650 420');
+      return [head?.['data-to'], C.attachGuess('nl1')];
+    });
+    expect(guess).toEqual(['need1', null]);
+    await p.close();
+  });
+
   it('the route of the guessed ends reproduces d within 0.5', async () => {
     const p = await opened();
     const route = await p.evaluate(() => {
