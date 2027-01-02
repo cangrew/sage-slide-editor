@@ -1,6 +1,6 @@
 // The Build section of the sidecar protocol (packages/sidecar/src/protocol.ts, docs/rpc.md
 // "Build"): reading one element of the open talk, adding image bytes to its assets/, and
-// talk.compose turning an insert or id intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
+// talk.compose turning an insert, id, delete, duplicate or connect intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
 
 import { z } from 'zod';
 import { leafEditOpSchema, pasteHtml } from './edit-protocol.ts';
@@ -60,6 +60,7 @@ const elementId = str.regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
 /** An id-less element's address, as core parseAddress reads it. */
 const address = str.regex(/^[^>]+(?:>[a-z][a-z0-9-]*(?:\.[A-Za-z_][\w-]*)?(?::\d+)?)+$/);
 const index = z.number().int().nonnegative();
+const end = z.enum(['from', 'to']);
 /** Fields only some kinds take, as the sidecar checker rules them. */
 const ONLY: readonly [readonly string[], (k: string) => boolean, string][] = [
   [['from', 'to', 'head'], (k) => k === 'arrow', 'only an arrow takes from, to and head'],
@@ -75,13 +76,19 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     from: point.exactOptional(), to: point.exactOptional(), head: z.enum(['end', 'both', 'none']).exactOptional(), at: point.exactOptional(),
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
-  z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({ intent: z.literal('id'), root: elementId, kind: z.enum([...kind.options, 'group']), made }),
   z.strictObject({ intent: z.literal('delete'), ids: z.array(z.union([elementId, address])).min(1), made }),
   z.strictObject({
     intent: z.literal('duplicate'), ids: z.array(elementId).min(1).max(200).exactOptional(), html: pasteHtml.exactOptional(), root: elementId.exactOptional(),
     dx: z.number().exactOptional(), dy: z.number().exactOptional(), steps: z.boolean().exactOptional(), made,
   }),
+  z.strictObject({
+    intent: z.literal('connect'), beat: str, root: elementId, from: elementId.exactOptional(), to: elementId.exactOptional(),
+    anchors: z.strictObject({ from: str.exactOptional(), to: str.exactOptional() }), d: str,
+    heads: z.array(end).refine((h) => new Set(h).size === h.length, 'each end once'), route: str.exactOptional(), made,
+  }),
 ]).superRefine((p, ctx) => {
+  if (p.intent === 'connect' && p.from === undefined && p.to === undefined) ctx.addIssue({ code: 'custom', message: 'a connector needs from or to' });
   if (p.intent === 'duplicate' && (p.ids ? p.html !== undefined : p.html === undefined || p.root === undefined)) {
     ctx.addIssue({ code: 'custom', message: 'a duplicate takes ids or html with a root' });
   }
@@ -93,12 +100,14 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
 const composedBatch = z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) });
 const jsRef = z.object({ beat: str, file: str, range: z.tuple([index, index]).refine(([a, b]) => a <= b, 'expected [start, end]'), method: str, sel: str.nullable() });
 const stepRef = z.object({ beat: str, index, sel: str });
+/** The id an insert, paste or SVG insert creates; none for a connector's wire layer, which only holds them. */
+function createdId(o: z.infer<typeof leafEditOpSchema>): unknown[] {
+  if (o.op === 'insertElement' || o.op === 'pasteElement') return [o.args.id];
+  return o.op === 'insertSvgElement' && o.args.attrs?.class !== 'x-wires' ? [o.args.attrs?.id] : [];
+}
 /** The composed talk.edit batch, its steps as talk.edit's own schema reads them, and `ids` naming the elements it creates. */
-export const composeResultSchema = z.object({
-  op: composedBatch.exactOptional(),
-  ids: z.array(elementId),
-}).superRefine((r, ctx) => {
-  const created = (r.op?.args.ops ?? []).flatMap((o) => (o.op === 'insertElement' || o.op === 'pasteElement' ? [o.args.id] : []));
+export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }).superRefine((r, ctx) => {
+  const created = (r.op?.args.ops ?? []).flatMap(createdId);
   if (r.op && JSON.stringify(created) !== JSON.stringify(r.ids)) ctx.addIssue({ code: 'custom', path: ['ids'], message: 'expected the ids of the new elements' });
 }) satisfies z.ZodType<ComposeResult>;
 /** A delete's op (a batch, or one deleteElement on an address) and the references it leaves. */
@@ -121,7 +130,7 @@ export function addAsset(client: BuildClient, p: AssetsAddParams): Promise<Asset
   return client.call(Method.addAsset, assetsAddResultSchema, p);
 }
 
-/** Turns an insert, id or duplicate intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. A delete answers with its op and refs. */
+/** Turns an intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. A delete answers with its op and refs. */
 export function compose(client: BuildClient, p: Extract<ComposeParams, { intent: 'delete' }>): Promise<ComposeDeleteResult>;
 export function compose(client: BuildClient, p: Exclude<ComposeParams, { intent: 'delete' }>): Promise<ComposeResult>;
 export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult | ComposeDeleteResult> {

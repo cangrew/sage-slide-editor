@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "id": 74,
+  "method": "talk.compose",
+  "params": {
+    "intent": "connect",
+    "beat": "dfb.needs",
+    "root": "c4",
+    "from": "c4-eye",
+    "to": "bugchip",
+    "anchors": {
+      "from": "auto",
+      "to": "auto"
+    },
+    "d": "M 100 100 L 400 100",
+    "heads": [
+      "to"
+    ]
+  }
+}

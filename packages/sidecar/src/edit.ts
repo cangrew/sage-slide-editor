@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, deleteElement, groupElements, insertElement, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
+import { guardMotionTargets } from './edit-guards.ts';
 import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
@@ -131,6 +132,14 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
   return p.op === 'deleteElement' ? e : { ...e, assigned: r.id };
 }
 
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
+}
+
 /** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
 function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertElement' }>['args']): Edit {
   const scene = sceneFor(talk, args.root);
@@ -154,6 +163,12 @@ function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
   return pasteElement(scene, a);
 }
 
+/** A group or ungroup edit, once guardMotionTargets accepts it (for every author). */
+function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
+  guardMotionTargets(talk, e, wrapper);
+  return e;
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -171,6 +186,7 @@ export function computeEdit(
       }
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
+      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
       case 'setArrow': {
         const { id, scene, ...props } = p.args;
         return setArrow(sceneFor(talk, id, scene), id, props);
@@ -190,6 +206,8 @@ export function computeEdit(
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'groupElements': return guarded(talk, groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk)), p.args.id);
+      case 'ungroupElement': return guarded(talk, ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args), p.args.id);
       case 'insertElement': return insertEdit(talk, p.args);
       case 'pasteElement': return pasteEdit(talk, p.args);
     }

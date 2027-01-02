@@ -1,18 +1,19 @@
-// edit-tools.ts: talk_compose (F5.11) runs the GUI's compose in process for the intents Claude may
+// edit-tools.ts: talk_compose (F5.11, F5.13) runs the GUI's compose in process for the intents Claude may
 // use, with made 'claude', then applies the op through talk.edit as Claude. An image comes from the
 // talk's assets/, or is copied in from the talk or a materials folder through the checked assets.add.
+// A connect takes points and head, turned into the connector tool's d and heads.
 import fs from 'node:fs';
 import path from 'node:path';
 import { imageSize } from '@sage/core';
 import { z } from 'zod';
-import { composeAt } from '../build/compose.ts';
+import { composeAt, CONNECT_ROUTES } from '../build/compose.ts';
 import { ASSET_MAX_BYTES, buildParamCheckers, RpcError, type ComposeDeleteResult, type ComposeIntent, type EditParams } from '../protocol.ts';
 import { editReport } from './element-tools.ts';
 import { absFrom, within } from './paths.ts';
 import { text, type TalkTool, type ToolContext } from './tools.ts';
 
 /** Deny by default: the compose intents Claude may run (not 'id', which writes nothing). */
-export const CLAUDE_COMPOSE_INTENTS: ReadonlySet<string> = new Set(['insert', 'delete', 'duplicate']);
+export const CLAUDE_COMPOSE_INTENTS: ReadonlySet<string> = new Set(['insert', 'delete', 'duplicate', 'connect']);
 const MAX_REFS = 10;
 
 type Args = Record<string, unknown>;
@@ -53,6 +54,30 @@ function withImage(ctx: ToolContext, args: Args): Prepared {
   return { params, copy: async () => ({ ...params, src: (await addAsset({ name: path.basename(real), data: buf.toString('base64') })).path }) };
 }
 
+/** A connect's head as the ends that carry one; the connector tool's default is a head at the to end. */
+const HEADS: Readonly<Record<string, readonly string[]>> = { end: ['to'], start: ['from'], both: ['from', 'to'], none: [] };
+
+type Point = { x: number; y: number };
+/** A curve's d as canvas.js draws it: M a C c1 c2 b, from exactly four points. */
+function curveD(points: unknown[]): string {
+  if (points.length !== 4) throw new Error('points: a curve takes exactly four points, a, c1, c2 and b');
+  const [a, ...rest] = (points as Point[]).map((p) => `${p.x} ${p.y}`);
+  return `M ${a} C ${rest.join(' ')}`;
+}
+
+/** Claude's connect (points and head) as the connector tool's intent: d through the points, auto anchors on attached ends. */
+function asConnect(args: Args): Args {
+  const { points, head = 'end', anchors, ...rest } = args;
+  if (!Array.isArray(points) || points.length < 2 || !points.every((p) => point.safeParse(p).success)) throw new Error('points: expected at least two points {x, y}');
+  if (!Object.hasOwn(HEADS, String(head))) throw new Error(`head: expected end, start, both or none, not ${String(head)}`);
+  const heads = HEADS[String(head)];
+  if (rest.route !== undefined && !CONNECT_ROUTES.includes(rest.route)) throw new Error(`route: expected straight, elbow or curve, not ${String(rest.route)}`);
+  const d = rest.route === 'curve' ? curveD(points) : (points as Point[]).map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
+  const ends = (['from', 'to'] as const).filter((e) => rest[e] !== undefined);
+  const auto = Object.fromEntries(ends.map((e) => [e, 'auto']));
+  return { ...rest, anchors: { ...auto, ...(anchors as object | undefined) }, d, heads };
+}
+
 /** The params checked and composed, refused before anything is written. */
 function composed(ctx: ToolContext, params: Args) {
   const problems = buildParamCheckers['talk.compose'](params);
@@ -71,10 +96,11 @@ function errorText(e: unknown): string {
 }
 
 async function runCompose(ctx: ToolContext, raw: Args) {
-  if (!CLAUDE_COMPOSE_INTENTS.has(String(raw.intent))) return text(`intent: expected insert, delete or duplicate, not ${String(raw.intent)}`, true);
+  if (!CLAUDE_COMPOSE_INTENTS.has(String(raw.intent))) return text(`intent: expected insert, delete, duplicate or connect, not ${String(raw.intent)}`, true);
   if (!ctx.edit) return text('Element edits are not available here.', true);
   try {
-    const prep = withImage(ctx, Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined)));
+    const given = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined));
+    const prep = withImage(ctx, given.intent === 'connect' ? asConnect(given) : given);
     const dry = composed(ctx, prep.params);
     const params = prep.copy ? await prep.copy() : prep.params;
     const r = prep.copy ? composed(ctx, params) : dry;
@@ -83,6 +109,10 @@ async function runCompose(ctx: ToolContext, raw: Args) {
     if ('jsRefs' in r) return text([editReport(`Deleted ${(params.ids as string[]).map((i) => `#${i}`).join(', ')}.`, done), ...refLines(r)].join('\n'));
     const ids = r.ids.map((i) => `#${i}`).join(', ');
     if (intent.intent === 'insert') return text(editReport(`Inserted ${ids} at beat ${intent.beat}.`, done, intent.beat));
+    if (intent.intent === 'connect') {
+      const between = [intent.from, intent.to].map((e) => (e === undefined ? 'a free end' : `#${e}`)).join(' to ');
+      return text(editReport(`Connected ${between} as #${r.ids[0]} at beat ${intent.beat}.`, done, intent.beat));
+    }
     return text(editReport(`Duplicated as ${ids}.`, done));
   } catch (e) {
     return text(errorText(e), true);
@@ -93,14 +123,15 @@ export function editTools(ctx: ToolContext): TalkTool[] {
   return [{
     name: 'talk_compose',
     writes: true,
-    description: 'Adds, deletes or duplicates scene elements exactly as the GUI does, marked as made by Claude, as one undoable edit (copying an image in is its own undo step). insert: kind (text, box, ellipse, image, arrow...), beat (it enters there and leaves at the next chapter), optional root, box {x, y, w, h} or at {x, y}, text; an image takes src (an existing assets/ path) or from (a file in the talk or a materials folder, copied into assets/); an arrow takes from/to points and head. delete: ids (element ids, or one address); their build steps go too. duplicate: ids, or html with root, moved by dx, dy; steps: false skips copying their build steps.',
+    description: 'Adds, deletes, duplicates or connects scene elements exactly as the GUI does, marked as made by Claude, as one undoable edit (copying an image in is its own undo step). insert: kind (text, box, ellipse, image, arrow...), beat (it enters there and leaves at the next chapter), optional root, box {x, y, w, h} or at {x, y}, text; an image takes src (an existing assets/ path) or from (a file in the talk or a materials folder, copied into assets/); an arrow takes from/to points and head. delete: ids (element ids, or one address); their build steps go too. duplicate: ids, or html with root, moved by dx, dy; steps: false skips copying their build steps. connect: a connector that stays attached, in the <root>-x-wires layer: beat, root, from and/or to element ids, points (stage px, at least two, ends on the elements as talk_layout gives them, or validate --render reports connector-stale), head (end, start, both or none; default end), optional anchors {from, to} (auto, a side or corner, or an x,y fraction) and route (straight, elbow, or curve with exactly four points a, c1, c2, b). An auto anchor sits where the outline meets the line to the other end, so connect, run validate --render, and if it reports connector-stale connect again with the points of the route its message quotes.',
     shape: {
-      intent: z.string().describe('insert, delete or duplicate'),
+      intent: z.string().describe('insert, delete, duplicate or connect'),
       kind: z.string().optional(), beat: z.string().optional(), root: z.string().optional(),
       box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional(), at: point.optional(),
       text: z.string().optional(), src: z.string().optional(), alt: z.string().optional(),
-      from: z.union([point, z.string()]).optional().describe('An arrow\'s start point, or for an image the file to copy in'),
-      to: point.optional(), head: z.string().optional(), natural: z.object({ w: z.number(), h: z.number() }).optional(),
+      from: z.union([point, z.string()]).optional().describe('An arrow\'s start point, for an image the file to copy in, or a connector\'s from element id'),
+      to: z.union([point, z.string()]).optional().describe('An arrow\'s end point, or a connector\'s to element id'),
+      points: z.array(point).optional(), anchors: z.object({ from: z.string().optional(), to: z.string().optional() }).optional(), route: z.string().optional(), head: z.string().optional(), natural: z.object({ w: z.number(), h: z.number() }).optional(),
       ids: z.array(z.string()).optional(), html: z.string().optional(), dx: z.number().optional(), dy: z.number().optional(), steps: z.boolean().optional(),
     },
     handler: (args) => runCompose(ctx, args),

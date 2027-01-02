@@ -33,6 +33,8 @@
 // In talk-render.ts (`talkc validate --render`, needs Chromium; tests in test/talk-render.test.ts):
 //   ghost-visible (error)          a data-a element visible at a hold that no beat has brought in
 //   render-page-error (error)      the compiled film threw in the browser
+//   connector-stale (warning)      a connector's d no longer meets its elements
+//   connector-check-skipped (warning) canvas.js could not load, so connectors were not checked
 import { parse as parseJs } from 'acorn';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { assetRefs, cssUrls, isLocalRef, sceneElements } from './html.ts';

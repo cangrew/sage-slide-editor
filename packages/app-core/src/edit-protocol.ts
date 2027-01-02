@@ -31,8 +31,8 @@ export type StackTo = W.StackTo;
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement', 'batch',
+  'setText', 'setStyle', 'setAttr', 'insertSvgElement', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements', 'ungroupElement', 'insertElement', 'pasteElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -55,6 +55,12 @@ export const styleArgsSchema = z.object({
   fontStyle: settable(str), fontFamily: settable(str), textDecoration: settable(str), position: settable(str),
 }) satisfies z.ZodType<StyleArgs>;
 
+// zod's record drops a "__proto__" key silently, so refuse prototype keys before it, as the
+// sidecar checker does (a member whose id is one of them cannot be grouped or ungrouped).
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const noProtoKeys = (v: unknown) => typeof v !== 'object' || v === null || !PROTO_KEYS.some((k) => Object.hasOwn(v, k));
+const childMap = z.unknown().refine(noProtoKeys, 'prototype key').pipe(z.record(str, z.object({ left: z.number(), top: z.number() })));
+
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
@@ -63,6 +69,10 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
+  op('insertSvgElement', z.object({
+    parent: str, tag: str, attrs: opt(z.record(str, z.union([z.number(), str, z.null()]))), text: opt(str),
+    index: opt(z.number().int()), scene: opt(str),
+  })),
   op('setArrow', z.object({
     id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
   })),
@@ -85,6 +95,13 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
   })),
+  op('groupElements', z.object({
+    ids: z.array(str).min(1), id: str,
+    box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
+    children: childMap,
+    made: opt(z.enum(['app', 'claude'])), scene: opt(str),
+  })),
+  op('ungroupElement', z.object({ id: str, children: childMap, scene: opt(str) })),
   op('insertElement', z.object({
     kind: z.enum(['text', 'box', 'ellipse', 'image', 'arrow']), root: str, id: str.regex(/^[^\s>]+$/),
     box: opt(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })),
@@ -168,9 +185,10 @@ export function editOpElementId(e: EditOp): string | undefined {
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertSvgElement: 'Insert Shape', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert', pasteElement: 'Paste',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', groupElements: 'Group', ungroupElement: 'Ungroup',
+  insertElement: 'Insert', pasteElement: 'Paste',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
