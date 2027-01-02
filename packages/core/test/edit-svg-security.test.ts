@@ -73,8 +73,17 @@ describe('setSvgAttrs refuses hostile writes', () => {
 });
 
 describe('insertSvgElement refuses hostile parts', () => {
-  it.each([...HOSTILE, 'SCRIPT', 'svg'])('the tag <%s>', (tag) => {
+  it.each([...HOSTILE, 'SCRIPT'])('the tag <%s>', (tag) => {
     expect(refusal((s) => insertSvgElement(s, { parent: 'g1', tag }))).toBe('bad-tag');
+  });
+
+  // An <svg> is refused as a tag where wire layers are not insertable; where they are (C4.8),
+  // one with no id is bad-value and one under an svg or g parent is bad-parent.
+  it('an <svg> with no id, or under an svg or g parent', () => {
+    expect(['bad-tag', 'bad-value']).toContain(refusal((s) => insertSvgElement(s, { parent: 'd1', tag: 'svg', attrs: { class: 'x-wires' } })));
+    for (const parent of ['g1', 's1']) {
+      expect(['bad-tag', 'bad-parent']).toContain(refusal((s) => insertSvgElement(s, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } })));
+    }
   });
 
   it.each(ATTRS)('%s', (_name, attrs, code) => {
