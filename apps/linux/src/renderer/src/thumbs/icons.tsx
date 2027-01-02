@@ -21,3 +21,31 @@ export const ChevronIcon = ({ open }: { open: boolean }) => (
   <Icon size={10}><path d={open ? 'M3 5.5h10L8 11z' : 'M5.5 3v10L11 8z'} /></Icon>
 );
 export const WarnIcon = () => <Icon size={12}><path d="M8 1.5 15 14H1zM7.25 6v4h1.5V6zm0 5.25v1.5h1.5v-1.5z" /></Icon>;
+
+// Arrange icons, drawn for the horizontal case as [x, y, w, h] bars; the vertical ones transpose them.
+type Bars = readonly (readonly [number, number, number, number])[];
+const BarsIcon = ({ bars, vertical }: { bars: Bars; vertical: boolean }) => (
+  <Icon>{bars.map(([x, y, w, h], i) => (vertical ? <rect key={i} x={y} y={x} width={h} height={w} /> : <rect key={i} x={x} y={y} width={w} height={h} />))}</Icon>
+);
+const ALIGN_BARS: Record<'start' | 'centre' | 'end', Bars> = {
+  start: [[1, 1, 1.5, 14], [4, 3.5, 10, 3.5], [4, 9, 6, 3.5]],
+  centre: [[7.25, 1, 1.5, 14], [2, 3.5, 12, 3.5], [4, 9, 8, 3.5]],
+  end: [[13.5, 1, 1.5, 14], [2, 3.5, 10, 3.5], [6, 9, 6, 3.5]],
+};
+const ALIGN_SHAPES = {
+  left: ['start', false], center: ['centre', false], right: ['end', false],
+  top: ['start', true], middle: ['centre', true], bottom: ['end', true],
+} as const;
+export const AlignIcon = ({ edge }: { edge: keyof typeof ALIGN_SHAPES }) => {
+  const [bars, vertical] = ALIGN_SHAPES[edge];
+  return <BarsIcon bars={ALIGN_BARS[bars]} vertical={vertical} />;
+};
+export const DistributeIcon = ({ axis }: { axis: 'horizontal' | 'vertical' }) => (
+  <BarsIcon bars={[[1, 1, 1.5, 14], [6, 4, 4, 8], [13.5, 1, 1.5, 14]]} vertical={axis === 'vertical'} />
+);
+const MATCH_BARS: Record<'width' | 'height' | 'size', Bars> = {
+  width: [[2, 2, 12, 4], [2, 9, 12, 5]],
+  height: [[2, 2, 4, 12], [8, 2, 6, 12]],
+  size: [[1.5, 4, 6, 6], [8.5, 4, 6, 6]],
+};
+export const MatchIcon = ({ dimension }: { dimension: keyof typeof MATCH_BARS }) => <BarsIcon bars={MATCH_BARS[dimension]} vertical={false} />;

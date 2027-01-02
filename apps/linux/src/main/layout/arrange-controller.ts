@@ -1,8 +1,8 @@
 // Align, distribute and match size over the selected objects (or the slide): reads the members'
 // boxes from the canvas, runs @sage/app-core's arrangeOp and applies its op as one undo step.
-import { arrangeOp, type ArrangeCommand, type ArrangeItem, type StageSize } from '@sage/app-core/arrange';
+import { arrangeOp, type ArrangeItem, type StageSize } from '@sage/app-core/arrange';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
-import { ALIGN_EDGES, ALIGN_TARGETS, DISTRIBUTE_AXES, MATCH_DIMENSIONS } from '../../shared/commands/layout.ts';
+import { ALIGN_EDGES, ALIGN_TARGETS, DISTRIBUTE_AXES, MATCH_DIMENSIONS, minObjects, type LayoutCommand } from '../../shared/commands/layout.ts';
 import type { AppState } from '../../shared/state.ts';
 import type { Store } from '../state/store.ts';
 
@@ -18,13 +18,6 @@ export interface ArrangeControllerOptions {
 
 /** The stage canvas.js measures in (stage px). */
 export const STAGE: StageSize = { width: 1920, height: 1080 };
-export type LayoutCommand = Exclude<ArrangeCommand, { kind: 'move' }>;
-
-/** The fewest selected objects each command acts on. */
-export function minObjects(c: LayoutCommand): number {
-  if (c.kind === 'distribute') return 3;
-  return c.kind === 'align' && c.to === 'slide' ? 1 : 2;
-}
 
 const VERBS: Record<LayoutCommand['kind'], string> = { align: 'align', distribute: 'distribute', match: 'match size' };
 const known = (list: readonly string[], ...values: string[]) => values.find((v) => !list.includes(v)) ?? null;

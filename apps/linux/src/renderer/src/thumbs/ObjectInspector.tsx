@@ -1,8 +1,11 @@
 // The inspector's Object tab (ObjectInspector in InspectorView.swift): the selected object's
 // position and size, text style, size, alignment and font, its content, and an image's source.
+// A selected set shows MultiInspector instead.
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
+import { ArrangeButtons } from '../layout/ArrangeButtons.tsx';
+import { MultiInspector } from '../layout/MultiInspector.tsx';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { primaryFamily } from './inspector-model.ts';
@@ -15,6 +18,7 @@ export function ObjectInspector() {
   const s = useAppState();
   const o = s.editing.selection;
   if (!s.editing.canEdit) return <EmptyHint title="Read-only talk">Editing needs a beat-format talk (talk.json).</EmptyHint>;
+  if (s.editing.multi.length) return <MultiInspector key={s.editing.multi.map((i) => i.id).join(' ')} items={s.editing.multi} primary={o?.id} />;
   if (!o) {
     return (
       <EmptyHint title="Nothing selected">
@@ -37,6 +41,7 @@ export function ObjectInspector() {
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />
         </Row>
+        <ArrangeButtons movable={o.movable ? 1 : 0} multi={false} />
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       <TextSection o={o} />
