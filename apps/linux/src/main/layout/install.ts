@@ -1,8 +1,8 @@
-// Layout tools: wires the feature into the app. Group and Ungroup run through the group
-// controller; the align, distribute and match size commands have no handlers yet (D3.2b), so
-// dispatching one reports it is not available. The menu is layout/menu.ts.
+// Layout tools: wires the feature into the app (the layout.* command handlers, the arrange
+// controller and the group controller). The menu is layout/menu.ts.
 import { compose } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
+import { ArrangeController } from './arrange-controller.ts';
 import { GroupController } from './group-controller.ts';
 
 export function installLayout(app: App): void {
@@ -11,6 +11,12 @@ export function installLayout(app: App): void {
     if (!client) throw new Error('the sidecar is not running');
     return client;
   };
+  const arrange = new ArrangeController({
+    store: app.store,
+    editable: () => app.editing.editable,
+    items: async () => (await app.canvas.overlay?.arrangeItems()) ?? null,
+    apply: (op) => app.editing.apply(op),
+  });
   const groups = new GroupController({
     store: app.store,
     editable: () => app.editing.editable,
@@ -22,6 +28,9 @@ export function installLayout(app: App): void {
     selectAfterReload: (ids) => app.editing.selectAfterReload(ids[0] ?? '', false, ids),
   });
   app.commands
+    .on('layout.align', async (m) => { await arrange.run({ kind: 'align', edge: m.edge, to: m.to }); })
+    .on('layout.distribute', async (m) => { await arrange.run({ kind: 'distribute', axis: m.axis }); })
+    .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); })
     .on('layout.group', async () => { await groups.group(); })
     .on('layout.ungroup', async () => { await groups.ungroup(); });
 }
