@@ -89,7 +89,10 @@
 // Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
 // and then leaves with the drawing selected, Tab cycles the drawing's parts.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
-// the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
 // object replaces the members inside it, and one inside a member is refused.
@@ -98,8 +101,11 @@
 // W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
 // disarms, so one arming places one element. setTool('arrow') draws an endpoint drag instead: the
 // press is the tail and the release the head, each snapped to target edges and centres, Shift keeps
-// the angle on ANGLE_STEP degree steps and the HUD shows length and angle. endpointDrag(e, done) is
+// the angle on LINE_ANGLE_STEP (15) degree steps and the HUD shows length and angle. endpointDrag(e, done) is
 // the reusable drag (C5.8 connectors).
+// planGroup(ids) and planUngroup(id) plan core groupElements and ungroupElement by a trial
+// wrap or unwrap in the live DOM that every rect and computed style must survive (0.5 px); the
+// nodes are put back exactly, and nothing is posted.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -122,7 +128,36 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', ...LINE_KINDS]);
-  const ANGLE_STEP = 15; // degrees: Shift steps of a drawn line (A12.5 endpoints, D8.4 rotate)
+  const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
+  /** Within this many px a trial keeps a rect or a length. */
+  const TRIAL_PX = 0.5;
+  /** Computed style a group or ungroup trial changes by design (the members' placement). */
+  const PLACE_KEYS = /^(left|top|right|bottom|inset)/;
+  const refusal = (reason, message) => ({ ok: false, reason, message });
+  const nameOf = (el) => (el.id ? `#${el.id}` : `<${el.tagName.toLowerCase()}>`);
+  /** A wrapper's own paint and stacking at their initial values: any other value shows, clips or stacks. */
+  const PAINT = { opacity: '1', filter: 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', isolation: 'auto',
+    transform: 'none', 'clip-path': 'none', 'mask-image': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible',
+    'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'box-shadow': 'none', 'outline-style': 'none', 'z-index': 'auto',
+    ...Object.fromEntries(['top', 'right', 'bottom', 'left'].map((e) => [`border-${e}-style`, 'none'])) };
+  /** The first paint or stacking effect of its own el has ('' is an unknown property), or null. */
+  const paintOf = (el) => {
+    const cs = getComputedStyle(el), k = Object.keys(PAINT).find((n) => ![PAINT[n], ''].includes(cs.getPropertyValue(n)));
+    return k ? `${k} ${cs.getPropertyValue(k)}` : ['::before', '::after'].find((p) => !['none', 'normal'].includes(getComputedStyle(el, p).content)) ?? null;
+  };
+  const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  /** Moves a connected node keeping its state where the engine can (moveBefore), else inserts it. */
+  const move = (parent, node, ref) => (parent.moveBefore ? parent.moveBefore(node, ref) : parent.insertBefore(node, ref));
+  /** True when the two values differ only in px lengths, each by at most TRIAL_PX (other numbers exact). */
+  const near = (a, b) => {
+    const num = /-?\d*\.?\d+(?:e[-+]?\d+)?(?=px)/gi, na = a.match(num) || [], nb = b.match(num) || [];
+    return a.replace(num, '#') === b.replace(num, '#') && na.length === nb.length && na.every((n, i) => Math.abs(+n - +nb[i]) <= TRIAL_PX);
+  };
+  /** The name of the first rect or style value that changed between two looks, or null. */
+  const lookDiff = (a, b) => {
+    if (!near(a.rect, b.rect)) return 'its box';
+    return Object.keys(a.style).find((k) => a.style[k] !== b.style[k] && !near(a.style[k], b.style[k] ?? '')) ?? null;
+  };
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -578,6 +613,7 @@
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
+        ...(this.opts.build ? this.buildInfo(el) : {}),
       };
     },
     /** The select message's svg field: a drawing part's info, only under opts.diagram. */
@@ -619,6 +655,49 @@
     },
     /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
     scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
+
+    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    buildInfo(el) {
+      const cs = getComputedStyle(el);
+      return {
+        cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
+        paint: {
+          fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
+        },
+        root: el.closest('.scene')?.id || null,
+      };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
+    },
+
+    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    activeRoot() {
+      const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
+      return shown.length ? shown[shown.length - 1].id : null;
+    },
+
+    /**
+     * The element siblings of #id (it included), in document order, each with its key, its
+     * z-index (a number, or 'auto') and its position; null when #id is not there.
+     */
+    stack(id) {
+      const el = this.el(id);
+      if (!el || !el.parentElement) return null;
+      return [...el.parentElement.children].map((c) => {
+        const cs = getComputedStyle(c), z = parseInt(cs.zIndex, 10);
+        return { id: this.keyOf(c), z: Number.isFinite(z) ? z : 'auto', position: cs.position };
+      });
+    },
 
     /**
      * Selects #id (null clears). `silent` restores a selection without telling the host. `scope`
@@ -785,6 +864,151 @@
       if (this.hover === key) this.hover = id;
       if (this.scope) this.scope = this.keyOf(this.scopeEl()); // its key may pass through the adopted element
       return true;
+    },
+
+    // --- group and ungroup plans (a live-DOM trial; core groupElements and ungroupElement write them) ---
+
+    /**
+     * Plans wrapping the objects (ids; by default the selected set) in an x-group div as core
+     * groupElements writes it: the wrapper takes the last member's place at the members' union
+     * box, and each member's left and top become offsets in it. {ok: true, ids, box, children}
+     * (ids in document order), or {ok: false, reason, message}. Posts nothing.
+     */
+    planGroup(ids = this.set.length ? this.set : this.sel ? [this.sel] : []) {
+      const found = this.groupMembers(ids);
+      if (!found.ok) return found;
+      const els = found.els, places = els.map((el) => this.placeOf(el));
+      const left = r2(Math.min(...places.map((b) => b.left))), top = r2(Math.min(...places.map((b) => b.top)));
+      const up = (v) => Math.ceil(v * 100 - 1e-6) / 100; // never narrower than the members: text would wrap
+      const box = { left, top, width: up(Math.max(...places.map((b) => b.right)) - left), height: up(Math.max(...places.map((b) => b.bottom)) - top) };
+      const children = Object.fromEntries(els.map((el, i) => [el.id, { left: r2(places[i].cssLeft - left), top: r2(places[i].cssTop - top) }]));
+      const sibs = [...els[0].parentElement.children], end = sibs.indexOf(els[els.length - 1]);
+      for (const m of els.slice(0, -1)) { // each earlier member moves above the siblings up to the last one
+        const under = sibs.slice(sibs.indexOf(m) + 1, end).find((s) => !els.includes(s) && overlap(this.rectOf(m), this.rectOf(s)));
+        if (under) return refusal('layout-changed', `#${m.id} would paint over ${nameOf(under)}`);
+      }
+      const w = document.createElement('div');
+      let paint = null;
+      const changed = this.trial(els[0].parentElement, () => this.wrapTrial(els, w, box, children), () => (paint = paintOf(w)));
+      if (paint) return refusal('layout-changed', `the x-group wrapper would take ${paint}`);
+      return changed ? refusal('layout-changed', changed) : { ok: true, ids: els.map((el) => el.id), box, children };
+    },
+
+    /** Plans removing the wrapper #id (by default the selection): each child's left and top in the wrapper's parent. */
+    planUngroup(id = this.set.length ? null : this.sel) {
+      const w = typeof id === 'string' ? this.el(id) : null;
+      if (!w || w.id !== id || !this.stage.contains(w) || w === this.stage) return refusal('no-element', `no object #${id}`);
+      const kids = [...w.children];
+      if (!kids.length) return refusal('no-members', `#${id} has no child elements`);
+      const bare = kids.find((k) => !k.id);
+      if (bare) return refusal('child-no-id', `a <${bare.tagName.toLowerCase()}> child of #${id} has no id`);
+      if ([...w.childNodes].some((n) => n.nodeType !== 1 && (n.nodeType !== 3 || /\S/.test(n.data)))) return refusal('group-text', `#${id} holds text or a comment`);
+      const paint = paintOf(w);
+      if (paint) return refusal('layout-changed', `#${id} paints ${paint}, which ungrouping would drop`);
+      const wp = this.placeOf(w), dx = wp.left + (w.clientLeft || 0), dy = wp.top + (w.clientTop || 0);
+      const children = Object.fromEntries(kids.map((k) => { const b = this.box(k); return [k.id, { left: r2(dx + b.left), top: r2(dy + b.top) }]; }));
+      const changed = this.trial(w.parentElement, () => this.unwrapTrial(w, kids, children));
+      return changed ? refusal('layout-changed', changed) : { ok: true, id, children };
+    },
+
+    /** The members as elements in document order, or a refusal: unknown ids, repeats, not siblings. */
+    groupMembers(ids) {
+      if (!Array.isArray(ids) || !ids.length) return refusal('no-members', 'nothing to group');
+      const els = ids.map((id) => (typeof id === 'string' ? this.el(id) : null));
+      const bad = ids.findIndex((id, i) => !els[i] || els[i].id !== id || !this.stage.contains(els[i]) || els[i] === this.stage);
+      if (bad >= 0) return refusal('no-element', `no object #${ids[bad]}`);
+      if (new Set(els).size !== els.length) return refusal('duplicate-member', 'a member is named twice');
+      const parent = els[0].parentElement;
+      if (els.some((el) => el.parentElement !== parent)) return refusal('not-siblings', `${ids.map((i) => `#${i}`).join(', ')} are not siblings`);
+      return { ok: true, els: [...els].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) };
+    },
+
+    /** The element's CSS left and top and its border box edges (unrounded), in its containing block's px. */
+    placeOf(el) {
+      const b = this.box(el), cs = getComputedStyle(el), r = this.rectOf(el), u = this.unit(el);
+      const left = b.left + (parseFloat(cs.marginLeft) || 0), top = b.top + (parseFloat(cs.marginTop) || 0);
+      return { cssLeft: b.left, cssTop: b.top, left, top, right: left + Math.max(b.width, r.w / u), bottom: top + Math.max(b.height, r.h / u) };
+    },
+
+    /** Wraps the members in a trial x-group div; returns the undo that puts every node back. */
+    wrapTrial(els, w, box, children) {
+      const parent = els[0].parentNode, nexts = els.map((el) => el.nextSibling);
+      w.className = 'x-group';
+      w.dataset.made = 'app';
+      w.style.cssText = `position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+      parent.insertBefore(w, els[els.length - 1]);
+      for (const el of els) move(w, el, null);
+      const unplace = this.trialPlace(els, children);
+      return () => {
+        unplace();
+        for (let i = els.length - 1; i >= 0; i--) move(parent, els[i], nexts[i]);
+        w.remove();
+      };
+    },
+
+    /** Moves the wrapper's children out in its place and removes it; returns the undo. */
+    unwrapTrial(w, kids, children) {
+      const parent = w.parentNode, next = w.nextSibling, nodes = [...w.childNodes];
+      for (const k of kids) move(parent, k, w);
+      w.remove();
+      const unplace = this.trialPlace(kids, children);
+      return () => {
+        unplace();
+        parent.insertBefore(w, next);
+        for (const n of nodes) move(w, n, null);
+      };
+    },
+
+    /**
+     * Sets each element's left and top; returns the undo that restores its style attribute exactly.
+     * The attribute is written as text: after a CSSOM write Chromium can bring back style="".
+     */
+    trialPlace(els, children) {
+      const saved = els.map((el) => el.getAttribute('style'));
+      els.forEach((el, i) => el.setAttribute('style', `${saved[i] ? `${saved[i]};` : ''}left:${children[el.id].left}px;top:${children[el.id].top}px`));
+      return () => els.forEach((el, i) => (saved[i] === null ? el.removeAttribute('style') : el.setAttribute('style', saved[i])));
+    },
+
+    /**
+     * Applies a trial change under root, runs check while it stands, then undoes it (even when
+     * measuring throws). Null when every element under root keeps its rect and computed style
+     * within 0.5 px, else what changed. Scroll offsets and animation times are put back (WebKit
+     * has no moveBefore); an iframe moved there still reloads.
+     */
+    trial(root, apply, check = () => null) {
+      const els = [root, ...root.querySelectorAll('*')];
+      const before = els.map((el) => this.looks(el)), state = this.keepState(els);
+      const undo = apply();
+      try {
+        state();
+        check();
+        for (let i = 0; i < els.length; i++) {
+          if (!els[i].isConnected) continue; // the removed wrapper, in an ungroup
+          const diff = lookDiff(before[i], this.looks(els[i]));
+          if (diff) return `${nameOf(els[i])} ${diff} would change`;
+        }
+        return null;
+      } finally {
+        undo();
+        state();
+      }
+    },
+
+    /** Records each element's scroll offsets and animation times; returns what puts them back. */
+    keepState(els) {
+      const saved = els.map((el) => ({ x: el.scrollLeft, y: el.scrollTop, times: el.getAnimations().map((a) => a.currentTime) }));
+      return () => els.forEach((el, i) => {
+        const { x, y, times } = saved[i];
+        if (el.scrollLeft !== x || el.scrollTop !== y) el.scrollTo({ left: x, top: y, behavior: 'instant' });
+        el.getAnimations().forEach((a, j) => { if (j < times.length && a.currentTime !== times[j]) a.currentTime = times[j]; });
+      });
+    },
+
+    /** The element's stage box and computed style, less its left, top, right and bottom. */
+    looks(el) {
+      const cs = getComputedStyle(el), style = {}, r = this.rectOf(el);
+      for (const name of cs) if (!PLACE_KEYS.test(name)) style[name] = cs.getPropertyValue(name);
+      return { rect: `${r.x}px ${r.y}px ${r.w}px ${r.h}px`, style };
     },
 
     // --- overlay -------------------------------------------------------------------------
@@ -1312,9 +1536,9 @@
       this.drag = { ...d, done, b: d.a };
     },
 
-    /** Head b turned about tail a to the nearest ANGLE_STEP degree step, keeping its length. */
+    /** Head b turned about tail a to the nearest LINE_ANGLE_STEP degree step, keeping its length. */
     stepHead(a, b) {
-      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (ANGLE_STEP * Math.PI) / 180;
+      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (LINE_ANGLE_STEP * Math.PI) / 180;
       const t = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
       return { x: a.x + len * Math.cos(t), y: a.y + len * Math.sin(t), gx: null, gy: null };
     },
