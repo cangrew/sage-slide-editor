@@ -1,7 +1,7 @@
 // edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write, and deleteSvgParts. Only allowlisted names
 // with checked values are written (never on*, href or url(...)); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
-import { attrEdit, byId, elementRemovalRange, isAddress, isSceneRoot, patchStyle, resolveAddress, styleEdit } from './edit-html.ts';
+import { attrEdit, byId, elementRemovalRange, isAddress, patchStyle, removalGuard, resolveAddress, styleEdit } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
@@ -158,7 +158,8 @@ function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
 /**
  * Removes several SVG parts (ids or element addresses, all resolved against the same source)
  * in one Edit. A key inside another key, or a repeat, is dropped; each range takes its line
- * when nothing else is on it. Refuses an empty list, over 200 keys, the scene root, and a key
+ * when nothing else is on it. Refuses an empty list, over 200 keys, what removalGuard refuses
+ * (a scene root, a part containing one, a misnested part), and a key
  * that is neither inside an svg nor an x-wires layer (deleteElement covers HTML).
  */
 export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit {
@@ -167,7 +168,7 @@ export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit
   const els = sceneElements(scene.text);
   const picked = new Set(keys.map((key) => {
     const i = keyIndex(scene, els, key);
-    if (isSceneRoot(els[i]!)) throw new EditError('scene-root', `${key} is the scene root of ${scene.path}; it cannot be deleted`);
+    removalGuard(scene, els, i, key);
     if (!isDeletablePart(els, i)) throw new EditError('not-svg', `${key} is not an SVG part or an x-wires layer; use deleteElement`);
     return i;
   }));

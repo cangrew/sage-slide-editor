@@ -144,4 +144,13 @@ describe('deleteSvgParts', () => {
     expect(code(['w1', 'nope'])).toBe('no-element');
     expect(code(Array.from({ length: 200 }, () => 'w1'))).toBe('ok');
   });
+
+  it('refuses a part that wraps a scene root through foreignObject', () => {
+    const code = (text: string, key: string) => {
+      try { deleteSvgParts({ path: 'scenes/s.html', text }, [key]); return 'ok'; } catch (e) { return (e as { code?: string }).code; }
+    };
+    const wrap = '<div class="scene" id="s"><svg id="v"><g><foreignObject><div class="scene" id="s2"></div></foreignObject></g></svg></div>';
+    expect(code(wrap, 'v>g:0')).toBe('scene-root');
+    expect(code(wrap, 'v>g:0>foreignobject:0')).toBe('scene-root');
+  });
 });

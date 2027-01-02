@@ -66,18 +66,23 @@ function nestsCleanly(els: readonly SceneElement[], i: number, target: number): 
 }
 
 /**
- * Remove #id and everything inside it. Refuses a scene root or an element that contains one
- * ('scene-root'), and an element whose source range is misnested with its neighbours ('misnested').
+ * Throws unless element `at` of `els` may be removed: refuses a scene root or an element that
+ * contains one ('scene-root'), and one whose source range is misnested with its neighbours ('misnested').
  */
+export function removalGuard(scene: SourceFile, els: readonly SceneElement[], at: number, label: string): void {
+  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
+  if (rootAt === at) throw new EditError('scene-root', `${label} is the scene root of ${scene.path}; it cannot be deleted`);
+  if (rootAt >= 0) throw new EditError('scene-root', `${label} contains a scene root of ${scene.path}; it cannot be deleted`);
+  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
+    throw new EditError('misnested', `${label} is misnested with its neighbours in ${scene.path}; fix the source first`);
+  }
+}
+
+/** Remove #id and everything inside it, guarded by removalGuard. */
 export function deleteElement(scene: SourceFile, id: string): Edit {
   const els = sceneElements(scene.text);
   const at = indexById(scene, els, id);
-  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
-  if (rootAt === at) throw new EditError('scene-root', `#${id} is the scene root of ${scene.path}; it cannot be deleted`);
-  if (rootAt >= 0) throw new EditError('scene-root', `#${id} contains a scene root of ${scene.path}; it cannot be deleted`);
-  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
-    throw new EditError('misnested', `#${id} is misnested with its neighbours in ${scene.path}; fix the source first`);
-  }
+  removalGuard(scene, els, at, `#${id}`);
   return edit(scene, elementRemovalRange(scene.text, els[at]!), '');
 }
 
