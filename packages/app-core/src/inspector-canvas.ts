@@ -76,6 +76,8 @@ export interface CanvasObject {
   paint?: CanvasPaint;
   /** Under opts.build: the id of its .scene; absent outside a scene. */
   root?: string;
+  /** Under opts.build: its own computed rotate in degrees (0 when none). */
+  rotate?: number;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -154,6 +156,7 @@ const objectSchema = z.object({
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
   cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
+  rotate: z.number().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -165,13 +168,14 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, cls, made, paint, root, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, rotate, ...rest } = r.data;
   return {
     ...rest,
     ...(cls != null ? { cls } : {}),
     ...(made != null ? { made } : {}),
     ...(paint != null ? { paint } : {}),
     ...(root != null ? { root } : {}),
+    ...(rotate != null ? { rotate } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),

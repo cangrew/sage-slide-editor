@@ -199,6 +199,10 @@ describe('canvas messages', () => {
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
     });
     expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    expect(parseCanvasMessage({ ...base, cls: '', paint, rotate: 30 })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint, rotate: 30 }),
+    });
+    expect(parseCanvasMessage({ ...base, rotate: '30deg' })).toBeUndefined();
     const elliptical = { ...paint, radius: null };
     expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),

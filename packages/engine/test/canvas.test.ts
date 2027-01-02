@@ -1236,3 +1236,78 @@ describe('arrow endpoint handles (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('rotated frames (opts.build)', () => {
+  const ARROW = '<svg class="x-arrow" id="arr" data-head="none" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px;overflow:visible;rotate:30deg"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="#333" stroke-width="2"/></svg>';
+  const shown = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-h')).filter((n) => n.style.display !== 'none').length);
+  /** Client px of the four corners of a box, found by zero-size probes inside it (so they turn with it). */
+  const corners = (p: Page, sel: string) => p.evaluate((sel) => {
+    const el = document.querySelector<HTMLElement>(sel)!;
+    return [['0', '0'], ['100%', '0'], ['100%', '100%'], ['0', '100%']].map(([l, t]) => {
+      const q = document.createElement('i');
+      q.style.cssText = `position:absolute;left:${l};top:${t};width:0;height:0;margin:0`;
+      el.appendChild(q);
+      const r = q.getBoundingClientRect();
+      q.remove();
+      return [r.left, r.top];
+    });
+  }, sel);
+  const near = (a: number[][], b: number[][]) => a.forEach((c, i) => c.forEach((v, j) => expect(Math.abs(v - b[i]![j]!)).toBeLessThan(0.5)));
+
+  it('draws the outline in the rotated frame (own and ancestor rotate) and hides the resize handles', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      document.getElementById('a')!.style.rotate = '30deg';
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div style="rotate:10deg;transform-origin:0 0"><div id="rc" style="position:absolute;left:700px;top:700px;width:150px;height:50px;background:#000;rotate:20deg;transform-origin:10% 90%"></div></div>');
+      (window as any).SageCanvas.select('a');
+    });
+    near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#a'));
+    expect(await shown(p)).toBe(0);
+    await p.evaluate(() => (window as any).SageCanvas.select('rc'));
+    near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#rc'));
+    await p.evaluate(() => { document.getElementById('a')!.style.rotate = '360deg'; (window as any).SageCanvas.select('a'); });
+    expect(await shown(p)).toBe(8);
+    expect(await p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-box')!.style.transform)).toBe('');
+    await p.close();
+  });
+
+  it('keeps a rotated x-arrow\'s two endpoint handles and gives it no rotated frame', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, ARROW);
+    const ends = await p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-end')).filter((n) => n.style.display !== 'none').length);
+    expect(ends).toBe(2);
+    expect(await shown(p)).toBe(0);
+    const [box, r] = await p.evaluate(() => [document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-box')!, document.getElementById('arr')!]
+      .map((n) => { const b = n.getBoundingClientRect(); return [b.left, b.top, b.width, b.height, getComputedStyle(n).transform]; }));
+    expect(box![4]).toBe('none');
+    near([box!.slice(0, 4) as number[]], [r!.slice(0, 4) as number[]]);
+    await p.close();
+  });
+
+  it('info reports the element\'s own rotate in degrees under opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.rotate = '30deg'; document.getElementById('b')!.style.rotate = '-0.125turn'; });
+    expect(await p.evaluate(() => (window as any).SageCanvas.info('a').rotate)).toBe(30);
+    expect(await p.evaluate(() => (window as any).SageCanvas.info('b').rotate)).toBe(-45);
+    expect(await p.evaluate(() => (window as any).SageCanvas.info('h').rotate)).toBe(0);
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    expect(await q.evaluate(() => (window as any).SageCanvas.info('a'))).not.toHaveProperty('rotate');
+    await q.close();
+  });
+
+  it('composes with B.in: an inline rotate:30deg stays 30deg mid-entrance and at rest', async () => {
+    const html = SYNTHETIC.replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
+      .replace('<script>', `<script src="${path.join(SRC, 'talk.js')}"></script><script>window.T = new Talk({ duration: 3 }); T.in('#a', 0.5, { dur: 1 });`);
+    fs.writeFileSync(path.join(tmp, 'rotated-in.html'), html);
+    const p = await open(path.join(tmp, 'rotated-in.html'), { build: true });
+    const at = (t: number) => p.evaluate((t) => {
+      (window as any).T.seek(t);
+      const el = document.getElementById('a')!, cs = getComputedStyle(el);
+      return { rotate: cs.rotate, moving: cs.transform !== 'none' && cs.transform !== 'matrix(1, 0, 0, 1, 0, 0)', info: (window as any).SageCanvas.info('a').rotate };
+    }, t);
+    expect(await at(1)).toEqual({ rotate: '30deg', moving: true, info: 30 });
+    expect(await at(3)).toEqual({ rotate: '30deg', moving: false, info: 30 });
+    await p.close();
+  });
+});

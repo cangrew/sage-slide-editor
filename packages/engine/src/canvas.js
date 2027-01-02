@@ -94,6 +94,12 @@
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
+  const TURN = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+  /** A computed rotate ('none', '30deg', or an axis and an angle) in degrees, from its angle. */
+  const degrees = (v) => {
+    const m = /(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)$/.exec((v || '').trim());
+    return m ? parseFloat(m[1]) * TURN[m[2]] : 0;
+  };
   /** p turned about o to the nearest ANGLE_STEP, keeping its distance. */
   const snapAngle = (o, p) => {
     const len = Math.hypot(p.x - o.x, p.y - o.y), a = Math.round(Math.atan2(p.y - o.y, p.x - o.x) / ANGLE_STEP) * ANGLE_STEP;
@@ -276,8 +282,26 @@
       if (el instanceof SVGSVGElement) { const w = parseFloat(getComputedStyle(el).width); return (w && this.rectOf(el).w / w) || 1; }
       const p = el.offsetParent;
       if (!p || p === this.stage || !this.stage.contains(p) || !p.offsetWidth) return 1;
-      return this.rectOf(p).w / p.offsetWidth || 1;
+      // a turned parent's bounding width spans both of its sides
+      const t = (this.angleOf(p) * Math.PI) / 180, span = p.offsetWidth * Math.abs(Math.cos(t)) + p.offsetHeight * Math.abs(Math.sin(t));
+      return this.rectOf(p).w / span || 1;
     },
+    /** Degrees the element is turned on the stage: its computed rotate and its ancestors' summed. */
+    angleOf(el) {
+      let a = 0;
+      for (let n = el; n && n !== this.stage; n = n.parentElement) a += degrees(getComputedStyle(n).rotate);
+      return a;
+    },
+    /**
+     * The element's unturned box in stage px: its centre (that of its bounding rect, whatever the
+     * transform-origin), its width and height, and its angle.
+     */
+    frameOf(el) {
+      const r = this.rectOf(el), u = this.unit(el), b = this.box(el);
+      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * u, h: b.height * u, angle: this.angleOf(el) };
+    },
+    /** True when the element is drawn turned (an x-arrow never is: its endpoint handles stand in). */
+    turned(el) { return !this.isArrow(el) && this.angleOf(el) % 360 !== 0; },
     /** CSS box: left/top as the element's inline-positioning values, width/height in CSS px. */
     box(el) {
       const cs = getComputedStyle(el);
@@ -532,7 +556,7 @@
           fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
-        root: el.closest('.scene')?.id || null,
+        root: el.closest('.scene')?.id || null, rotate: r2(degrees(cs.rotate)),
       };
     },
 
@@ -709,15 +733,18 @@
       this.overlay = o;
     },
 
-    /** Draws a box over an element (stage px), or hides it. */
+    /** Draws a box over an element (stage px), turned with it, or hides it. */
     place(node, el) {
       if (!el) { node.style.display = 'none'; return null; }
-      return this.placeRect(node, this.rectOf(el));
+      if (!this.turned(el)) return this.placeRect(node, this.rectOf(el));
+      const f = this.frameOf(el), r = this.placeRect(node, { x: f.cx - f.w / 2, y: f.cy - f.h / 2, w: f.w, h: f.h });
+      node.style.transform = `rotate(${f.angle}deg)`;
+      return r;
     },
 
-    /** Draws a box over a rect {x, y, w, h} in stage px. */
+    /** Draws an unturned box over a rect {x, y, w, h} in stage px. */
     placeRect(node, r) {
-      Object.assign(node.style, { display: 'block', left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+      Object.assign(node.style, { display: 'block', left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px`, transform: '' });
       return r;
     },
 
@@ -741,6 +768,7 @@
       box.classList.toggle('sc-editing', !!this.editing);
       const show = (members.length ? members.every((m) => this.movable(m)) : this.movable(el)) && !this.editing;
       const arrow = show && !members.length && this.isArrow(el);
+      const turned = !members.length && this.turned(el); // resizing a turned object is D8.8's
       this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
@@ -748,7 +776,7 @@
         const k2 = h.dataset.h;
         const x = k2.includes('w') ? r.x : k2.includes('e') ? r.x + r.w : r.x + r.w / 2;
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
-        Object.assign(h.style, { display: show && !arrow && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
+        Object.assign(h.style, { display: show && !arrow && !turned && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
     },
