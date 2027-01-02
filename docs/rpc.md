@@ -198,7 +198,7 @@ interface EditResult {
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
 | `setCue` | `{ref, key: {method, sel: string \| null, nth, text}, set: {t?, dur?, method?, opts?}}`: rewrites one literal cue in beat `ref` (core setCue); `opts` values are number, string, boolean or `null` (removes the key) under identifier keys; a changed call `text` fails with `cue-stale` |
-| `deleteCue` | `{ref, key: {method, sel: string \| null, nth, text}}`: removes one cue in beat `ref` (core deleteCue): its statement, or an expression body that is exactly the call; a cue in a loop, conditional, helper, absolute or unparsed row fails with `cue-locked`, one inside a larger expression with `cue-not-statement`, a changed call `text` with `cue-stale` |
+| `deleteCue` | `{ref, key: {method, sel: string \| null, nth, text}}`: removes one cue in beat `ref` (core deleteCue): its statement, or an expression body that is exactly the call; a cue in a loop, conditional, helper, absolute or unparsed row fails with `cue-locked`, one inside a larger expression or sharing its line with other code with `cue-not-statement`, a changed call `text` with `cue-stale` |
 | `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has

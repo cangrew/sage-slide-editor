@@ -55,8 +55,10 @@ const cueOpts = z.unknown()
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
-/** A batch step: any op but batch, so zod refuses a nested batch. */
+/** A cue's CueKey, shared by setCue and deleteCue. */
 const cueKey = z.object({ method: str, sel: str.nullable(), nth: z.number().int().nonnegative(), text: str });
+
+/** A batch step: any op but batch, so zod refuses a nested batch. */
 
 export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
