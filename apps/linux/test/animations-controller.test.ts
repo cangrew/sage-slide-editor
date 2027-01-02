@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { initialState } from '../src/shared/state.ts';
-import type { App } from '../src/main/app.ts';
+import type { App, KeyWatcher } from '../src/main/app.ts';
 import type { TalkHooks } from '../src/main/talk/talk-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { CommandRegistry } from '../src/main/commands.ts';
@@ -39,14 +39,18 @@ function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
     call: async (method: string, schema: { parse(v: unknown): unknown }) => { calls.push(method); return schema.parse(await reply()); },
   };
   const store = new Store(initialState);
+  const keys: KeyWatcher[] = [];
   const app = {
     store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds),
+    watchKeys: (w: KeyWatcher) => keys.push(w),
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
   } as unknown as App;
   installAnimations(app);
   const emit = (fn: (h: TalkHooks) => void) => hooks.forEach(fn);
-  return { app, calls, emit, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
+  /** A key reaching main's before-input-event (as from the canvas webview); true if swallowed. */
+  const press = (key: string) => keys.some((w) => w({ type: 'keyDown', key }));
+  return { app, calls, emit, press, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -337,6 +341,19 @@ describe('Animation Painter', () => {
     await select('other');
     expect(editing.apply).toHaveBeenCalledTimes(2);
     expect(app.store.state.animations.painter).toBeNull();
+  });
+
+  it('Escape pressed on the canvas ends sticky mode before the overlay sees it', async () => {
+    const { app, editing, press, select } = painter();
+    expect(press('Escape')).toBe(false); // unarmed: the overlay keeps its Escape
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm', sticky: true });
+    await select('need2');
+    expect(press('Enter')).toBe(false);
+    expect(press('Escape')).toBe(true);
+    expect(app.store.state.animations.painter).toBeNull();
+    await select('other');
+    expect(editing.apply).toHaveBeenCalledTimes(1);
   });
 
   it('reports the JS rows it did not copy, with their lock reason', async () => {

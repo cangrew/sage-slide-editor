@@ -48,6 +48,12 @@ function installPainter(app: App, run: (task: () => Promise<void>) => Promise<vo
       store.patch('animations', { painter: { source, sticky: m.sticky ?? false } });
     })
     .on('anim.paintCancel', () => store.patch('animations', { painter: null }));
+  // Escape is read in main: on the canvas the overlay would take it (and select the parent).
+  app.watchKeys((input) => {
+    if (input.type !== 'keyDown' || input.key !== 'Escape' || !store.state.animations.painter) return false;
+    store.patch('animations', { painter: null });
+    return true;
+  });
   store.subscribe((s) => {
     const ids = selectedIds(s.editing);
     const key = ids.join(' ');

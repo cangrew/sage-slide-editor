@@ -2,7 +2,7 @@
 // editing (and, from later phases, Claude, themes, publish and presenting), the menu and the IPC.
 // Each feature registers its own command handlers.
 import { join } from 'node:path';
-import { BrowserWindow, webContents, type WebContents } from 'electron';
+import { BrowserWindow, webContents, type Input, type WebContents } from 'electron';
 import type { KeyValueStore } from '@sage/app-core/platform';
 import type { LocatorInput } from '@sage/app-core/sidecar-locator';
 import type { Command } from '../shared/commands.ts';
@@ -33,6 +33,9 @@ import { installBuild } from './build/install.ts';
 import { setObjectEditHandler } from './build/clipboard.ts';
 
 import { runSelfTest } from './selftest/index.ts';
+
+/** A key as Electron's before-input-event reads it; true swallows it. */
+export type KeyWatcher = (input: Pick<Input, 'type' | 'key'>) => boolean;
 
 export interface AppOptions {
   /** Folders films may read: talk folders only (film partition). */
@@ -69,6 +72,8 @@ export class App {
   /** Logs only with SAGE_LOG=debug. */
   readonly debug: (text: string) => void;
   private readonly disposers: (() => void)[] = [];
+  private readonly keyWatchers: KeyWatcher[] = [];
+  private readonly watchedContents = new WeakSet<WebContents>();
 
   constructor(readonly opts: AppOptions) {
     this.debug = opts.env['SAGE_LOG'] === 'debug' ? opts.log : () => {};
@@ -138,6 +143,7 @@ export class App {
   start(initialTalk: string | undefined): void {
     this.window = createTalkWindow(this.opts.paths, !this.opts.selfTest);
     this.track('talk', this.window);
+    this.forwardKeys(this.window.webContents);
     // The talk window is the app (as on the Mac, where closing it quits): closing it closes the
     // feature windows too, so nothing is left without a way back.
     this.window.on('closed', () => {
@@ -196,6 +202,20 @@ export class App {
     return w;
   }
 
+  /**
+   * Sees each key pressed in the talk window or its canvas <webview>, before the page does (the
+   * canvas keeps its keys to itself); a watcher returning true swallows the key.
+   */
+  watchKeys(watcher: KeyWatcher): void { this.keyWatchers.push(watcher); }
+
+  private forwardKeys(wc: WebContents): void {
+    if (this.watchedContents.has(wc)) return;
+    this.watchedContents.add(wc);
+    wc.on('before-input-event', (e, input) => {
+      if (this.keyWatchers.some((w) => w(input))) e.preventDefault();
+    });
+  }
+
   /** True when running the self-test (windows stay hidden; nothing persists). */
   get selfTesting(): boolean { return !!this.opts.selfTest; }
 
@@ -205,6 +225,7 @@ export class App {
     if (!wc || wc.getType() !== 'webview' || !this.window || wc.hostWebContents !== this.window.webContents) {
       throw new Error('refused: not the talk window\'s canvas');
     }
+    this.forwardKeys(wc);
     this.canvas.attach(wc);
   }
 

@@ -1,6 +1,6 @@
 // The Animation pane (Direct Building B6.4): the build steps of the current beat, or of the element
 // selected on the canvas, with Add Animation. JS rows render through renderJsCue (E5.5).
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { JsRow } from '@sage/app-core/animation-model';
 import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
@@ -41,12 +41,6 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
 
 /** Click arms the Painter for one paint (or cancels it); double-click keeps it armed until Escape. */
 function PainterButton({ armed, disabled }: { armed: boolean; disabled: boolean }) {
-  useEffect(() => {
-    if (!armed) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ type: 'anim.paintCancel' }); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [armed]);
   return (
     <button type="button" className="anim-painter" data-id="animations.painter" aria-pressed={armed} disabled={disabled && !armed}
       title="Copy this element's animations to the next selection (double-click to keep painting)"
