@@ -41,7 +41,7 @@ export function ObjectInspector() {
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />
         </Row>
-        <ArrangeButtons count={o.movable ? 1 : 0} multi={false} />
+        <ArrangeButtons movable={o.movable ? 1 : 0} multi={false} />
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       <TextSection o={o} />

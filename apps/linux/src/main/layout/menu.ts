@@ -1,16 +1,11 @@
 // Layout tools' menu items, merged into the application menu (main/menu.ts): Format > Arrange.
 // Each item is enabled when the canvas takes edits and enough objects are selected for it.
 import type { MenuItemConstructorOptions } from 'electron';
-import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
-import { ALIGN_EDGES, ALIGN_EDGE_LABELS, layoutCommand, minObjects, type AlignTarget, type LayoutCommand } from '../../shared/commands/layout.ts';
-import { selectedIds, type AppState } from '../../shared/state.ts';
+import {
+  ALIGN_EDGES, ALIGN_EDGE_LABELS, arrangeCount, layoutCommand, minObjects, type AlignTarget, type LayoutCommand,
+} from '../../shared/commands/layout.ts';
+import type { AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
-
-/** How many objects an arrange item may act on now (0 while the canvas takes no edits or a member is an address). */
-export function arrangeCount(s: AppState): number {
-  const ids = selectedIds(s.editing);
-  return s.editing.canEdit && !s.playback.playing && isCanvasMemberIds(ids) ? ids.length : 0;
-}
 
 export function layoutMenu(host: MenuHost, s: AppState): MenuExtras {
   const n = arrangeCount(s);

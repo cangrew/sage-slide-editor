@@ -41,7 +41,7 @@ export function MultiInspector({ items, primary }: { items: readonly SelectionIt
           <NumberField label="X" value={origin?.x ?? 0} id="x" onCommit={(v) => move({ x: v })} />
           <NumberField label="Y" value={origin?.y ?? 0} id="y" onCommit={(v) => move({ y: v })} />
         </Row>
-        <ArrangeButtons count={items.filter((i) => i.movable).length} multi />
+        <ArrangeButtons movable={items.filter((i) => i.movable).length} multi />
         {!placed && <Hint>The canvas did not report where every member sits on the stage, so the set cannot be moved here.</Hint>}
         {placed && !origin && <Hint>None of these can move on its own (inline text or parts of an SVG drawing), so they move with their containers.</Hint>}
         {refused && <Hint>Cannot move the set: {refused}.</Hint>}

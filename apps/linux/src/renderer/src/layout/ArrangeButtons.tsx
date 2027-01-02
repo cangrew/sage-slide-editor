@@ -3,10 +3,10 @@
 // until enough movable objects are selected for it.
 import type { ReactNode } from 'react';
 import {
-  ALIGN_EDGE_LABELS, ALIGN_EDGES, layoutCommand, minObjects,
+  ALIGN_EDGE_LABELS, ALIGN_EDGES, inspectorArrangeCount, layoutCommand, minObjects,
   type AlignTarget, type DistributeAxis, type LayoutCommand, type MatchDimension,
 } from '../../../shared/commands/layout.ts';
-import { send } from '../store.ts';
+import { send, useAppState } from '../store.ts';
 import { Row } from '../thumbs/inspector-controls.tsx';
 import { AlignIcon, DistributeIcon, MatchIcon } from '../thumbs/icons.tsx';
 
@@ -38,8 +38,10 @@ function ButtonRow({ label, buttons, count }: { label: string; buttons: readonly
   );
 }
 
-/** `count` is how many selected objects can move; a set also gets align to itself, distribute and match. */
-export function ArrangeButtons({ count, multi }: { count: number; multi: boolean }) {
+/** `movable` is how many selected objects can move; a set also gets align to itself, distribute and match.
+ *  Every button is off whenever Format > Arrange is (playing, or a member is an address). */
+export function ArrangeButtons({ movable, multi }: { movable: number; multi: boolean }) {
+  const count = inspectorArrangeCount(useAppState(), movable);
   if (!multi) return <ButtonRow label="To slide" buttons={alignButtons('slide')} count={count} />;
   return (
     <>

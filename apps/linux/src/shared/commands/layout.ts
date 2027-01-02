@@ -3,7 +3,9 @@
 // current editing selection, which main owns.
 import { z } from 'zod';
 import type { ArrangeCommand } from '@sage/app-core/arrange';
+import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
 import type { Command } from '../commands.ts';
+import { selectedIds, type AppState } from '../state.ts';
 import { cmd } from './common.ts';
 
 // Wire values follow @sage/app-core's arrange vocabulary (center, size); menu labels may say Centre.
@@ -44,3 +46,12 @@ export function minObjects(c: LayoutCommand): number {
 export const layoutCommand = (c: LayoutCommand): Command =>
   c.kind === 'align' ? { type: 'layout.align', edge: c.edge, to: c.to }
     : c.kind === 'distribute' ? { type: 'layout.distribute', axis: c.axis } : { type: 'layout.matchSize', dimension: c.dimension };
+
+/** How many objects an arrange may act on now (0 while the canvas takes no edits or a member is an address). */
+export function arrangeCount(s: AppState): number {
+  const ids = selectedIds(s.editing);
+  return s.editing.canEdit && !s.playback.playing && isCanvasMemberIds(ids) ? ids.length : 0;
+}
+
+/** The inspector's count: its `movable` members, or 0 whenever the menu's arrange items are off. */
+export const inspectorArrangeCount = (s: AppState, movable: number): number => Math.min(movable, arrangeCount(s));
