@@ -43,6 +43,12 @@ export interface TalkTool {
   name: string;
   description: string;
   shape: z.ZodRawShape;
+  /**
+   * The tool changes the talk at one beat, so the canvas follows it: it must then be in
+   * SPINE_TOOLS (translate.ts), app-core's EDITING_TOOLS and the Mac app's ClaudeChat.editingTools
+   * (apps/mac/Sources/SageTalkCore/ClaudeChat.swift), as test/claude-tool-lists.test.ts checks.
+   */
+  writes?: boolean;
   handler: (args: Record<string, unknown>) => Promise<ToolResult>;
 }
 
@@ -157,6 +163,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_insert_beat',
+      writes: true,
       description: 'Adds a beat (a new hold) to a chapter in talk.json, with its label, presenter notes and hold (seconds after the beat starts, i.e. after the previous hold), and an empty Talk.beat(\'chapter.id\', (B) => {}) stub in the chapter\'s motion file for you to fill with Edit. Place it with after (an existing beat id, label or hold number) or index (0-based in the chapter); default: the end of the chapter. Use this instead of editing the beats array of talk.json by hand.',
       shape: {
         chapter: z.string().optional().describe('Chapter id; optional when after names a beat'),
@@ -190,6 +197,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_set_notes',
+      writes: true,
       description: 'Replaces a beat\'s presenter notes in talk.json (empty string removes them). Use this instead of editing notes in talk.json by hand.',
       shape: {
         beat: z.string().describe("The beat: 'chapter.beat', its id, its label, or a 1-based hold number"),
