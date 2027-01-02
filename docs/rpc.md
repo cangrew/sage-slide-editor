@@ -620,6 +620,11 @@ Direct building: reading one element of the open talk, adding image bytes to its
   bare `var()` token is `bad-intent`) and its width, and its heads. It checks like a connect. Each step whose `sel` is exactly `#id` becomes
   `#id, #id-head-...` so a head never shows outside its path; cues naming `id` still target it. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
+  The connector markup these intents write (the wire layer, anchors, routes, gap, heads,
+  `data-made`) and `talkc reroute` are taught to Claude in
+  [the skill's engine reference](../skill/academic-talk-film/references/engine-api.md#connectors),
+  with the pitfalls in its
+  [gotchas](../skill/academic-talk-film/references/gotchas.md#connectors).
 
 ## Setup (Phase 6)
 
