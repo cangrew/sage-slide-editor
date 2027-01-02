@@ -7,7 +7,13 @@ import { EFFECT_FAMILIES, lockText, OPTION_DEFAULTS, removeCue, retime, setDur, 
 import { send } from '../store.ts';
 import { applyEdit, NumberField } from './inspector-controls.tsx';
 
-interface Props { cue: Cue; selected?: boolean; onAsk?: (cue: Cue) => void }
+interface Props {
+  cue: Cue;
+  selected?: boolean;
+  onAsk?: (cue: Cue) => void;
+  /** False when the host already wraps the row in its own list item (the Animation pane's li). */
+  asListItem?: boolean;
+}
 
 const ID_SELECTOR = /^#([\w-]+)$/;
 
@@ -75,11 +81,11 @@ function body(cue: Cue, onAsk: Props['onAsk']) {
   return editableBody(cue, cue.key);
 }
 
-export function CueRow({ cue, selected = false, onAsk }: Props) {
+export function CueRow({ cue, selected = false, onAsk, asListItem = true }: Props) {
   const id = targetId(cue);
   const locked = cue.lock !== null;
   return (
-    <div className={`cue-row${selected ? ' selected' : ''}${locked ? ' locked' : ''}`} role="listitem"
+    <div className={`cue-row${selected ? ' selected' : ''}${locked ? ' locked' : ''}`} role={asListItem ? 'listitem' : undefined}
       aria-label={`${cue.method} ${cue.sel ?? ''}`.trim()}
       onClick={() => { if (id !== null) send({ type: 'canvas.selectObject', id }); }}>
       <span className="cue-sel" title={cue.sel ?? undefined}>{cue.sel ?? cue.method}</span>

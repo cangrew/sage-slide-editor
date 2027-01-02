@@ -1,15 +1,17 @@
 // The Animation pane's JS motion rows (Direct Building E5b), rendered from the tools.rr fixture.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
 import { removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
 
 const sent = vi.hoisted(() => [] as unknown[]);
-vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => ({}) }));
+const appState = vi.hoisted(() => ({ current: {} as unknown }));
+vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => appState.current }));
 const { CueRow } = await import('../src/renderer/src/thumbs/CueRow.tsx');
+const { AnimationPane } = await import('../src/renderer/src/animations/AnimationPane.tsx');
 const { readNumberEdit } = await import('../src/renderer/src/thumbs/inspector-controls.tsx');
 
 const fixture = resolve(__dirname, '../../../tests/rpc/motion/talk.cues.response.json');
@@ -99,6 +101,65 @@ describe('CueRow', () => {
     const html = renderToStaticMarkup(CueRow({ cue: build }));
     // Assert
     expect(html).not.toMatch(/<input|<select|aria-label="Delete"/);
+  });
+});
+
+describe('AnimationPane JS rows', () => {
+  // Arrange: the canvas on tools.rr with the fixture's recorded cues, one build step beside them.
+  const spine = [{ id: 'tools', label: 'Tools', beats: [{ id: 'rr', label: 'RR', builds: [{ sel: '#c5', effect: 'in', t: 0 }] }] }];
+  const pane = (mode: 'beat' | 'element', selection: { id: string } | null = null, canEdit = true) => {
+    appState.current = {
+      document: { holds: [{ index: 1, at: 4, label: 'RR', backup: false, beat: 'tools.rr' }] },
+      playback: { selectedHold: 1 }, thumbs: { spine }, motion: { cues },
+      editing: { selection, canEdit }, animations: { catalog: [], loading: false, status: null },
+    };
+    return renderToStaticMarkup(createElement(AnimationPane, { initialMode: mode }));
+  };
+
+  it('renders CueRow for literal rows and a lock for helper rows in one list', () => {
+    // Act
+    const html = pane('beat');
+    // Assert
+    expect(html).toContain(`data-id="inspector.${eyeT}"`);
+    expect(html).toContain(`data-id="inspector.${eyeDur}"`);
+    expect(html.match(/class="anim-lock-reason">Made by a helper function/g)).toHaveLength(2);
+    expect(html).not.toMatch(/cue-locked/);
+    expect(html).toContain('data-id="animations.build:tools.rr:0"');
+    expect(html.match(/<ol class="anim-rows">/g)).toHaveLength(1);
+  });
+
+  it('draws a timeline bar on every listed row, the inline cue rows included', () => {
+    // Act
+    const html = pane('beat');
+    const items = html.match(/<li class="anim-(row|cue)/g) ?? [];
+    // Assert
+    expect(items.length).toBeGreaterThan(0);
+    expect(html.match(/<span class="anim-track">/g)).toHaveLength(items.length);
+    expect(html.match(/class="anim-cue"[^>]*>(?:(?!<\/li>).)*class="anim-bar/g)).not.toBeNull();
+  });
+
+  it('keeps one list item per inline cue row, with no listitem nested inside the li', () => {
+    // Act
+    const html = pane('beat');
+    // Assert
+    expect(html).toContain('class="anim-cue"');
+    expect(html).not.toContain('role="listitem"');
+  });
+
+  it('renders the selected element\'s literal row as CueRow in Element mode', () => {
+    // Act
+    const html = pane('element', { id: 'c5-eye' });
+    // Assert
+    expect(html).toContain(`data-id="inspector.${eyeT}"`);
+    expect(html).not.toContain('anim-lock-reason');
+  });
+
+  it('renders literal rows read-only when the talk cannot be edited', () => {
+    // Act
+    const html = pane('element', { id: 'c5-eye' }, false);
+    // Assert
+    expect(html).not.toContain(`data-id="inspector.${eyeT}"`);
+    expect(html).toContain('class="anim-lock-reason">Written in');
   });
 });
 

@@ -35,6 +35,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
   private spine: SpineSnapshot | undefined;
   private spineBeforeExternal: SpineSnapshot | undefined;
+  /** talk.json changed outside the app and has not been read again: the spine is out of date. */
+  private talkChangeUnread = false;
   private root: string | undefined;
   private canvasEditsInFlight = 0;
   private textFieldFocused = false;
@@ -42,6 +44,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  /** The element the next reload selects instead of the current selection (an edit's target). */
+  private selectionOnReload: string | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -62,6 +66,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   get currentSpine(): SpineSnapshot | undefined { return this.spine; }
+  get spineStale(): boolean { return this.talkChangeUnread; }
 
   /** Hears every new spine (talk.json read again after an open, an edit or a rebuild). */
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
@@ -81,6 +86,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
+    this.talkChangeUnread = false;
     this.setSpine(this.root ? loadSpine(this.root) : undefined);
   }
 
@@ -97,6 +103,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge. */
   changedExternally(c: ChangedParams): void {
     this.edits.externalChange();
+    if (c.paths.includes('talk.json')) this.talkChangeUnread = true;
     if (!this.spine) return;
     this.addChanged(this.spine.beatsTouching(c.paths));
     if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
@@ -108,6 +115,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
+    this.selectionOnReload = undefined;
     this.opts.store.update((s) => ({ ...s, editing: { ...emptyEditing, canEdit: s.editing.canEdit } }));
   }
 
@@ -121,10 +129,12 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   private async restore(bridge: CanvasBridge): Promise<void> {
+    const pending = this.selectionOnReload;
+    this.selectionOnReload = undefined; // this reload consumes it, even when it does not enable the overlay
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.state.selection?.id ?? null;
+    const id = pending ?? this.state.selection?.id ?? null;
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id !== null && !this.suspended) this.patch({ selection: obj });
@@ -238,6 +248,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private reloadSpine(): void {
     if (!this.root) return;
     const fresh = loadSpine(this.root);
+    if (fresh) this.talkChangeUnread = false;
     if (fresh && this.spineBeforeExternal) {
       this.addChanged(SpineSnapshot.changedBeats(this.spineBeforeExternal, fresh));
       this.spineBeforeExternal = undefined;
@@ -290,6 +301,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   async selectObject(id: string | null): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
     this.patch({ selection: await this.bridge.select(id, true) });
+  }
+
+  /** An edit that reloads the canvas is under way: the reload selects id (undefined cancels). */
+  selectOnReload(id: string | undefined): void {
+    this.selectionOnReload = id;
   }
 
   // --- presenting --------------------------------------------------------------------
