@@ -133,6 +133,26 @@ describe('canvas messages', () => {
     expect(describeCanvasObject('g1>div.mini>div.ico')).toBe('div.ico in #g1');
   });
 
+  it('maps a move or resize with reroute to one batch: the target setStyle, then setSvgAttrs d per connector id', () => {
+    const reroute = [{ id: 'ka', d: 'M 500 200 L 1000 450' }, { id: 'kb', d: 'M 1050 500 L 800 700' }];
+    const move = parseCanvasMessage({ type: 'move', id: 'hi', left: 1000, top: 400, reroute, stale: ['s1-x-wires>path:3'] })!;
+    expect(move).toStrictEqual({ type: 'move', id: 'hi', left: 1000, top: 400, reroute, stale: ['s1-x-wires>path:3'] });
+    const wires = reroute.map((r) => ({ op: 'setSvgAttrs', args: { id: r.id, attrs: { d: r.d } } }));
+    expect(canvasMessageEditOp(move)).toStrictEqual({ op: 'batch', args: { title: 'Move', ops: [
+      { op: 'setStyle', args: { id: 'hi', style: styleArgsPx({ left: 1000, top: 400 }) } }, ...wires] } });
+    const resize = parseCanvasMessage({ type: 'resize', id: 'hi', left: 1, top: 2, width: 3, height: 4, position: 'relative', reroute: reroute.slice(0, 1) })!;
+    expect(canvasMessageEditOp(resize)).toStrictEqual({ op: 'batch', args: { title: 'Resize', ops: [
+      { op: 'setStyle', args: { id: 'hi', style: { left: 1, top: 2, width: 3, height: 4, position: 'relative' } } }, wires[0]] } });
+    // only stale connectors (no id): a plain setStyle, nothing batched
+    expect(canvasMessageEditOp(parseCanvasMessage({ type: 'move', id: 'hi', left: 1, top: 2, stale: ['s1-x-wires>path:3'] })!))
+      .toStrictEqual({ op: 'setStyle', args: { id: 'hi', style: styleArgsPx({ left: 1, top: 2 }) } });
+    // no address enters a batch: not the target, not a connector; a malformed reroute drops the message
+    expect(canvasMessageEditOp(parseCanvasMessage({ type: 'move', id: 'g1>div.t', left: 1, top: 2, reroute })!)).toMatchObject({ op: 'setStyle' });
+    for (const bad of [[{ id: 's1-x-wires>path:3', d: 'M 0 0' }], [{ id: 'ka' }], 'x', Array.from({ length: 200 }, (_, i) => ({ id: `k${i}`, d: 'M 0 0' }))]) {
+      expect(parseCanvasMessage({ type: 'move', id: 'hi', left: 1, top: 2, reroute: bad })).toBeUndefined();
+    }
+  });
+
   it('parses select, move, resize, text and rebind', () => {
     const select = { kind: 'canvas', type: 'select', id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null };
     expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100 }) });

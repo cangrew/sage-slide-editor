@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, editOpTitle, styleArgsPx, styleArgsSchema, type EditOp, type LeafEditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -115,11 +115,17 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 /** The command's value (a CSS string or a px number), or undefined for the toggles. */
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
+/** A move's connectors: each id's new d (reroute), and the id-less ones' addresses, left in place (stale). */
+export interface CanvasWires {
+  reroute?: { id: string; d: string }[];
+  stale?: string[];
+}
+
 export type CanvasMessage =
   | { type: 'select'; object?: CanvasObject }
   /** `position` is "relative" when the object sat in the page flow. */
-  | { type: 'move'; id: string; left: number; top: number; position?: string }
-  | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
+  | ({ type: 'move'; id: string; left: number; top: number; position?: string } & CanvasWires)
+  | ({ type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string } & CanvasWires)
   /** `rebind`: the edit replaced parts of the text the film animates, so the film must reload. */
   | { type: 'text'; id: string; html: string; rebind: boolean }
   /** An edit replaced animated parts and was then cancelled: reload the film. */
@@ -167,6 +173,22 @@ const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
 
+/** An element address (`g1>div.t`), not an id. */
+const isAddress = (id: string): boolean => id.includes('>');
+// a batch holds the target's setStyle and one setSvgAttrs per connector; ids only, never addresses
+const wireId = z.string().min(1).refine((id) => !isAddress(id), 'an address');
+const wiresSchema = z.object({
+  reroute: z.array(z.object({ id: wireId, d: z.string().max(SVG_MAX_VALUE) })).max(MAX_BATCH_OPS - 1).optional(),
+  stale: z.array(z.string()).optional(),
+});
+
+/** The move or resize body's reroute and stale fields, or undefined when they are malformed. */
+function parseWires(body: Record<string, unknown>): CanvasWires | undefined {
+  const r = wiresSchema.safeParse({ reroute: body.reroute, stale: body.stale });
+  if (!r.success) return undefined;
+  return { ...(r.data.reroute ? { reroute: r.data.reroute } : {}), ...(r.data.stale ? { stale: r.data.stale } : {}) };
+}
+
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -200,13 +222,14 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return object ? { type: 'select', object } : undefined;
     }
     case 'move': {
-      const left = finite(body.left), top = finite(body.top);
-      return id === undefined || left === undefined || top === undefined ? undefined : { type: 'move', id, left, top, ...withPosition };
+      const left = finite(body.left), top = finite(body.top), wires = parseWires(body);
+      if (id === undefined || left === undefined || top === undefined || !wires) return undefined;
+      return { type: 'move', id, left, top, ...withPosition, ...wires };
     }
     case 'resize': {
-      const left = finite(body.left), top = finite(body.top), width = finite(body.width), height = finite(body.height);
-      if (id === undefined || left === undefined || top === undefined || width === undefined || height === undefined) return undefined;
-      return { type: 'resize', id, left, top, width, height, ...withPosition };
+      const left = finite(body.left), top = finite(body.top), width = finite(body.width), height = finite(body.height), wires = parseWires(body);
+      if (id === undefined || left === undefined || top === undefined || width === undefined || height === undefined || !wires) return undefined;
+      return { type: 'resize', id, left, top, width, height, ...withPosition, ...wires };
     }
     case 'text': {
       const html = text(body.html);
@@ -240,12 +263,22 @@ export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
 
 const positionOf = (m: { position?: string }): { position?: string } => (m.position === undefined ? {} : { position: m.position });
 
+/**
+ * A move's target edit with each rerouted connector's new d, as one batch so one undo takes them
+ * all back; the target edit alone when nothing reroutes or the target is an address.
+ */
+function withReroute(target: LeafEditOp, m: CanvasWires & { id: string }): EditOp {
+  if (!m.reroute?.length || isAddress(m.id)) return target;
+  const wires = m.reroute.map((r): LeafEditOp => ({ op: 'setSvgAttrs', args: { id: r.id, attrs: { d: r.d } } }));
+  return { op: 'batch', args: { title: editOpTitle(target), ops: [target, ...wires] } };
+}
+
 /** The source edit a canvas change asks for. */
 export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
   switch (m.type) {
-    case 'move': return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, ...positionOf(m) }) } };
+    case 'move': return withReroute({ op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, ...positionOf(m) }) } }, m);
     case 'resize':
-      return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
+      return withReroute({ op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } }, m);
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     default: return undefined;
