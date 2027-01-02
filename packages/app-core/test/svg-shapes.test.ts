@@ -8,20 +8,24 @@ describe('shapeTemplate', () => {
   it('writes the attrs of each kind, with paint copied from the neighbour', () => {
     expect(shapeTemplate('rect', { id: 'r1', box, paint })).toEqual({
       tag: 'rect',
-      attrs: { id: 'r1', x: 10, y: 20, width: 100, height: 40, fill: '#ffeedd', stroke: 'var(--ink)', 'stroke-width': 3, 'data-made': 'app' },
+      attrs: { id: 'r1', x: 10, y: 20, width: 100, height: 40, fill: '#ffeedd', 'stroke-width': 3, 'data-made': 'app' },
+      style: { stroke: 'var(--ink)' },
     });
     expect(shapeTemplate('roundRect', { id: 'r2', box, paint }).attrs).toMatchObject({ x: 10, width: 100, rx: 6, ry: 6 });
     expect(shapeTemplate('ellipse', { id: 'e1', box, paint })).toEqual({
       tag: 'ellipse',
-      attrs: { id: 'e1', cx: 60, cy: 40, rx: 50, ry: 20, fill: '#ffeedd', stroke: 'var(--ink)', 'stroke-width': 3, 'data-made': 'app' },
+      attrs: { id: 'e1', cx: 60, cy: 40, rx: 50, ry: 20, fill: '#ffeedd', 'stroke-width': 3, 'data-made': 'app' },
+      style: { stroke: 'var(--ink)' },
     });
     expect(shapeTemplate('line', { id: 'l1', box, paint })).toEqual({
       tag: 'line',
-      attrs: { id: 'l1', x1: 10, y1: 20, x2: 110, y2: 60, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 3, 'stroke-linecap': 'round', 'data-made': 'app' },
+      attrs: { id: 'l1', x1: 10, y1: 20, x2: 110, y2: 60, fill: 'none', 'stroke-width': 3, 'stroke-linecap': 'round', 'data-made': 'app' },
+      style: { stroke: 'var(--ink)' },
     });
     const arrow = shapeTemplate('arrow', { id: 'a1', box: { x: 0, y: 0, width: 100, height: 0 }, paint });
     expect(arrow.tag).toBe('path');
-    expect(arrow.attrs).toMatchObject({ fill: 'none', stroke: 'var(--ink)', 'stroke-linejoin': 'round' });
+    expect(arrow.attrs).toMatchObject({ fill: 'none', 'stroke-linejoin': 'round' });
+    expect(arrow.style).toEqual({ stroke: 'var(--ink)' });
     expect(shapeTemplate('text', { id: 't1', box, paint })).toEqual({
       tag: 'text',
       attrs: { id: 't1', x: 60, y: 45.6, 'font-size': 16, 'text-anchor': 'middle', fill: '#ffeedd', 'data-made': 'app' },
@@ -36,6 +40,16 @@ describe('shapeTemplate', () => {
     expect(shapeTemplate('text', { id: 't', box, paint: { fill: 'none', stroke: '#abcdef' } }).attrs.fill).toBe('#abcdef');
     expect(shapeTemplate('text', { id: 't', box }).attrs.fill).toBe('currentColor');
     expect(shapeTemplate('rect', { id: 'r', box, paint: { fill: 'rgb(1, 2, 300)' } }).attrs.fill).toBe('none');
+  });
+
+  it('puts var() paint in inline style and hex paint in attributes', () => {
+    const tokens = { fill: 'var(--bg)', stroke: 'var(--ink)' };
+    const rect = shapeTemplate('rect', { id: 'r', box, paint: tokens });
+    expect(rect.attrs).not.toHaveProperty('fill');
+    expect(rect.attrs).not.toHaveProperty('stroke');
+    expect(rect.style).toEqual({ fill: 'var(--bg)', stroke: 'var(--ink)' });
+    expect(shapeTemplate('text', { id: 't', box, paint: tokens }).style).toEqual({ fill: 'var(--bg)' });
+    expect(shapeTemplate('rect', { id: 'r', box, paint: { fill: '#fff' } })).not.toHaveProperty('style');
   });
 
   it('never makes a closed shape with neither fill nor stroke', () => {
@@ -77,6 +91,20 @@ describe('shapeTemplate', () => {
     expect(() => shapeTemplate('star' as ShapeKind, { id: 'r', box })).toThrow(/kind/);
     expect(() => shapeTemplate('rect', { id: '1 bad', box })).toThrow(/id/);
     expect(() => shapeTemplate('rect', { id: 'r', box: { ...box, width: Number.NaN } })).toThrow(/box/);
+  });
+
+  it('refuses a box beyond the coordinate bound and ignores a huge stroke width', () => {
+    expect(() => shapeTemplate('rect', { id: 'r', box: { x: 1e307, y: 0, width: 10, height: 10 } })).toThrow(/box/);
+    expect(() => shapeTemplate('arrow', { id: 'a', box: { x: 1.7e308, y: 0, width: 1.7e308, height: 0 } })).toThrow(/box/);
+    expect(shapeTemplate('line', { id: 'l', box, paint: { strokeWidth: 1e307 } }).attrs['stroke-width']).toBe(2);
+    expect(shapeTemplate('line', { id: 'l', box, paint: { strokeWidth: '9'.repeat(307) } }).attrs['stroke-width']).toBe(2);
+  });
+
+  it('refuses text that is not a string or is too long, and a font size out of range', () => {
+    expect(() => shapeTemplate('text', { id: 't', box, text: 42 as unknown as string })).toThrow(/text/);
+    expect(() => shapeTemplate('text', { id: 't', box, text: 'x'.repeat(10_001) })).toThrow(/text/);
+    expect(() => shapeTemplate('text', { id: 't', box, fontSize: 1e6 })).toThrow(/font size/);
+    expect(() => shapeTemplate('text', { id: 't', box, fontSize: 0 })).toThrow(/font size/);
   });
 
   it('takes the text content and a font size', () => {

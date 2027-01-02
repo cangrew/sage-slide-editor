@@ -1,6 +1,7 @@
 // SVG shape templates for Insert > Shape in Drawing: the tag, attrs and text of one insertSvgElement
 // part. Paint is copied from a neighbouring part (values core's allowlist would refuse fall back to
-// defaults), and who made the part is written as data-made. The id comes from talk.compose.
+// defaults), and who made the part is written as data-made. The id comes from talk.compose. As in
+// setSvgAttrs, a hex paint is an attribute and a var() token goes to inline style.
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'line' | 'arrow' | 'text';
 export type ShapeMade = 'app' | 'claude';
@@ -37,6 +38,8 @@ export interface ShapeOptions {
 export interface ShapeTemplate {
   tag: string;
   attrs: ShapeAttrs;
+  /** Inline style properties: fill or stroke when the paint is a var() token. */
+  style?: Readonly<Record<string, string>>;
   text?: string;
 }
 
@@ -46,6 +49,12 @@ const PAINT = /^(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|var\(--[\
 const DEFAULT_STROKE_WIDTH = 2;
 const DEFAULT_FONT_SIZE = 16;
 const DEFAULT_TEXT = 'Text';
+/** The largest box coordinate or size, in user units, so no attr or d number can overflow. */
+const MAX_COORD = 1e6;
+const MAX_STROKE_WIDTH = 1000;
+const MIN_FONT_SIZE = 1;
+const MAX_FONT_SIZE = 1000;
+const MAX_TEXT = 10_000;
 /** A rounded rect's corner radius, as a share of its shorter side. */
 const CORNER_SHARE = 0.15;
 /** Lifts the baseline so the text sits centred on the box (no dominant-baseline in the allowlist). */
@@ -70,7 +79,7 @@ const paintOf = (v: string | undefined): string | undefined => {
 const visible = (v: string | undefined): string | undefined => (paintOf(v) === 'none' ? undefined : paintOf(v));
 function widthOf(p: ShapePaint): number {
   const w = typeof p.strokeWidth === 'string' && WIDTH.test(p.strokeWidth.trim()) ? parseFloat(p.strokeWidth) : p.strokeWidth;
-  return typeof w === 'number' && Number.isFinite(w) && w > 0 ? round(w) : DEFAULT_STROKE_WIDTH;
+  return typeof w === 'number' && Number.isFinite(w) && w > 0 && w <= MAX_STROKE_WIDTH ? round(w) : DEFAULT_STROKE_WIDTH;
 }
 
 /** The geometry attrs of `kind` for `box`; closed shapes normalise a box dragged up or left. */
@@ -104,8 +113,23 @@ function checkArgs(kind: ShapeKind, opts: ShapeOptions): void {
   if (!KINDS.has(kind)) throw new Error(`unknown shape kind ${JSON.stringify(kind)}`);
   if (typeof opts.id !== 'string' || !ID.test(opts.id)) throw new Error(`bad shape id ${JSON.stringify(opts.id)}`);
   const { x, y, width, height } = opts.box;
-  if (![x, y, width, height].every(Number.isFinite)) throw new Error('the shape box needs finite numbers');
+  if (![x, y, width, height].every((v) => Number.isFinite(v) && Math.abs(v) <= MAX_COORD)) {
+    throw new Error(`the shape box needs finite numbers within ${MAX_COORD}`);
+  }
+  const { text, fontSize } = opts;
+  if (text !== undefined && (typeof text !== 'string' || text.length > MAX_TEXT)) throw new Error(`text must be a string of at most ${MAX_TEXT} characters`);
+  if (fontSize !== undefined && !(Number.isFinite(fontSize) && fontSize >= MIN_FONT_SIZE && fontSize <= MAX_FONT_SIZE)) {
+    throw new Error(`font size must be between ${MIN_FONT_SIZE} and ${MAX_FONT_SIZE}`);
+  }
   if (opts.made !== undefined && opts.made !== 'app' && opts.made !== 'claude') throw new Error(`made must be app or claude, not ${JSON.stringify(opts.made)}`);
+}
+
+/** Moves var() fill and stroke out of the attrs into inline style, the way setSvgAttrs writes them. */
+function withStyle(tag: string, all: ShapeAttrs, text?: string): ShapeTemplate {
+  const isToken = (k: string): boolean => (k === 'fill' || k === 'stroke') && String(all[k]).startsWith('var(');
+  const attrs = Object.fromEntries(Object.entries(all).filter(([k]) => !isToken(k)));
+  const style = Object.fromEntries(Object.entries(all).filter(([k]) => isToken(k)).map(([k, v]) => [k, String(v)]));
+  return { tag, attrs, ...(Object.keys(style).length > 0 ? { style } : {}), ...(text !== undefined ? { text } : {}) };
 }
 
 /** The insertSvgElement part for `kind`: geometry from the box, paint from the neighbour, data-made last. */
@@ -114,20 +138,20 @@ export function shapeTemplate(kind: ShapeKind, opts: ShapeOptions): ShapeTemplat
   const p = opts.paint ?? {}, made = opts.made ?? 'app', id = opts.id;
   const strokeWidth = widthOf(p), ink = visible(p.stroke) ?? visible(p.fill) ?? 'currentColor';
   if (kind === 'text') {
-    const size = opts.fontSize !== undefined && Number.isFinite(opts.fontSize) && opts.fontSize > 0 ? round(opts.fontSize) : DEFAULT_FONT_SIZE;
+    const size = opts.fontSize !== undefined ? round(opts.fontSize) : DEFAULT_FONT_SIZE;
     const at = boxAttrs('text', opts.box);
     const attrs = { id, x: at.x!, y: round(Number(at.y) + size * BASELINE_SHARE), 'font-size': size, 'text-anchor': 'middle' };
-    return { tag: 'text', attrs: { ...attrs, fill: visible(p.fill) ?? ink, 'data-made': made }, text: opts.text ?? DEFAULT_TEXT };
+    return withStyle('text', { ...attrs, fill: visible(p.fill) ?? ink, 'data-made': made }, opts.text ?? DEFAULT_TEXT);
   }
   if (kind === 'line' || kind === 'arrow') {
     const geometry = kind === 'line' ? boxAttrs('line', opts.box) : { d: arrowPath(opts.box, strokeWidth) };
     const join = kind === 'arrow' ? { 'stroke-linejoin': 'round' } : {};
     const attrs = { id, ...geometry, fill: 'none', stroke: ink, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', ...join };
-    return { tag: kind === 'line' ? 'line' : 'path', attrs: { ...attrs, 'data-made': made } };
+    return withStyle(kind === 'line' ? 'line' : 'path', { ...attrs, 'data-made': made });
   }
   const fill = paintOf(p.fill) ?? 'none', stroke = paintOf(p.stroke);
   // A closed shape with neither fill nor stroke would be invisible, so it takes the default stroke.
   const edge = stroke === undefined || (stroke === 'none' && fill === 'none') ? 'currentColor' : stroke;
   const paint = { fill, stroke: edge, 'stroke-width': strokeWidth };
-  return { tag: kind === 'ellipse' ? 'ellipse' : 'rect', attrs: { id, ...boxAttrs(kind, opts.box), ...paint, 'data-made': made } };
+  return withStyle(kind === 'ellipse' ? 'ellipse' : 'rect', { id, ...boxAttrs(kind, opts.box), ...paint, 'data-made': made });
 }
