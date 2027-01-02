@@ -33,6 +33,7 @@ button:disabled { opacity: .45; cursor: default; }
 
 .canvas-host { position: absolute; inset: 0; }
 .canvas-film { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.scope-pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 11; display: flex; gap: 8px; align-items: center; padding: 3px 4px 3px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 4px 14px #0008; }
 .format-bar { position: absolute; z-index: 10; display: flex; gap: 2px; align-items: center; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #000a; }
 .format-bar button { padding: 2px 8px; min-width: 28px; background: transparent; border-color: transparent; }
 .format-bar button.on { background: var(--accent); color: #fff; }

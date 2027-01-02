@@ -4,11 +4,14 @@ import { canvasCommand, canvasCommandValue, parseCanvasMessage, type CanvasForma
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
-const objectFrom = (json: unknown): CanvasObject | null => {
+/** A select's object and the drawing scope it reports (null outside one). */
+export interface CanvasPick { object: CanvasObject | null; scope: string | null }
+
+const pickFrom = (json: unknown): CanvasPick | null => {
   if (typeof json !== 'string') return null;
   try {
     const m = parseCanvasMessage({ kind: 'canvas', ...(JSON.parse(json) as object) });
-    return m?.type === 'select' ? (m.object ?? null) : null;
+    return m?.type === 'select' ? { object: m.object ?? null, scope: m.scope ?? null } : null;
   } catch {
     return null;
   }
@@ -51,14 +54,14 @@ export class CanvasBridge {
    * `scope` (a drawing's key entered before the reload, or null for none) is entered first; an
    * omitted one leaves the canvas's scope as it is, as select() does.
    */
-  async enable(src: string, select: string | null, scope?: string | null): Promise<CanvasObject | null> {
+  async enable(src: string, select: string | null, scope?: string | null): Promise<CanvasPick | null> {
     const body = `
       if (!window.SageCanvas) { (0, eval)(src); }
       if (!window.SageCanvas) return null;
       SageCanvas.enable(opts);
       const m = id || (!keep && scope) ? SageCanvas.select(id, keep ? { silent: true } : { silent: true, scope }) : null;
       return m && m.id ? JSON.stringify(m) : null;`;
-    return objectFrom(await this.safe(body, { src, id: select, scope: scope ?? null, keep: scope === undefined, opts: CANVAS_OPTIONS }));
+    return pickFrom(await this.safe(body, { src, id: select, scope: scope ?? null, keep: scope === undefined, opts: CANVAS_OPTIONS }));
   }
 
   disable(): void {
@@ -67,10 +70,15 @@ export class CanvasBridge {
 
   /** Selects `id`; a `scope` (a drawing's key, or null for none) is entered first. */
   async select(id: string | null, silent = false, scope?: string | null): Promise<CanvasObject | null> {
+    return (await this.pick(id, silent, scope))?.object ?? null;
+  }
+
+  /** Like select, with the scope the canvas is left in (also when the id did not resolve). */
+  async pick(id: string | null, silent = false, scope?: string | null): Promise<CanvasPick | null> {
     const body = `if (!window.SageCanvas) return null;
       const m = SageCanvas.select(id, keep ? { silent } : { silent, scope });
-      return m && m.id ? JSON.stringify(m) : null;`;
-    return objectFrom(await this.safe(body, { id, silent, scope: scope ?? null, keep: scope === undefined }));
+      return m ? JSON.stringify(m) : null;`;
+    return pickFrom(await this.safe(body, { id, silent, scope: scope ?? null, keep: scope === undefined }));
   }
 
   /** The entered drawing's insert context, or null outside one (or before canvas.js). */
@@ -86,6 +94,16 @@ export class CanvasBridge {
   /** Offers a key to the overlay; false when it did not handle it. */
   async key(name: string, shift = false): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.key(name, { shift }));', { name, shift })) === true;
+  }
+
+  /** Enters the selected drawing (or descends into the selected g) at its first part; true when it did. */
+  async enterDrawing(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.opts.diagram && SageCanvas.descend());')) === true;
+  }
+
+  /** Leaves the entered drawing, selecting it when a part of it was selected. */
+  async leaveDrawing(): Promise<void> {
+    await this.safe('if (window.SageCanvas && SageCanvas.on) SageCanvas.leaveDiagram(); return null;');
   }
 
   /** 'inline' (applied to the selected range), 'element' (posted as a style message) or null. */

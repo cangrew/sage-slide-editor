@@ -26,6 +26,34 @@ export interface CanvasTextInfo {
   family: string;
 }
 
+/** An SVG part's computed paint (inherited values included), as the canvas reports it. */
+export interface CanvasSvgPaint {
+  /** "#rrggbb", "none", or the browser's CSS value (a url() paint server). */
+  fill: string;
+  stroke: string;
+  /** In px, or the CSS value when it keeps another unit ("10%"). */
+  strokeWidth: number | string;
+  /** The computed stroke-dasharray ("none" or "4px, 2px"). */
+  dash: string;
+  cap: string;
+}
+
+/** A selected SVG part (opts.diagram): what the Shape inspector edits. */
+export interface CanvasSvgInfo {
+  /** The tag (rect, circle, path, text, g, svg, ...), or "other". */
+  kind: string;
+  /** The element's own attributes (geometry and paint first when the count cap bites). */
+  attrs: Record<string, string>;
+  /** Some attributes were left out (oversized, prototype-named, or past the count cap). */
+  truncated: boolean;
+  paint: CanvasSvgPaint;
+  /** Maps to the stage without rotation or skew, so geometry rows apply. */
+  axisAligned: boolean;
+  /** A text with no tspan parts: it can be retyped in place. */
+  textEditable: boolean;
+  connector: null;
+}
+
 /** The selected object as the canvas reports it (stage px). */
 export interface CanvasObject {
   id: string;
@@ -43,6 +71,8 @@ export interface CanvasObject {
   rect?: CanvasRect;
   /** Its computed text formatting. */
   text?: CanvasTextInfo;
+  /** Set for an SVG part under opts.diagram. */
+  svg?: CanvasSvgInfo;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -85,7 +115,8 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
 export type CanvasMessage =
-  | { type: 'select'; object?: CanvasObject }
+  /** `scope` (opts.diagram only): the entered drawing's key, or null outside any drawing. */
+  | { type: 'select'; object?: CanvasObject; scope?: string | null }
   /** `position` is "relative" when the object sat in the page flow. */
   | { type: 'move'; id: string; left: number; top: number; position?: string }
   | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
@@ -100,6 +131,8 @@ export type CanvasMessage =
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
+  /** Building: Delete or Backspace asked to delete the selected object. */
+  | { type: 'delete'; id: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -107,6 +140,24 @@ const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.
 const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
 });
+// The page runs talk JS, so an svg block is bounded: short names, values and paint strings, and
+// no more attributes than an edit op may carry.
+const SVG_MAX_ATTRS = 32;
+const SVG_MAX_NAME = 64;
+const SVG_MAX_VALUE = 4096;
+const SVG_MAX_PAINT = 256;
+const SVG_MAX_KIND = 32;
+const paintText = z.string().max(SVG_MAX_PAINT);
+const svgInfoSchema = z.object({
+  kind: z.string().max(SVG_MAX_KIND),
+  attrs: z.record(z.string().max(SVG_MAX_NAME), z.string().max(SVG_MAX_VALUE))
+    .refine((a) => Object.keys(a).length <= SVG_MAX_ATTRS, 'too many attributes'),
+  paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
+  truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
+});
+/** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
+const attrsFit = (svg: unknown): boolean =>
+  isObject(svg) && isObject(svg.attrs) && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
@@ -123,12 +174,15 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
   const { html, src, rect, text: info, ...rest } = r.data;
+  // A malformed or oversized svg block is dropped; the selection itself still stands.
+  const svg = body.svg == null || !attrsFit(body.svg) ? undefined : svgInfoSchema.safeParse(body.svg);
   return {
     ...rest,
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
     ...(info != null ? { text: info } : {}),
+    ...(svg?.success ? { svg: svg.data } : {}),
   };
 }
 
@@ -141,9 +195,11 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
   const withPosition = position === undefined ? {} : { position };
   switch (type) {
     case 'select': {
-      if (id === undefined) return { type: 'select' };
+      const scope = body.scope === null ? null : text(body.scope);
+      const withScope = scope === undefined ? {} : { scope };
+      if (id === undefined) return { type: 'select', ...withScope };
       const object = parseObject(body);
-      return object ? { type: 'select', object } : undefined;
+      return object ? { type: 'select', object, ...withScope } : undefined;
     }
     case 'move': {
       const left = finite(body.left), top = finite(body.top);
@@ -174,6 +230,7 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;
   }

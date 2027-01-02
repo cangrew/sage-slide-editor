@@ -198,6 +198,203 @@ describe('the drawing scope (C1.3a)', () => {
   });
 });
 
+describe('keyboard navigation in a drawing (C1.3b)', () => {
+  const canvas = (p: Page) => p.evaluate(() => { const c = (window as any).SageCanvas; return { sel: c.sel, scope: c.scope }; });
+  const press = async (p: Page, key: string) => { await p.keyboard.press(key); return canvas(p); };
+  const dbl = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); };
+
+  it('Escape climbs one level, then leaves the scope with the drawing selected, then goes on up', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    expect(await canvas(p)).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' });
+    expect(await press(p, 'Escape')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    await msgs(p);
+    expect(await press(p, 'Escape')).toEqual({ sel: 'dia>svg', scope: null });
+    const left = (await msgs(p)).filter((m) => m.type === 'select');
+    expect(left).toHaveLength(1); // one select per key press, never the object holding it first
+    expect(left[0]).toMatchObject({ id: 'dia>svg', scope: null });
+    expect(await press(p, 'Escape')).toEqual({ sel: 'dia', scope: null });
+    expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
+    await p.close();
+  });
+
+  it('Escape with nothing selected inside the drawing leaves the scope', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('bare'))).toBe(true);
+    expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
+    await p.close();
+  });
+
+  it('Enter on a drawing enters it at its first part, and Enter on a g descends into it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('dia'));
+    expect(await press(p, 'Enter')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    expect(await press(p, 'Enter')).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' });
+    expect(await press(p, 'Enter')).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' }); // a leaf stays
+    await p.evaluate(() => (window as any).SageCanvas.select('bare'));
+    expect(await press(p, 'Enter')).toEqual({ sel: 'bare>rect', scope: 'bare' });
+    await p.close();
+  });
+
+  it('Enter does not enter a drawing without the option', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('bare'));
+    expect(await press(p, 'Enter')).toEqual({ sel: 'bare', scope: null });
+    await p.close();
+  });
+
+  it('Tab and Shift+Tab cycle the parts of the drawing and stay in it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    const order = ['dia>svg>g>circle', 'dia>svg>text', 'dia>svg>path', 'dia>svg>g', 'dia>svg>g>rect'];
+    for (const id of order) expect(await press(p, 'Tab')).toEqual({ sel: id, scope: 'dia>svg' });
+    expect(await press(p, 'Shift+Tab')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    expect(await press(p, 'Shift+Tab')).toEqual({ sel: 'dia>svg>path', scope: 'dia>svg' });
+    await p.close();
+  });
+
+  it('keys are ignored by the drawing while text is being edited', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="t" style="position:absolute;left:1400px;top:600px;font-size:40px">words</div>');
+      const c = (window as any).SageCanvas;
+      c.beginText('t', 'all');
+      c.enterDiagram('dia>svg'); // a selection outside the drawing leaves it, so enter after
+    });
+    expect(await canvas(p)).toEqual({ sel: 't', scope: 'dia>svg' });
+    expect(await press(p, 'Enter')).toEqual({ sel: 't', scope: 'dia>svg' });
+    expect(await p.evaluate(() => (window as any).SageCanvas.editing)).toBe(null);
+    await p.evaluate(() => { const c = (window as any).SageCanvas; c.beginText('t', 'all'); c.enterDiagram('dia>svg'); });
+    expect(await press(p, 'Escape')).toEqual({ sel: 't', scope: 'dia>svg' });
+    await p.close();
+  });
+
+  it('keys on a selection outside the drawing leave the scope and act on objects', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const stray = () => p.evaluate(() => { const c = (window as any).SageCanvas; c.select('bare'); c.enterDiagram('dia>svg'); });
+    await stray();
+    expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
+    await stray();
+    const next = await p.evaluate(() => { const c = (window as any).SageCanvas; const l = c.objects(); return c.keyOf(l[(l.indexOf(c.el('bare')) + 1) % l.length]); });
+    expect(await press(p, 'Tab')).toEqual({ sel: next, scope: null });
+    for (const key of ['Shift', 'ArrowRight']) {
+      await stray();
+      await msgs(p);
+      expect(await press(p, key)).toEqual({ sel: 'bare', scope: null });
+      expect((await msgs(p)).filter((m) => m.type === 'select').pop()).toMatchObject({ id: 'bare', scope: null });
+    }
+    await p.close();
+  });
+
+  it('Enter and Tab skip parts that never render (defs, clip paths, title, style)', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('bare')!.insertAdjacentHTML('afterbegin',
+        '<title id="ttl">Icon</title><style id="st">.x{}</style>' +
+        '<defs><clipPath id="cp"><rect width="10" height="10"/></clipPath><rect width="5" height="5" fill="red"/></defs>');
+      (window as any).SageCanvas.select('bare');
+    });
+    expect(await press(p, 'Enter')).toEqual({ sel: 'bare>rect', scope: 'bare' });
+    expect(await p.evaluate(() => { const c = (window as any).SageCanvas; return c.parts().map((n: Element) => c.keyOf(n)); })).toEqual(['bare>rect']);
+    expect(await press(p, 'Tab')).toEqual({ sel: 'bare>rect', scope: 'bare' });
+    await p.close();
+  });
+
+  it('Tab after the entered drawing is removed leaves the scope instead of throwing', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => (window as any).SageCanvas.enterDiagram('bare'));
+    const handled = await p.evaluate(() => { document.getElementById('bare')!.remove(); return (window as any).SageCanvas.key('Tab'); });
+    expect(handled).toBe(true);
+    expect((await canvas(p)).scope).toBe(null);
+    await p.close();
+  });
+});
+
+describe('svg info in the select message (C1.4)', () => {
+  const info = (p: Page, key: string) => p.evaluate((key) => (window as any).SageCanvas.info(key), key);
+
+  it('reports kind, attrs, paint, axisAligned and textEditable for a drawing part, and nothing without the option', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const c = await at(p, 180, 140);
+    await p.mouse.dblclick(c.x, c.y);
+    const rect = (await msgs(p)).filter((m) => m.type === 'select').pop();
+    expect(rect?.svg).toEqual({
+      kind: 'rect', attrs: { x: '0', y: '0', width: '40', height: '20', fill: '#c33' },
+      paint: { fill: '#cc3333', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
+      truncated: false, axisAligned: true, textEditable: false, connector: null,
+    });
+    expect((await info(p, 'dia>svg>g')).svg).toMatchObject({ kind: 'g', attrs: {}, axisAligned: true });
+    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true });
+    expect((await info(p, 'dia>svg>path')).svg).toMatchObject({ kind: 'path', paint: { fill: 'none', stroke: '#000000', strokeWidth: 2 } });
+    expect((await info(p, 'dia>svg')).svg).toMatchObject({ kind: 'svg' });
+    expect((await info(p, 'dia')).svg).toBeUndefined(); // an HTML object has no svg block
+    // a rotated part, or a part inside a CSS-rotated box, is not axis-aligned; text with tspans is not editable in place
+    await p.evaluate(() => {
+      document.querySelector('#dia svg > text')!.setAttribute('transform', 'rotate(20 5 40)');
+      document.getElementById('bare')!.style.transform = 'rotate(45deg)';
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text x="60" y="48" font-size="4">a<tspan>b</tspan></text>');
+    });
+    expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ axisAligned: false, textEditable: true });
+    expect((await info(p, 'bare>rect')).svg.axisAligned).toBe(false);
+    expect((await info(p, 'dia>svg>text:1')).svg).toMatchObject({ kind: 'text', textEditable: false });
+    await p.close();
+    const q = await open(path.join(tmp, 'diagram.html'));
+    expect('svg' in (await info(q, 'dia>svg>g>rect'))).toBe(false);
+    await q.close();
+  });
+
+  it('reports the inherited stroke of a part that sets none itself', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<g stroke="#0000ff" stroke-width="3" stroke-dasharray="4 2" stroke-linecap="round"><line x1="0" y1="49" x2="100" y2="49"/></g>'));
+    const line = (await info(p, 'dia>svg>g:1>line')).svg;
+    expect(line.attrs).toEqual({ x1: '0', y1: '49', x2: '100', y2: '49' });
+    expect(line.paint).toEqual({ fill: '#000000', stroke: '#0000ff', strokeWidth: 3, dash: '4px, 2px', cap: 'round' });
+    await p.close();
+  });
+
+  it('leaves out an oversized attribute and caps the count, so a long path d keeps the rest of the block', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const d = 'M0 0' + ' L1 1'.repeat(1000); // over 4096 characters
+      const extra = Array.from({ length: 40 }, (_, i) => `data-a${i}="${i}"`).join(' ');
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+        `<path d="${d}" stroke="#0000ff" fill="none"/><rect ${extra} width="1" height="1"/>`);
+    });
+    const path1 = (await info(p, 'dia>svg>path:1')).svg;
+    expect(path1).toMatchObject({ kind: 'path', attrs: { stroke: '#0000ff', fill: 'none' }, paint: { stroke: '#0000ff', fill: 'none' } });
+    expect(path1.truncated).toBe(true);
+    expect('d' in path1.attrs).toBe(false);
+    const rect = (await info(p, 'dia>svg>rect')).svg;
+    expect(Object.keys(rect.attrs)).toHaveLength(32);
+    expect(rect).toMatchObject({ truncated: true, attrs: { width: '1', height: '1' } }); // geometry ranks ahead of data-*
+    await p.close();
+  });
+
+  it('never sends a prototype-named attribute', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg > g > rect')!.setAttribute('__proto__', 'x'));
+    const rect = (await info(p, 'dia>svg>g>rect')).svg;
+    expect(Object.keys(rect.attrs)).toStrictEqual(['x', 'y', 'width', 'height', 'fill']);
+    expect(rect.truncated).toBe(true);
+    await p.close();
+  });
+
+  it('replaces an oversized paint string, and keeps a non-px stroke width as its CSS value', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const dash = Array.from({ length: 100 }, () => '1').join(' '); // computed: "1px, 1px, ..." over 256 characters
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+        `<circle cx="5" cy="5" r="2" stroke="#000" stroke-dasharray="${dash}"/><ellipse cx="5" cy="5" rx="2" ry="1" stroke="#000" stroke-width="10%"/>`);
+    });
+    const circle = (await info(p, 'dia>svg>circle')).svg;
+    expect(circle.attrs['stroke-dasharray']).toHaveLength(199);
+    expect(circle.paint).toMatchObject({ dash: 'other', stroke: '#000000', strokeWidth: 1 });
+    expect((await info(p, 'dia>svg>ellipse')).svg.paint.strokeWidth).toBe('10%');
+    await p.close();
+  });
+});
+
 describe('the drawing insert context (C4.4)', () => {
   const info = (p: Page) => p.evaluate(() => (window as any).SageCanvas.diagramInfo());
 

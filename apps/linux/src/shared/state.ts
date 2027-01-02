@@ -55,6 +55,8 @@ export interface EditingState {
   canEdit: boolean;
   /** The object selected on the canvas (rect: where the format bar floats, in canvas px). */
   selection: CanvasObject | null;
+  /** The entered drawing's key (the canvas's drawing scope), null outside any drawing. */
+  scope: string | null;
   /** The id whose text has the caret. */
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
@@ -94,7 +96,7 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, textEditing: null, textState: null,
+  canEdit: false, selection: null, scope: null, textEditing: null, textState: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
 

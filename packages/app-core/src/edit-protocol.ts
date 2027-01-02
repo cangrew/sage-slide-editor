@@ -12,6 +12,8 @@ import { diagnostic, wireHold } from './sidecar-protocol.ts';
 
 export type EditOp = W.EditParams;
 export type EditOpName = W.EditOpName;
+export type LeafEditOp = W.LeafEditParams;
+export type LeafOpName = W.LeafOpName;
 export type EditArgs<K extends EditOpName> = W.EditOps[K];
 export type StyleArgs = W.StyleArgs;
 export type WirePatch = W.WirePatch;
@@ -23,18 +25,26 @@ export type BeatProps = W.EditOps['setBeat']['props'];
 export type ChapterProps = W.EditOps['setChapter']['props'];
 /** setAttr's value: a string, a bare attribute (true), or removal (null). */
 export type AttrValue = W.EditOps['setAttr']['value'];
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = W.StackTo;
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'insertSvgElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
+  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertSvgElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
 ];
 
+/** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
+export const MAX_BATCH_OPS = 200;
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
 const styleValue = z.union([z.number(), z.string()]);
+const arrowPoint = z.object({ x: z.number(), y: z.number() });
+const arrowHead = z.enum(['end', 'both', 'none']);
+const arrowWidth = z.number().min(1).max(24);
+const stackTo = z.union([z.enum(['front', 'back', 'forward', 'backward']), z.object({ index: z.number().int().min(0) })]) satisfies z.ZodType<StackTo>;
 
 export const styleArgsSchema = z.object({
   left: settable(styleValue), top: settable(styleValue), width: settable(styleValue), height: settable(styleValue),
@@ -45,10 +55,16 @@ export const styleArgsSchema = z.object({
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
-export const editOpSchema = z.discriminatedUnion('op', [
+/** A batch step: any op but batch, so zod refuses a nested batch. */
+export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
+  op('setArrow', z.object({
+    id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
+  })),
+  op('deleteElement', z.object({ id: str, scene: opt(str) })),
+  op('reorderElement', z.object({ id: str, to: stackTo, scene: opt(str) })),
   op('insertSvgElement', z.object({
     parent: str, tag: str, attrs: opt(z.record(str, z.union([z.number(), str, z.null()]))), text: opt(str),
     index: opt(z.number().int()), scene: opt(str),
@@ -62,12 +78,29 @@ export const editOpSchema = z.discriminatedUnion('op', [
   op('moveBeat', z.object({ ref: str, chapter: str, index: z.number().int() })),
   op('setHold', z.object({ ref: str, hold: z.number().nullable() })),
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
+  // Steps keep every key; the sidecar checks their shape (checkBuildStep).
+  op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
   })),
+  op('insertElement', z.object({
+    kind: z.enum(['text', 'box', 'ellipse', 'image', 'arrow']), root: str, id: str.regex(/^[^\s>]+$/),
+    box: opt(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })),
+    arrow: opt(z.object({ from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth) })),
+    text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
+  }).refine((a) => (a.kind === 'arrow' ? a.arrow !== undefined && a.box === undefined : a.box !== undefined && a.arrow === undefined),
+    'an arrow takes arrow {from, to} and no box; every other kind a box and no arrow')),
+]) satisfies z.ZodType<LeafEditOp>;
+
+/** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
+const nonBlank = str.refine((s) => s.trim().length > 0, 'expected a non-empty string');
+
+export const editOpSchema = z.discriminatedUnion('op', [
+  ...leafEditOpSchema.options,
+  op('batch', z.object({ title: nonBlank, ops: z.array(leafEditOpSchema).min(1).max(MAX_BATCH_OPS) })),
 ]) satisfies z.ZodType<EditOp>;
 
 export const wirePatchSchema = z.object({
@@ -129,21 +162,22 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr) edits: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement) edits or creates: an id or an address. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'insertElement' ? e.args.id : undefined;
 }
 
-const TITLES: Record<EditOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertSvgElement: 'Insert Shape', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
-  duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
+const TITLES: Record<LeafOpName, string> = {
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertSvgElement: 'Insert Shape', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
 export function editOpTitle(e: EditOp): string {
   if (e.op === 'setStyle') return styleTitle(e.args.style);
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
+  if (e.op === 'batch') return e.args.title;
   return TITLES[e.op];
 }
 
