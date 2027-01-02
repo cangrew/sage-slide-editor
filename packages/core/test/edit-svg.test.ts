@@ -175,5 +175,8 @@ describe('insertSvgElement', () => {
   it('writes CR or CRLF in text with the line ending of the file', () => {
     const lf = insertSvgElement(ind, { parent: 'layer', tag: 'text', text: 'a\r\nb\rc' });
     expect(applyPatches(INDENTED, lf.patches)).toContain('<text>a\nb\nc</text>');
+    const src = '<div id="d">\r\n  <svg id="s">\r\n    <g id="g"></g>\r\n  </svg>\r\n</div>';
+    const crlf = insertSvgElement({ path: 'scenes/c4.html', text: src }, { parent: 'g', tag: 'text', text: 'a\nb\rc' });
+    expect(applyPatches(src, crlf.patches)).toContain('<text>a\r\nb\r\nc</text>');
   });
 });
