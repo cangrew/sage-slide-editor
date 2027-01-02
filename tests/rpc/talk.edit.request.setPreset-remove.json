@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 66,
+  "method": "talk.edit",
+  "params": {
+    "op": "setPreset",
+    "args": {
+      "id": "fly-in",
+      "preset": null
+    }
+  }
+}

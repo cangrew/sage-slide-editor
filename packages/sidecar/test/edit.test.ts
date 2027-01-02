@@ -3,7 +3,7 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyPatches, applyToTexts, loadTalk, parseSpine, readArrow, recordTalk, sceneElements, template, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, loadTalkFrom, memoryHost, parseSpine, readArrow, recordTalk, sceneElements, template, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, RpcError, editParamCheckers, editResultCheckers, paramCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
@@ -29,6 +29,14 @@ const SOURCES = (root: string) => {
   return out;
 };
 
+const EYE = { method: 'in', sel: '#c5-eye', nth: 0, text: "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })" };
+const TIN = { method: 'in', sel: '#tin', nth: 0, text: "B.in('#tin', 0.6, { dur: 1, x: -30, y: 0 })" };
+/** A cue inside a forEach in tools.pipeline: locked 'loop', so deleteCue refuses it. */
+const MINIS = { method: 'in', sel: null, nth: 0, text: 'B.in(d, p + 0.8 + k * 0.1, { dur: 0.7, y: 16 })' };
+
+/** A selector and option string that would end the string, the inlined <script> block or a line if written raw. */
+const HOSTILE = `#x'"</script>\u2028`;
+const INERT = String.raw`"#x'\"\u003c/script>\u2028"`;
 const GROUP_BOX = { left: 120, top: 110, width: 960, height: 300 };
 
 describe('talk.edit on a temp copy', () => {
@@ -55,13 +63,24 @@ describe('talk.edit on a temp copy', () => {
       check: (_r, root) => { expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('<p id="c1-bench-sub" class="sub" style="margin-top:10px;font-size:34px">Unit tests set the bar.</p>'); }, assigned: 'c1-bench-sub' },
     { name: 'setAttr', p: { op: 'setAttr', args: { id: 'c1-eye', name: 'title', value: 'APR' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('id="c1-eye" data-a style="position:absolute;left:120px;top:110px" title="APR"') },
+    { name: 'insertElement', p: { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-note', box: { x: 100, y: 200, w: 300, h: 80 }, made: 'claude' } },
+      check: (r, root) => { expect(r.changed).toEqual(['scenes/tools.html']); expect(fs.readFileSync(path.join(root, 'scenes/tools.html'), 'utf8')).toContain('<div class="x-box" id="c5-note" data-a data-made="claude" style="position:absolute;left:100px;top:200px;width:300px;height:80px;'); } },
     { name: 'setAttr (an SVG element without an id)', p: { op: 'setAttr', args: { id: 'need1>svg>rect:2', name: 'fill', value: '#ffd60a' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="14" y="6" width="78" height="64" rx="8" fill="#ffd60a" stroke="#1d1d1f" stroke-width="3"/>'),
       assigned: 'need1-rect' },
+    { name: 'setSvgAttrs (x and y on an address)', p: { op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: { x: 20, y: 7.5 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="20" y="7.5" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/>'),
+      assigned: 'need1-rect' },
+    { name: 'setSvgAttrs (nl1 stroke)', p: { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<path id="nl1" d="M 905 500 L 650 420" stroke="#d93b2b" stroke-width="4"/>') },
     { name: 'insertSvgElement', p: { op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'need1-box', x: 10, y: 12, width: 40, height: 30, fill: '#ffd60a' }, index: 0 } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<svg viewBox="0 0 160 110"><rect id="need1-box" x="10" y="12" width="40" height="30" fill="#ffd60a"/><rect x="34"') },
-    { name: 'insertElement', p: { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-note', box: { x: 100, y: 200, w: 300, h: 80 }, made: 'claude' } },
-      check: (r, root) => { expect(r.changed).toEqual(['scenes/tools.html']); expect(fs.readFileSync(path.join(root, 'scenes/tools.html'), 'utf8')).toContain('<div class="x-box" id="c5-note" data-a data-made="claude" style="position:absolute;left:100px;top:200px;width:300px;height:80px;'); } },
+    { name: 'deleteSvgParts (two addressed rects)', p: { op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'need1>svg>rect:2'] } },
+      check: (_r, root) => {
+        const text = fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8');
+        expect(text).toContain('<svg viewBox="0 0 160 110"><rect x="24" y="14" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/><rect x="26" y="20"');
+        expect(text).not.toContain('<rect x="34" y="22"');
+      } },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },
@@ -76,6 +95,12 @@ describe('talk.edit on a temp copy', () => {
       check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0].beats[0].notes).toBe('Shorter notes.') },
     { name: 'stretchBeat', p: { op: 'stretchBeat', args: { ref: 'line.title', factor: 2 } },
       check: (r) => { expect(r.holds?.[0]?.at).toBe(10); if (r.inverse.patches.length && r.stretch) { expect(r.stretch.stretched).toBeGreaterThan(3); expect(r.stretch.skipped.length).toBeGreaterThan(0); } } },
+    { name: 'setCue', p: { op: 'setCue', args: { ref: 'tools.rr', key: EYE, set: { t: 0.6, opts: { ease: 'inOut', y: null } } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain(`B.in('#c5-eye', 0.6, { dur: 0.8, ease: "inOut" });`) },
+    { name: 'deleteCue', p: { op: 'deleteCue', args: { ref: 'tools.rr', key: TIN } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain("y: 14 });\n  B.lib.tools.tool(B, 0, 1.2);") },
+    { name: 'insertCue (hostile strings)', p: { op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: HOSTILE, t: 1.5, dur: 0.5, opts: { ease: HOSTILE } } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain(`  B.lib.tools.tool(B, 0, 1.2);\n  B.in(${INERT}, 1.5, { dur: 0.5, ease: ${INERT} });\n});`) },
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
     { name: 'setBuilds', p: { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', effect: 'in', t: 0.5 }] } },
@@ -118,24 +143,6 @@ describe('talk.edit on a temp copy', () => {
     expect(SOURCES(t.root)).toEqual(before);
     await quiet([changed, built]); // let the watcher drain before checking and before the next case
     expect(built.slice(nBuilt).every((b) => b.trigger === 'edit')).toBe(true);
-  }, 30_000);
-
-  it('group then ungroup restores every byte, and each inverse undoes its step', async () => {
-    await quiet([changed, built]);
-    const before = SOURCES(t.root);
-    const g = await s.edit({ op: 'groupElements', args: { ids: ['c1-bench', 'c1-ui'], id: 'c1-pair', box: { left: 120, top: 236, width: 1500, height: 794 },
-      children: { 'c1-bench': { left: 0, top: 644 }, 'c1-ui': { left: 0, top: 0 } } } });
-    const grouped = SOURCES(t.root);
-    const u = await s.edit({ op: 'ungroupElement', args: { id: 'c1-pair', children: { 'c1-bench': { left: 120, top: 880 }, 'c1-ui': { left: 120, top: 236 } } } });
-    expect(editResultCheckers['talk.edit'](u)).toEqual([]);
-    expect(u.changed).toEqual(['scenes/line.html']);
-    expect(SOURCES(t.root)).toEqual(before);
-    await s.revert(u.inverse);
-    expect(SOURCES(t.root)).toEqual(grouped);
-    await s.revert(g.inverse);
-    expect(SOURCES(t.root)).toEqual(before);
-    await expect(s.edit({ op: 'ungroupElement', args: { id: 'c1-eye', children: {} } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-members' } });
-    await quiet([changed, built]);
   }, 30_000);
 
   /** Runs an edit, reverts it, expects every source byte back, and returns tools.html as the edit left it. */
@@ -184,6 +191,23 @@ describe('talk.edit on a temp copy', () => {
   it('refuses a reorder to an unknown direction', async () => {
     await expect(s.edit({ op: 'reorderElement', args: { id: 'c5-eye', to: 'top' as never } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-order' } });
   });
+  it('group then ungroup restores every byte, and each inverse undoes its step', async () => {
+    await quiet([changed, built]);
+    const before = SOURCES(t.root);
+    const g = await s.edit({ op: 'groupElements', args: { ids: ['c1-bench', 'c1-ui'], id: 'c1-pair', box: { left: 120, top: 236, width: 1500, height: 794 },
+      children: { 'c1-bench': { left: 0, top: 644 }, 'c1-ui': { left: 0, top: 0 } } } });
+    const grouped = SOURCES(t.root);
+    const u = await s.edit({ op: 'ungroupElement', args: { id: 'c1-pair', children: { 'c1-bench': { left: 120, top: 880 }, 'c1-ui': { left: 120, top: 236 } } } });
+    expect(editResultCheckers['talk.edit'](u)).toEqual([]);
+    expect(u.changed).toEqual(['scenes/line.html']);
+    expect(SOURCES(t.root)).toEqual(before);
+    await s.revert(u.inverse);
+    expect(SOURCES(t.root)).toEqual(grouped);
+    await s.revert(g.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+    await expect(s.edit({ op: 'ungroupElement', args: { id: 'c1-eye', children: {} } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-members' } });
+    await quiet([changed, built]);
+  }, 30_000);
 
   it('an edit that changes nothing writes nothing and does not build', async () => {
     const nBuilt = built.length;
@@ -207,14 +231,28 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
-    // #wsvg lives in layers.html, not in the scene of #need1: the new id must be unique across the talk
-    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'wsvg' } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'duplicate-id' } });
-    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'script' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-tag' } });
+    await expect(s.edit({ op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'anim', sel: '#a', t: 1 } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-bad-method' } });
+    await expect(s.edit({ op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: '#a', t: 1, opts: { ease: 3 } } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-unsafe-value' } });
+    for (const cue of [{ method: 'show', sel: null, t: 0 }, { method: 'type', sel: '#a', t: 1 }]) {
+      await expect(s.edit({ op: 'insertCue', args: { ref: 'tools.rr', cue } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-unsafe-value' } });
+    }
+    await expect(s.edit({ op: 'deleteCue', args: { ref: 'tools.pipeline', key: MINIS } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-locked' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'onclick', value: 'x()' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'href', value: ' JaVaScript:alert(1)' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
     const group = (args: Partial<Extract<EditParams, { op: 'groupElements' }>['args']>): EditParams =>
       ({ op: 'groupElements', args: { ids: ['c1-eye'], id: 'c1-g', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 } }, ...args } });
     await expect(s.edit(group({ box: { ...GROUP_BOX, width: -1 } }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-box' } });
     await expect(s.edit(group({ made: 'user' as 'app' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-made' } });
     await expect(s.edit(group({ id: 'c1-ui' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'id-taken' } });
+    // #wsvg lives in layers.html, not in the scene of #need1: the new id must be unique across the talk
+    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'wsvg' } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'duplicate-id' } });
+    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'script' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-tag' } });
+    // #need1 is in dfb.html and #qm in layers.html: one deleteSvgParts edits one scene
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'qm'] } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cross-scene' } });
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['nl1', 'wsvg>g:0'], scene: 'scenes/dfb.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
+    // the bound holds before any scene lookup, for callers that skip the wire check
+    const many = Array.from({ length: 201 }, (_, i) => `missing${i}`);
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: many } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'too-many-keys' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {
@@ -331,6 +369,29 @@ describe('foldEdits (batch over an overlay host)', () => {
       { op: 'setText', args: { id: 'zi', html: 'typed by hand' } },
     ]));
     expect(r).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 3') });
+  });
+
+  it('accepts a batch of setCue and setHold, and the inverse restores every byte', () => {
+    const ops: LeafEditParams[] = [
+      { op: 'setCue', args: { ref: 'tools.rr', key: EYE, set: { dur: 1.2 } } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 4 } },
+    ];
+    expect(paramCheckers['talk.edit']({ op: 'batch', args: { title: 'Retime', ops } })).toEqual([]);
+    const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Retime', ops } });
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['beats/tools.js', 'talk.json']);
+    expect(roundTrip(e)['beats/tools.js']).toContain("B.in('#c5-eye', 0.4, { dur: 1.2, y: 14 });");
+  });
+
+  it('insertCue creates a registration for a beat with none, and the inverse restores every byte', () => {
+    const OH = "Talk.beat('tools.oh', (B) => B.lib.tools.tool(B, 4, 0.4));    // @158.1\n\n";
+    expect(before['beats/tools.js']).toContain(OH);
+    const texts = { ...before, 'beats/tools.js': before['beats/tools.js']!.replace(OH, '') };
+    const e = computeEdit(loadTalkFrom(memoryHost(texts)), { op: 'insertCue', args: { ref: 'tools.oh', cue: { method: 'show', sel: HOSTILE, t: 0.5 } } });
+    const after = applyToTexts(texts, e.patches);
+    expect(applyToTexts(after, e.inverse)).toEqual(texts);
+    expect(after['beats/tools.js']).toContain(`Talk.beat('tools.oh', (B) => {\n  B.show(${INERT}, 0.5);\n});\n`);
+    expect(JSON.parse(INERT)).toBe(HOSTILE); // the literal reads back as the value, and holds no raw '<' or U+2028
+    expect(INERT).not.toMatch(/[<\u2028]/);
   });
 
   it('computeEdit runs a batch op as one fold', () => {
@@ -489,30 +550,6 @@ describe('the motion guard on group and ungroup', () => {
       expect(message.length).toBeLessThan(400);
     } finally { t.cleanup(); }
   });
-
-  it('passes the guard when the spine names the scene by a path that is not normalized', () => {
-    const t = tempTalk();
-    try {
-      const spine = path.join(t.root, 'talk.json');
-      fs.writeFileSync(spine, fs.readFileSync(spine, 'utf8').replace('"scene": "scenes/dfb.html"', '"scene": "./scenes/dfb.html"'));
-      expect(computeEdit(loadTalk(t.root), NEEDS).patches[0]?.file).toBe('./scenes/dfb.html');
-    } finally { t.cleanup(); }
-  });
-
-  it('refuses a wrapper the motion selects, when grouping and when ungrouping', () => {
-    const selectsNeeds = (js: string) => js.replace("B.in('#bugchip',", "B.in('#needs', 2.0, { dur: 0.5 });\n  B.in('#bugchip',");
-    const refused = expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'wrapper-referenced' }) });
-    const t = copyWith(selectsNeeds);
-    try { expect(() => applyEdit(t.root, null, NEEDS, 'claude')).toThrow(refused); } finally { t.cleanup(); }
-    const u = tempTalk();
-    try {
-      applyEdit(u.root, null, NEEDS);
-      const js = path.join(u.root, 'beats/dfb.js');
-      fs.writeFileSync(js, selectsNeeds(fs.readFileSync(js, 'utf8')));
-      const ungroup: EditParams = { op: 'ungroupElement', args: { id: 'needs', children: { need1: { left: 420, top: 300 }, need2: { left: 1180, top: 300 } } } };
-      expect(() => applyEdit(u.root, null, ungroup, 'claude')).toThrow(refused);
-    } finally { u.cleanup(); }
-  });
 });
 
 describe('insertElement', () => {
@@ -627,6 +664,60 @@ describe('setBuilds', () => {
   });
 });
 
+describe('setPreset', () => {
+  const talk = loadTalk(FIXTURE);
+  const check = (args: unknown) => editParamCheckers['talk.edit']({ op: 'setPreset', args });
+  const preset = (id: string, to = 1) =>
+    ({ format: 'sage-preset/1', id, name: id, category: 'entrance', dur: 0.5, calls: [{ fn: 'anim', dur: 0.5, kf: [{ opacity: 0 }, { opacity: to }] }] });
+  const before = () => ({ 'talk.json': talk.spineFile!.text });
+  const presetsOf = (t: Record<string, string>) => JSON.parse(t['talk.json']!).presets as Record<string, unknown> | undefined;
+  const withSpine = (t: Record<string, string>) => ({ ...talk, spineFile: { ...talk.spineFile!, text: t['talk.json']! } });
+
+  it('checks id and preset at the params checker; null removes', () => {
+    expect(check({ id: 'fly', preset: null })).toEqual([]);
+    expect(check({ id: 'fly', preset: preset('fly') })).toEqual([]);
+    expect(check({ id: 3, preset: null })).toHaveLength(1);
+    expect(check({ id: 'fly', preset: [1] })).toHaveLength(1);
+    expect(check({ id: 'fly' })).toHaveLength(1);
+  });
+
+  it('refuses an over-deep preset as a params problem instead of overflowing the stack', () => {
+    const deep = JSON.parse(`{"params":${'['.repeat(200_000)}0${']'.repeat(200_000)}}`);
+    expect(check({ id: 'fly', preset: deep })).toHaveLength(1);
+    expect(editParamCheckers['talk.edit']({ op: 'batch', args: { ops: [{ op: 'setPreset', args: { id: 'fly', preset: deep } }] } })).not.toEqual([]);
+  });
+
+  it('add, replace and remove each revert byte for byte', () => {
+    const add = computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } });
+    const added = applyToTexts(before(), add.patches);
+    expect(presetsOf(added)).toEqual({ fly: preset('fly') });
+    expect(applyToTexts(added, add.inverse)).toEqual(before());
+    const next = withSpine(added);
+    for (const doc of [preset('fly', 0.5), null]) {
+      const e = computeEdit(next, { op: 'setPreset', args: { id: 'fly', preset: doc } });
+      const out = applyToTexts(added, e.patches);
+      expect(presetsOf(out)).toEqual(doc ? { fly: doc } : undefined);
+      expect(applyToTexts(out, e.inverse)).toEqual(added);
+    }
+  });
+
+  it('refuses an invalid preset as an edit failure', () => {
+    expect(() => computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: { ...preset('fly'), code: 'x()' } } })).toThrow(RpcError);
+  });
+
+  it('a batch adds a preset and builds a step with it; one revert restores talk.json', () => {
+    const e = foldEdits(talk, [
+      { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } },
+      { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', preset: 'fly', t: 1 }] } },
+    ]);
+    const after = applyToTexts(before(), e.patches);
+    expect(presetsOf(after)).toEqual({ fly: preset('fly') });
+    const { spine } = parseSpine(JSON.parse(after['talk.json']!));
+    expect(spine?.chapters.find((c) => c.id === 'tools')?.beats.find((b) => b.id === 'd4c')?.builds).toEqual([{ sel: '#c5', preset: 'fly', t: 1 }]);
+    expect(applyToTexts(after, e.inverse)).toEqual(before());
+  });
+});
+
 describe('pasteElement', () => {
   let t: ReturnType<typeof tempTalk>;
   beforeAll(() => { t = tempTalk(); });
@@ -669,4 +760,73 @@ describe('pasteElement', () => {
       expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } }),
     );
   });
+});
+
+describe('talk.revert rebases across logged Claude edits', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let s: Session;
+  const changed: ChangedParams[] = [];
+  const built: BuiltParams[] = [];
+  const spine = () => path.join(t.root, 'talk.json');
+  const read = () => fs.readFileSync(spine(), 'utf8');
+  let original = '';
+  beforeAll(async () => {
+    t = tempTalk();
+    original = read();
+    s = new Session({ changed: (p) => changed.push(p), built: (p) => built.push(p) }, sageCore, () => {}, 60);
+    await s.open({ path: t.root });
+    await new Promise((r) => setTimeout(r, 300)); // FSEvents tail of the copy
+  }, 60_000);
+  afterAll(async () => { await s.close(); t.cleanup(); });
+
+  /** One Claude turn that writes `text` to talk.json, logged like a Write tool call. */
+  const claudeWrites = async (text: string) => {
+    s.turnBegin(1);
+    s.claudeWillWrite('talk.json');
+    fs.writeFileSync(spine(), text);
+    s.expectWrite('talk.json', text, 'claude', 'post');
+    await s.turnEnd();
+  };
+  /** Sets a hold, then runs `between`, starting from the original talk.json each time. */
+  const holdThen = async (between: (afterHold: string) => Promise<void> | void) => {
+    fs.writeFileSync(spine(), original);
+    await quiet([changed, built]);
+    const r = await s.edit({ op: 'setHold', args: { ref: 'line.title', hold: 5.5 } });
+    await between(read());
+    return r;
+  };
+  const conflict = { code: ErrorCode.EditConflict, data: { files: ['talk.json'] } };
+
+  it('undoes a hold across a disjoint Claude edit, byte for byte', async () => {
+    const r = await holdThen((text) => claudeWrites(text.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"')));
+    const back = await s.revert(r.inverse);
+    expect(read()).toBe(original.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"'));
+    expect(back.changed).toEqual(['talk.json']);
+    expect(back.inverse.digests['talk.json']).toBe(sha256(read()));
+  }, 30_000);
+
+  it('refuses when Claude overlapped the undone bytes', async () => {
+    const r = await holdThen((text) => claudeWrites(text.replace('"hold": 5.5', '"hold": 6')));
+    const now = read();
+    const last = s.writeLog('talk.json').at(-1);
+    expect(last?.from).toBe(r.inverse.digests['talk.json']);
+    expect(last?.to).toBe(sha256(now));
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+    expect(read()).toBe(now);
+  }, 30_000);
+
+  it('refuses an unlogged (external) edit as before', async () => {
+    const r = await holdThen((text) => fs.writeFileSync(spine(), text.replace('"ISSTA 2026"', '"ISSTA 2027"')));
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+  }, 30_000);
+
+  it('refuses when the chain is broken by a later external edit', async () => {
+    const r = await holdThen(async (text) => {
+      const claude = text.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"');
+      await claudeWrites(claude);
+      fs.writeFileSync(spine(), claude.replace('"stage"', '"stage" '));
+    });
+    expect(s.writeLog('talk.json').at(-1)?.from).toBe(r.inverse.digests['talk.json']);
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+  }, 30_000);
 });

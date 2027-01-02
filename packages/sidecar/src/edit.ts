@@ -4,19 +4,21 @@
 // atomically: every touched file is announced to the watcher (so the change is labelled 'app')
 // and written to a temp file before any is renamed into place. The result carries the inverse
 // patches plus a digest of each touched file as the edit left it. talk.revert applies such an
-// inverse only if every file still has that digest, so an undo never clobbers an external or
-// Claude edit that landed in between (EditConflict).
+// inverse only if every file still has that digest, or if Claude's logged writes chain from it to
+// the file as it is now and the inverse rebases across them; otherwise an undo would clobber an
+// external or Claude edit that landed in between (EditConflict).
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, groupElements, insertElement, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat, ungroupElement,
+  EditError, applyPatches, assignId, deleteElement, deleteSvgParts, insertSvgElement, insertElement, isAddress, parseAddress, rebasePatches, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setSvgAttrs, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { guardMotionTargets } from './edit-guards.ts';
-import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, MAX_BATCH_OPS, MAX_DELETE_KEYS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
+import type { LogStep, WriteLog } from './claude/turn.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
@@ -35,7 +37,7 @@ const failed = (e: unknown): never => {
 };
 
 /** The talk's scene files (layers, chapter scenes, public scene) by path. */
-function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
+export function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   const files = new Map<string, SourceFile>();
   if (talk.layers) files.set(talk.layers.path, talk.layers);
   for (const c of [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])]) if (c.scene) files.set(c.scene.path, c.scene);
@@ -49,19 +51,30 @@ export function takenIds(talk: LoadedTalk): Set<string> {
   return taken;
 }
 
-/** The scene file that holds #id. */
-export function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
+/** A lookup of the scene file that holds #id; it parses each scene file once, on the first lookup that needs it. */
+function sceneFinder(talk: LoadedTalk): (id: string, scene?: string) => SourceFile {
   const files = sceneFiles(talk);
-  if (scene !== undefined) {
-    const f = files.get(scene);
-    if (!f) throw new RpcError(ErrorCode.EditFailed, `${scene} is not a scene of this talk`, { code: 'no-scene' });
-    return f;
-  }
-  const hits = [...files.values()].filter((f) => sceneElements(f.text).some((e) => e.id === id));
-  if (!hits.length) throw new RpcError(ErrorCode.EditFailed, `no element #${id} in any scene file (generated elements cannot be edited here)`, { code: 'no-element' });
-  if (hits.length > 1) throw new RpcError(ErrorCode.EditFailed, `#${id} is in ${hits.map((f) => f.path).join(' and ')}; name the scene`, { code: 'duplicate-element' });
-  return hits[0]!;
+  let holders: Map<string, SourceFile[]> | undefined;
+  const index = () => {
+    const m = new Map<string, SourceFile[]>();
+    for (const f of files.values()) for (const id of new Set(sceneElements(f.text).map((e) => e.id))) if (id) m.set(id, [...(m.get(id) ?? []), f]);
+    return m;
+  };
+  return (id, scene) => {
+    if (scene !== undefined) {
+      const f = files.get(scene);
+      if (!f) throw new RpcError(ErrorCode.EditFailed, `${scene} is not a scene of this talk`, { code: 'no-scene' });
+      return f;
+    }
+    const hits = (holders ??= index()).get(id) ?? [];
+    if (!hits.length) throw new RpcError(ErrorCode.EditFailed, `no element #${id} in any scene file (generated elements cannot be edited here)`, { code: 'no-element' });
+    if (hits.length > 1) throw new RpcError(ErrorCode.EditFailed, `#${id} is in ${hits.map((f) => f.path).join(' and ')}; name the scene`, { code: 'duplicate-element' });
+    return hits[0]!;
+  };
 }
+
+/** The scene file that holds #id. */
+export const sceneFor = (talk: LoadedTalk, id: string, scene?: string): SourceFile => sceneFinder(talk)(id, scene);
 
 /**
  * Element ids whose text the film rewrites while it plays: targets of count, type, or a
@@ -99,8 +112,8 @@ function guardRuntimeText(keys: readonly string[], id: string, html: string, key
 export type RuntimeGuard = (id: string, html: string, key?: string) => void;
 const guardNow = (talk: LoadedTalk): RuntimeGuard => (id, html, key) => guardRuntimeText(runtimeTextKeys(talk), id, html, key);
 
-type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'deleteElement' | 'reorderElement' }>;
-const ELEMENT_OPS: ReadonlySet<string> = new Set(['setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement']);
+type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'setSvgAttrs' | 'deleteElement' | 'reorderElement' }>;
+const ELEMENT_OPS: ReadonlySet<string> = new Set(['setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'deleteElement', 'reorderElement']);
 
 /** The element an element op names (an id or an address), or undefined for other ops. */
 const elementOp = (p: EditParams): ElementParams | undefined => (ELEMENT_OPS.has(p.op) ? (p as ElementParams) : undefined);
@@ -125,6 +138,7 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
     case 'setAttr': op = setAttr(r.scene, r.id, p.args.name, p.args.value); break;
     case 'deleteElement': op = deleteElement(r.scene, r.id); break;
     case 'reorderElement': op = reorderElement(r.scene, r.id, p.args.to); break;
+    case 'setSvgAttrs': op = setSvgAttrs(r.scene, r.id, p.args.attrs); break;
   }
   if (p.op === 'reorderElement' && !op.patches.length) return makeEdit({ [scene.path]: scene.text }, []); // already there: no id written
   const next = applyPatches(r.scene.text, op.patches, scene.path);
@@ -169,6 +183,16 @@ function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
   return e;
 }
 
+/** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
+function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
+  // fail fast on an oversized request, before any scene file is parsed
+  if (a.keys.length > MAX_DELETE_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${a.keys.length}`);
+  const bases = new Set(a.keys.map((k) => parseAddress(k)?.base ?? k));
+  const find = sceneFinder(talk);
+  const scenes = new Map([...bases].map((id) => find(id, a.scene)).map((f) => [f.path, f]));
+  if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);
+  return deleteSvgParts([...scenes.values()][0]!, a.keys);
+}
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -186,13 +210,15 @@ export function computeEdit(
       }
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
-      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
+      case 'deleteElement': return deleteElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id);
+      case 'reorderElement': return reorderElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.to);
       case 'setArrow': {
         const { id, scene, ...props } = p.args;
         return setArrow(sceneFor(talk, id, scene), id, props);
       }
-      case 'deleteElement': return deleteElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id);
-      case 'reorderElement': return reorderElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.to);
+      case 'setSvgAttrs': return setSvgAttrs(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.attrs);
+      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
+      case 'deleteSvgParts': return deleteSvgEdit(talk, p.args);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);
@@ -200,16 +226,20 @@ export function computeEdit(
       case 'setHold': return setHold(spine(), p.args.ref, p.args.hold);
       case 'setNotes': return setNotes(spine(), p.args.ref, p.args.notes);
       case 'setBuilds': return setBuilds(spine(), p.args.ref, p.args.builds);
+      case 'setPreset': return setPreset(spine(), p.args.id, p.args.preset);
       case 'stretchBeat': {
         const r = stretchBeat(spine(), p.args.ref, p.args.factor);
         return { patches: r.patches, inverse: r.inverse, stretch: { stretched: r.stretched, skipped: r.skipped } };
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'pasteElement': return pasteEdit(talk, p.args);
+      case 'setCue': return setCue(spine(), p.args.ref, p.args.key, p.args.set);
+      case 'deleteCue': return deleteCue(spine(), p.args.ref, p.args.key);
+      case 'insertCue': return insertCue(spine(), p.args.ref, p.args.cue);
+      case 'insertElement': return insertEdit(talk, p.args);
       case 'groupElements': return guarded(talk, groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk)), p.args.id);
       case 'ungroupElement': return guarded(talk, ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args), p.args.id);
-      case 'insertElement': return insertEdit(talk, p.args);
-      case 'pasteElement': return pasteEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }
 }
@@ -349,22 +379,51 @@ export function applyEdit(root: string, watcher: TalkWatcher | null, p: EditPara
   return { ...out, ...(e.stretch ? { stretch: e.stretch } : {}), ...(e.assigned ? { assigned: e.assigned } : {}) };
 }
 
-/** talk.revert: refuse when any touched file's digest changed, else apply the inverse. */
-export function applyInverse(root: string, watcher: TalkWatcher | null, inv: Inverse): Applied {
+/** The logged steps that take `from` to `to` in order, or null when the log holds no such chain. */
+function chainBetween(steps: readonly LogStep[], from: string, to: string): readonly LogStep[] | null {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i]!.from !== from) continue;
+    for (let j = i; j < steps.length && (j === i || steps[j]!.from === steps[j - 1]!.to); j++) {
+      if (steps[j]!.to === to) return steps.slice(i, j + 1);
+    }
+  }
+  return null;
+}
+
+/** `file`'s inverse patches rebased across Claude's logged writes since `inv` was made, or null. */
+function rebased(inv: Inverse, file: string, text: string, log: WriteLog): Patch[] | null {
+  const chain = chainBetween(log.get(file) ?? [], inv.digests[file]!, sha256(text));
+  if (!chain) return null;
+  try {
+    return rebasePatches(inv.patches.filter((p) => p.file === file), chain.map((s) => [s.patch]));
+  } catch (e) { return failed(e); }
+}
+
+/**
+ * talk.revert: apply the inverse. A file whose digest changed is rebased across `log` (Claude's
+ * writes); when no chain or rebase works for it, the revert is refused with EditConflict.
+ */
+export function applyInverse(root: string, watcher: TalkWatcher | null, inv: Inverse, log: WriteLog = new Map()): Applied {
   const files = new Set(inv.patches.map((p) => p.file));
   for (const f of files) if (!(f in inv.digests)) throw new RpcError(ErrorCode.InvalidParams, `params.digests: no digest for ${f}`);
   const current = new Map<string, string>();
+  const moved = new Map<string, Patch[]>();
   const conflicts: string[] = [];
   for (const f of Object.keys(inv.digests).sort()) {
     let text: string | null = null;
     try { text = fs.readFileSync(safePath(root, f), 'utf8'); } catch (e) { if (e instanceof RpcError) throw e; }
-    if (text === null || sha256(text) !== inv.digests[f]) conflicts.push(f);
-    else current.set(f, text);
+    const patches = text === null || sha256(text) === inv.digests[f] ? undefined : rebased(inv, f, text, log);
+    if (text === null || patches === null) conflicts.push(f);
+    else {
+      current.set(f, text);
+      if (patches) moved.set(f, patches);
+    }
   }
   if (conflicts.length) {
     throw new RpcError(ErrorCode.EditConflict, `${conflicts.join(', ')} changed since this edit; it can no longer be undone`, { files: conflicts });
   }
-  return commit(root, watcher, current, inv.patches);
+  const patches = inv.patches.filter((p) => !moved.has(p.file)).concat(...moved.values());
+  return commit(root, watcher, current, patches);
 }
 
 /**

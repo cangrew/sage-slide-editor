@@ -4,10 +4,10 @@ import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './
 import type { SourceFile } from './load.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
-import { checkFragment } from './safe-html.ts';
+import { checkFragment, styleDanger, unsafeCssUrl } from './safe-html.ts';
 
 /** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
-function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
+export function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
   const found = els.flatMap((e, i) => (e.id === id ? [i] : []));
   if (!found.length) throw new EditError('no-element', `no element #${id} in ${scene.path}`);
   if (found.length > 1) throw new EditError('duplicate-element', `#${id} occurs ${found.length} times in ${scene.path}`);
@@ -37,8 +37,11 @@ export const isSceneRoot = (el: SceneElement) => (el.attrs.get('class') ?? '').s
  * The source range that removes `el` (void and self-closing tags included): its own range,
  * widened to its whole line (and that line's break) when nothing else is on the line.
  */
-export function elementRemovalRange(text: string, el: SceneElement): [number, number] {
-  const start = el.loc.startOffset, end = el.loc.endOffset;
+export const elementRemovalRange = (text: string, el: SceneElement): [number, number] =>
+  widenToLine(text, [el.loc.startOffset, el.loc.endOffset]);
+
+/** `[start, end]` widened to its whole line (and that line's break) when only spaces or tabs are beside it. */
+export function widenToLine(text: string, [start, end]: readonly [number, number]): [number, number] {
   let ls = start, le = end;
   while (ls > 0 && (text[ls - 1] === ' ' || text[ls - 1] === '\t')) ls--;
   while (le < text.length && (text[le] === ' ' || text[le] === '\t')) le++;
@@ -68,18 +71,23 @@ function nestsCleanly(els: readonly SceneElement[], i: number, target: number): 
 }
 
 /**
- * Remove #id and everything inside it. Refuses a scene root or an element that contains one
- * ('scene-root'), and an element whose source range is misnested with its neighbours ('misnested').
+ * Throws unless element `at` of `els` may be removed: refuses a scene root or an element that
+ * contains one ('scene-root'), and one whose source range is misnested with its neighbours ('misnested').
  */
+export function removalGuard(scene: SourceFile, els: readonly SceneElement[], at: number, label: string): void {
+  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
+  if (rootAt === at) throw new EditError('scene-root', `${label} is the scene root of ${scene.path}; it cannot be deleted`);
+  if (rootAt >= 0) throw new EditError('scene-root', `${label} contains a scene root of ${scene.path}; it cannot be deleted`);
+  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
+    throw new EditError('misnested', `${label} is misnested with its neighbours in ${scene.path}; fix the source first`);
+  }
+}
+
+/** Remove #id and everything inside it, guarded by removalGuard. */
 export function deleteElement(scene: SourceFile, id: string): Edit {
   const els = sceneElements(scene.text);
   const at = indexById(scene, els, id);
-  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
-  if (rootAt === at) throw new EditError('scene-root', `#${id} is the scene root of ${scene.path}; it cannot be deleted`);
-  if (rootAt >= 0) throw new EditError('scene-root', `#${id} contains a scene root of ${scene.path}; it cannot be deleted`);
-  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
-    throw new EditError('misnested', `#${id} is misnested with its neighbours in ${scene.path}; fix the source first`);
-  }
+  removalGuard(scene, els, at, `#${id}`);
   return edit(scene, elementRemovalRange(scene.text, els[at]!), '');
 }
 
@@ -229,11 +237,60 @@ function insertPoint(text: string, el: SceneElement): number {
   return i;
 }
 
+/** Attributes whose value is a URL a browser may load or navigate to. */
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'data']);
+/** Attributes whose value is CSS that may load a url(...), checked as pasteElement checks them. */
+const CSS_ATTRS = new Set(['style', 'fill', 'stroke', 'mask', 'clip-path']);
+/** SVG animation attributes that can write a URL into another attribute (`<set attributeName="href">`). */
+const ANIM_ATTRS = new Set(['to', 'from']);
+/** URL schemes that run script. */
+const SCRIPT_SCHEME = /^(?:javascript|vbscript):/i;
+/** data: MIME types a frame renders as a document that may run script. */
+const SCRIPT_MIMES = new Set(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml']);
+
+/**
+ * True when `value` is a script URL as a browser reads it: leading whitespace and control
+ * characters dropped, tabs and line breaks removed anywhere, any case, and for data: URLs the
+ * MIME type trimmed of whitespace.
+ */
+function isScriptUrl(value: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  const url = value.replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '');
+  if (SCRIPT_SCHEME.test(url)) return true;
+  if (!/^data:/i.test(url)) return false;
+  const mime = url.slice(5).split(',')[0]!.split(';')[0]!.trim().toLowerCase();
+  return SCRIPT_MIMES.has(mime);
+}
+
+/** The URLs a value of attribute `lower` can carry (`values` is a `;` separated list). */
+function urlsIn(lower: string, value: string): string[] {
+  if (URL_ATTRS.has(lower) || ANIM_ATTRS.has(lower)) return [value];
+  return lower === 'values' ? value.split(';') : [];
+}
+
+/**
+ * Refuse attributes that run script: event handlers (on*), srcdoc, and script URLs in URL
+ * attributes and SVG animation values, and style or paint CSS that pasteElement would refuse.
+ * Removing an attribute (`null`) is always allowed.
+ */
+function checkSafeAttr(name: string, value: string | true | null) {
+  if (value === null) return;
+  const lower = name.toLowerCase();
+  if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
+  if (typeof value !== 'string') return;
+  if (urlsIn(lower, value).some(isScriptUrl)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
+  const css = CSS_ATTRS.has(lower) ? styleDanger(value) ?? unsafeCssUrl(value) : null;
+  if (css !== null) throw new EditError('unsafe-attr', `setAttr does not write ${name} with ${css} (it loads or runs outside the talk)`);
+}
+
 /**
  * Set, add (value string, or `true` for a bare attribute) or remove (`null`) an attribute.
- * An existing value is replaced inside its quotes; quoting style is kept.
+ * An existing value is replaced inside its quotes; quoting style is kept (an unquoted value
+ * that holds `&` is quoted, so a character reference cannot hide a script URL). Throws EditError
+ * 'unsafe-attr' for event handlers, srcdoc and script URLs (checkSafeAttr).
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
+  checkSafeAttr(name, value);
   return attrEdit(scene, byId(scene, id), name, value);
 }
 
@@ -252,7 +309,7 @@ export function attrEdit(scene: SourceFile, el: SceneElement, name: string, valu
     const vr = attrValueRange(text, loc);
     if (value === true) return edit(scene, [loc.startOffset, loc.endOffset], name);
     if (!vr) return edit(scene, [loc.startOffset, loc.endOffset], `${name}="${escAttr(value, '"')}"`);
-    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
+    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`&]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
     return edit(scene, [vr.start, vr.end], escAttr(value, vr.quote));
   }
   if (value === null) return makeEdit({ [scene.path]: text }, []);
@@ -276,14 +333,59 @@ export interface StyleProps {
   textDecoration?: string | null | undefined;
   // 'relative' when the canvas moves an object that sat in the page flow.
   position?: string | null | undefined;
+  // Fill and border (the inspector). borderStyle: solid, dashed, dotted or none.
+  background?: string | null | undefined;
+  borderColor?: string | null | undefined;
+  borderWidth?: number | string | null | undefined;
+  borderStyle?: string | null | undefined;
+  borderRadius?: number | string | null | undefined;
+  // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+  opacity?: number | string | null | undefined;
+  zIndex?: number | string | null | undefined;
 }
 
 /** The properties setStyle writes. */
-export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position'] as const;
+export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position',
+  'background', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'zIndex'] as const;
 /** The positions setStyle writes (the canvas makes an object in the page flow relative). */
 const POSITIONS = new Set(['relative', 'absolute', 'static']);
 /** Properties whose numbers are written without a unit. */
-const UNITLESS = new Set(['fontWeight']);
+const UNITLESS = new Set(['fontWeight', 'opacity', 'zIndex']);
+/** Properties that take strings only (the text keys, fills and the enumerated keys). */
+const STRING_KEYS = new Set(['color', 'textAlign', 'fontStyle', 'fontFamily', 'textDecoration', 'position', 'background', 'borderColor', 'borderStyle']);
+/** The border styles setStyle writes. */
+const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'none']);
+/** The largest z-index setStyle writes (a CSS integer that never prints in exponent form). */
+const Z_INDEX_MAX = 2147483647;
+/** A var(--token) reference, the only non-numeric string opacity and zIndex take. */
+const VAR_TOKEN = /^var\(--[\w-]+\)$/;
+/** Range checks for the unitless numeric keys: the string form, then the value. */
+const NUMBER_RANGES: Record<string, [text: RegExp, ok: (n: number) => boolean, what: string]> = {
+  opacity: [/^(?:\d+(?:\.\d+)?|\.\d+)$/, (n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
+  zIndex: [/^\d+$/, (n) => Number.isInteger(n) && n >= 0 && n <= Z_INDEX_MAX, `an integer from 0 to ${Z_INDEX_MAX}`],
+};
+/**
+ * A character reference: setStyle writes an existing style attribute's text raw, so the HTML
+ * parser would decode `&#59` into a `;` that ends the declaration.
+ */
+const CHAR_REF = /&[#A-Za-z]/;
+/** Values that load a resource or run script (url( and its kin, expression(, javascript:, @import). */
+const UNSAFE_CSS = /(?:url|src|image|image-set|image-rect|cross-fade|element|expression)\s*\(|javascript:|@import/i;
+
+/** True when a style string would load a resource or run script. Shared with the sidecar's wire check. */
+export const isUnsafeStyle = (v: string) => UNSAFE_CSS.test(v);
+
+/**
+ * opacity and zIndex: true when `v` is in range, as a number or a plain decimal string, or is a
+ * var(--token). Other keys are always in range. Shared with the sidecar's wire check.
+ */
+export function styleInRange(key: string, v: number | string): boolean {
+  const range = NUMBER_RANGES[key];
+  if (!range) return true;
+  if (typeof v === 'number') return range[1](v);
+  const t = v.trim();
+  return VAR_TOKEN.test(t) || (range[0].test(t) && range[1](Number(t)));
+}
 
 const kebab = (p: string) => p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const cssValue = (v: number | string, key = '') =>
@@ -292,17 +394,26 @@ const cssValue = (v: number | string, key = '') =>
 /**
  * A string must be a single declaration's value: outside quoted strings no `;`, braces, angle
  * brackets, line breaks or stray quotes, which would end the declaration (or the attribute)
- * and smuggle in others.
+ * and smuggle in others; anywhere, no character reference and nothing that loads a resource.
  */
 function checkStyleValue(key: string, v: unknown) {
   if (v === null || v === undefined) return;
   if (typeof v === 'number') {
+    if (STRING_KEYS.has(key)) throw new EditError('bad-style', `${key}: expected a string or null`);
     if (!Number.isFinite(v)) throw new EditError('bad-style', `${key}: not a finite number`);
     return;
   }
   if (typeof v !== 'string') throw new EditError('bad-style', `${key}: expected a number, a string or null`);
   const bare = v.replace(/"[^"\n\r]*"|'[^'\n\r]*'/g, '');
-  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare) || CHAR_REF.test(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (isUnsafeStyle(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} may not load a resource or run script`);
+}
+
+/** opacity and zIndex: a number or decimal string must be in range; var(--token) passes. */
+function checkStyleRange(key: string, v: unknown) {
+  const range = NUMBER_RANGES[key];
+  if (!range || v === null || v === undefined) return;
+  if (!styleInRange(key, v as number | string)) throw new EditError('bad-style', `${key}: expected ${range[2]} or var(--token)`);
 }
 
 interface Decl { name: string; start: number; end: number; valueStart: number; valueEnd: number }
@@ -367,7 +478,7 @@ export function patchStyle(css: string, props: Readonly<Record<string, number | 
 }
 
 /**
- * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight: unitless),
+ * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight, opacity, zIndex: unitless),
  * strings CSS values; null removes (every occurrence).
  */
 export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit {
@@ -375,6 +486,8 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     if (!(STYLE_KEYS as readonly string[]).includes(k)) throw new EditError('bad-style', `setStyle cannot set ${k}`);
     checkStyleValue(k, v);
     if (k === 'position' && v != null && !POSITIONS.has(v as string)) throw new EditError('bad-style', `position: ${JSON.stringify(v)} is not relative, absolute or static`);
+    if (k === 'borderStyle' && v != null && !BORDER_STYLES.has(v as string)) throw new EditError('bad-style', `borderStyle: ${JSON.stringify(v)} is not solid, dashed, dotted or none`);
+    checkStyleRange(k, v);
   }
   return styleEdit(scene, byId(scene, id), props as Record<string, number | string | null | undefined>);
 }
@@ -503,9 +616,15 @@ export function parseAddress(address: string): { base: string; steps: AddressSte
  * has no such element (it was generated at runtime, or the source changed).
  */
 export function resolveAddress(scene: SourceFile, address: string): { el: SceneElement; key: string } {
+  const els = sceneElements(scene.text);
+  const { at, key } = addressIndex(scene, els, address);
+  return { el: els[at]!, key };
+}
+
+/** resolveAddress over elements already parsed from `scene`: the index in `els` and the key. */
+export function addressIndex(scene: SourceFile, els: readonly SceneElement[], address: string): { at: number; key: string } {
   const a = parseAddress(address);
   if (!a) throw new EditError('bad-address', `"${address}" is not an element address`);
-  const els = sceneElements(scene.text);
   const bases = els.flatMap((e, i) => (e.id === a.base ? [i] : []));
   if (!bases.length) throw new EditError('no-element', `no element #${a.base} in ${scene.path}`);
   if (bases.length > 1) throw new EditError('duplicate-element', `#${a.base} occurs ${bases.length} times in ${scene.path}`);
@@ -521,9 +640,9 @@ export function resolveAddress(scene: SourceFile, address: string): { el: SceneE
     key.push(String(kids.indexOf(next)));
     cur = next;
   }
-  const el = els[cur]!;
-  if (el.id) throw new EditError('stale-path', `${address} has the id #${el.id} in ${scene.path}; edit it by its id`);
-  return { el, key: key.join('/') };
+  const id = els[cur]!.id;
+  if (id) throw new EditError('stale-path', `${address} has the id #${id} in ${scene.path}; edit it by its id`);
+  return { at: cur, key: key.join('/') };
 }
 
 /** A readable id for an addressed element, unique among `taken`: `g1-t`, `c4-sub-2`. */
@@ -549,6 +668,103 @@ export function assignId(scene: SourceFile, address: string, taken: ReadonlySet<
   const at = st.startOffset + 1 + el.tag.length;
   const text = scene.text.slice(0, at) + ` id="${id}"` + scene.text.slice(at);
   return { scene: { path: scene.path, text }, id, key };
+}
+
+// ---------------------------------------------------------------------------------------
+// Restacking: an element moves among its element siblings (later siblings paint on top).
+
+/** Where reorderElement moves an element: an end, one step, or a final sibling index. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+
+/** An element's block: from its line start when only indentation precedes it, to its end. */
+function block(text: string, el: SceneElement): [number, number] {
+  let s = el.loc.startOffset;
+  while (s > 0 && (text[s - 1] === ' ' || text[s - 1] === '\t')) s--;
+  return [s === 0 || text[s - 1] === '\n' ? s : el.loc.startOffset, el.loc.endOffset];
+}
+
+const STEPS = ['front', 'back', 'forward', 'backward'] as const;
+
+/** The sibling index `to` names for the element at `at` of `count` siblings. */
+function stackTarget(to: StackTo, at: number, count: number): number {
+  if (typeof to === 'object' && to !== null) {
+    if (!Number.isInteger(to.index) || to.index < 0 || to.index >= count) {
+      throw new EditError('bad-index', `index ${String(to.index)} is not a sibling index in 0..${count - 1}`);
+    }
+    return to.index;
+  }
+  if (typeof to !== 'string' || !(STEPS as readonly string[]).includes(to)) {
+    throw new EditError('bad-order', `"${String(to)}" is not front, back, forward, backward or {index}`);
+  }
+  switch (to as (typeof STEPS)[number]) {
+    case 'front': return count - 1;
+    case 'back': return 0;
+    case 'forward': return Math.min(at + 1, count - 1);
+    case 'backward': return Math.max(at - 1, 0);
+  }
+}
+
+/**
+ * Siblings can be moved by source ranges only when their source order is their DOM order and
+ * their ranges are disjoint. Foster-parented content (a <p> written inside <table>) breaks both.
+ */
+function checkReorderable(sibs: readonly SceneElement[], id: string): void {
+  for (let i = 1; i < sibs.length; i++) {
+    if (sibs[i - 1]!.loc.endOffset > sibs[i]!.loc.startOffset) {
+      throw new EditError('not-reorderable', `the siblings of #${id} do not appear in source order (malformed markup such as content inside <table>); fix the source first`);
+    }
+  }
+}
+
+/** Whitespace from `at` onward, up to and including its first newline. */
+function wsAfter(text: string, at: number, limit: number): number {
+  let i = at;
+  while (i < limit && /\s/.test(text[i]!)) {
+    i++;
+    if (text[i - 1] === '\n') break;
+  }
+  return i;
+}
+
+/** Whitespace before `at`, back to and including its last newline. */
+function wsBefore(text: string, at: number, limit: number): number {
+  let i = at;
+  while (i > limit && /\s/.test(text[i - 1]!)) {
+    i--;
+    if (text[i] === '\n') break;
+  }
+  return i;
+}
+
+/**
+ * Move #id among its element siblings to `to`. The element's block (with its indentation)
+ * moves together with the whitespace that separated it from its neighbour, in two
+ * non-overlapping patches. Text, comments and stray tags between siblings stay in place, so
+ * only the element order changes. An element already there gives an empty edit.
+ */
+export function reorderElement(scene: SourceFile, id: string, to: StackTo): Edit {
+  const el = byId(scene, id), text = scene.text;
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const sibs = els.filter((e) => e.parent === els[me]!.parent);
+  const at = sibs.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const t = stackTarget(to, at, sibs.length);
+  if (t === at) return makeEdit({ [scene.path]: text }, []);
+  checkReorderable(sibs, id);
+  const [s, e] = block(text, el), body = text.slice(s, e);
+  const [ys, ye] = block(text, sibs[t]!);
+  if (t > at) {
+    const cut = wsAfter(text, e, block(text, sibs[at + 1]!)[0]), sep = text.slice(e, cut);
+    return makeEdit({ [scene.path]: text }, [
+      { file: scene.path, range: [s, cut], newText: '' },
+      { file: scene.path, range: [ye, ye], newText: sep + body },
+    ]);
+  }
+  const cut = wsBefore(text, s, block(text, sibs[at - 1]!)[1]), sep = text.slice(cut, s);
+  return makeEdit({ [scene.path]: text }, [
+    { file: scene.path, range: [cut, e], newText: '' },
+    { file: scene.path, range: [ys, ys], newText: body + sep },
+  ]);
 }
 
 export interface PasteElementArgs {
@@ -690,101 +906,4 @@ function checkPasted(scene: SourceFile, patch: Patch, frag: string, id: string, 
   if (!isExact || up?.loc.startOffset !== parent.loc.startOffset) {
     throw new EditError('unsafe-html', `the pasted element does not parse as one child of #${parent.id} in place`);
   }
-}
-
-// ---------------------------------------------------------------------------------------
-// Restacking: an element moves among its element siblings (later siblings paint on top).
-
-/** Where reorderElement moves an element: an end, one step, or a final sibling index. */
-export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
-
-/** An element's block: from its line start when only indentation precedes it, to its end. */
-function block(text: string, el: SceneElement): [number, number] {
-  let s = el.loc.startOffset;
-  while (s > 0 && (text[s - 1] === ' ' || text[s - 1] === '\t')) s--;
-  return [s === 0 || text[s - 1] === '\n' ? s : el.loc.startOffset, el.loc.endOffset];
-}
-
-const STEPS = ['front', 'back', 'forward', 'backward'] as const;
-
-/** The sibling index `to` names for the element at `at` of `count` siblings. */
-function stackTarget(to: StackTo, at: number, count: number): number {
-  if (typeof to === 'object' && to !== null) {
-    if (!Number.isInteger(to.index) || to.index < 0 || to.index >= count) {
-      throw new EditError('bad-index', `index ${String(to.index)} is not a sibling index in 0..${count - 1}`);
-    }
-    return to.index;
-  }
-  if (typeof to !== 'string' || !(STEPS as readonly string[]).includes(to)) {
-    throw new EditError('bad-order', `"${String(to)}" is not front, back, forward, backward or {index}`);
-  }
-  switch (to as (typeof STEPS)[number]) {
-    case 'front': return count - 1;
-    case 'back': return 0;
-    case 'forward': return Math.min(at + 1, count - 1);
-    case 'backward': return Math.max(at - 1, 0);
-  }
-}
-
-/**
- * Siblings can be moved by source ranges only when their source order is their DOM order and
- * their ranges are disjoint. Foster-parented content (a <p> written inside <table>) breaks both.
- */
-function checkReorderable(sibs: readonly SceneElement[], id: string): void {
-  for (let i = 1; i < sibs.length; i++) {
-    if (sibs[i - 1]!.loc.endOffset > sibs[i]!.loc.startOffset) {
-      throw new EditError('not-reorderable', `the siblings of #${id} do not appear in source order (malformed markup such as content inside <table>); fix the source first`);
-    }
-  }
-}
-
-/** Whitespace from `at` onward, up to and including its first newline. */
-function wsAfter(text: string, at: number, limit: number): number {
-  let i = at;
-  while (i < limit && /\s/.test(text[i]!)) {
-    i++;
-    if (text[i - 1] === '\n') break;
-  }
-  return i;
-}
-
-/** Whitespace before `at`, back to and including its last newline. */
-function wsBefore(text: string, at: number, limit: number): number {
-  let i = at;
-  while (i > limit && /\s/.test(text[i - 1]!)) {
-    i--;
-    if (text[i] === '\n') break;
-  }
-  return i;
-}
-
-/**
- * Move #id among its element siblings to `to`. The element's block (with its indentation)
- * moves together with the whitespace that separated it from its neighbour, in two
- * non-overlapping patches. Text, comments and stray tags between siblings stay in place, so
- * only the element order changes. An element already there gives an empty edit.
- */
-export function reorderElement(scene: SourceFile, id: string, to: StackTo): Edit {
-  const el = byId(scene, id), text = scene.text;
-  const els = sceneElements(text);
-  const me = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
-  const sibs = els.filter((e) => e.parent === els[me]!.parent);
-  const at = sibs.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
-  const t = stackTarget(to, at, sibs.length);
-  if (t === at) return makeEdit({ [scene.path]: text }, []);
-  checkReorderable(sibs, id);
-  const [s, e] = block(text, el), body = text.slice(s, e);
-  const [ys, ye] = block(text, sibs[t]!);
-  if (t > at) {
-    const cut = wsAfter(text, e, block(text, sibs[at + 1]!)[0]), sep = text.slice(e, cut);
-    return makeEdit({ [scene.path]: text }, [
-      { file: scene.path, range: [s, cut], newText: '' },
-      { file: scene.path, range: [ye, ye], newText: sep + body },
-    ]);
-  }
-  const cut = wsBefore(text, s, block(text, sibs[at - 1]!)[1]), sep = text.slice(cut, s);
-  return makeEdit({ [scene.path]: text }, [
-    { file: scene.path, range: [cut, e], newText: '' },
-    { file: scene.path, range: [ys, ys], newText: body + sep },
-  ]);
 }

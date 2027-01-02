@@ -181,6 +181,45 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
+When Claude edits the talk through `talk_edit`, the group and SVG part ops are the GUI's own:
+
+- `groupElements {ids, id, box, children}` wraps sibling elements in a `div.x-group` marked
+  `data-made="claude"`; `ungroupElement {id, children}` removes it and reverts byte for byte.
+  Both are refused when the beat's motion would select other elements afterwards.
+- `setSvgAttrs {id, attrs}`, `insertSvgElement {parent, tag, attrs?, text?, index?}` and
+  `deleteSvgParts {keys}` (ids or addresses, all in one scene) edit inside an SVG drawing. An
+  inserted part is always `data-made="claude"`; `script`, `foreignObject`, `on*` attributes,
+  `href` and `javascript:` values are refused.
+
+## Connectors and the x-wires layer
+
+A connector is an SVG `<path>` whose ends name elements, so it stays attached when they move. It
+lives in its scene root's wire layer, `<svg id="<root>-x-wires" class="x-wires">`, the root's
+first child (full-stage, no pointer events, z-index 5), which the first connector creates:
+
+```html
+<svg id="c4-x-wires" class="x-wires" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5">
+  <path id="c4-x-wire-3a7f" d="M 100 100 L 400 100" fill="none" stroke="var(--ink)" stroke-width="2"
+        data-from="c4-eye" data-to="bugchip" data-from-anchor="auto" data-to-anchor="auto" data-route="straight" data-made="claude"/>
+  <path id="c4-x-wire-3a7f-head-to" d="M400 100 L388 106 L388 94 Z" fill="var(--ink)" data-head-of="c4-x-wire-3a7f" data-head="to" data-made="claude"/>
+</svg>
+```
+
+- `data-from` and `data-to` are element ids (at least one; a missing end is free where `d` ends).
+  Anchors are `auto` (facing the other end), a side or corner (`top`, `bottom-left`) or an `x,y`
+  fraction of the box; `data-route` is `straight`, `elbow` or `curve`.
+- `d` is stage px and must be the route the canvas draws between the anchors; a head is its own
+  path, `data-head-of` the wire. The wire and its heads enter at their beat like an insert.
+- Draw one with `talk_compose` `connect` (beat, root, from/to ids, points, head, route), never by
+  hand: it writes exactly what the app's Connector tool writes. `straight` and `elbow` join the
+  points with `L`; `curve` takes exactly four points (a, c1, c2, b) and writes `M a C c1 c2 b`.
+- Convert a free arrow (`x-arrow`) with `talk_compose` `arrowToConnector` (id, from/to ids),
+  never by deleting and redrawing it: like the app's Convert to Connector it keeps the arrow's id,
+  ends, head, stroke and build steps, and attaches the ends you name (it takes no head, d or heads).
+  A straight d runs through the arrow's two ends unless you pass `points`; `elbow` and `curve` need
+  `points` (a curve takes four), so give points on the route from `talk_layout`. Run `validate --render` after it; on `connector-stale`, ask the user to undo the
+  convert in the app, then convert again with the points of the route the message quotes.
+
 ## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play
@@ -209,7 +248,7 @@ talkc publish talk/ [slug]                         # build/public/<slug>.html, s
 Diagnostic codes (`talkc validate`): errors `json-syntax`, `file-missing`, `schema-invalid`,
 `script-syntax`, `duplicate-chapter-id`, `duplicate-beat-id`, `duplicate-element-id`,
 `asset-missing`, `ghost-entrance`, `ghost-visible` and `render-page-error` (with `--render`);
-warnings `schema-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
+warnings `connector-stale` (with `--render`: a connector's `d` no longer meets its elements), `schema-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
 `hold-before-motion-end`, `first-owner-opacity`, `beat-not-in-spine`, `beat-registered-twice`,
 `record-script-failed`, `record-beat-failed`; infos `escape-hatch`, `beat-no-motion`. Each
 diagnostic names the file, line and beat.

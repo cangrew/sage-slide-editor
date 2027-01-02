@@ -4,7 +4,7 @@
 import {
   EditError, PASTE_OFFSET, PRIMITIVE_KINDS, applyPatches, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps,
   insertSvgElement, isAddress, isPaint, parseDecls, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, retargetStepsOps, sceneElements, talkCues,
-  type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
+  type ArrowSpec, type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
 import {
@@ -92,8 +92,12 @@ const headId = (wire: string, end: End) => `${wire}-head-${end}`;
 const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
 const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${FRACTION}\\s*,\\s*${FRACTION})$`);
 
-/** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
+/** The routes canvas.js redraws a connector along. */
+export const CONNECT_ROUTES: readonly unknown[] = ['straight', 'elbow', 'curve'];
+
+/** What connect and arrowToConnector share: the ends, anchors, heads and route of the wire. */
 type WireSpec = Omit<ComposeConnectIntent, 'intent' | 'beat' | 'root'>;
+/** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
 function checkConnect(i: WireSpec): void {
   const bad = (m: string): never => { throw new EditError('bad-intent', m); };
   const { heads, anchors } = i;
@@ -101,6 +105,7 @@ function checkConnect(i: WireSpec): void {
   if (typeof anchors !== 'object' || anchors === null) bad('anchors must be an object');
   const badAnchor = (['from', 'to'] as const).find((e) => anchors[e] !== undefined && (typeof anchors[e] !== 'string' || !ANCHOR.test(anchors[e])));
   if (badAnchor) bad(`the ${badAnchor} anchor must be auto, a named anchor or an x,y fraction pair`);
+  if (i.route !== undefined && !CONNECT_ROUTES.includes(i.route)) bad('route must be straight, elbow or curve');
   if (i.from === undefined && i.to === undefined) bad('a connector needs at least one attached end; place a free arrow instead');
   if (i.from === i.to) bad('a connector cannot join an element to itself');
 }
@@ -196,11 +201,17 @@ function arrowStroke(id: string, style: string): string {
   return color;
 }
 
+/** #id's source and its arrow, refused unless it is a free arrow as insert placed it. */
+function freeArrow(talk: LoadedTalk, id: string): Source & { arrow: ArrowSpec } {
+  const src = sourceOf(talk, id), arrow = readArrow(src.html);
+  if (!arrow) throw new EditError('bad-intent', `#${id} is not a free arrow as the app places it (an x-arrow not edited by hand)`);
+  return { ...src, arrow };
+}
+
 /** A free arrow as a connector: delete it, then its wire-layer steps with the path under its id; its steps then take the heads too. */
 function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, made: MadeBy): ComposeResult {
   checkConnect(i);
-  const scene = sceneOf(talk, i.id), { html, root } = sourceOf(talk, i.id), arrow = readArrow(html);
-  if (!arrow) throw new EditError('bad-intent', `#${i.id} is not a free arrow as the app places it (an x-arrow not edited by hand)`);
+  const scene = sceneOf(talk, i.id), { html, root, arrow } = freeArrow(talk, i.id);
   const ids = [i.id, ...i.heads.map((e) => headId(i.id, e))], taken = takenIds(talk);
   const clash = ids.slice(1).find((h) => taken.has(h) || !elementId(h));
   if (clash !== undefined) throw new EditError('bad-id', `#${clash} is taken or longer than an element id may be`);
@@ -360,11 +371,20 @@ export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app',
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
-/** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
-export function composeAt(root: string, intent: ComposeIntent): ComposeResult | ComposeDeleteResult {
+/** talk.compose against the talk on disk, with made 'app' over RPC ('claude' from Claude's tools); refusals are EditFailed. */
+export function composeAt(root: string, intent: ComposeIntent, o: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return intent.intent === 'delete' ? compose(talk, intent) : compose(talk, intent); } catch (e) {
+  return asRpc(() => (intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o)));
+}
+
+/** #id's free arrow in the talk at `root` (for Claude's convert, which gives only the ends), refused as compose refuses. */
+export function freeArrowAt(root: string, id: string): ArrowSpec {
+  return asRpc(() => freeArrow(loadTalk(root), id).arrow);
+}
+
+function asRpc<T>(run: () => T): T {
+  try { return run(); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }

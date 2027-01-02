@@ -7,19 +7,64 @@ import { sageCore as defaultCore } from './sage-core.ts';
 import {
   ErrorCode, RpcError,
   type BuildResult, type BuildTrigger, type BuiltParams, type ChangedParams, type LayoutResult, type OpenParams,
-  type OpenResult, type TalkKind, type EditParams, type EditResult, type Inverse,
+  type OpenResult, type TalkKind, type EditParams, type EditResult, type Inverse, type ClaudeTurnParams,
 } from './protocol.ts';
 import { applyComputed, applyEdit, applyInverse, type Applied } from './edit.ts';
 import type { Patch } from '@sage/core';
 import type { Log } from './rpc.ts';
-import { TalkWatcher, atomicAppWrite, type WatchBatch, type WriteAuthor } from './watcher.ts';
+import { TalkWatcher, atomicAppWrite, type ExpectPhase, type WatchBatch, type WriteAuthor } from './watcher.ts';
+import {
+  ClaudeTurnRecorder, FILE_CAP, logTurn, textDigest as digest, turnParams, type LogStep, type ReadFile, type TurnRecord, type WriteLog,
+} from './claude/turn.ts';
 
 export interface SessionEvents {
   changed: (p: ChangedParams) => void;
   built: (p: BuiltParams) => void;
+  /** A Claude turn that wrote talk files ended (claude.turn). */
+  turn?: (p: ClaudeTurnParams) => void;
 }
 
-interface OpenTalk { root: string; kind: TalkKind; watcher: TalkWatcher | null }
+/**
+ * A Claude write allowed in canUseTool whose PostToolUse has not run: `pending` counts those
+ * writes, `held` keeps the digests of the file when the watcher called it external meanwhile.
+ */
+interface AwaitingPost { pending: number; held: readonly (string | null)[] }
+
+interface OpenTalk {
+  root: string; kind: TalkKind; watcher: TalkWatcher | null; recorder: ClaudeTurnRecorder;
+  awaiting: ReadonlyMap<string, AwaitingPost>;
+  /** Claude's minimized patches per file, for undo rebase (F7). Dropped with the talk on close. */
+  writeLog: WriteLog;
+}
+
+/**
+ * Reads a talk file for the turn recorder: null when missing, 'tooLarge' (from a stat) over
+ * FILE_CAP. A symlink, FIFO or device throws (recorded as binary): reading one could block or never end.
+ */
+function talkReader(root: string): ReadFile {
+  return (rel) => {
+    const abs = path.join(root, rel);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(abs);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+    if (!st.isFile()) throw new Error(`${rel} is not a regular file`);
+    return st.size > FILE_CAP ? 'tooLarge' : fs.readFileSync(abs);
+  };
+}
+
+/** The digest of a talk file's bytes, or null when it cannot be read as one. */
+function fileDigest(root: string, rel: string): string | null {
+  try {
+    const buf = talkReader(root)(rel);
+    return Buffer.isBuffer(buf) ? digest(buf) : null;
+  } catch {
+    return null;
+  }
+}
 
 export class Session {
   private talk: OpenTalk | null = null;
@@ -48,7 +93,7 @@ export class Session {
     else if (has('index.html') && has('talk.js')) kind = 'legacy';
     else throw new RpcError(ErrorCode.NotATalk, `${root} is not a talk folder (expected talk.json, or index.html with talk.js)`);
 
-    this.talk = { root, kind, watcher: null };
+    this.talk = { root, kind, watcher: null, recorder: new ClaudeTurnRecorder(talkReader(root)), awaiting: new Map(), writeLog: new Map() };
     const result: OpenResult = { kind, root, filmURL: pathToFileURL(path.join(root, kind === 'legacy' ? 'index.html' : 'build/index.html')).href };
     if (kind === 'beatFormat') {
       const loaded = await this.load(); // NotATalk if talk.json is unusable
@@ -84,7 +129,9 @@ export class Session {
   setWatching(enabled: boolean): boolean {
     const t = this.requireTalk();
     if (enabled && !t.watcher) {
-      t.watcher = new TalkWatcher(t.root, { debounceMs: this.debounceMs, onBatch: (b) => this.onBatch(t, b), log: this.log });
+      t.watcher = new TalkWatcher(t.root, {
+        debounceMs: this.debounceMs, onBatch: (b) => this.onBatch(t, b), onExpect: (rel, author, phase) => this.onExpect(t, rel, author, phase), log: this.log,
+      });
       t.watcher.start();
     } else if (!enabled && t.watcher) {
       t.watcher.stop();
@@ -122,11 +169,11 @@ export class Session {
     return this.afterWrite(t, applyComputed(t.root, t.watcher, files, make, binaries, author), author);
   }
 
-  /** talk.revert: apply an inverse unless its files changed since (EditConflict). */
+  /** talk.revert: apply an inverse, rebased across Claude's logged writes; EditConflict when it cannot be. */
   async revert(inv: Inverse): Promise<EditResult> {
     this.requireBeatFormat('talk.revert');
     const t = this.requireTalk();
-    return this.afterWrite(t, applyInverse(t.root, t.watcher, inv));
+    return this.afterWrite(t, applyInverse(t.root, t.watcher, inv, t.writeLog));
   }
 
   private async afterWrite(t: OpenTalk, a: Applied, author: WriteAuthor = 'app'): Promise<EditResult> {
@@ -145,8 +192,82 @@ export class Session {
   }
 
   /** Announces a write another author (the Claude bridge) is about to make, so the watcher labels it. */
-  expectWrite(rel: string, content: string | Buffer | null, author: WriteAuthor) {
-    this.talk?.watcher?.expectWrite(rel, content, author);
+  expectWrite(rel: string, content: string | Buffer | null, author: WriteAuthor, phase?: ExpectPhase) {
+    if (this.talk && author === 'claude' && phase === 'post') this.posted(this.talk, rel, content);
+    this.talk?.watcher?.expectWrite(rel, content, author, phase);
+  }
+
+  /** A Claude turn starts: the recorder forgets any earlier turn. */
+  turnBegin(turn: number) {
+    if (!this.talk) return;
+    this.talk.awaiting = new Map();
+    this.talk.recorder.begin(String(turn));
+  }
+
+  /**
+   * Claude is about to write `rel` (canUseTool allowed it): capture its before-text. Until its
+   * PostToolUse runs, an external label on `rel` may be this very write (an Edit with no prediction).
+   */
+  claudeWillWrite(rel: string) {
+    const t = this.talk;
+    if (!t) return;
+    const a = t.awaiting.get(rel) ?? { pending: 0, held: [] };
+    t.awaiting = new Map(t.awaiting).set(rel, { ...a, pending: a.pending + 1 });
+    t.recorder.before(rel);
+  }
+
+  /** Ends the turn: waits one debounce, flushes the watcher so external writes are seen, then finishes. */
+  async turnEnd(): Promise<TurnRecord | null> {
+    const t = this.talk;
+    if (!t) return null;
+    await new Promise((r) => setTimeout(r, this.debounceMs));
+    if (this.talk !== t) return null;
+    t.watcher?.flush();
+    // A write whose PostToolUse never ran cannot prove its held external labels were its own.
+    for (const [rel, a] of t.awaiting) if (a.held.length) t.recorder.noteOther(rel, 'external');
+    t.awaiting = new Map();
+    const record = t.recorder.finish(talkReader(t.root));
+    t.writeLog = logTurn(t.writeLog, record);
+    this.emitTurn(t, record);
+    return record;
+  }
+
+  /** Attributes a finished turn and reports it; an empty turn reports nothing. */
+  private emitTurn(t: OpenTalk, record: TurnRecord) {
+    if (record.turn === null) return;
+    const read = (rel: string) => {
+      try {
+        const buf = talkReader(t.root)(rel);
+        return Buffer.isBuffer(buf) ? buf.toString('utf8') : null;
+      } catch {
+        return null;
+      }
+    };
+    try {
+      const p = turnParams(Number(record.turn), record, read);
+      if (p) this.events.turn?.(p);
+    } catch (e) {
+      this.log('warn', `reporting Claude turn ${record.turn} failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** The logged Claude steps for `rel`, oldest first (empty with no talk open). */
+  writeLog(rel: string): readonly LogStep[] { return this.talk?.writeLog.get(rel) ?? []; }
+
+  /** PostToolUse for `rel`: held external labels showing other bytes than Claude's came from another writer. */
+  private posted(t: OpenTalk, rel: string, content: string | Buffer | null) {
+    const a = t.awaiting.get(rel);
+    if (!a) return;
+    const mine = content === null ? null : digest(content);
+    const held = a.held.filter((d) => d === null || d !== mine);
+    const pending = a.pending - 1;
+    const next = new Map(t.awaiting);
+    if (pending > 0) next.set(rel, { pending, held });
+    else {
+      next.delete(rel);
+      if (held.length) t.recorder.noteOther(rel, 'external');
+    }
+    t.awaiting = next;
   }
 
   get kind(): TalkKind | null { return this.talk?.kind ?? null; }
@@ -177,8 +298,23 @@ export class Session {
     }
   }
 
+  /** A 'pre' write by Claude is captured before it lands; an app write makes the file mixed. */
+  private onExpect(t: OpenTalk, rel: string, author: WriteAuthor, phase: ExpectPhase) {
+    if (this.talk !== t) return;
+    if (author === 'app') t.recorder.noteOther(rel, 'app');
+    else if (phase === 'pre') t.recorder.before(rel);
+  }
+
+  /** An external label: held while Claude's write to `f` awaits its PostToolUse, else the file is mixed. */
+  private noteExternal(t: OpenTalk, f: string) {
+    const a = t.awaiting.get(f);
+    if (!a) return t.recorder.noteOther(f, 'external');
+    t.awaiting = new Map(t.awaiting).set(f, { ...a, held: [...a.held, fileDigest(t.root, f)] });
+  }
+
   private onBatch(t: OpenTalk, b: WatchBatch) {
     if (this.talk !== t) return; // stale watcher of a closed talk
+    for (const f of b.external) this.noteExternal(t, f);
     if (b.external.length) this.events.changed({ paths: b.external, source: 'external' });
     if (b.app.length) this.events.changed({ paths: b.app, source: 'app' });
     if (b.claude?.length) this.events.changed({ paths: b.claude, source: 'claude' });

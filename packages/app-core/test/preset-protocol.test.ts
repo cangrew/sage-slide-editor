@@ -14,16 +14,22 @@ const names = fixtureNames(dir);
 const requestSchemas: Record<string, z.ZodType> = {
   [P.PresetMethod.get]: P.getParamsSchema,
   [P.PresetMethod.expand]: P.expandParamsSchema,
+  [P.PresetMethod.save]: P.saveParamsSchema,
+  [P.PresetMethod.import]: P.importParamsSchema,
+  [P.PresetMethod.export]: P.exportParamsSchema,
 };
 const resultSchemas: Record<string, z.ZodType> = {
   [P.PresetMethod.list]: P.listResultSchema,
   [P.PresetMethod.get]: P.getResultSchema,
   [P.PresetMethod.expand]: P.expandResultSchema,
+  [P.PresetMethod.save]: P.writeResultSchema,
+  [P.PresetMethod.import]: P.writeResultSchema,
+  [P.PresetMethod.export]: P.exportResultSchema,
 };
 
 describe('preset fixtures', () => {
   it('are present', () => {
-    expect(names.length).toBeGreaterThanOrEqual(9);
+    expect(names.length).toBeGreaterThanOrEqual(15);
   });
 
   it.each(names)('%s round-trips through RPCMessage and its typed schema', (name) => {
@@ -45,7 +51,7 @@ describe('preset fixtures', () => {
     }
   });
 
-  it('covers every read method', () => {
+  it('covers every read and write method', () => {
     const parsed = names.map(parseFixtureName);
     for (const m of P.PresetMethod.all) {
       expect(parsed.some((p) => p?.method === m && p.kind === 'request'), `${m} request`).toBe(true);
@@ -57,6 +63,37 @@ describe('preset fixtures', () => {
     expect(P.listResultSchema.safeParse({ presets: [{ id: 'x', scope: 'elsewhere' }], problems: [], notes: [] }).success).toBe(false);
     expect(P.getResultSchema.safeParse({ id: 'x', scope: 'builtin', doc: { format: 'sage-preset/2' } }).success).toBe(false);
     expect(P.expandResultSchema.safeParse({ problems: [] }).success).toBe(false);
+    const written = (fixtureJSON('presets.save.response.json', dir) as { result: Record<string, unknown> }).result;
+    expect(P.writeResultSchema.safeParse({ ...written, scope: 'builtin' }).success).toBe(false);
+    expect(P.exportResultSchema.safeParse({ text: '{}' }).success).toBe(false);
+  });
+
+  it('rejects a written doc whose id is not the result id', () => {
+    const written = (fixtureJSON('presets.save.response.json', dir) as { result: { id: string; doc: object } }).result;
+    expect(P.writeResultSchema.safeParse({ ...written, id: `${written.id}-2` }).success).toBe(false);
+  });
+
+  it('rejects an export result with a bad filename or oversized text', () => {
+    const ok = { text: '{}', filename: 'fly-in.sagepreset' };
+    expect(P.exportResultSchema.safeParse(ok).success).toBe(true);
+    for (const filename of ['../../../.config/autostart/x.desktop', '../x.sagepreset', 'a/b.sagepreset', 'Fly.sagepreset', '.sagepreset', `${'a'.repeat(129)}.sagepreset`]) {
+      expect(P.exportResultSchema.safeParse({ ...ok, filename }).success, filename).toBe(false);
+    }
+    expect(P.exportResultSchema.safeParse({ ...ok, text: 'a'.repeat(P.MAX_PRESET_TEXT + 1) }).success).toBe(false);
+  });
+
+  it('shares its limits with the sidecar', async () => {
+    const S = await import('../../sidecar/src/protocol.ts');
+    const { PRESET_ID } = await import('../../core/src/presets/schema.ts');
+    expect([P.MAX_PRESET_TEXT, P.MAX_PRESET_ID]).toStrictEqual([S.MAX_PRESET_TEXT, S.MAX_PRESET_ID]);
+    expect(P.PRESET_ID.source).toBe(PRESET_ID.source);
+  });
+
+  it('caps import text at 64 KB of UTF-8', () => {
+    expect(P.importParamsSchema.safeParse({ text: 'a'.repeat(P.MAX_PRESET_TEXT) }).success).toBe(true);
+    expect(P.importParamsSchema.safeParse({ text: 'a'.repeat(P.MAX_PRESET_TEXT + 1) }).success).toBe(false);
+    expect(P.importParamsSchema.safeParse({ text: '\u00e9'.repeat(P.MAX_PRESET_TEXT / 2 + 1) }).success).toBe(false);
+    expect(P.importParamsSchema.safeParse({ path: '/tmp/x.sagepreset' }).success).toBe(false);
   });
 });
 
@@ -85,6 +122,22 @@ describe('PresetService over a mock client', () => {
       const { c, seen } = client(method, reply);
       await expect(run(P.presetService(c))).resolves.toStrictEqual(reply);
       expect(seen).toStrictEqual([{ method, params }]);
+    }
+  });
+
+  it('sends each write method with its params and decodes the result', async () => {
+    const params = (name: string) => (fixtureJSON(name, dir) as { params: JSONValue }).params;
+    const save = P.saveParamsSchema.parse(params('presets.save.request.json'));
+    const imported = P.importParamsSchema.parse(params('presets.import.request.json'));
+    const cases: [string, (s: P.PresetService) => Promise<unknown>, unknown, JSONValue][] = [
+      ['presets.save', (s) => s.savePreset(save), save, result('presets.save.response.json')],
+      ['presets.import', (s) => s.importPreset(imported), imported, result('presets.import.response.json')],
+      ['presets.export', (s) => s.exportPreset({ id: 'fly-in', scope: 'builtin' }), { id: 'fly-in', scope: 'builtin' }, result('presets.export.response.json')],
+    ];
+    for (const [method, run, sent, reply] of cases) {
+      const { c, seen } = client(method, reply);
+      await expect(run(P.presetService(c))).resolves.toStrictEqual(reply);
+      expect(seen).toStrictEqual([{ method, params: sent }]);
     }
   });
 
