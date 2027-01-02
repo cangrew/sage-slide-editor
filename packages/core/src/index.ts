@@ -12,7 +12,7 @@ export { loadTalk, loadTalkFrom, diskHost, memoryHost, motionPath, talkFiles, SP
 export type { LoadedTalk, SourceFile, FileHost, ChapterSources } from './load.ts';
 export { layout, layoutChapters, beatHold, formatCplist, r6 } from './layout.ts';
 export type { Layout, BeatLayout, ChapterLayout, Checkpoint, LastEnds, LayoutOptions } from './layout.ts';
-export { recordTalk, lastEnds, elementKey } from './record.ts';
+export { recordTalk, lastEnds, elementKey, selectorProblem } from './record.ts';
 export type { LibUsage, Recording, BeatRecording, MotionCall, CallLoc, CallKind, RecordedElement } from './record.ts';
 export { validateTalk, sortDiagnostics, type ValidateOptions } from './validate.ts';
 export { compileTalk, renderIndex, checkScript, ENGINE_FILES, DEFAULT_ENGINE_DIR, defaultEngineDir, type CompileOptions, type CompileResult } from './compile.ts';
@@ -21,7 +21,10 @@ export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FramePr
 export * from './edit.ts';
 export { walk, numLit, fmtNum, beatParam, callSites, TIME_ARGS, type MotionSite, type SiteKind } from './motionast.ts';
 export { staticCues, talkCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATION, type CueKey, type CueLock, type StaticCue, type CueOptValue, type CueOptionSpec, type TalkCue, type TalkCuesOptions } from './cues.ts';
+export { literalSource, isSafeKey, methodAllowed, assertLiteralCall, type LiteralCallOptions } from './cuewrite.ts';
+export { deleteCue, insertCue, locateCue, setCue, type CueSet, type LocatedCue, type NewCue } from './cueedit.ts';
 export { sceneElements, type SceneElement } from './html.ts';
+export { imageSize, sniff, type ImageKind, type ImageSize } from './image-size.ts';
 export {
   template, arrowParts, readArrow, PRIMITIVE_KINDS, MADE_BY, ARROW_HEADS,
   type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions,

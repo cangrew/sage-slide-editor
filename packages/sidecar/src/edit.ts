@@ -10,11 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -98,12 +98,18 @@ function guardRuntimeText(keys: readonly string[], id: string, html: string, key
 export type RuntimeGuard = (id: string, html: string, key?: string) => void;
 const guardNow = (talk: LoadedTalk): RuntimeGuard => (id, html, key) => guardRuntimeText(runtimeTextKeys(talk), id, html, key);
 
+type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'deleteElement' | 'reorderElement' }>;
+const ELEMENT_OPS: ReadonlySet<string> = new Set(['setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement']);
+
+/** The element an element op names (an id or an address), or undefined for other ops. */
+const elementOp = (p: EditParams): ElementParams | undefined => (ELEMENT_OPS.has(p.op) ? (p as ElementParams) : undefined);
+
 /**
  * An element op on an address (an element without an id, `g1>div.t`): in one edit, the
  * element gets a readable unique id and the op runs on it. The edit is a single patch from the
- * new id to the op's change, so one undo takes both back.
+ * new id to the op's change, so one undo takes both back. A deleted element names no id.
  */
-function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' }>, guard: RuntimeGuard): Edit & { assigned: string } {
+function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard): Edit & { assigned?: string } {
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
@@ -116,9 +122,28 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
       break;
     case 'setStyle': op = setStyle(r.scene, r.id, p.args.style); break;
     case 'setAttr': op = setAttr(r.scene, r.id, p.args.name, p.args.value); break;
+    case 'deleteElement': op = deleteElement(r.scene, r.id); break;
+    case 'reorderElement': op = reorderElement(r.scene, r.id, p.args.to); break;
   }
+  if (p.op === 'reorderElement' && !op.patches.length) return makeEdit({ [scene.path]: scene.text }, []); // already there: no id written
   const next = applyPatches(r.scene.text, op.patches, scene.path);
-  return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
+  const e = makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]);
+  return p.op === 'deleteElement' ? e : { ...e, assigned: r.id };
+}
+
+/**
+ * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
+ * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
+ */
+function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
+  const scene = sceneFor(talk, a.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
+  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
+  const ids = pasteIds(a.id, a.html).map(([, n]) => n);
+  const taken = takenIds(talk);
+  const hit = ids.find((id) => taken.has(id));
+  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
+  return pasteElement(scene, a);
 }
 
 /** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
@@ -135,7 +160,8 @@ export function computeEdit(
 ): Edit & { stretch?: Applied['stretch']; assigned?: string } {
   try {
     const spine = () => spineSources(talk);
-    if ((p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr') && isAddress(p.args.id)) return addressedEdit(talk, p, guard);
+    const el = elementOp(p);
+    if (el && isAddress(el.args.id)) return addressedEdit(talk, el, guard);
     switch (p.op) {
       case 'batch': return foldEdits(talk, p.args.ops);
       case 'setText': {
@@ -145,6 +171,8 @@ export function computeEdit(
       }
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
+      case 'deleteElement': return deleteElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id);
+      case 'reorderElement': return reorderElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.to);
       case 'setArrow': {
         const { id, scene, ...props } = p.args;
         return setArrow(sceneFor(talk, id, scene), id, props);
@@ -156,12 +184,17 @@ export function computeEdit(
       case 'setHold': return setHold(spine(), p.args.ref, p.args.hold);
       case 'setNotes': return setNotes(spine(), p.args.ref, p.args.notes);
       case 'setBuilds': return setBuilds(spine(), p.args.ref, p.args.builds);
+      case 'setPreset': return setPreset(spine(), p.args.id, p.args.preset);
       case 'stretchBeat': {
         const r = stretchBeat(spine(), p.args.ref, p.args.factor);
         return { patches: r.patches, inverse: r.inverse, stretch: { stretched: r.stretched, skipped: r.skipped } };
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'pasteElement': return pasteEdit(talk, p.args);
+      case 'setCue': return setCue(spine(), p.args.ref, p.args.key, p.args.set);
+      case 'deleteCue': return deleteCue(spine(), p.args.ref, p.args.key);
+      case 'insertCue': return insertCue(spine(), p.args.ref, p.args.cue);
       case 'insertElement': return insertEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }
@@ -183,7 +216,7 @@ function refuseStep(p: EditParams) {
   const op = (p as { op: string }).op;
   if (op === 'batch') throw new EditError('batch-nested', 'a batch cannot contain a batch');
   if (op === 'stretchBeat') throw new EditError('batch-op', 'stretchBeat cannot run inside a batch');
-  const id = p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr' ? p.args.id : undefined;
+  const id = elementOp(p)?.args.id;
   if (id !== undefined && isAddress(id)) throw new EditError('batch-address', `"${id}" is an element address; give the element an id first`);
 }
 
@@ -242,14 +275,25 @@ export function foldEdits(talk: LoadedTalk, ops: readonly EditParams[], compute:
   try { return makeEdit(Object.fromEntries(originals), patches); } catch (e) { return failed(e); }
 }
 
+/** True when `rel` is a normalized talk-relative path inside the talk and outside build/ and .sage/. */
+export function isSourcePath(root: string, rel: string): boolean {
+  const back = path.relative(root, path.resolve(root, rel)).split(path.sep).join('/');
+  return !back.startsWith('..') && !path.isAbsolute(back) && back === rel && !/^(build|\.sage)(\/|$)/.test(back);
+}
+
+/**
+ * The talk with every motion file the edit path would refuse (outside the talk, not normalized,
+ * in build/ or .sage/) dropped, so no row or digest names a file the host cannot edit.
+ */
+export function containedMotion(root: string, talk: LoadedTalk): LoadedTalk {
+  const keep = (c: LoadedTalk['chapters'][number]) => (c.motion && !isSourcePath(root, c.motion.path) ? { ...c, motion: null } : c);
+  return { ...talk, chapters: talk.chapters.map(keep), publicChapter: talk.publicChapter && keep(talk.publicChapter) };
+}
+
 /** Resolves a talk-relative path, refusing anything outside the talk or in build/ or .sage/. */
 function safePath(root: string, rel: string): string {
-  const abs = path.resolve(root, rel);
-  const back = path.relative(root, abs).split(path.sep).join('/');
-  if (back.startsWith('..') || path.isAbsolute(back) || back !== rel || /^(build|\.sage)(\/|$)/.test(back)) {
-    throw new RpcError(ErrorCode.InvalidParams, `${rel} is not a source file of this talk`);
-  }
-  return abs;
+  if (!isSourcePath(root, rel)) throw new RpcError(ErrorCode.InvalidParams, `${rel} is not a source file of this talk`);
+  return path.resolve(root, rel);
 }
 
 /**

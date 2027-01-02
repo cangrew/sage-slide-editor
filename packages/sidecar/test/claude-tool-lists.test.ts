@@ -53,7 +53,7 @@ const tools = talkTools({ talkRoot: '/nowhere' } as unknown as ToolContext);
 describe('write-tool drift guard', () => {
   it('marks the spine tools as writes and finds them in both lists', () => {
     const writers = tools.filter((t) => t.writes).map((t) => t.name);
-    expect(writers).toEqual(expect.arrayContaining(['talk_insert_beat', 'talk_set_notes', 'talk_insert_element']));
+    expect(writers).toEqual(expect.arrayContaining(['talk_insert_beat', 'talk_set_notes', 'talk_insert_element', 'talk_delete_element']));
     expect(drift(tools, realLists())).toEqual([]);
   });
 

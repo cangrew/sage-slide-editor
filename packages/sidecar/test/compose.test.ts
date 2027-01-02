@@ -1,11 +1,11 @@
-// talk.compose insert and id intents (A7.5): the ops they build against issta26, applied through talk.edit.
+// talk.compose insert, id (A7.5) and duplicate (A7.6b) intents: the ops they build against issta26, applied through talk.edit.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadTalk, validateTalk, type LoadedTalk } from '@sage/core';
+import { loadTalk, readArrow, sceneElements, validateTalk, type LoadedTalk } from '@sage/core';
 import { compose } from '../src/build/compose.ts';
 import { applyEdit, applyInverse } from '../src/edit.ts';
-import { buildParamCheckers, buildResultCheckers, paramCheckers, type EditParams } from '../src/protocol.ts';
+import { buildParamCheckers, buildResultCheckers, paramCheckers, type EditParams, type LeafEditParams } from '../src/protocol.ts';
 import { tempTalk } from './helpers.ts';
 
 let t: ReturnType<typeof tempTalk>;
@@ -74,7 +74,7 @@ describe('compose insert', () => {
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'app' })).toEqual([]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'claude' })).toEqual(["params.made: expected 'app' (only in-process callers pass 'claude')"]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', from: { x: 0, y: 0 }, to: { x: 1, y: 1 } })).toEqual(['params: only an arrow takes from, to and head']);
-    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert or id']);
+    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete or duplicate']);
   });
 
   it('refuses an image intent talk.edit would refuse', () => {
@@ -100,5 +100,211 @@ describe('compose id', () => {
     const root = 'a'.repeat(128);
     expect(buildParamCheckers['talk.compose']({ intent: 'id', root, kind: 'ellipse' })).toEqual([]);
     expect(() => compose(talk, { intent: 'id', root, kind: 'ellipse' })).toThrow(expect.objectContaining({ code: 'bad-id' }));
+  });
+});
+
+describe('compose delete', () => {
+  const tools = () => read('scenes/tools.html');
+  const eyeStep = { sel: '#c5-eye', preset: 'fade', t: 0 };
+
+  it('deleting #c5-eye removes its steps, reports its JS refs and reverts identically', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [eyeStep] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['c5-eye'] });
+    expect(r.op).toEqual({ op: 'batch', args: { title: 'Delete', ops: [
+      { op: 'deleteElement', args: { id: 'c5-eye' } }, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: null } },
+    ] } });
+    expect(r.jsRefs.map((j) => [j.beat, j.file, j.method])).toEqual([['tools.rr', 'beats/tools.js', 'in'], ['results.rq1', 'beats/results.js', 'out']]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(tools()).not.toContain('id="c5-eye"');
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
+  it('removes the steps of an id\'d descendant too', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#m-rr', preset: 'fade', t: 0 }] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tc-rr'] });
+    expect((r.op.args as { ops: EditParams[] }).ops).toEqual([
+      { op: 'deleteElement', args: { id: 'tc-rr' } }, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: null } },
+    ]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(read('talk.json')).not.toContain('#m-rr');
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
+  it('two ids give one batch', () => {
+    const r = compose(talk, { intent: 'delete', ids: ['c5-eye', 'tin'] });
+    expect(r.op.op).toBe('batch');
+    expect((r.op.args as { ops: EditParams[] }).ops).toEqual([
+      { op: 'deleteElement', args: { id: 'c5-eye' } }, { op: 'deleteElement', args: { id: 'tin' } },
+    ]);
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(tools()).not.toMatch(/id="(c5-eye|tin)"/);
+  });
+
+  it('one address gives a plain deleteElement, which applies to an id-less element and reverts identically', () => {
+    const r = compose(talk, { intent: 'delete', ids: ['tin>div.issue'] });
+    expect(r.op).toEqual({ op: 'deleteElement', args: { id: 'tin>div.issue' } });
+    expect(r.stepRefs).toEqual([]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const original = tools();
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(tools()).not.toContain('class="issue"');
+    applyInverse(t.root, null, applied.inverse);
+    expect(tools()).toBe(original);
+  });
+
+  it('reports the class-selector steps of an address', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#tin .issue', preset: 'fade', t: 0 }, eyeStep] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tin>div.issue'] });
+    expect(r.stepRefs).toEqual([{ beat: 'tools.d4c', index: 0, sel: '#tin .issue' }]);
+  });
+
+  it('reports the steps of an address\'s id\'d descendants and descendant classes, in its own scene only', () => {
+    fs.writeFileSync(path.join(t.root, 'scenes/tools.html'), tools().replace('<div class="it">', '<div class="it" id="qq">'));
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#qq', preset: 'fade', t: 0 }, { sel: '#tin .ilab', preset: 'fade', t: 0 }] } });
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'line.title', builds: [{ sel: '.issue', preset: 'fade', t: 0 }] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tin>div.issue', 'tin>div.issue'] });
+    expect(r.stepRefs).toEqual([{ beat: 'tools.d4c', index: 0, sel: '#qq' }, { beat: 'tools.d4c', index: 1, sel: '#tin .ilab' }]);
+  });
+
+  it('refuses an unknown id or a bad address with EditError', () => {
+    expect(() => compose(talk, { intent: 'delete', ids: ['zzz'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'no-element' }));
+    expect(() => compose(talk, { intent: 'delete', ids: ['tin>Div!'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'bad-address' }));
+  });
+
+  it('the result checker refuses what a delete never gives', () => {
+    const check = buildResultCheckers['talk.compose'];
+    expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'a>div' } }] } }, jsRefs: [] })).not.toEqual([]);
+    expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'setText', args: { id: 'a', html: 'x' } }] } }, jsRefs: [] })).not.toEqual([]);
+    const ref = { beat: 'a.b', file: 'f.js', range: [5, 1], method: 'in', sel: null };
+    expect(check({ op: { op: 'deleteElement', args: { id: 'a>div' } }, jsRefs: [ref] })).toEqual(['result.jsRefs[0].range: expected [start, end]']);
+  });
+
+  it('refuses a set that mixes an address with other keys', () => {
+    for (const ids of [['tin>div.issue', 'c5-eye'], ['tin>div.issue', 'tin>h4']]) {
+      expect(() => compose(talk, { intent: 'delete', ids })).toThrow(expect.objectContaining({ code: 'compose-address-multi' }));
+    }
+    const check = buildParamCheckers['talk.compose'];
+    expect(check({ intent: 'delete', ids: ['c5-eye', 'tin>h4'] })).toEqual([]);
+    expect(check({ intent: 'delete', ids: [] })).toEqual(['params.ids: expected at least one element id or address']);
+    expect(check({ intent: 'delete', ids: ['#c5-eye'] })).toEqual(['params.ids[0]: expected an element id or address']);
+  });
+});
+
+describe('compose duplicate', () => {
+  /** Applies a composed insert and returns the talk as it now is on disk, and the new id. */
+  const inserted = (kind: 'box' | 'arrow') => {
+    const r = compose(talk, { intent: 'insert', kind, beat: 'tools.d4c' }, { rand: zero });
+    applyEdit(t.root, null, r.op as EditParams);
+    return { now: loadTalk(t.root), id: r.ids[0]! };
+  };
+  const sceneEl = (file: string, id: string) => sceneElements(read(file)).find((e) => e.id === id);
+  const buildsOf = (op: LeafEditParams) => (op.args as { builds: { sel: string }[] }).builds.map((s) => s.sel);
+
+  it('duplicate remaps steps', () => {
+    const { now, id } = inserted('box');
+    const r = compose(now, { intent: 'duplicate', ids: [id] }, { rand: zero });
+    expect(r.ids).toEqual(['c5-x-box-0001']);
+    const [paste, enter, exit, ...rest] = opsOf(r);
+    expect(rest).toEqual([]);
+    expect(paste).toMatchObject({ op: 'pasteElement', args: { id: 'c5-x-box-0001', root: 'c5', dx: 24, dy: 24, made: 'app' } });
+    expect(buildsOf(enter!).slice(-2)).toEqual([`#${id}`, '#c5-x-box-0001']);
+    expect(exit).toMatchObject({ op: 'setBuilds', args: { ref: 'results.rq1' } });
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(sceneEl('scenes/tools.html', 'c5-x-box-0001')?.attrs.get('style')).toContain('left:');
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
+  it('paste html into another root', () => {
+    const html = '<div id="card" style="position:absolute;left:100px;top:50px"><p id="t">Hi</p></div>';
+    const r = compose(talk, { intent: 'duplicate', html, root: 'c4', dx: 0, dy: 0 }, { made: 'claude', rand: zero });
+    expect(r.op!.args.title).toBe('Paste');
+    expect(opsOf(r)).toEqual([{ op: 'pasteElement', args: { id: 'c4-x-box-0000', root: 'c4', html, dx: 0, dy: 0, made: 'claude' } }]);
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(sceneEl('scenes/dfb.html', 'c4-x-box-0000-t')).toBeDefined();
+    expect(sceneEl('scenes/dfb.html', 'c4-x-box-0000')?.attrs.get('data-made')).toBe('claude');
+  });
+
+  it('a paste into a root in another chapter copies no setBuilds', () => {
+    const { now, id } = inserted('box');
+    const r = compose(now, { intent: 'duplicate', ids: [id], root: 'c4' }, { rand: zero });
+    expect(opsOf(r).map((o) => o.op)).toEqual(['pasteElement']);
+    const html = (opsOf(r)[0]!.args as { html: string }).html;
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c4' })).map((o) => o.op)).toEqual(['pasteElement']);
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c5' })).map((o) => o.op)).toEqual(['pasteElement', 'setBuilds', 'setBuilds']);
+  });
+
+  it('duplicating an arrow keeps it an arrow', () => {
+    const { now, id } = inserted('arrow');
+    const r = compose(now, { intent: 'duplicate', ids: [id] }, { rand: zero });
+    expect(r.ids).toEqual(['c5-x-arrow-0001']);
+    applyEdit(t.root, null, r.op as EditParams);
+    const text = read('scenes/tools.html'), el = sceneEl('scenes/tools.html', 'c5-x-arrow-0001')!;
+    const from = (i: string) => readArrow(text.slice(sceneEl('scenes/tools.html', i)!.loc.startOffset, sceneEl('scenes/tools.html', i)!.loc.endOffset))!.from;
+    expect(el.tag).toBe('svg');
+    expect(from('c5-x-arrow-0001')).toEqual({ x: from(id).x + 24, y: from(id).y + 24 });
+  });
+
+  it('an unsafe html fragment returns unsafe-html', () => {
+    expect(() => compose(talk, { intent: 'duplicate', html: '<div><iframe srcdoc="x"></iframe></div>', root: 'c5' }))
+      .toThrow(expect.objectContaining({ code: 'unsafe-html' }));
+  });
+
+  it('two ids give one batch', () => {
+    const r = compose(talk, { intent: 'duplicate', ids: ['c5-eye', 'c5-ph'] }, { rand: zero });
+    expect(r.ids).toEqual(['c5-x-box-0000', 'c5-x-box-0001']);
+    expect(r.op!.args.title).toBe('Duplicate');
+    expect(opsOf(r).map((o) => o.op)).toEqual(['pasteElement', 'pasteElement']);
+    expect(paramCheckers['talk.edit'](r.op)).toEqual([]);
+    const original = read('scenes/tools.html');
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(sceneEl('scenes/tools.html', 'c5-x-box-0001')?.tag).toBe('h2');
+    applyInverse(t.root, null, applied.inverse);
+    expect(read('scenes/tools.html')).toBe(original);
+    expect(() => compose(talk, { intent: 'duplicate', ids: ['nope'] })).toThrow(expect.objectContaining({ code: 'no-element' }));
+    expect(() => compose(talk, { intent: 'duplicate', ids: ['c5-eye'], html: '<div></div>' })).toThrow(expect.objectContaining({ code: 'bad-intent' }));
+  });
+
+  it('copies the steps of an element whose id is __proto__', () => {
+    const { id } = inserted('box');
+    for (const f of ['talk.json', 'scenes/tools.html']) fs.writeFileSync(path.join(t.root, f), read(f).replaceAll(id, '__proto__'));
+    const r = compose(loadTalk(t.root), { intent: 'duplicate', ids: ['__proto__'] }, { rand: zero });
+    expect(opsOf(r).map((o) => o.op)).toEqual(['pasteElement', 'setBuilds', 'setBuilds']);
+  });
+
+  it('refuses a descendant id the wire cannot address as bad-id', () => {
+    for (const d of ['d' + 'x'.repeat(125), 'a b']) {
+      const html = `<div id="top"><span id="${d}">a</span></div>`;
+      expect(() => compose(talk, { intent: 'duplicate', html, root: 'c5' }), d).toThrow(expect.objectContaining({ code: 'bad-id' }));
+    }
+  });
+
+  it('copies the steps only of descendants found in the target scene', () => {
+    const { now, id } = inserted('box');
+    const html = `<div id="c5-eye"><span id="${id}"></span></div>`;
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c5' })).map((o) => o.op)).toEqual(['pasteElement', 'setBuilds', 'setBuilds']);
+    expect(opsOf(compose(now, { intent: 'duplicate', html, root: 'c4' })).map((o) => o.op)).toEqual(['pasteElement']);
+    const other = compose(now, { intent: 'insert', kind: 'box', beat: 'dfb.needs', root: 'c4' }, { rand: zero });
+    applyEdit(t.root, null, other.op as EditParams);
+    const foreign = `<div id="c5-eye"><span id="${other.ids[0]}"></span></div>`;
+    const ops = opsOf(compose(loadTalk(t.root), { intent: 'duplicate', html: foreign, root: 'c5' }, { rand: zero }));
+    expect(ops.map((o) => o.op)).toEqual(['pasteElement']);
+  });
+
+  it('checks duplicate params and that the result ids name the new elements', () => {
+    const check = buildParamCheckers['talk.compose'];
+    expect(check({ intent: 'duplicate', ids: ['c5-eye'], dx: 10, dy: 10, steps: false })).toEqual([]);
+    expect(check({ intent: 'duplicate', html: '<div></div>', root: 'c5' })).toEqual([]);
+    expect(check({ intent: 'duplicate', ids: ['c5-eye'], html: '<div></div>' })).toEqual(['params: a duplicate takes ids or html with a root']);
+    expect(check({ intent: 'duplicate', html: '<div></div>' })).toEqual(['params: a duplicate takes ids or html with a root']);
+    const r = compose(talk, { intent: 'duplicate', ids: ['c5-eye'] }, { rand: zero });
+    expect(buildResultCheckers['talk.compose']({ ...r, ids: ['c5-eye'] })).toEqual(['result.ids: expected the ids of the new elements']);
   });
 });

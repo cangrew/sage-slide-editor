@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClaudeBridge, type BridgeHost, type QueryFn, type QueryLike } from '../src/claude/bridge.ts';
+import { ClaudeBridge, SYSTEM_APPEND, type BridgeHost, type QueryFn, type QueryLike } from '../src/claude/bridge.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
-import { tempTalk } from './helpers.ts';
+import { REPO_ROOT, tempTalk } from './helpers.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
 const init = (): SDKMessage => ({ type: 'system', subtype: 'init', session_id: SID, model: 'claude-opus-5-5', skills: ['sage-talk:academic-talk-film'], tools: ['Read', 'mcp__talk__talk_frame'], mcp_servers: [{ name: 'talk', status: 'connected' }] } as unknown as SDKMessage);
@@ -99,7 +99,7 @@ describe('ClaudeBridge', () => {
     // The in-process server marks its tools always-loaded (not deferred behind ToolSearch).
     const server = o.mcpServers!.talk as unknown as { instance: { _registeredTools?: Record<string, { _meta?: Record<string, unknown> }> } };
     const reg = server.instance._registeredTools;
-    expect(Object.keys(reg ?? {})).toHaveLength(14);
+    expect(Object.keys(reg ?? {})).toHaveLength(22);
     for (const t of Object.values(reg ?? {})) expect(t._meta?.['anthropic/alwaysLoad']).toBe(true);
     // The session id from init is stored for the next open.
     expect(JSON.parse(fs.readFileSync(path.join(s.t.root, '.sage/session.json'), 'utf8')).sessionId).toBe(SID);
@@ -274,7 +274,7 @@ describe('ClaudeBridge', () => {
   it('serves the app tools: talk_goto and talk_frame move the canvas; talk_layout lists holds', async () => {
     const s = setup([]);
     const tools = s.bridge.toolHandlers;
-    expect([...tools.keys()]).toEqual(['talk_state', 'talk_layout', 'talk_goto', 'talk_frame', 'talk_insert_beat', 'talk_set_notes', 'talk_element', 'talk_insert_element', 'talk_theme_list', 'talk_theme_create', 'talk_theme_apply', 'talk_fonts_search', 'talk_fonts_add', 'talk_materials']);
+    expect([...tools.keys()]).toEqual(['talk_state', 'talk_layout', 'talk_goto', 'talk_frame', 'talk_insert_beat', 'talk_set_notes', 'talk_element', 'talk_insert_element', 'talk_delete_element', 'talk_builds', 'talk_cues', 'talk_edit', 'talk_compose', 'talk_theme_list', 'talk_theme_create', 'talk_theme_apply', 'talk_fonts_search', 'talk_fonts_add', 'talk_preset_list', 'talk_preset_get', 'talk_preset_save', 'talk_materials']);
     expect((await tools.get('talk_layout')!({})).content[0]!.text).toContain('1\t5\tline.title\tTitle');
     expect((await tools.get('talk_goto')!({ beat: 'title' })).content[0]!.text).toBe('The canvas is at t = 5 s (hold 1, line.title, "Title").');
     const frame = await tools.get('talk_frame')!({ beat: 'line.title', around: 0.5 });
@@ -290,3 +290,36 @@ describe('ClaudeBridge', () => {
   });
 });
 
+describe('tool docs drift guard', () => {
+  const skill = path.join(REPO_ROOT, 'skill/academic-talk-film');
+  const read = (rel: string) => fs.readFileSync(path.join(skill, rel), 'utf8');
+
+  it('SYSTEM_APPEND names every toolHandlers tool', () => {
+    const names = [...setup([]).bridge.toolHandlers.keys()];
+    expect(names.length).toBeGreaterThan(20);
+    expect(names.filter((n) => !new RegExp(`\\b${n}\\b`).test(SYSTEM_APPEND))).toEqual([]);
+  });
+
+  it('SYSTEM_APPEND scopes the literal-cue rule to existing rows and keeps new motion a hand Edit', () => {
+    expect(SYSTEM_APPEND).toMatch(/existing cue through the app/);
+    expect(SYSTEM_APPEND).toMatch(/write new motion, in beats\/\*\.js with Edit/);
+    expect(SYSTEM_APPEND).not.toMatch(/change only cues talk_cues marks literal/);
+  });
+
+  it('engine-api.md documents build starts and the tools\' exceptions', () => {
+    const api = read('references/engine-api.md');
+    expect(api).toContain('start?: beat | with | after');
+    expect(api).toContain('t required only for a beat start');
+    expect(api).toContain('copying an image in is its own step');
+    expect(api).toContain('by address it only lists them');
+    expect(api).toContain("unless it is the cut's last chapter");
+  });
+
+  it('SKILL.md links the references that mention talk_edit and talk_compose', () => {
+    const linked = [...new Set(read('SKILL.md').match(/references\/[\w-]+\.md/g) ?? [])];
+    expect(linked).toEqual(expect.arrayContaining(['references/engine-api.md', 'references/gotchas.md']));
+    for (const tool of ['talk_edit', 'talk_compose']) {
+      expect(linked.filter((f) => read(f).includes(tool)), tool).toEqual(expect.arrayContaining(['references/engine-api.md', 'references/gotchas.md']));
+    }
+  });
+});

@@ -192,6 +192,37 @@ left 12% back.
 `&cplist` append `<pre id="cplist">` ("n time label") · `&layout` append the layout JSON ·
 `&hide=sel,sel` hide elements · `?edit` open in the in-page text editor.
 
+## In the SAGE app: tools, builds and made
+
+Inside the app Claude edits through the GUI's own ops, written as Claude's (one undo step each;
+copying an image in is its own step):
+
+- `talk_element {id}` reads one element: its html, data-made, builds and the cues that animate it.
+- `talk_insert_element`, `talk_delete_element` and `talk_compose {intent: insert | delete |
+  duplicate}` add, remove or copy scene elements exactly as the GUI does (an insert fades in at
+  its beat and out where its chapter ends, unless it is the cut's last chapter; by id a delete
+  takes its build steps along, by address it only lists them; either lists the JS that still
+  names it).
+- `talk_edit {op, args}` applies one leaf op (`setText`, `setStyle`, `setAttr`, `setArrow`,
+  `deleteElement`, `reorderElement`, `insertElement`, `pasteElement`, `setHold`, `setBuilds`,
+  `setCue`, `deleteCue`, `insertCue`), or `batch {title, ops}` as one undo step. It refuses beat
+  structure (the beat tools do that) and presets.
+- `talk_builds {beat, action: get | set | add | remove}` reads and writes a beat's build steps.
+- `talk_cues {beat}` lists a beat's motion rows, each `literal`, `locked` (with why) or `build`.
+- `talk_preset_list`, `talk_preset_get` and `talk_preset_save` (the only way to save a preset, and
+  only to this talk).
+
+**Builds** are declarative steps in a beat's `"builds"` array in talk.json, next to its
+`beats/*.js` motion: `{sel, effect: in | out | show | hide, t?, start?: beat | with | after, dur?,
+ease?, stagger?, repeat?, params?}` (t required only for a beat start; `with` and `after` chain on
+the previous step), or a preset step `{sel, preset: "<id>", t?, start?, params?}` that the preset
+expands. The GUI's Timing pane
+writes them; change them with `talk_builds` or `talk_edit setBuilds`, which check every step first.
+
+**`data-made`** marks an element the GUI model made: `"app"` for the user's inserts and pastes,
+`"claude"` for yours (the tools set it; you never write it). Such elements, the builds and the
+presets are edited only through the tools (gotchas.md, "Who owns what in the app").
+
 ## talkc
 
 `talkc` is the SAGE talk editor's compiler (`scripts/talkc.sh` finds it).

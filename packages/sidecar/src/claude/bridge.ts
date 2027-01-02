@@ -23,7 +23,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AppGotoParams, AppGotoResult, AppStateResult, AskDecision, AskParams, AskResult, BuildResult, ClaudeInterruptResult,
-  ClaudeEffort, ClaudeNotificationName, ClaudeNotifications, ClaudeSendParams, ClaudeSendResult, EditParams, EditResult, LayoutResult,
+  ClaudeEffort, ClaudeNotificationName, ClaudeNotifications, ClaudeSendParams, ClaudeSendResult, AssetsAddParams, AssetsAddResult, EditParams, EditResult, LayoutResult,
 } from '../protocol.ts';
 import type { Log } from '../rpc.ts';
 import { locateBeat } from './beat-locator.ts';
@@ -34,6 +34,7 @@ import { PermissionStore, WRITE_TOOLS, decide, type Decision } from './policy.ts
 import { clearSession, loadSession, planResume, saveSession, type ResumePlan } from './session-store.ts';
 import { talkTools, type TalkTool, type ToolResult } from './tools.ts';
 import type { Themer } from '../themes/index.ts';
+import type { PresetLibrary } from '../presets/library.ts';
 import { Translator, summarize, type InitInfo } from './translate.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -47,7 +48,11 @@ export const SYSTEM_APPEND = [
   'You are the assistant pane of SAGE, a Mac app for editing, presenting and publishing Kevin Moran\'s animation-first research talk films.',
   'The working directory is a sage-talk/1 talk: talk.json (the spine: chapters, beats, holds, notes), scenes/*.html, beats/*.js (motion), lib/*.js, theme.css. build/ is generated.',
   'The user is watching the canvas while you work: every file you save is rebuilt and reloaded, and the canvas follows the beat you last edited.',
-  'Use the academic-talk-film skill for the format, style and voice. Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json). For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font.',
+  'Use the academic-talk-film skill for the format, style and voice (its references/engine-api.md lists the tools, builds and data-made; references/gotchas.md the ownership rules). Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json).',
+  'For scene elements and motion use the GUI\'s own ops, written as yours: talk_element reads one element (its html, builds and cues), talk_insert_element and talk_delete_element add or remove one, talk_compose inserts, deletes or duplicates scene elements as the GUI does, talk_edit applies one op or a batch (setText, setStyle, setAttr, setArrow, setBuilds, setCue and the rest it lists) as one undo step, talk_builds reads and changes a beat\'s build steps (preset steps included), and talk_cues lists a beat\'s motion rows, each literal, locked or build.',
+  'For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font. For animation presets use talk_preset_list and talk_preset_get (built-in, this talk\'s and the user\'s library), and talk_preset_save to add one to this talk (never to the library); a preset is saved only through talk_preset_save.',
+  'Ownership: elements with data-made="app" or data-made="claude", talk.json builds and presets belong to the GUI model, so change them only through these tools, never by hand-editing scene HTML or talk.json. To retime or change an existing cue through the app, use talk_edit setCue, deleteCue or insertCue on rows talk_cues marks literal; edit locked rows, and write new motion, in beats/*.js with Edit.',
+  'Each of your turns shows as a card in the pane: the user reviews what you changed there and can revert the whole turn from it.',
   'Do not start browsers, servers or headless Chrome yourself. Keep replies short; the user sees your tool calls.',
 ].join('\n');
 
@@ -56,13 +61,17 @@ export interface BridgeHost {
   /** Canonical talk folder. */
   root: string;
   /** talk.json, parsed (materials, chapters). */
-  spine(): Promise<{ materials?: Record<string, string>; chapters?: { id: string; scene?: string; motion?: string; beats?: { id: string }[] }[] }>;
+  spine(): Promise<{ materials?: Record<string, string>; chapters?: { id: string; scene?: string; motion?: string; beats?: { id: string }[] }[]; presets?: unknown }>;
   layout(): Promise<LayoutResult>;
   build(): Promise<BuildResult>;
   /** The sidecar's talk.edit, labelled as Claude's write (the spine tools). */
   edit?(p: EditParams): Promise<EditResult>;
+  /** The checked assets.add, writing as Claude (talk_compose). */
+  addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts (talk_theme_*, talk_fonts_*). */
   themer?: Themer;
+  /** Preset reads (talk_preset_list, talk_preset_get); talk_preset_save writes through edit. */
+  presets?: Pick<PresetLibrary, 'list' | 'get'>;
   expectWrite(rel: string, content: string | null, author: 'claude'): void;
   notify<N extends ClaudeNotificationName>(method: N, params: ClaudeNotifications[N]): void;
   /** sidecar -> app request (app.ask, app.state, app.goto). */
@@ -164,7 +173,9 @@ export class ClaudeBridge {
       materials: () => this.materials,
       spine: () => host.spine(),
       ...(host.edit ? { edit: (p: EditParams) => host.edit!(p) } : {}),
+      ...(host.addAsset ? { addAsset: (p: AssetsAddParams) => host.addAsset!(p) } : {}),
       ...(host.themer ? { themer: host.themer } : {}),
+      ...(host.presets ? { presets: host.presets } : {}),
       app: {
         state: () => this.appRequest<AppStateResult>('app.state', {}),
         goto: (p: AppGotoParams) => this.appRequest<AppGotoResult>('app.goto', p),

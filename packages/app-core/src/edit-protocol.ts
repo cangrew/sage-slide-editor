@@ -25,20 +25,31 @@ export type BeatProps = W.EditOps['setBeat']['props'];
 export type ChapterProps = W.EditOps['setChapter']['props'];
 /** setAttr's value: a string, a bare attribute (true), or removal (null). */
 export type AttrValue = W.EditOps['setAttr']['value'];
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = W.StackTo;
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
+  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
 export const MAX_BATCH_OPS = 200;
+/** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
+export const MAX_PASTE_HTML = 256 * 1024;
+export const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
+/** A JSON object kept exactly as received; z.record would rebuild it and silently drop an own __proto__ key. */
+const presetDocSchema = z.custom<Record<string, unknown>>(
+  (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__'),
+  'a preset object without a __proto__ key',
+);
 const styleValue = z.union([z.number(), z.string()]);
+const stackTo = z.union([z.enum(['front', 'back', 'forward', 'backward']), z.object({ index: z.number().int().min(0) })]) satisfies z.ZodType<StackTo>;
 const arrowPoint = z.object({ x: z.number(), y: z.number() });
 const arrowHead = z.enum(['end', 'both', 'none']);
 const arrowWidth = z.number().min(1).max(24);
@@ -47,16 +58,37 @@ export const styleArgsSchema = z.object({
   left: settable(styleValue), top: settable(styleValue), width: settable(styleValue), height: settable(styleValue),
   fontSize: settable(styleValue), color: settable(str), textAlign: settable(str), fontWeight: settable(styleValue),
   fontStyle: settable(str), fontFamily: settable(str), textDecoration: settable(str), position: settable(str),
+  background: settable(str), borderColor: settable(str), borderWidth: settable(styleValue), borderStyle: settable(str),
+  borderRadius: settable(styleValue), opacity: settable(styleValue), zIndex: settable(styleValue),
 }) satisfies z.ZodType<StyleArgs>;
+
+/** Keys the sidecar refuses. zod's record silently drops __proto__, so check the raw input first. */
+const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
+/** Cue options under identifier keys, refusing prototype keys; `value` is the allowed value union. */
+const optsOf = <V extends z.ZodType>(value: V) => z.unknown()
+  .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
+  .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), value));
+const cueOpts = optsOf(z.union([z.number(), str, z.boolean(), z.null()]));
+
+/** core CUE_OPTIONS' methods, the calls insertCue may write (the test pins this to core). */
+export const CUE_METHODS: readonly string[] = ['anim', 'in', 'out', 'show', 'hide', 'tween', 'count', 'type', 'words', 'draw'];
+/** insertCue's option values: literals only, so no null (there is no key to remove). */
+const newCueOpts = optsOf(z.union([z.number(), str, z.boolean()]));
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
+/** A cue's CueKey, shared by setCue and deleteCue. */
+const cueKey = z.object({ method: str, sel: str.nullable(), nth: z.number().int().nonnegative(), text: str });
+
 /** A batch step: any op but batch, so zod refuses a nested batch. */
+
 export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
+  op('deleteElement', z.object({ id: str, scene: opt(str) })),
+  op('reorderElement', z.object({ id: str, to: stackTo, scene: opt(str) })),
   op('setArrow', z.object({
     id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
   })),
@@ -71,11 +103,30 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
   // Steps keep every key; the sidecar checks their shape (checkBuildStep).
   op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
+  // The document passes through as received (no rebuild, so an own __proto__ key is refused, not dropped); core setPreset checks it.
+  op('setPreset', z.object({ id: str, preset: presetDocSchema.nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
+  })),
+  op('pasteElement', z.object({ id: str, root: str, html: pasteHtml, dx: z.number(), dy: z.number(), made: opt(z.enum(['app', 'claude'])) })),
+  op('setCue', z.object({
+    ref: str,
+    key: cueKey,
+    set: z.object({
+      t: opt(z.number()), dur: opt(z.number()), method: opt(str),
+      opts: opt(cueOpts),
+    }),
+  })),
+  op('deleteCue', z.object({ ref: str, key: cueKey })),
+  op('insertCue', z.object({
+    ref: str,
+    cue: z.object({
+      method: str.refine((m) => CUE_METHODS.includes(m), 'not a CUE_OPTIONS method'), sel: str.nullable(), t: z.number(),
+      dur: opt(z.number()), opts: opt(newCueOpts),
+    }),
   })),
   op('insertElement', z.object({
     kind: z.enum(['text', 'box', 'ellipse', 'image', 'arrow']), root: str, id: str.regex(/^[^\s>]+$/),
@@ -137,7 +188,9 @@ export function styleTitle(s: StyleArgs): string {
   if (has(s, 'left') || has(s, 'top')) return 'Move';
   const names: [keyof StyleArgs, string][] = [
     ['fontFamily', 'Font'], ['color', 'Text Color'], ['textAlign', 'Alignment'], ['fontWeight', 'Bold'],
-    ['fontStyle', 'Italic'], ['textDecoration', 'Underline'],
+    ['fontStyle', 'Italic'], ['textDecoration', 'Underline'], ['background', 'Fill'], ['borderColor', 'Border'],
+    ['borderWidth', 'Border'], ['borderStyle', 'Border'], ['borderRadius', 'Corner Radius'], ['opacity', 'Opacity'],
+    ['zIndex', 'Arrange'],
   ];
   return names.find(([k]) => has(s, k))?.[1] ?? 'Style';
 }
@@ -153,15 +206,22 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, setArrow, insertElement) edits or creates: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement) edits or creates, an id or an address; pasteElement's new id. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'insertElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' || e.op === 'insertElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
+  setPreset: 'Animation Preset', stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
+  deleteCue: 'Delete Animation', insertCue: 'Add Animation', pasteElement: 'Paste', insertElement: 'Insert',
+};
+
+/** A setCue that changes only t or dur (at least one of them). */
+const isRetime = (set: EditArgs<'setCue'>['set']) => {
+  const fields = Object.keys(set);
+  return fields.length > 0 && fields.every((f) => f === 't' || f === 'dur');
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
@@ -169,6 +229,7 @@ export function editOpTitle(e: EditOp): string {
   if (e.op === 'setStyle') return styleTitle(e.args.style);
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
   if (e.op === 'batch') return e.args.title;
+  if (e.op === 'setCue' && isRetime(e.args.set)) return 'Retime Animation';
   return TITLES[e.op];
 }
 
