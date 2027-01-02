@@ -110,6 +110,16 @@ describe('skill v2 files', () => {
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
   });
 
+  it('describes literal cues: what the GUI rewrites and what it locks', () => {
+    const api = read('references/engine-api.md');
+    const motion = api.slice(api.indexOf('## Registering motion'), api.indexOf('### B methods'));
+    expect(motion).toContain('### Literal cues and the GUI');
+    for (const s of ['`t`', '`dur`', 'options', 'deletes', 'appends', 'only literal values']) expect(motion, s).toContain(s);
+    const gotchas = read('references/gotchas.md');
+    expect(gotchas).toContain('**Motion the person may tune is a direct call with literal arguments.**');
+    for (const s of ['loop', 'helper', 'conditional', 'computed']) expect(gotchas, s).toContain(s);
+  });
+
   it('keeps v1 available under legacy/', () => {
     for (const p of ['references/legacy/example-index.html', 'references/legacy/example-plan.md', 'references/legacy/engine-api-v1.md',
       'scripts/legacy/new-talk.sh', 'scripts/legacy/cplist.sh', 'scripts/legacy/shoot.sh', 'scripts/legacy/shift-times.py',

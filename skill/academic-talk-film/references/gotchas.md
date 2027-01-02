@@ -48,6 +48,15 @@ about anything else); the public build inlines what scenes and the theme referen
 script (`record-script-failed`, a blank or half-built film). Copy a starter helper only with
 the markup it expects, and list lib files in dependency order (`codepane.js` before `term.js`).
 
+**Motion the person may tune is a direct call with literal arguments.** The app's cue rows
+edit only `B.<method>(sel, t, …)` written straight in the registration with literal times and
+options. A call inside a loop or a conditional, a lib helper (`B.lib.device.press(B, 1.6)`),
+an absolute `B.T` call, and a call with a computed value (`t0 + 0.2`, `{ y: dy }`) are locked
+in the GUI: the person sees the row but must ask Claude to change it, and the GUI deletes only
+the computed ones. Unroll a short loop into direct calls and inline constants where the person
+may want to nudge a time; keep helpers and loops for motion that is genuinely generated (a
+heat map filling cell by cell, a terminal typing lines).
+
 **`B.at` and `B.T` are escape hatches** (absolute times). They bypass hold seeding and the
 ghost checks; keep them inside helpers that genuinely need the absolute clock.
 

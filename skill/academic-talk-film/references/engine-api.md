@@ -80,6 +80,23 @@ Talk.beat('phone.layout', (B) => { … });
 Beats with no registration are pure holds (an info diagnostic). A registration the spine does
 not list is a warning and never runs.
 
+### Literal cues and the GUI
+
+The SAGE app lists every motion call of a beat as a cue row, and the person tunes a direct call
+(`B.in(…)`, `B.out(…)`, `B.count(…)` and the other B methods, called straight in the
+registration) in place. Its edits touch only literal tokens or whole lines:
+
+- it rewrites a literal `t`, `dur`, positional ease or key in the options object (`y`, `blur`,
+  `stagger`, …), and swaps a method within its family (`in`, `out`, `words`; `show`, `hide`);
+- it deletes a whole call statement, and appends a new direct call as the last statement of the
+  registration (adding the registration when the beat has none);
+- it writes only literal values: numbers, strings and booleans, never an expression, a variable
+  or a helper call.
+
+Comments, formatting and every other line stay as you wrote them. A row that is not a direct
+call with literal arguments is locked in the GUI (see `references/gotchas.md`); the person asks
+Claude to change it.
+
 ### B methods (t = seconds from the beat's start)
 
 | Call | What it does |
