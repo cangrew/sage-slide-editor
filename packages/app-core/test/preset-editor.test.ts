@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { KEYFRAME_PROPS, parsePreset } from '../../core/src/presets/schema.ts';
+import * as AppCore from '../src/index.ts';
 import * as E from '../src/preset-editor.ts';
 import { getResultSchema, type Preset } from '../src/preset-protocol.ts';
 import { fixtureJSON, rpcDir } from './support/fixtures.ts';
@@ -17,6 +18,8 @@ describe('preset editor drafts', () => {
     expect(E.setMeta(a, { name: 'Zoom' }).key).toBe(a.key);
   });
 
+  it('is exported from the app-core barrel', () => expect(AppCore.openDraft).toBe(E.openDraft));
+
   it('round-trips a preset unchanged', () => {
     expect(E.toDoc(E.openDraft(flyIn()))).toStrictEqual(flyIn());
   });
@@ -25,6 +28,16 @@ describe('preset editor drafts', () => {
     const doc = flyIn();
     E.setKeyframeValue(E.setMeta(E.openDraft(doc), { dur: 2 }), 0, 0, 'opacity', 0.5);
     expect(doc).toStrictEqual(flyIn());
+  });
+
+  it('does not keep the caller objects it is given', () => {
+    const kf: E.Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
+    const param = { type: 'enum' as const, default: 'a', values: { a: { x: 1 } } };
+    const a = E.setParam(E.updateCall(E.openDraft(flyIn()), 0, { kf }), 'e', param);
+    kf[1]!.opacity = 9;
+    param.values.a.x = 9;
+    expect(a.doc.calls[0]!.kf[1]).toEqual({ opacity: 1 });
+    expect(a.doc.params['e']).toMatchObject({ values: { a: { x: 1 } } });
   });
 });
 
@@ -79,6 +92,11 @@ describe('preset editor operations', () => {
     expect(() => E.setKeyframeValue(d(), 0, 0, 'transform', 'scale(2)')).toThrow(/not an animatable property/);
     expect(() => E.removeKeyframe(E.removeKeyframe(d(), 0, 0), 0, 0)).toThrow(/at least one keyframe/);
     expect(() => E.addKeyframe(d(), 0, 9)).toThrow(/no keyframe slot 9/);
+    expect(() => E.setKeyframeValue(d(), 0, 0, 'offset', 'abc')).toThrow(/offset must be a number/);
+    const bad = { transform: 'scale(2)' } as E.Keyframe;
+    expect(() => E.addKeyframe(d(), 0, 0, bad)).toThrow(/not an animatable property/);
+    expect(() => E.addCall(d(), { ...E.NEW_CALL, kf: [bad] })).toThrow(/not an animatable property/);
+    expect(() => E.updateCall(d(), 0, { kf: [bad] })).toThrow(/not an animatable property/);
   });
 });
 
