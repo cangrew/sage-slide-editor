@@ -351,9 +351,14 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`
   added or `talk_set_notes` changed (or the beat `talk_goto` and `talk_frame` moved to): the canvas
   follows edits unless the user pinned the canvas.
-- `talk_insert_beat`, `talk_set_notes` and `talk_preset_save` write through `talk.edit` labelled
-  as Claude's, so their `talk.changed` has `source: 'claude'`. A `talk_preset_save` row names no
-  beat.
+- The write tools (`talk_insert_beat`, `talk_set_notes`, `talk_insert_element`,
+  `talk_delete_element`, `talk_compose`, `talk_edit`, `talk_builds`, `talk_preset_save`) write
+  through `talk.edit` labelled as Claude's, so their `talk.changed` has `source: 'claude'`. A
+  `talk_preset_save` row names no beat.
+- The system prompt (`SYSTEM_APPEND` in `claude/bridge.ts`) names every app tool, and the bundled
+  academic-talk-film skill documents them (`references/engine-api.md`, `references/gotchas.md`);
+  `claude-bridge.test.ts` fails when the prompt misses a tool or when the references SKILL.md
+  links stop naming `talk_edit` and `talk_compose`.
 - `cost` is this request's spend; `totalCost` is the conversation's spend since the sidecar
   started. `contextTokens` is the context size of the request's last model call.
 - `error.kind: 'budget'` is the SDK's `error_max_budget_usd`: the request hit `maxBudgetUsd`

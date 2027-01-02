@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClaudeBridge, type BridgeHost, type QueryFn, type QueryLike } from '../src/claude/bridge.ts';
+import { ClaudeBridge, SYSTEM_APPEND, type BridgeHost, type QueryFn, type QueryLike } from '../src/claude/bridge.ts';
 import type { FrameRenderer } from '../src/claude/frames.ts';
-import { tempTalk } from './helpers.ts';
+import { REPO_ROOT, tempTalk } from './helpers.ts';
 
 const SID = '11111111-2222-3333-4444-555555555555';
 const init = (): SDKMessage => ({ type: 'system', subtype: 'init', session_id: SID, model: 'claude-opus-5-5', skills: ['sage-talk:academic-talk-film'], tools: ['Read', 'mcp__talk__talk_frame'], mcp_servers: [{ name: 'talk', status: 'connected' }] } as unknown as SDKMessage);
@@ -290,3 +290,21 @@ describe('ClaudeBridge', () => {
   });
 });
 
+describe('tool docs drift guard', () => {
+  const skill = path.join(REPO_ROOT, 'skill/academic-talk-film');
+  const read = (rel: string) => fs.readFileSync(path.join(skill, rel), 'utf8');
+
+  it('SYSTEM_APPEND names every toolHandlers tool', () => {
+    const names = [...setup([]).bridge.toolHandlers.keys()];
+    expect(names.length).toBeGreaterThan(20);
+    expect(names.filter((n) => !new RegExp(`\\b${n}\\b`).test(SYSTEM_APPEND))).toEqual([]);
+  });
+
+  it('SKILL.md links the references that mention talk_edit and talk_compose', () => {
+    const linked = [...new Set(read('SKILL.md').match(/references\/[\w-]+\.md/g) ?? [])];
+    expect(linked).toEqual(expect.arrayContaining(['references/engine-api.md', 'references/gotchas.md']));
+    for (const tool of ['talk_edit', 'talk_compose']) {
+      expect(linked.filter((f) => read(f).includes(tool)), tool).toEqual(expect.arrayContaining(['references/engine-api.md', 'references/gotchas.md']));
+    }
+  });
+});

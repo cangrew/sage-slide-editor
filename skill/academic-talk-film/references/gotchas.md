@@ -60,6 +60,17 @@ brought back with `B.in`.
 same pane, merge the two beats (move the motion into one registration, keep one spine entry,
 merge the notes) rather than deleting the motion with the beat.
 
+**Who owns what in the app.** Elements with `data-made="app"` or `data-made="claude"`, the
+talk.json `builds` and the talk's presets belong to the GUI model: the canvas, the Timing pane
+and the undo stack track them. Change them only through `talk_edit`, `talk_compose` and the
+element tools, `talk_builds`, and `talk_preset_save`, never by hand-editing the scene or
+talk.json; a hand edit drops the undo step and can desynchronise the pane.
+
+**Only literal cues are editable through the app.** `talk_cues` marks each JS row `literal` (its
+listed fields can change with `talk_edit setCue`, `deleteCue` or `insertCue`) or `locked` (a
+loop, conditional, helper, absolute or computed call). A locked row is edited in `beats/*.js`
+by hand with Edit; a `build` row is a talk.json step, changed with `talk_builds`.
+
 ## Rendering
 
 **Stray text outside its pane.** A `.scene` is full-stage; an absolutely positioned child with
