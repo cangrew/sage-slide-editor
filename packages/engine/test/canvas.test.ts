@@ -1104,19 +1104,25 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
-  it('noSnapKey held during a set drag leaves the union box unsnapped', async () => {
+  it('noSnapKey held from the press drags the set unsnapped, even when it is Ctrl', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
-    await p.evaluate(() => { (window as any).SageCanvas.opts.noSnapKey = 'ctrlKey'; });
+    await p.evaluate(() => { (window as any).SageCanvas.opts.noSnapKey = 'ctrlKey'; }); // the Linux app's key
+    const ctrlDrag = async (x: number, y: number, dx: number) => {
+      const from = await at(p, x, y), to = await at(p, x + dx, y + 10);
+      await p.keyboard.down('Control');
+      await p.mouse.move(from.x, from.y);
+      await p.mouse.down();
+      await p.mouse.move(to.x, to.y, { steps: 4 });
+      await p.mouse.up();
+      await p.keyboard.up('Control');
+    };
     await C(p, 'selectMany', ['a', 'b']);
     await msgs(p);
-    const from = await at(p, 150, 150), to = await at(p, 247, 160);
-    await p.mouse.move(from.x, from.y);
-    await p.mouse.down(); // a Ctrl press would toggle, so Ctrl goes down once the drag is under way
-    await p.keyboard.down('Control');
-    await p.mouse.move(to.x, to.y, { steps: 4 });
-    await p.mouse.up();
-    await p.keyboard.up('Control');
+    await ctrlDrag(150, 150, 97); // on the primary: union right edge 997 stays 3 px short of 1000
     expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 197, top: 110 }, { id: 'b', left: 697, top: 410 }] }]);
+    await ctrlDrag(750, 450, 3); // on another member: the set still moves as one
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 200, top: 120 }, { id: 'b', left: 700, top: 420 }] }]);
+    expect(await C(p, 'items')).toHaveLength(2);
     await p.close();
   });
 
@@ -1136,7 +1142,7 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
-  it('nudges a set member under a scaled ancestor by the same stage px', async () => {
+  it('nudges and drags a set member under a scaled ancestor by the same stage px', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await p.evaluate(() => {
       const cam = document.createElement('div'); // a camera: every CSS px inside it is 2 stage px
@@ -1151,6 +1157,15 @@ describe('multi-selection (opts.build)', () => {
     await p.keyboard.press('ArrowDown');
     await p.waitForTimeout(1200);
     expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 130, top: 101 }, { id: 'b', left: 615, top: 401 }] }]);
+    const from = await at(p, 150, 150); // a drag: #b moves by half the stage delta too
+    await p.keyboard.down('Meta');
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 190, 170);
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    await p.mouse.up();
+    await p.keyboard.up('Meta');
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 170, top: 121 }, { id: 'b', left: 635, top: 411 }] }]);
     await p.close();
   });
 

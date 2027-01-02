@@ -785,8 +785,10 @@
       const key = this.keyOf(hit.el);
       // (opts.build) Shift or Ctrl: a click toggles the object in the set; a drag selects and moves it
       const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
-      // a press on a member of the set drags the whole set
-      const group = !toggle && !!key && this.set.includes(this.memberOf(key));
+      // a press on a member of the set drags the whole set; so does Ctrl when it is noSnapKey
+      // too (a click still toggles)
+      const inSet = !!key && this.set.includes(this.memberOf(key));
+      const group = inSet && (!toggle || (e.ctrlKey && this.opts.noSnapKey === 'ctrlKey'));
       if (key !== this.sel && !toggle && !group) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, { ...hit, toggle, group });
     },
@@ -852,7 +854,7 @@
       if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
-      if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
+      if (d.toggle && !d.members && (this.keyOf(d.el) !== this.sel || this.set.length)) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
