@@ -10,6 +10,7 @@ import { BuildController, IMAGE_TOOL_STATUS, NEW_TEXT, NO_BEAT_STATUS } from '..
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import { NO_SCENE_STATUS } from '../src/main/canvas/editing-controller.ts';
 import { insertMenu, insertMenuKey } from '../src/main/build/menu.ts';
+import { routePlace } from '../src/main/build/install.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { toolCommand } from '../src/shared/commands/layout.ts';
 import type { CanvasToolKind } from '@sage/app-core/inspector-canvas';
@@ -169,6 +170,22 @@ describe('BuildController.placeArrow', () => {
     expect(await b.ctl.placeArrow('s1', ENDS)).toBe(false);
     expect(b.store.state.status).toBe(NO_BEAT_STATUS);
     expect(b.composed).toEqual([]);
+  });
+});
+
+describe('routePlace', () => {
+  it('sends an arrow draw to placeArrow and a box draw to placeAt', async () => {
+    const calls: unknown[] = [];
+    const build = {
+      placeArrow: async (root: string, ends: unknown) => { calls.push(['arrow', root, ends]); return true; },
+      placeAt: async (kind: string, root: string, box: unknown) => { calls.push(['at', kind, root, box]); return true; },
+    };
+    await routePlace(build, { type: 'place', tool: 'arrow', root: 's1', ...ENDS });
+    await routePlace(build, { type: 'place', tool: 'box', root: 's2', box: BOX });
+    expect(calls).toEqual([
+      ['arrow', 's1', { type: 'place', tool: 'arrow', root: 's1', ...ENDS }],
+      ['at', 'box', 's2', BOX],
+    ]);
   });
 });
 

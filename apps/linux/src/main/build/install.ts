@@ -2,6 +2,7 @@
 // Delete). The Insert menu is build/menu.ts; the toolbar arrives with a later build step.
 import { compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
+import type { PlaceMessage } from '../canvas/editing-controller.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
 import { BuildController } from './controller.ts';
 
@@ -12,6 +13,11 @@ export function buildFeature(app: App): BuildController {
   const f = features.get(app);
   if (!f) throw new Error('the build feature is not installed');
   return f;
+}
+
+/** Sends a finished draw to the arrow path (tail and head) or the box path. */
+export function routePlace(build: Pick<BuildController, 'placeArrow' | 'placeAt'>, p: PlaceMessage): Promise<boolean> {
+  return p.tool === 'arrow' ? build.placeArrow(p.root, p) : build.placeAt(p.tool, p.root, p.box);
 }
 
 export function installBuild(app: App): void {
@@ -35,7 +41,7 @@ export function installBuild(app: App): void {
   });
   features.set(app, build);
   app.editing.onDelete((ids) => { void build.delete(ids); });
-  app.editing.onPlace((p) => { void (p.tool === 'arrow' ? build.placeArrow(p.root, p) : build.placeAt(p.tool, p.root, p.box)); });
+  app.editing.onPlace((p) => { void routePlace(build, p); });
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })

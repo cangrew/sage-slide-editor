@@ -5,7 +5,7 @@
 // for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import type { CanvasPlaceBox, CanvasPlaceEnds, CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import type { CanvasBoxToolKind, CanvasPlaceBox, CanvasPlaceEnds } from '@sage/app-core/inspector-canvas';
 import { selectedBeat, selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
@@ -112,7 +112,7 @@ export class BuildController {
    * Inserts `kind` where the armed tool drew it, in scene `root` at the selected hold's beat, as one
    * undo step. A zero box (a click) asks talk.compose for the kind's default size centred there.
    */
-  async placeAt(kind: CanvasToolKind, root: string, box: CanvasPlaceBox): Promise<boolean> {
+  async placeAt(kind: CanvasBoxToolKind, root: string, box: CanvasPlaceBox): Promise<boolean> {
     if (!this.ready()) return false;
     // An image needs a src, which only the Insert Image file dialog picks so far.
     if (kind === 'image') return this.refuse(IMAGE_TOOL_STATUS);
