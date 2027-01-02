@@ -7,6 +7,7 @@ export interface AppDirs {
   appSupport: string;
   caches: string;
   themeLibrary: string;
+  presetLibrary: string;
   fontCache: string;
   browsers: string;
 }
@@ -20,6 +21,7 @@ export function appDirs(env: Env, home: string, platform: NodeJS.Platform = proc
     appSupport,
     caches: d.caches,
     themeLibrary: env['SAGE_THEME_LIBRARY'] || d.themeLibrary,
+    presetLibrary: env['SAGE_PRESET_LIBRARY'] || d.presetLibrary,
     fontCache: env['SAGE_FONT_CACHE'] || `${d.caches}/fonts`,
     browsers: env['PLAYWRIGHT_BROWSERS_PATH'] || `${appSupport}/ms-playwright`,
   };
@@ -34,6 +36,7 @@ export function sidecarEnvironment(env: Env, dirs: AppDirs, bundled: boolean): R
   delete out['NODE_OPTIONS'];
   out['SAGE_APP_SUPPORT'] = dirs.appSupport;
   out['SAGE_THEME_LIBRARY'] = dirs.themeLibrary;
+  out['SAGE_PRESET_LIBRARY'] = dirs.presetLibrary;
   out['SAGE_FONT_CACHE'] = dirs.fontCache;
   // In development the repository's tests use Playwright's default cache; only the packaged
   // app downloads into its own folder.
