@@ -85,6 +85,21 @@ describe('preset editor operations', () => {
     expect(() => E.addCall(d(), { ...E.NEW_CALL, kf: [bad] })).toThrow(/not an animatable property/);
     expect(() => E.updateCall(d(), 0, { kf: [bad] })).toThrow(/not an animatable property/);
   });
+
+  it('refuses edits that break a required member or keyframe rule', () => {
+    const noKf = { kf: undefined } as unknown as E.CallChanges;
+    expect(() => E.updateCall(d(), 0, noKf)).toThrow(E.PresetEditError);
+    expect(() => E.updateCall(d(), 0, { kf: [] })).toThrow(/at least one keyframe/);
+    expect(() => E.addCall(d(), { ...E.NEW_CALL, kf: [] })).toThrow(/at least one keyframe/);
+    expect(() => E.setKeyframeValue(d(), 0, 0, 'offset', 'x')).toThrow(/offset must be a number/);
+    expect(() => E.addKeyframe(d(), 0, 0, { offset: 'x' } as unknown as E.Keyframe)).toThrow(/offset must be a number/);
+  });
+
+  it('setMeta changes only meta members', () => {
+    const sneaky = { name: 'Rise', calls: [], id: 'x' } as Partial<Pick<Preset, 'name'>>;
+    const doc = E.toDoc(E.setMeta(d(), sneaky));
+    expect(doc).toStrictEqual({ ...flyIn(), name: 'Rise' });
+  });
 });
 
 describe('the keyframe whitelist', () => {

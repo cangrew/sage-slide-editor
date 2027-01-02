@@ -37,9 +37,12 @@ function defined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
-/** Name, category and dur can be replaced; description can also be cleared with undefined. */
+const META_KEYS = ['name', 'category', 'dur', 'description'] as const;
+
+/** Name, category and dur can be replaced; description can also be cleared with undefined. Other members are ignored. */
 export function setMeta(draft: PresetDraft, changes: Partial<Meta>): PresetDraft {
-  return withDoc(draft, defined({ ...draft.doc, ...changes }) as Preset);
+  const meta = Object.fromEntries(META_KEYS.filter((k) => Object.hasOwn(changes, k)).map((k) => [k, changes[k]]));
+  return withDoc(draft, defined({ ...draft.doc, ...meta }) as Preset);
 }
 
 export function setParam(draft: PresetDraft, name: string, param: Param): PresetDraft {
@@ -56,11 +59,17 @@ function checkIndex(length: number, i: number, what: string): void {
   if (!Number.isInteger(i) || i < 0 || i >= length) throw new PresetEditError(`no ${what} ${i}`);
 }
 
-/** Copies keyframes entering the draft, refusing properties outside the whitelist. */
-function checkedKeyframes(list: readonly Keyframe[]): Keyframe[] {
-  for (const p of list.flatMap((kf) => Object.keys(kf))) {
+function checkKeyframe(kf: Keyframe): void {
+  for (const p of Object.keys(kf)) {
     if (!isKeyframeProp(p)) throw new PresetEditError(`"${p}" is not an animatable property`);
   }
+  if (kf.offset !== undefined && typeof kf.offset !== 'number') throw new PresetEditError('offset must be a number');
+}
+
+/** Copies a non-empty keyframe list entering the draft, refusing properties outside the whitelist. */
+function checkedKeyframes(list: readonly Keyframe[]): Keyframe[] {
+  if (list.length === 0) throw new PresetEditError('a call needs at least one keyframe');
+  list.forEach(checkKeyframe);
   return list.map((kf) => defined({ ...kf }));
 }
 
@@ -70,11 +79,16 @@ export function addCall(draft: PresetDraft, call: Call = NEW_CALL): PresetDraft 
   return withCalls(draft, [...draft.doc.calls, { ...structuredClone(call), kf: checkedKeyframes(call.kf) }]);
 }
 
-/** Members to replace; undefined clears one (the sidecar rejects a cleared required member). */
-export type CallChanges = { [K in keyof Call]?: Call[K] | undefined };
+type OptionalCallKey = { [K in keyof Call]-?: object extends Pick<Call, K> ? K : never }[keyof Call];
+const REQUIRED_CALL_KEYS = ['fn', 'at', 'dur', 'kf'] as const satisfies readonly Exclude<keyof Call, OptionalCallKey>[];
+
+/** Members to replace; undefined clears an optional one. Required members can only be replaced. */
+export type CallChanges = Partial<Omit<Call, OptionalCallKey>> & { [K in OptionalCallKey]?: Call[K] | undefined };
 
 export function updateCall(draft: PresetDraft, i: number, changes: CallChanges): PresetDraft {
   checkIndex(draft.doc.calls.length, i, 'call');
+  const cleared = REQUIRED_CALL_KEYS.find((k) => Object.hasOwn(changes, k) && changes[k] === undefined);
+  if (cleared) throw new PresetEditError(`a call needs "${cleared}"`);
   const copy = { ...structuredClone(changes), ...(changes.kf && { kf: checkedKeyframes(changes.kf) }) };
   return withCalls(draft, draft.doc.calls.map((c, n) => (n === i ? defined({ ...c, ...copy }) as Call : c)));
 }
@@ -108,10 +122,9 @@ export function addKeyframe(draft: PresetDraft, c: number, at: number, kf: Keyfr
 export function setKeyframeValue(
   draft: PresetDraft, c: number, k: number, prop: string, value: number | string | undefined,
 ): PresetDraft {
-  if (!isKeyframeProp(prop)) throw new PresetEditError(`"${prop}" is not an animatable property`);
   return withKeyframes(draft, c, (list) => {
     checkIndex(list.length, k, 'keyframe');
-    return list.map((kf, n) => (n === k ? defined({ ...kf, [prop]: value }) : kf));
+    return list.map((kf, n) => (n === k ? checkedKeyframes([{ ...kf, [prop]: value }])[0]! : kf));
   });
 }
 
