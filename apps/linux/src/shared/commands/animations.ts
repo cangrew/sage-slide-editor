@@ -49,4 +49,11 @@ export const animationsCommands = [
     params: newParams.optional(), dur: seconds.optional(), loop: z.boolean().optional(),
   }),
   cmd('anim.previewStop'),
+  // The personal library (B6.9): the main process owns the files; the sidecar sees only text.
+  cmd('preset.saveToLibrary', { id, scope: z.enum(['builtin', 'talk']), replace: z.boolean().optional() }),
+  cmd('preset.copyToTalk', { id, scope: z.enum(['builtin', 'library']) }),
+  // Refused for anything but a library preset.
+  cmd('preset.delete', { id, scope: z.enum(['builtin', 'library', 'talk']) }),
+  cmd('preset.export', { id, scope: z.enum(['builtin', 'library', 'talk']) }),
+  cmd('presets.import'),
 ] as const;

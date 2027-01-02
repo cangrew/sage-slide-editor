@@ -3,9 +3,12 @@
 // presetService on talk open and sidecar restart and cleared on talk close or a read-only film.
 import { describeEditError } from '@sage/app-core/fonts';
 import { presetService, type PresetSummary } from '@sage/app-core/preset-protocol';
+import { shell } from 'electron';
 import type { App } from '../app.ts';
 import type { PresetCardView } from '../../shared/state/animations.ts';
 import { installAnimationEdits, installAnimationPreview } from './animations-controller.ts';
+import { electronPresetDialogs } from './dialogs.ts';
+import { installPresetLibrary } from './library-controller.ts';
 
 export function installAnimations(app: App): void {
   const { store } = app;
@@ -25,6 +28,10 @@ export function installAnimations(app: App): void {
     .on('animations.select', (m) => store.patch('animations', { selectedId: m.id }));
   installAnimationEdits(app);
   installAnimationPreview(app);
+  installPresetLibrary(app, {
+    dialogs: electronPresetDialogs(() => app.window), libraryDir: () => app.dirs.presetLibrary,
+    trash: (path) => shell.trashItem(path), reload: () => catalog.load(),
+  });
 }
 
 const card = (p: PresetSummary): PresetCardView => ({
