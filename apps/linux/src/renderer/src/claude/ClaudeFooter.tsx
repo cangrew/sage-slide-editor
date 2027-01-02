@@ -1,11 +1,12 @@
 // The Claude pane's footer (ClaudePane.swift footer): last and session cost, context tokens,
-// and the model and effort the next message runs with.
+// the model and effort the next message runs with, and the context chip it carries.
 import { EFFORTS, MODELS, effortLabel, isModel, modelDetail, modelLabel, type Effort } from '@sage/app-core/claude-protocol';
 import { tokens, usd } from '@sage/app-core/claude-format';
 import { send } from '../store.ts';
 import type { ClaudeState } from '../../../shared/state/claude.ts';
 import { Icon } from './Icon.tsx';
-import { EFFORT_HELP, modelHelp } from './pane-text.ts';
+import { EFFORT_HELP, contextChipHelp, modelHelp } from './pane-text.ts';
+import { ContextChip } from './Transcript.tsx';
 
 const MODEL_INFO = MODELS.map((m) => ({ id: m, label: modelLabel(m), detail: modelDetail(m) }));
 const isEffort = (s: string): s is Effort => (EFFORTS as readonly string[]).includes(s);
@@ -13,6 +14,12 @@ const isEffort = (s: string): s is Effort => (EFFORTS as readonly string[]).incl
 export function ClaudeFooter({ c }: { c: ClaudeState }) {
   return (
     <div className="claude-footer" data-testid="claude.footer">
+      {c.context !== undefined && (
+        <div className="context-row">
+          <ContextChip context={c.context} title={contextChipHelp(c.context, c.contextPinned === true)}
+            onRemove={() => send({ type: 'claude.removeContext' })} />
+        </div>
+      )}
       <div className="costs">
         {c.lastCost !== undefined && <span>Last {usd(c.lastCost)}</span>}
         <span>Session {usd(c.sessionCost)}</span>

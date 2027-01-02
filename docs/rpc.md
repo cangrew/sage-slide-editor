@@ -312,7 +312,7 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
-| `claude.send` | `{text: string, attachments?: string[], effort?: 'low'\|'medium'\|'high'\|'xhigh'\|'max', model?: string}` | `{turn}` | NoTalkOpen, UnsupportedForKind (legacy), InvalidParams |
+| `claude.send` | `{text: string, attachments?: string[], effort?: 'low'\|'medium'\|'high'\|'xhigh'\|'max', model?: string, context?: {selection: string[], beat?: string, hold?: number, label?: string, topic?: string}}` | `{turn}` | NoTalkOpen, UnsupportedForKind (legacy), InvalidParams |
 | `claude.interrupt` | none | `{interrupted: boolean}` | |
 | `claude.reset` | none | `{}` | NoTalkOpen |
 
@@ -327,6 +327,9 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
   `claude-haiku-5-5`; any `claude-…` id passes validation). It applies the same way: a new process
   starts with it, an idle live one switches with `Query.setModel` (else it restarts and resumes
   the conversation), and a change sent mid-request waits. The default is `claude-opus-5-5`.
+- `context` is the pane's context chip: the selected element ids (possibly none), the hold's
+  beat, 1-based number and label, and the `topic` Ask Claude was opened on. At most 64 ids, each
+  without whitespace or `>`. Absent: the message carries no context. Fixture: `claude.send.request.context.json`.
 - The `claude.*` methods skip the request queue (like `app.ping`), so Stop works while a build
   runs. The bridge is created on the first `claude.*` call and closed by `talk.open`,
   `talk.close` and shutdown.
@@ -359,12 +362,17 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 | Request | Params | Result |
 |---|---|---|
 | `app.ask` | `{tool, title, summary, path?, reason, scope}` | `{decision: 'allow'\|'allowTalk'\|'deny'}` |
-| `app.state` | none | `{t, playing, hold?, beat?, label?, selection: string[], pinned}` |
+| `app.state` | none | `{t, playing, hold?, beat?, label?, selection: string[], selected?: SelectedObject[], selectedHold?, pinned}` |
 | `app.goto` | `{t, beat?}` | `{t}` |
 
 - `app.ask` is the approval card behind `canUseTool`. `scope` describes what `allowTalk` saves
   in `.sage/permissions.json` (for example `Bash commands starting with "npx talkc"`). It waits
   up to 30 minutes; an interrupt or a timeout counts as deny.
+- `SelectedObject` is `{id, tag, scene, root, box: {x, y, w, h}, text?, made?, builds?: [{beat, index}]}`.
+  Producers send one per id in `selection`, in the same order (the validators do not check this).
+  `text` is at most 200 chars. `made` is the raw `data-made` string (usually `app` or `claude`),
+  omitted, never null, when absent. `selectedHold` is the 1-based hold the inspector shows, whenever
+  it shows one (it may differ from `hold`). Both are optional, so older apps that omit them still decode.
 - `app.state` answers `talk_state`; `app.goto` moves the canvas for `talk_goto` and `talk_frame`.
   Both time out after 15 s.
 
@@ -440,6 +448,27 @@ All four methods run in the request queue, one at a time with builds and edits.
 | -32020 | PublishFailed | The public cut or the build failed. `data.diagnostics` |
 | -32021 | NotPublished | `site.stage`: `build/public/<slug>.html` does not exist. `data.path` |
 | -32022 | SiteFailed | Not a repository's top folder, a version-control command failed, a YAML file does not parse, nothing to commit |
+
+## Motion (Direct Building E2)
+
+The single feed of JS and build motion rows for the Animation pane, Timing locks and Claude. Its
+own section of `protocol.ts` (`MotionMethods`, `Cue`, `CuesResult`); fixtures in
+`tests/rpc/motion/`, checked by `motion-protocol.test.ts`. There is no Swift
+client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, NotATalk, UnsupportedForKind, InvalidParams |
+
+- A `Cue` is core's `TalkCue`: `{beat, origin: 'js'|'build', build?, method, sel, key?, file?,
+  range?, count, calls, start, end, targets, loc?, beatLoc?, lock, editable, opts, t, dur,
+  opacity}`. JS rows carry `key`, `file` and `range` (the call site); build rows carry `build`,
+  the step's index. `start` and `end` are beat-relative, null when the row never ran. `lock` is
+  null or one of loop, conditional, helper, absolute, computed, unparsed.
+- `ref` keeps one beat's rows, `target` the rows that animate that element key.
+- `digests` holds the sha256 of the talk's motion files by talk-relative path, and must cover
+  every file a row's `range` points into, so a later edit can tell the rows are stale. Nothing
+  is written.
 
 ## Themes and fonts
 

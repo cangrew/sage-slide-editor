@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { lastEnds, recordTalk } from '../src/record.ts';
 import { layout } from '../src/layout.ts';
-import { mini, oneChapter, spineOf } from './helpers.ts';
+import { loadTalk } from '../src/load.ts';
+import { ISSTA, mini, oneChapter, spineOf } from './helpers.ts';
 
 const SCENE = `<div class="scene"><h1 id="h" data-a><span class="w">a</span><span class="w">b</span><span class="w">c</span></h1>
 <p class="row">1</p><p class="row">2</p><p class="row">3</p><svg><path id="p" d="M0 0"/></svg><b id="n">0</b></div>`;
@@ -75,6 +79,36 @@ describe('Talk.lib usage (for the public cut)', () => {
     expect(Object.fromEntries([...r.lib.loadUses].map(([k, v]) => [k, [...v]]))).toEqual({ 'lib/a.js': [], 'lib/b.js': ['a'], 'lib/c.js': [] });
     expect(Object.fromEntries([...r.lib.beatUses].map(([k, v]) => [k, [...v]]))).toEqual({ 'c.x': ['b'], 'c.y': [] });
     expect(r.beats.get('c.x')!.lastEnd).toBe(1);
+  });
+});
+
+describe('motionFrames (every motion-file frame of a call, innermost first)', () => {
+  it('a direct call has one frame in its beats file', () => {
+    const r = recordTalk(oneChapter([['x', `  B.in('#h', 1);`]], SCENE));
+    const c = r.beats.get('c.x')!.calls[0]!;
+    expect(c.motionFrames).toEqual([{ file: 'beats/c.js', line: 2, col: 7 }]);
+  });
+  it('a helper call lists the helper frame first, then the beat frame', () => {
+    const t = oneChapter([['x', `  pop(B, 1);`]], SCENE);
+    const motion = t.chapters[0]!.motion!;
+    const helper = `function pop(B, t) {\n  B.in('#h', t);\n}\n`;
+    const withHelper = { ...t, chapters: [{ ...t.chapters[0]!, motion: { ...motion, text: helper + motion.text } }] };
+    const c = recordTalk(withHelper).beats.get('c.x')!.calls[0]!;
+    expect(c.motionFrames!.map((f) => [f.file, f.line])).toEqual([['beats/c.js', 2], ['beats/c.js', 5]]);
+    expect(c.beatLoc).toEqual(c.motionFrames![0]);
+  });
+  it('skips lib frames: a lib helper call has only the beat frame', () => {
+    const lib = { 'lib/h.js': `Talk.lib.h = { pop: (B, t) => {\n  B.in('#h', t);\n} };\n` };
+    const c = recordTalk(oneChapter([['x', `  B.lib.h.pop(B, 1);`]], SCENE, { lib })).beats.get('c.x')!.calls[0]!;
+    expect(c.motionFrames!.map((f) => [f.file, f.line])).toEqual([['beats/c.js', 2]]);
+  });
+  it('issta26 layout golden unchanged, and every call has a motion frame', () => {
+    const golden = path.join(path.dirname(fileURLToPath(import.meta.url)), 'golden/issta26-layout.json');
+    const r = recordTalk(loadTalk(ISSTA));
+    expect(JSON.parse(JSON.stringify(r.layout))).toEqual(JSON.parse(fs.readFileSync(golden, 'utf8')));
+    const calls = [...r.beats.values()].flatMap((b) => b.calls);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c.motionFrames![0]).toEqual(c.beatLoc);
   });
 });
 
