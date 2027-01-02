@@ -133,6 +133,30 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: .px(left: 1, top: 2)).title == "Move")
     }
 
+    @Test func fillBorderStyleKeysRoundTripTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-fill.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let style = StyleArgs(background: .set(.css("var(--a1)")), borderColor: .set(.css("#000")), borderWidth: .set(.px(2)),
+                              borderStyle: .set(.css("solid")), borderRadius: .set(.px(8)), opacity: .set(.px(0.5)), zIndex: .set(.px(3)))
+        #expect(op == .setStyle(id: "c5-eye", style: style))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""zIndex":3"#) && json.contains(#""opacity":0.5"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(background: .set(.css("red")))).title == "Fill")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderWidth: .set(.px(1)))).title == "Border")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderRadius: .set(.px(1)))).title == "Corner Radius")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(opacity: .set(.px(1)))).title == "Opacity")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
+    }
+
+    @Test func rotateStyleKeyRoundTripsTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-rotate.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        #expect(op == .setStyle(id: "need3", style: StyleArgs(rotate: .set(.px(45)))))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""rotate":45"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(rotate: .set(.px(30)))).title == "Rotate")
+    }
+
     @Test func parseErrorKeepsNullId() throws {
         let message = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("error.parse-error.json"))
         #expect(message.id == nil)
