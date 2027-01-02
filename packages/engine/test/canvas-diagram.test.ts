@@ -557,4 +557,16 @@ describe('stale connectors (C5.10)', () => {
     expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([['w1']]);
     await p.close();
   });
+
+  it('an unseen stale connector stays in the list but gets no outline; a style edit checks at once', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { enable: false });
+    await p.evaluate(() => { (document.getElementById('s1-x-wires') as unknown as HTMLElement).style.opacity = '0'; (window as any).__msgs = []; (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m) }); });
+    expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([['w1']]);
+    expect(await outlines(p)).toBe(0);
+    // a whole-element format that moves an attached box checks at once, without a seek
+    await p.evaluate(() => { const w = document.getElementById('w1')!; w.setAttribute('d', (window as any).SageCanvas.wires.routeOf(w)); (window as any).SageCanvas.checkStale(); });
+    await p.evaluate(() => { (window as any).__msgs = []; const C = (window as any).SageCanvas; C.select('rot'); document.getElementById('rot')!.style.width = '300px'; C.format('fontSize', 40); });
+    expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([['w1']]);
+    await p.close();
+  });
 });

@@ -1,7 +1,7 @@
 // Stale connectors in the app (C5.10): the overlay's `connectors` message sets a status line,
 // Reroute All sends one batch for the connectors with ids, and an id-less one reroutes alone.
 import { describe, expect, it, vi } from 'vitest';
-import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
@@ -60,5 +60,44 @@ describe('stale connectors', () => {
     // Assert
     expect(sent).toEqual([]);
     expect(store.state.status).toBe('1 connector no longer meets its elements (1 without an id: reroute it on its own)');
+  });
+});
+
+describe('stale connectors across loads', () => {
+  it('resuming after a presentation clears the old list before the page reports again', async () => {
+    // Arrange
+    const { ctl, sent, store } = setup();
+    const enable = vi.fn(async () => null);
+    Object.assign((ctl as unknown as { opts: EditingOptions }).opts, { canvas: { overlay: { enable, disable: () => {} }, reload: vi.fn() }, script: () => 'js' });
+    store.update((s) => ({ ...s, editing: { ...s.editing, canEdit: true } }));
+    // Act: the fixed page has nothing stale, so it posts nothing
+    ctl.resume();
+    await Promise.resolve();
+    await ctl.rerouteAll();
+    // Assert
+    expect(enable).toHaveBeenCalledOnce();
+    expect(store.state.status).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it('reset clears the stale list and its status line', async () => {
+    // Arrange
+    const { ctl, sent, store } = setup();
+    // Act
+    ctl.reset();
+    await ctl.rerouteAll();
+    // Assert
+    expect(store.state.status).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it('says Reroute All fixes at most MAX_BATCH_OPS at a time', () => {
+    // Arrange
+    const { ctl, store } = setup();
+    const stale = Array.from({ length: MAX_BATCH_OPS + 2 }, (_, i) => ({ id: `w${i}`, d: D1 }));
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'connectors', stale });
+    // Assert
+    expect(store.state.status).toBe(`${MAX_BATCH_OPS + 2} connectors no longer meet their elements (Reroute All fixes ${MAX_BATCH_OPS} at a time)`);
   });
 });

@@ -223,6 +223,8 @@
   const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
   /** How far (a connector's user units) a number in d may sit from its route before it counts as stale (core STALE_TOLERANCE). */
   const STALE_TOLERANCE = 0.5;
+  /** The most stale connectors posted, and the longest id or d (app-core MAX_STALE, SVG_MAX_VALUE). */
+  const MAX_STALE = 1000, STALE_MAX_VALUE = 4096;
   const D_TOKEN = /[a-df-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
   /** Two d strings draw the same: the same commands, every number within tolerance. */
   const sameD = (a, b, tolerance) => {
@@ -493,7 +495,9 @@
       if (!this.on) return;
       const found = wires.stale(this.stage).map((s) => ({ el: s.el, id: this.keyOf(s.el), d: s.d })).filter((s) => s.id);
       this.staleEls = found.map((s) => s.el);
-      const stale = found.map(({ id, d }) => ({ id, d })), key = JSON.stringify(stale);
+      // within the host's caps (app-core staleSchema), so one oversized entry cannot hide the rest
+      const stale = found.filter(({ id, d }) => id.length <= STALE_MAX_VALUE && d.length <= STALE_MAX_VALUE)
+        .slice(0, MAX_STALE).map(({ id, d }) => ({ id, d })), key = JSON.stringify(stale);
       this.update();
       if (key === this.lastStale) return;
       this.lastStale = key;
@@ -927,11 +931,12 @@
       if (!this.suspended && !this._selecting) this.reportRect(el);
     },
 
-    /** One dashed box over each stale connector. */
+    /** One dashed box over each stale connector the user can see (another scene's, or an unrevealed one, gets none). */
     placeStale(holder) {
       if (!holder) return;
       while (holder.children.length < this.staleEls.length) holder.appendChild(Object.assign(document.createElement('div'), { className: 'sc-stale' }));
-      [...holder.children].forEach((n, i) => this.place(n, this.staleEls[i]?.isConnected ? this.staleEls[i] : null));
+      const shown = (el) => (el?.isConnected && this.visible(el) ? el : null);
+      [...holder.children].forEach((n, i) => this.place(n, shown(this.staleEls[i])));
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -1500,7 +1505,8 @@
       // now: the host reloads the film so its animations attach to them.
       const msg = { type: 'text', id: this.keyOf(el), html, ...(ed.inner ? { rebind: true } : {}) };
       if (post) this.post(msg);
-      this.update();
+      if (post && !ed.inner) this.checkStale(); // no reload follows: a grown box is found here
+      else this.update();
       return msg;
     },
 
@@ -1633,6 +1639,7 @@
       for (const [k, v] of Object.entries(style)) el.style[k] = v === null ? '' : typeof v === 'number' && k !== 'fontWeight' ? `${v}px` : String(v);
       this.update();
       this.post({ type: 'style', id: this.keyOf(el), style });
+      this.checkStale();
       return 'element';
     },
 
