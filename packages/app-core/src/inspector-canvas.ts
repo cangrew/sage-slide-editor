@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -78,6 +78,8 @@ export interface CanvasObject {
   root?: string;
   /** Under opts.build: its own computed rotate in degrees (0 when none). */
   rotate?: number;
+  /** Under opts.build: the rotate handle may turn it (never an x-arrow, a drawing's part or inside SVG). */
+  rotatable?: boolean;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -89,6 +91,17 @@ export interface CanvasTextState {
   color: string;
   /** A range is selected (format commands apply to it inline), not just a caret. */
   range: boolean;
+}
+
+/** One member of a multi-selection edit (stage px). Members are ids, never addresses. */
+export interface CanvasItem {
+  id: string;
+  left: number;
+  top: number;
+  width?: number;
+  height?: number;
+  /** "relative" when the object sat in the page flow. */
+  position?: string;
 }
 
 /** A CanvasObject with the same defaults as the Swift initializer. */
@@ -139,8 +152,16 @@ export type CanvasMessage =
   | { type: 'delete'; id: string }
   /** Building: an arrow endpoint drag ended; from and to are stage px. Hosts ignore it until A8.10. */
   | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
+  /** Building: a rotate handle drag ended; degrees (within 360), null to clear the key. */
+  | { type: 'rotate'; id: string; rotate: number | null }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
-  | { type: 'playing'; playing: boolean };
+  | { type: 'playing'; playing: boolean }
+  /** The multi-selection changed (empty: cleared). */
+  | { type: 'selection'; ids: string[] }
+  /** The set was dragged or nudged: one message for every member. */
+  | { type: 'moveMany'; items: CanvasItem[] }
+  /** The set was resized by its union handles; every item has width and height. */
+  | { type: 'resizeMany'; items: CanvasItem[] };
 
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -156,11 +177,34 @@ const objectSchema = z.object({
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
   cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
-  rotate: z.number().nullish(),
+  rotate: z.number().nullish(), rotatable: z.boolean().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
+
+/**
+ * The most ids a selection message may carry. The page runs talk JS Claude wrote, so the parser
+ * refuses larger sets, non-finite numbers, duplicate ids, addresses (a batch cannot carry
+ * addresses) and positions setStyle refuses. A moveMany or resizeMany holds at most
+ * MAX_BATCH_OPS members, so a set that could not be written is refused rather than dropped.
+ */
+export const MAX_CANVAS_ITEMS = 500;
+const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
+/** The most degrees a rotate message may carry either way (core's rotate range). */
+const ROTATE_LIMIT = 360;
+const rotateSchema = z.number().min(-ROTATE_LIMIT).max(ROTATE_LIMIT).nullable();
+const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
+const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
+const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
+/** True when `ids` could be a selected set: at most MAX_CANVAS_ITEMS distinct element ids, no addresses. */
+export const isCanvasMemberIds = (ids: unknown): ids is string[] => idsSchema.safeParse(ids).success;
+const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: itemPosition });
+const resizeItemSchema = moveItemSchema.extend({ width: z.number(), height: z.number() });
+const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
+  z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
+const moveItemsSchema = itemsSchema(moveItemSchema);
+const resizeItemsSchema = itemsSchema(resizeItemSchema);
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -168,7 +212,7 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, cls, made, paint, root, rotate, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, rotate, rotatable, ...rest } = r.data;
   return {
     ...rest,
     ...(cls != null ? { cls } : {}),
@@ -176,6 +220,7 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
     ...(paint != null ? { paint } : {}),
     ...(root != null ? { root } : {}),
     ...(rotate != null ? { rotate } : {}),
+    ...(rotatable != null ? { rotatable } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
@@ -236,7 +281,19 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
       return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
     }
+    case 'rotate': {
+      const rotate = rotateSchema.safeParse(body.rotate); // an id or an address, as a move names it
+      return id !== undefined && id.length > 0 && rotate.success ? { type: 'rotate', id, rotate: rotate.data } : undefined;
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
+    case 'selection': {
+      const ids = idsSchema.safeParse(body.ids);
+      return ids.success ? { type: 'selection', ids: ids.data } : undefined;
+    }
+    case 'moveMany': case 'resizeMany': {
+      const items = (type === 'moveMany' ? moveItemsSchema : resizeItemsSchema).safeParse(body.items);
+      return items.success ? { type, items: items.data } : undefined;
+    }
     default: return undefined;
   }
 }
@@ -248,6 +305,23 @@ export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
 
 const positionOf = (m: { position?: string }): { position?: string } => (m.position === undefined ? {} : { position: m.position });
 
+/** The undo menu's name for an edit of `count` objects: 'Move 2 Objects' (one object: 'Move'). */
+export function pluralTitle(verb: string, count: number): string {
+  return count === 1 ? verb : `${verb} ${count} Objects`;
+}
+
+/** The setStyle for one member of a moveMany or resizeMany. */
+function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
+  const { id, ...box } = i;
+  return { op: 'setStyle', args: { id, style: styleArgsPx(box) } };
+}
+
+/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
+function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+  if (items.length === 1) return itemSetStyle(items[0]!);
+  return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
+}
+
 /** The source edit a canvas change asks for. */
 export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
   switch (m.type) {
@@ -256,6 +330,9 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
+    case 'rotate': return { op: 'setStyle', args: { id: m.id, style: { rotate: m.rotate } } };
+    case 'moveMany': return itemsEditOp('Move', m.items);
+    case 'resizeMany': return itemsEditOp('Resize', m.items);
     default: return undefined;
   }
 }
