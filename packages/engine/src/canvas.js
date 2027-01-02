@@ -53,6 +53,10 @@
 //   {type: 'place', tool: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
 //                                                               is the press, the head the release,
 //                                                               in stage px
+//   [, scope, parent, user]                                     a place inside the entered drawing: the
+//                                                               insert parent (as diagramInfo) and user,
+//                                                               the drawn box or the tail-to-head line
+//                                                               as {x, y, width, height} in its user units
 //   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
 //                                                               from and to are {x, y} in the CSS px of its left and top
@@ -834,19 +838,53 @@
      * along its x axis (a default size).
      */
     diagramInfo() {
-      const s = this.on && this.scopeEl();
-      if (!s) return null;
-      const part = this.sel && this.el(this.sel), g = this.inScope(part) ? part.closest('g') : null;
-      const drawn = g && s.contains(g) && !g.closest('defs,marker,clipPath,mask,pattern,symbol');
-      const inv = (el) => { const m = el.getScreenCTM(); return m && m.a * m.d - m.b * m.c ? m : null; };
-      const parent = drawn && inv(g) ? g : s, ctm = inv(parent);
-      if (!ctm) return null;
+      const ins = this.insertParent();
+      if (!ins) return null;
+      const { s, parent, ctm } = ins;
       const b = s.getBoundingClientRect(), r = this.stage.getBoundingClientRect();
       const l = Math.max(b.left, r.left), t = Math.max(b.top, r.top), rt = Math.min(b.right, r.right), bt = Math.min(b.bottom, r.bottom);
       const on = rt > l && bt > t ? { x: (l + rt) / 2, y: (t + bt) / 2 } : { x: b.left + b.width / 2, y: b.top + b.height / 2 };
       const c = new DOMPoint(on.x, on.y).matrixTransform(ctm.inverse());
       const scale = Math.round((this.geom().k / Math.hypot(ctm.a, ctm.b)) * 1e4) / 1e4;
       return { scope: this.scope, parent: this.keyOf(parent), centre: { x: r2(c.x), y: r2(c.y) }, scale };
+    },
+
+    /** The entered drawing, the parent a new part goes in (see diagramInfo) and its invertible screen CTM, else null. */
+    insertParent() {
+      const s = this.on && this.scopeEl();
+      if (!s) return null;
+      const part = this.sel && this.el(this.sel), g = this.inScope(part) ? part.closest('g') : null;
+      const drawn = g && s.contains(g) && !g.closest('defs,marker,clipPath,mask,pattern,symbol');
+      const parent = drawn && this.invCTM(g) ? g : s, ctm = this.invCTM(parent);
+      return ctm ? { s, parent, ctm } : null;
+    },
+
+    /** The element's screen CTM when it is invertible, else null. */
+    invCTM(el) {
+      const m = el.getScreenCTM();
+      return m && m.a * m.d - m.b * m.c ? m : null;
+    },
+
+    /** A stage point in the user units of the element whose screen CTM is `ctm`. */
+    toUser(p, ctm) {
+      const g = this.geom(), u = new DOMPoint(g.x + p.x * g.k, g.y + p.y * g.k).matrixTransform(ctm.inverse());
+      return { x: u.x, y: u.y };
+    },
+
+    /**
+     * A place message's drawing fields for a draw from a to b (stage px): the scope, the insert
+     * parent and user, the box from a to b in the parent's user units (signed, so a line keeps
+     * its direction). A box in a rotated or skewed g goes in the drawing, where an axis-aligned
+     * rect covers the drag. Values keep 6 significant digits, so a thin box in a heavily scaled
+     * drawing does not round flat. None outside a drawing.
+     */
+    placeScope(a, b, isBox) {
+      const t = this.insertParent();
+      if (!t) return {};
+      const turned = isBox && (t.ctm.b || t.ctm.c) && t.parent !== t.s && this.invCTM(t.s);
+      const parent = turned ? t.s : t.parent, ctm = turned || t.ctm;
+      const u = this.toUser(a, ctm), v = this.toUser(b, ctm), sig = (n) => Number(n.toPrecision(6));
+      return { scope: this.scope, parent: this.keyOf(parent), user: { x: sig(u.x), y: sig(u.y), width: sig(v.x - u.x), height: sig(v.y - u.y) } };
     },
 
     /**
@@ -1621,7 +1659,7 @@
 
     placeLine(d) {
       const { a, b } = d;
-      this.post({ type: 'place', tool: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
+      this.post({ type: 'place', tool: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y), ...this.placeScope(a, b) });
     },
 
     endDraw(d) {
@@ -1630,8 +1668,9 @@
       this.setTool(null);
       if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
       if (d.done) return d.done(d);
-      const b = d.result, flat = !b.width || !b.height;
-      this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
+      const r = d.result, box = !r.width || !r.height ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : r;
+      const corner = { x: box.left + box.width, y: box.top + box.height };
+      this.post({ type: 'place', tool: d.kind, root: d.root, box, ...this.placeScope({ x: box.left, y: box.top }, corner, true) });
     },
 
     // --- keyboard -------------------------------------------------------------------------
