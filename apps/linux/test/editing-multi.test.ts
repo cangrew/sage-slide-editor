@@ -1,4 +1,4 @@
-// EditingController with a multi-selection: the page's selection, moveMany and resizeMany
+// EditingController with a multi-selection: the page's selection, moveMany, resizeMany and rotateMany
 // messages, the silent restore after a reload and the refresh after a batch.
 import { describe, expect, it } from 'vitest';
 import { editingHarness, item, settle } from './helpers/editing-harness.ts';
@@ -93,7 +93,7 @@ describe('the restore after a reload', () => {
   });
 });
 
-describe('moveMany and resizeMany', () => {
+describe('moveMany, resizeMany and rotateMany', () => {
   const moved = [{ id: 'need1', left: 110, top: 20 }, { id: 'need2', left: 130, top: 40 }];
 
   it('applies a drag, then a resize, of the set as one undoable batch each', async () => {
@@ -125,6 +125,19 @@ describe('moveMany and resizeMany', () => {
     expect(h.calls).toContainEqual(['items']);
     expect(h.store.state.editing.multi.map((i) => i.left)).toEqual([110, 130]);
     expect(h.store.state.editing.selection?.left).toBe(110);
+  });
+
+  it('applies a rotate of the set as one undoable batch', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need1' });
+    h.store.patch('editing', { selection: item('need1'), multi: [item('need1'), item('need2')] });
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'rotateMany', items: moved.map((m) => ({ ...m, rotate: 90 })) }));
+    await settle();
+    // Assert
+    expect(h.ops).toHaveLength(1);
+    expect(h.ops[0]).toMatchObject({ op: 'batch', args: { title: 'Rotate 2 Objects' } });
+    expect(h.store.state.editing.undoTitle).toBe('Undo Rotate 2 Objects');
   });
 });
 
