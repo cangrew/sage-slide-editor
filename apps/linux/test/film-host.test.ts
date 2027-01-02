@@ -111,3 +111,11 @@ describe('FilmHost', () => {
     expect(await host.snapshot(200)).toBeUndefined();
   });
 });
+
+describe('FilmHost.playRange', () => {
+  it('seeks to the start, then plays until the stop time', () => {
+    const c = new FakeContents();
+    new FilmHost(c, 'test').playRange(4, 9.5);
+    expect(c.evals).toEqual(['window.T && (T.seek(4), T.play(9.5), 0)']);
+  });
+});

@@ -134,6 +134,8 @@ export class FilmHost {
   prev(): void { this.run('T.prev()'); }
   through(): void { this.run('T.through()'); }
   pause(): void { this.run('T.pause()'); }
+  /** Seeks to `from`, then plays and stops at `stopAt` (T.play(stopAt)). */
+  playRange(from: number, stopAt: number): void { this.run(`T.seek(${jsNumber(from)}), T.play(${jsNumber(stopAt)})`); }
 
   /**
    * For a dragged scrubber: at most one seek in flight, intermediate positions dropped, so

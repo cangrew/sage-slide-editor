@@ -8,6 +8,7 @@ import {
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { describeEditError } from '@sage/app-core/fonts';
 import { presetService, type LoweredCall } from '@sage/app-core/preset-protocol';
+import type { Hold } from '@sage/app-core/talk-folder';
 import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
 
@@ -16,14 +17,18 @@ type PreviewCommand = CommandOf<'anim.preview'>;
 
 /** A hover waits this long before it expands and plays, so sweeping the gallery plays only the last card. */
 export const PREVIEW_DEBOUNCE_MS = 150;
+/** Play from row starts this long before the row, so the frame before it shows first. */
+export const PLAY_FROM_LEAD_S = 0.2;
 
 /** A computed change: the beat's new builds, the undo title and the step whose element to reselect. */
 interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
 
 class RefusedError extends Error {}
 
-export function installAnimationEdits(app: App): void {
-  const run = serialized();
+/** The queue edits and playback share, so a play runs after the edits dispatched before it. */
+export type TaskQueue = (task: () => Promise<void>) => Promise<void>;
+
+export function installAnimationEdits(app: App, run: TaskQueue = serialized()): void {
   const status = refusalStatus(app);
   const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
   // The sidecar rejects a setBuilds with an invalid step in it: only removing one still works.
@@ -66,6 +71,7 @@ async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, i
   if (!bridge || !client || !app.editing.editable) return endPreview(app);
   const result = await expandForPreview(client, m);
   if (!isCurrent()) return;
+  if (!app.editing.editable) return endPreview(app); // playback began during the expand
   if (typeof result === 'string') {
     status.refuse(result);
     return endPreview(app);
@@ -97,8 +103,59 @@ async function expandForPreview(
   }
 }
 
+/** A beat's span in the film: it starts at the previous hold (0 for the first beat) and stops at its own. */
+interface BeatSpan { start: number; hold: number }
+
+function beatSpan(holds: readonly Hold[], ref: string): BeatSpan | undefined {
+  const sorted = [...holds].sort((a, b) => a.at - b.at);
+  const i = sorted.findIndex((h) => h.beat === ref);
+  if (i < 0) return undefined;
+  return { start: sorted[i - 1]?.at ?? 0, hold: sorted[i]!.at };
+}
+
+/** Where a play starts, or the refusal a command shows when its span is empty. */
+type PlayStart = (span: BeatSpan) => { start: number; empty: string };
+
+/**
+ * anim.playBeat and anim.playFrom (B7.4): both play through the canvas film and stop at the
+ * beat's hold. playBeat starts at the previous hold; playFrom starts PLAY_FROM_LEAD_S before the
+ * row's beat-relative start. Nothing plays while presenting. A play reads its span in the edits'
+ * queue, so it sees the holds the edits before it wrote (they come from the edit reply), then
+ * waits for the reloaded film outside the queue, so a film that never boots blocks no edit.
+ */
+export function installAnimationPlayback(app: App, run: TaskQueue = serialized()): void {
+  const status = refusalStatus(app);
+  const play = async (ref: string, from: PlayStart): Promise<void> => {
+    let range: { start: number; hold: number } | undefined;
+    await run(async () => { range = playRange(app, status, ref, from); });
+    const host = app.canvas.filmHost;
+    if (!range || !host) return;
+    if (!(await host.waitUntilReady())) return status.refuse('The film is not ready to play.');
+    if (app.canvas.suspended || app.canvas.filmHost !== host) return; // presenting began, or the film was replaced
+    status.accepted();
+    await app.commands.dispatch({ type: 'anim.previewStop' }); // supersedes a pending preview too
+    host.playRange(range.start, range.hold);
+  };
+  app.commands
+    .on('anim.playBeat', (m) => play(m.ref, (s) => ({ start: s.start, empty: `${m.ref} has no time to play before its hold.` })))
+    .on('anim.playFrom', (m) => play(m.ref, (s) => ({
+      start: s.start + m.start - PLAY_FROM_LEAD_S, empty: `This row starts after the hold of ${m.ref}, so nothing plays.`,
+    })));
+}
+
+/** The range a play covers, or undefined after refusing (or while presenting, silently). */
+function playRange(app: App, status: RefusalStatus, ref: string, from: PlayStart): { start: number; hold: number } | undefined {
+  if (!app.canvas.filmHost || app.canvas.suspended) return undefined;
+  const span = beatSpan(app.store.state.document.holds, ref);
+  if (!span) { status.refuse(`There is no beat ${ref} in the film.`); return undefined; }
+  const { start, empty } = from(span);
+  const clamped = Math.max(0, start);
+  if (clamped >= span.hold) { status.refuse(empty); return undefined; }
+  return { start: clamped, hold: span.hold };
+}
+
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
-function serialized(): (task: () => Promise<void>) => Promise<void> {
+export function serialized(): TaskQueue {
   let tail: Promise<void> = Promise.resolve();
   return (task) => {
     const next = tail.then(task);

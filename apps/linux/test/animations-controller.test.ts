@@ -492,3 +492,146 @@ describe('editing controller reselection', () => {
     expect(ctl.spineStale).toBe(true);
   });
 });
+
+describe('anim.playBeat and anim.playFrom', () => {
+  const holds = [
+    { index: 1, at: 4, label: 'One', backup: false, chapter: 'a', beat: 'a.one' },
+    { index: 2, at: 9, label: 'Two', backup: false, chapter: 'a', beat: 'a.two' },
+    { index: 3, at: 15, label: 'Three', backup: false, chapter: 'b', beat: 'b.three' },
+  ];
+  function playApp() {
+    const { app } = fakeApp(async () => listed);
+    const playRange = vi.fn((_from: number, _stopAt: number) => {});
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange, waitUntilReady: async () => ({}) } });
+    app.store.patch('document', { holds });
+    return { app, playRange };
+  }
+
+  it('plays the first beat from 0 to its hold', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
+    expect(playRange).toHaveBeenCalledWith(0, 4);
+  });
+
+  it('plays a middle beat from the previous hold to its own', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.two' });
+    expect(playRange).toHaveBeenCalledWith(4, 9);
+  });
+
+  it('plays from 0.2 s before a row, clamped at 0, to the beat hold', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'a.two', start: 1.5 });
+    const [from, stopAt] = playRange.mock.calls[0]!;
+    expect(from).toBeCloseTo(5.3);
+    expect(stopAt).toBe(9);
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'a.one', start: 0.1 });
+    expect(playRange).toHaveBeenLastCalledWith(0, 4);
+  });
+
+  it('refuses a beat the film has no hold for, and plays nothing while presenting', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.gone' });
+    expect(app.store.state.animations.status).toBe('There is no beat c.gone in the film.');
+    Object.assign(app.canvas, { suspended: true });
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
+    expect(playRange).not.toHaveBeenCalled();
+  });
+});
+
+describe('anim.playBeat ordering and supersession', () => {
+  const holdsOf = (at: number) => [
+    { index: 1, at: 4, label: 'One', backup: false, chapter: 'a', beat: 'a.one' },
+    { index: 2, at, label: 'B', backup: false, chapter: 'c', beat: 'c.b' },
+  ];
+  function setup(reply: (method: string) => Promise<unknown> = async () => listed) {
+    const { app, editing, bridge } = fakeApp(reply, [{ sel: '#box', preset: 'fade-in' }, { sel: '#t', preset: 'pop' }]);
+    const playRange = vi.fn((_from: number, _stopAt: number) => {});
+    const waitUntilReady = vi.fn(async (): Promise<unknown> => ({}));
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange, waitUntilReady } });
+    app.store.patch('document', { holds: holdsOf(9) });
+    return { app, editing, bridge, playRange, waitUntilReady };
+  }
+
+  it('plays after an edit dispatched before it, with the holds the edit wrote', async () => {
+    const { app, editing, playRange } = setup();
+    editing.apply.mockImplementationOnce(async () => {
+      app.store.patch('document', { holds: holdsOf(11) });
+      return { ok: true };
+    });
+    const move = app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await Promise.all([move, play]);
+    expect(playRange).toHaveBeenCalledWith(4, 11);
+    expect(editing.apply.mock.invocationCallOrder[0]).toBeLessThan(playRange.mock.invocationCallOrder[0]!);
+  });
+
+  it('waits for the reloaded film, and refuses when it never becomes ready', async () => {
+    const { app, playRange, waitUntilReady } = setup();
+    let ready: (v: unknown) => void = () => {};
+    waitUntilReady.mockImplementationOnce(() => new Promise((r) => { ready = r; }));
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await settle();
+    expect(playRange).not.toHaveBeenCalled();
+    ready({});
+    await play;
+    expect(playRange).toHaveBeenCalledWith(4, 9);
+    waitUntilReady.mockResolvedValueOnce(undefined);
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    expect(playRange).toHaveBeenCalledTimes(1);
+    expect(app.store.state.animations.status).toBe('The film is not ready to play.');
+  });
+
+  it('refuses play from a row that starts after the beat hold', async () => {
+    const { app, playRange } = setup();
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'c.b', start: 5.5 });
+    expect(playRange).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('This row starts after the hold of c.b, so nothing plays.');
+  });
+
+  it('plays nothing when presenting starts while the film is still booting', async () => {
+    const { app, playRange, waitUntilReady } = setup();
+    let ready: (v: unknown) => void = () => {};
+    waitUntilReady.mockImplementationOnce(() => new Promise((r) => { ready = r; }));
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await settle();
+    Object.assign(app.canvas, { suspended: true });
+    ready({});
+    await play;
+    expect(playRange).not.toHaveBeenCalled();
+  });
+
+  it('applies an edit dispatched after a play whose film never boots', async () => {
+    const { app, editing, waitUntilReady } = setup();
+    waitUntilReady.mockImplementationOnce(() => new Promise(() => {}));
+    void app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a beat whose hold equals the previous one with its own message', async () => {
+    const { app, playRange } = setup();
+    app.store.patch('document', { holds: holdsOf(4) });
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    expect(playRange).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('c.b has no time to play before its hold.');
+  });
+
+  it('supersedes a preview whose expand is still in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (v: unknown) => void = () => {};
+      const slow = new Promise((r) => { answer = r; });
+      const { app, bridge, playRange } = setup(async (method) => (method === 'presets.expand' ? slow : listed));
+      await app.commands.dispatch({ type: 'anim.preview', target: 'box', preset: 'fade-in', scope: 'builtin' });
+      await vi.advanceTimersByTimeAsync(150);
+      await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+      expect(playRange).toHaveBeenCalledWith(4, 9);
+      answer({ calls: [{ fn: 'anim', at: 0, dur: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] }], problems: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.preview).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
