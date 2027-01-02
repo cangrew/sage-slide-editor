@@ -758,11 +758,17 @@
       for (const o of this.objects()) {
         if (ex.some((e) => o === e || o.contains(e) || e.contains(o))) continue;
         const r = this.rectOf(o);
-        rects.push(r);
+        if (!this.lineLike(o, r)) rects.push(r);
         xs.push(r.x, r.x + r.w / 2, r.x + r.w);
         ys.push(r.y, r.y + r.h / 2, r.y + r.h);
       }
       return { xs, ys, rects };
+    },
+    /** A connector or rule (an SVG line, or a path with no fill, or a box under 1 px thick): no spacing neighbour. */
+    lineLike(el, r) {
+      if (r.w < 1 || r.h < 1) return true;
+      const tag = el.tagName.toLowerCase();
+      return tag === 'line' || tag === 'polyline' || (tag === 'path' && getComputedStyle(el).fill === 'none');
     },
     /**
      * Equal-spacing spots on axis 'x' or 'y' for a box of size len spanning lo..hi across it:
@@ -785,13 +791,13 @@
       }
       return spots.filter((sp) => empty([sp.at, sp.at + len]) && sp.marks.every(empty));
     },
-    /** The snap for a box at pos (size len) on one axis: a guide line or an equal gap, the nearer. */
+    /** The snap for a box at pos (size len) on one axis: a guide line or an equal gap, the nearer (a tie keeps both). */
     snapAxis(pos, len, lines, spots) {
       const line = this.nearest([pos, pos + len / 2, pos + len], lines);
       const gap = this.nearest([pos], spots.map((sp) => sp.at));
-      if (gap && (!line || Math.abs(gap.d) < Math.abs(line.d))) {
-        return { d: gap.d, line: null, marks: spots.find((sp) => sp.at === gap.line).marks };
-      }
+      const marks = gap ? spots.find((sp) => sp.at === gap.line).marks : [];
+      if (gap && line && Math.abs(gap.d - line.d) < 1e-6) return { ...line, marks }; // both at once
+      if (gap && (!line || Math.abs(gap.d) < Math.abs(line.d))) return { d: gap.d, line: null, marks };
       return line && { ...line, marks: [] };
     },
     /** The snap distance in stage px (opts.snap is screen px). */

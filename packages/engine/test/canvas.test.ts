@@ -1244,6 +1244,38 @@ describe('equal-spacing smart guides', () => {
     await p.close();
   });
 
+  it('leaves connector lines out of the gap rows', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g1')!.insertAdjacentHTML('beforebegin', '<svg id="lines" viewBox="0 0 1920 1080" style="position:absolute;inset:0;width:1920px;height:1080px"><g fill="none" stroke="#333" stroke-width="3"><path id="l1" d="M 250 50 L 250 250"/><path id="l2" d="M 210 120 L 390 180"/><path id="l3" d="M 600 130 L 800 170"/></g></svg>'));
+    await press(p, 950, 150, -203, 0); // left 697: #l1 (0 wide) and #l2 sit between #g1 and #g2, #l3 in the spot
+    expect(await gaps(p)).toEqual([[200, 150, 200, 0], [500, 150, 200, 0]]);
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 700, top: 100 });
+    await p.close();
+  });
+
+  it('keeps the gap markers when a guide line lands on the same spot', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g4')!.insertAdjacentHTML('afterend', '<div id="g6" style="left:700px;top:600px"></div>'));
+    await press(p, 950, 150, -203, 0); // left 697: #g6's left edge and the equal gap are both at 700
+    expect(await gaps(p)).toEqual([[200, 150, 200, 0], [500, 150, 200, 0]]);
+    expect(await p.evaluate(() => (document.querySelector('.sc-gx') as HTMLElement).style.display)).toBe('block');
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 700, top: 100 });
+    await p.close();
+  });
+
+  it('a perpendicular snap never pushes a gap snap into an object left out of the row', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g4')!.insertAdjacentHTML('afterend',
+      '<div id="g7" style="left:720px;top:203px;width:20px;height:20px"></div><div id="g8" style="left:1300px;top:105px;height:10px"></div>'));
+    await press(p, 950, 150, -203, 1); // left 697, top 101: #g7's top (2 away) beats #g8's (4 away)
+    await p.mouse.up();
+    const m = (await msgs(p)).at(-1) as Msg;
+    expect(m.top as number + 100).toBeLessThanOrEqual(203);
+    await p.close();
+  });
+
   it('noSnapKey drops the gap snap and its markers', async () => {
     const p = await open(path.join(tmp, 'gaps.html'));
     await p.keyboard.down('Meta');
