@@ -1,0 +1,103 @@
+// The Animation pane's model of JS motion rows (Direct Building E5b): the edit ops a row commits
+// (setCue and deleteCue, each carrying the row's CueKey so the sidecar refuses a stale row with
+// cue-stale), the text that explains a locked row, and the option fields a row's popover lists.
+// OPTION_DEFAULTS and EFFECT_FAMILIES mirror packages/core/src/cues.ts; test/cues-model.test.ts
+// keeps them in step.
+
+import type { Cue } from './cues-protocol.ts';
+import { FORBIDDEN_KEYS, type EditArgs, type EditOp } from './edit-protocol.ts';
+
+type CueLock = NonNullable<Cue['lock']>;
+type CueKey = NonNullable<Cue['key']>;
+export type CueOptValue = Cue['opts'][string];
+type CueSet = EditArgs<'setCue'>['set'];
+
+/** Each method's option keys, in engine order, with their defaults (null: not a literal). */
+export const OPTION_DEFAULTS: Readonly<Record<string, Readonly<Record<string, CueOptValue>>>> = {
+  anim: { ease: 'out', stagger: 0 },
+  in: { dur: 1, y: 40, x: 0, scale: 1, blur: 12, stagger: 0, ease: 'out', op: 1 },
+  out: { dur: 0.6, y: -30, x: 0, scale: 1, blur: 10, stagger: 0, ease: 'inOut' },
+  show: { op: 1 },
+  hide: {},
+  tween: {},
+  count: { from: 0, format: null },
+  type: { cursor: false },
+  words: { stagger: 0.09, dur: 0.9, y: 30, blur: 8 },
+  draw: {},
+};
+
+/** Methods sharing a call shape, so a cue may swap between members of one family. */
+export const EFFECT_FAMILIES: readonly (readonly string[])[] = [['in', 'out', 'words'], ['show', 'hide']];
+
+const LOCK_LABELS: Record<CueLock, string> = {
+  loop: 'Runs in a loop',
+  conditional: 'Runs only under a condition',
+  helper: 'Made by a helper function',
+  absolute: 'Uses talk time, not beat time',
+  computed: 'Uses a computed value',
+  unparsed: 'Not a call the editor can read',
+};
+
+/** Why a locked row cannot be edited inline. */
+export function lockLabel(lock: CueLock): string {
+  return LOCK_LABELS[lock];
+}
+
+/** A locked row's reason with its file:line, or null for an unlocked row. */
+export function lockText(cue: Cue): string | null {
+  if (cue.lock === null) return null;
+  const reason = lockLabel(cue.lock);
+  return cue.loc ? `${reason} · ${cue.loc.file}:${cue.loc.line}` : reason;
+}
+
+/** The row's CueKey, the text guard the sidecar checks; build rows have none. */
+function guard(cue: Cue): CueKey {
+  if (cue.origin !== 'js' || cue.key === undefined) {
+    throw new Error(`the ${cue.method} row of ${cue.beat} is a build step, not a JS cue`);
+  }
+  return cue.key;
+}
+
+function finite(name: string, v: number): number {
+  if (!Number.isFinite(v)) throw new Error(`${name} must be a finite number, got ${v}`);
+  return v;
+}
+
+const setCue = (cue: Cue, set: CueSet): EditOp => ({ op: 'setCue', args: { ref: cue.beat, key: guard(cue), set } });
+
+/** Moves the cue's start (beat seconds). */
+export const retime = (cue: Cue, t: number): EditOp => setCue(cue, { t: finite('t', t) });
+
+/** Changes the cue's duration (a positional dur or the dur option; the sidecar picks). */
+export const setDur = (cue: Cue, dur: number): EditOp => setCue(cue, { dur: finite('dur', dur) });
+
+const OPT_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** Sets one option key; null removes it. A NaN would serialize as null, so numbers must be finite. */
+export function setOpt(cue: Cue, name: string, value: CueOptValue): EditOp {
+  if (!OPT_NAME.test(name) || FORBIDDEN_KEYS.includes(name)) throw new Error(`${JSON.stringify(name)} is not an option name`);
+  const v = typeof value === 'number' ? finite(name, value) : value;
+  return setCue(cue, { opts: { [name]: v } });
+}
+
+/** Swaps the cue's method within its effect family (in, out, words; show, hide). */
+export function swapEffect(cue: Cue, method: string): EditOp {
+  const from = guard(cue).method;
+  if (!EFFECT_FAMILIES.some((f) => f.includes(from) && f.includes(method))) {
+    throw new Error(`${from} cannot become ${method}`);
+  }
+  return setCue(cue, { method });
+}
+
+/** Deletes the cue's call. */
+export const removeCue = (cue: Cue): EditOp => ({ op: 'deleteCue', args: { ref: cue.beat, key: guard(cue) } });
+
+export interface OptionField { name: string; placeholder: CueOptValue }
+
+/** The option keys a row's popover lists, with their defaults as placeholders; dur has its own field. */
+export function optionFields(method: string): OptionField[] {
+  if (!Object.hasOwn(OPTION_DEFAULTS, method)) return [];
+  return Object.entries(OPTION_DEFAULTS[method]!)
+    .filter(([name]) => name !== 'dur')
+    .map(([name, placeholder]) => ({ name, placeholder }));
+}
