@@ -1083,6 +1083,69 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('drags the set as one moveMany, snapping the union box to a guide', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    const from = await at(p, 150, 150);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 247, 160); // union right edge 997, 3 px from #h's and #p's left edge 1000
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    const gx = await p.evaluate(() => (document.querySelector('.sc-gx') as HTMLElement).style);
+    expect([gx.display, gx.left]).toEqual(['block', '1000px']);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 200, top: 110 }, { id: 'b', left: 700, top: 410 }] }]);
+    expect(await style(p, 'b')).toMatchObject({ left: '700px', top: '410px' });
+    expect(await C(p, 'selection')).toBe('a');
+    expect(await C(p, 'items')).toHaveLength(2); // the set stays selected
+    await click(p, 750, 450); // a click on a member without a drag selects just that member
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'b', ids: ['b'] }]);
+    await p.close();
+  });
+
+  it('noSnapKey held during a set drag leaves the union box unsnapped', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { (window as any).SageCanvas.opts.noSnapKey = 'ctrlKey'; });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    const from = await at(p, 150, 150), to = await at(p, 247, 160);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down(); // a Ctrl press would toggle, so Ctrl goes down once the drag is under way
+    await p.keyboard.down('Control');
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    await p.mouse.up();
+    await p.keyboard.up('Control');
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 197, top: 110 }, { id: 'b', left: 697, top: 410 }] }]);
+    await p.close();
+  });
+
+  it('nudges the set with one settled moveMany', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await p.evaluate(() => { (window as any).SageCanvas.opts.nudgeDelay = 1000; });
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Shift+ArrowDown');
+    await p.waitForTimeout(1200);
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 102, top: 110 }, { id: 'b', left: 602, top: 410 }] }]);
+    expect(await style(p, 'a')).toMatchObject({ left: '102px', top: '110px' });
+    await C(p, 'selectMany', ['a', 'inner']); // a member that cannot move: the arrows go to the film
+    expect(await C(p, 'key', 'ArrowRight', {})).toBe(false);
+    await p.close();
+  });
+
+  it('still posts a single move for one selected object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await drag(p, await at(p, 150, 150), 37, 3);
+    expect((await msgs(p)).map((m) => [m.type, m.id, m.left, m.top])).toEqual([['select', 'a', 100, 100], ['move', 'a', 137, 103]]);
+    await p.keyboard.press('ArrowLeft');
+    await p.waitForTimeout(200);
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'a', left: 136, top: 103 }]);
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);
