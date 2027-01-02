@@ -21,3 +21,7 @@ export const ChevronIcon = ({ open }: { open: boolean }) => (
   <Icon size={10}><path d={open ? 'M3 5.5h10L8 11z' : 'M5.5 3v10L11 8z'} /></Icon>
 );
 export const WarnIcon = () => <Icon size={12}><path d="M8 1.5 15 14H1zM7.25 6v4h1.5V6zm0 5.25v1.5h1.5v-1.5z" /></Icon>;
+/** A padlock, its shackle open when `open`. */
+export const LockIcon = ({ open }: { open: boolean }) => (
+  <Icon size={12}><rect x="3" y="7" width="10" height="7.5" rx="1" /><path d={open ? 'M5 7V4.5a3 3 0 0 1 5.8-1.1l-1.4.6A1.5 1.5 0 0 0 6.5 4.5V7z' : 'M4.5 7V4.5a3.5 3.5 0 0 1 7 0V7H10V4.5a2 2 0 0 0-4 0V7z'} /></Icon>
+);

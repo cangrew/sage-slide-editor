@@ -16,6 +16,15 @@ const EDGE_LABELS: [AlignEdge, string][] = [
   ['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom'],
 ];
 
+/** Lock and Unlock on the selection. */
+export const LOCK_ACCELERATOR = 'CmdOrCtrl+L';
+
+/** Unlock when every selected object is locked, else Lock. */
+function isSelectionLocked(s: AppState): boolean {
+  const items = s.editing.multi.length ? s.editing.multi : s.editing.selection ? [s.editing.selection] : [];
+  return items.length > 0 && items.every((i) => i.locked === true);
+}
+
 /** How many objects an arrange item may act on now (0 while the canvas takes no edits or a member is an address). */
 export function arrangeCount(s: AppState): number {
   const ids = selectedIds(s.editing);
@@ -42,10 +51,14 @@ export function layoutMenu(host: MenuHost, s: AppState): MenuExtras {
     item('Match Height', { kind: 'match', dimension: 'height' }),
     item('Match Size', { kind: 'match', dimension: 'size' }),
   ];
-  return { format: [{ type: 'separator' }, { label: LAYOUT_SUBMENU, enabled: n > 0, submenu: arrange }] };
+  const locked = isSelectionLocked(s);
+  const lock: MenuItemConstructorOptions = {
+    label: locked ? 'Unlock' : 'Lock', accelerator: LOCK_ACCELERATOR, enabled: n > 0, click: run(host, { type: 'layout.lock', locked: !locked }),
+  };
+  return { format: [{ type: 'separator' }, { label: LAYOUT_SUBMENU, enabled: n > 0, submenu: arrange }, lock] };
 }
 
 /** The parts of the state the menu depends on (it is rebuilt when they change). */
 export function layoutMenuKey(s: AppState): unknown {
-  return Math.min(arrangeCount(s), 3);
+  return [Math.min(arrangeCount(s), 3), isSelectionLocked(s)];
 }

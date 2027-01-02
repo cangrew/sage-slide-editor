@@ -37,7 +37,8 @@ export function ObjectInspector() {
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />
         </Row>
-        {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
+        {o.locked && <Hint>Locked: the canvas does not move it or take its clicks. Unlock it with Format &gt; Unlock (Ctrl+L).</Hint>}
+        {!o.movable && !o.locked && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       <TextSection o={o} />
       {o.tag === 'img' && (

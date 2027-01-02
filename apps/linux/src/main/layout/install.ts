@@ -22,6 +22,7 @@ export function installLayout(app: App): void {
     store: app.store,
     editable: () => app.editing.editable,
     items: async () => (await app.canvas.overlay?.arrangeItems()) ?? null,
+    selectedIds: () => app.editing.selectedIds(),
     apply: (op) => app.editing.apply(op),
   });
   app.commands
@@ -29,5 +30,6 @@ export function installLayout(app: App): void {
     .on('layers.select', (m) => layers.select(m.id, m.additive ?? false))
     .on('layout.align', async (m) => { await arrange.run({ kind: 'align', edge: m.edge, to: m.to }); })
     .on('layout.distribute', async (m) => { await arrange.run({ kind: 'distribute', axis: m.axis }); })
-    .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); });
+    .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); })
+    .on('layout.lock', async (m) => { await arrange.lock(m.locked, m.ids); });
 }

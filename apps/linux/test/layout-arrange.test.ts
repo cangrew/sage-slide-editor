@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
 import { arrangeItem, type AlignEdge, type ArrangeItem } from '@sage/app-core/arrange';
 import type { EditOp } from '@sage/app-core/edit-protocol';
-import { ArrangeController } from '../src/main/layout/arrange-controller.ts';
+import { ArrangeController, lockOp } from '../src/main/layout/arrange-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { menuTemplate } from '../src/main/menu.ts';
-import { LAYOUT_SUBMENU, layoutMenu } from '../src/main/layout/menu.ts';
+import { LAYOUT_SUBMENU, LOCK_ACCELERATOR, layoutMenu } from '../src/main/layout/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
@@ -115,7 +115,7 @@ const box = (id: string, x: number, w = 100): ArrangeItem => arrangeItem({ id, l
 function controller(items: ArrangeItem[] | null) {
   const store = new Store<AppState>(initialState);
   const apply = vi.fn(async (_op: EditOp) => ({}) as never);
-  const arrange = new ArrangeController({ store, editable: () => true, items: async () => items, apply });
+  const arrange = new ArrangeController({ store, editable: () => true, items: async () => items, selectedIds: () => ['a', 'b'], apply });
   return { store, apply, arrange };
 }
 
@@ -178,5 +178,57 @@ describe('the arrange controller', () => {
     // Assert
     expect(runs).toEqual([true, false]);
     expect(apply).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('lock and unlock', () => {
+  const lockItem = (s: AppState) => (layoutMenu(host, s).format ?? []).find((i) => i.accelerator === LOCK_ACCELERATOR);
+  const lockedSet = (n: number): AppState => {
+    const s = selected(n), lock = (i: SelectionItem) => ({ ...i, locked: true });
+    return { ...s, editing: { ...s.editing, selection: s.editing.selection && lock(s.editing.selection), multi: s.editing.multi.map(lock) } };
+  };
+
+  it('accepts layout.lock for the selection or for ids, never an address', () => {
+    // Assert
+    expect(commandSchema.safeParse({ type: 'layout.lock', locked: true }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'layout.lock', locked: false, ids: ['a', 'b'] }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'layout.lock', locked: true, ids: ['g1>div.t'] }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'layout.lock' }).success).toBe(false);
+  });
+
+  it('labels the Ctrl+L item after the selection', () => {
+    // Assert
+    expect(lockItem(initialState)).toMatchObject({ label: 'Lock', enabled: false });
+    expect(lockItem(selected(2))).toMatchObject({ label: 'Lock', enabled: true });
+    expect(lockItem(lockedSet(1))).toMatchObject({ label: 'Unlock', enabled: true });
+    expect(lockItem(lockedSet(2))).toMatchObject({ label: 'Unlock', enabled: true });
+  });
+
+  it('is one batch of data-locked setAttr for two objects', async () => {
+    // Arrange
+    const { apply, arrange } = controller([]);
+    // Act
+    const ok = await arrange.lock(true);
+    await arrange.lock(false, ['c']);
+    // Assert
+    expect(ok).toBe(true);
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([
+      { op: 'batch', args: { title: 'Lock', ops: [
+        { op: 'setAttr', args: { id: 'a', name: 'data-locked', value: true } }, { op: 'setAttr', args: { id: 'b', name: 'data-locked', value: true } },
+      ] } },
+      lockOp(['c'], false),
+    ]);
+    expect(lockOp(['c'], false)).toEqual({ op: 'batch', args: { title: 'Unlock', ops: [{ op: 'setAttr', args: { id: 'c', name: 'data-locked', value: null } }] } });
+  });
+
+  it('refuses an address or an empty selection without applying', async () => {
+    // Arrange
+    const { store, apply, arrange } = controller([]);
+    // Act
+    const runs = [await arrange.lock(true, ['g>div']), await arrange.lock(true, [])];
+    // Assert
+    expect(runs).toEqual([false, false]);
+    expect(apply).not.toHaveBeenCalled();
+    expect(store.state.status).toBe('Select an object with an id to lock it.');
   });
 });

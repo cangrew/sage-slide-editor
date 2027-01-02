@@ -1,10 +1,11 @@
 // The Layers navigator tab (D6.4): the chapter's objects in stacking order, topmost first, with
 // their beat ranges. Rows hidden at the current hold are dimmed; clicking one seeks and selects it.
-// Names come from the talk's files, so they only ever render as text.
+// Names come from the talk's files, so they only ever render as text. The padlock locks a row on the canvas.
 import { memo, useMemo, type MouseEvent } from 'react';
 import { selectedIds } from '../../../shared/state.ts';
 import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
+import { LockIcon } from '../thumbs/icons.tsx';
 import { animationCounts, isDimmed } from './layers-view.ts';
 import './layers.css';
 
@@ -50,6 +51,9 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
         <button type="button" className="layer-anims" aria-label={`${count} animations of #${row.id}`}
           title={`Show the animations of #${row.id}`} onClick={() => onAnimations(row.id)}>{count}</button>
       )}
+      <button type="button" className="layer-lock" aria-pressed={row.locked}
+        aria-label={`${row.locked ? 'Unlock' : 'Lock'} #${row.id}`} title={row.locked ? 'Unlock it on the canvas' : 'Lock it on the canvas'}
+        onClick={() => send({ type: 'layout.lock', locked: !row.locked, ids: [row.id] })}><LockIcon open={!row.locked} /></button>
     </li>
   );
 });

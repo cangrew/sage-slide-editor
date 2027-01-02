@@ -2,6 +2,7 @@
 // boxes from the canvas, runs @sage/app-core's arrangeOp and applies its op as one undo step.
 import { arrangeOp, type ArrangeCommand, type ArrangeItem, type StageSize } from '@sage/app-core/arrange';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
 import { ALIGN_EDGES, ALIGN_TARGETS, DISTRIBUTE_AXES, MATCH_DIMENSIONS } from '../../shared/commands/layout.ts';
 import type { AppState } from '../../shared/state.ts';
 import type { Store } from '../state/store.ts';
@@ -12,6 +13,8 @@ export interface ArrangeControllerOptions {
   editable: () => boolean;
   /** The selected members' boxes (null when the overlay is off or its answer is bad). */
   items: () => Promise<ArrangeItem[] | null>;
+  /** The ids of the editing selection (what Lock acts on when it names no ids). */
+  selectedIds: () => string[];
   /** Applies an edit as one undo step (undefined when it failed; the error is shown). */
   apply: (op: EditOp) => Promise<EditResult | undefined>;
 }
@@ -35,6 +38,12 @@ function badPart(c: LayoutCommand): string | null {
   return c.kind === 'distribute' ? known(DISTRIBUTE_AXES, c.axis) : known(MATCH_DIMENSIONS, c.dimension);
 }
 
+/** One undo step setting (a bare attribute) or removing data-locked on each id. */
+export function lockOp(ids: readonly string[], locked: boolean): EditOp {
+  const ops = ids.map((id) => ({ op: 'setAttr' as const, args: { id, name: 'data-locked', value: locked ? true as const : null } }));
+  return { op: 'batch', args: { title: locked ? 'Lock' : 'Unlock', ops } };
+}
+
 export class ArrangeController {
   private busy = false;
   constructor(private readonly opts: ArrangeControllerOptions) {}
@@ -48,6 +57,14 @@ export class ArrangeController {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Locks or unlocks `ids` (else the selection) as one undo step; false (with a status) when it did not. */
+  async lock(locked: boolean, ids = this.opts.selectedIds()): Promise<boolean> {
+    const verb = locked ? 'lock' : 'unlock';
+    if (!ids.length || !isCanvasMemberIds(ids)) return this.refuse(`Select an object with an id to ${verb} it.`);
+    if (!this.opts.editable()) return this.refuse(`Objects can be ${verb}ed only on a paused, editable talk.`);
+    return (await this.opts.apply(lockOp(ids, locked))) !== undefined;
   }
 
   private async arrange(c: LayoutCommand): Promise<boolean> {

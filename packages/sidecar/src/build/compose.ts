@@ -125,12 +125,21 @@ function addressStepRefs(talk: LoadedTalk, scene: SourceFile, els: readonly Scen
     byId.has(`${ref}:${index}`) || (inScene.has(chapter) && names?.test(step.sel)) ? [{ beat: ref, index, sel: step.sel }] : [])));
 }
 
+/** Refuses a delete of el when it or an element holding it has data-locked (the canvas lock). */
+function refuseLocked(scene: SourceFile, el: SceneElement, key: string): void {
+  const els = sceneElements(scene.text);
+  for (let at = els.findIndex((x) => x.loc.startOffset === el.loc.startOffset); at >= 0; at = els[at]!.parent) {
+    if (els[at]!.attrs.has('data-locked')) throw new EditError('locked', `${key} is locked; unlock it to delete it`);
+  }
+}
+
 /** One id-less element by address: a plain deleteElement (a batch cannot hold an address). */
 function deleteAddress(talk: LoadedTalk, address: string): ComposeDeleteResult {
   const parsed = parseAddress(address);
   if (!parsed) throw new EditError('bad-address', `"${address}" is not an element address`);
   const scene = sceneOf(talk, parsed.base);
   const { el, key } = resolveAddress(scene, address);
+  refuseLocked(scene, el, address);
   const named = assignId(scene, address, takenIds(talk));
   deleteElement(named.scene, named.id); // refuses here what talk.edit would (the scene root)
   const els = subtree(scene, el);
@@ -143,7 +152,9 @@ function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResu
   const trees = keys.map((id) => {
     const scene = sceneOf(talk, id);
     deleteElement(scene, id);
-    return { id, inside: idsOf(subtree(scene, sceneElements(scene.text).find((e) => e.id === id)!)) };
+    const el = sceneElements(scene.text).find((e) => e.id === id)!;
+    refuseLocked(scene, el, `#${id}`);
+    return { id, inside: idsOf(subtree(scene, el)) };
   });
   const roots = trees.filter((t) => !trees.some((o) => o !== t && o.inside.includes(t.id)));
   const gone = new Set(roots.flatMap((t) => t.inside));
