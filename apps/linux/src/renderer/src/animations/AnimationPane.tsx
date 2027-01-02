@@ -2,7 +2,7 @@
 // selected on the canvas, with Add Animation. JS rows render through renderJsCue (E5.5).
 import { useState, type ReactNode } from 'react';
 import type { JsRow } from '@sage/app-core/animation-model';
-import { useAppState } from '../store.ts';
+import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
