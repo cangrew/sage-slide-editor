@@ -1,6 +1,6 @@
 // The multi-selection inspector's model: the header, and the set's union X/Y as one move
 // through arrange's unionMove (packages/app-core/src/arrange.ts).
-import { arrangeItem, arrangeOp, type ArrangeItem } from '@sage/app-core/arrange';
+import { arrangeItem, arrangeOp, type ArrangeItem, unionOf } from '@sage/app-core/arrange';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { SelectionItem } from '../../../shared/state.ts';
 
@@ -25,11 +25,11 @@ export function setMovers(items: readonly SelectionItem[]): ArrangeItem[] | null
   return placed.length === movable.length ? placed : null;
 }
 
-/** Where the movable members' union starts on the stage, or undefined when none can move or one cannot be placed. */
+/** Where the union arrange moves starts on the stage, or undefined when none can move or one cannot be placed. */
 export function unionOrigin(items: readonly SelectionItem[]): { x: number; y: number } | undefined {
   const movers = setMovers(items);
-  if (!movers || movers.length === 0) return undefined;
-  return { x: Math.min(...movers.map((i) => i.rect.x)), y: Math.min(...movers.map((i) => i.rect.y)) };
+  const u = movers ? unionOf(movers) : undefined;
+  return u && { x: u.x, y: u.y };
 }
 
 /** One undo step moving the set so its union starts at x and or y; undefined when nothing changes. Throws when a member cannot be placed. */

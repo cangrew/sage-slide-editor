@@ -59,6 +59,12 @@ describe('multi inspector model', () => {
     expect(unionMoveOp([need1, pinned], { x: 400 })).toEqual({ op: 'setStyle', args: { id: 'need1', style: { left: 400, top: 200 } } });
   });
 
+  it('reports the origin of the same set the move changes, skipping a member with a non-finite number', () => {
+    const broken = canvasObject({ id: 'broken', left: Number.NaN, top: 0, width: 10, height: 10, place: { stage: { x: Number.NaN, y: 0, w: 10, h: 10 }, unit: 1, flow: false } });
+    expect(unionOrigin([need1, need2, broken])).toEqual({ x: 330, y: 160 });
+    expect(unionOrigin([broken])).toBeUndefined();
+  });
+
   it('gives no edit when the union already starts there', () => {
     expect(unionMoveOp([need1, need2], { y: 160 })).toBeUndefined();
   });

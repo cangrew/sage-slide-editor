@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  align, type AlignEdge, type AlignTarget, arrangeItem, type ArrangeItem, arrangeOp, distribute, matchSize, unionMove,
+  align, type AlignEdge, type AlignTarget, arrangeItem, type ArrangeItem, arrangeOp, distribute, matchSize, unionMove, unionOf,
 } from '../src/arrange.ts';
 import { MAX_BATCH_OPS } from '../src/edit-protocol.ts';
 import type { CanvasItem } from '../src/inspector-canvas.ts';
@@ -120,5 +120,13 @@ describe('untrusted input', () => {
     const ref = arrangeItem({ id: 'r', left: 0, top: 0, width: 1, height: 1, rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, unit: 0.5 });
     const big = arrangeItem({ id: 't', left: 0, top: 0, width: 5, height: 5, rect: { x: 0, y: 0, w: 10, h: 10 }, unit: 2 });
     expect(matchSize([ref, big], 'size')).toEqual([{ id: 't', left: 0, top: 0, width: 1, height: 1 }]);
+  });
+});
+
+describe('unionOf', () => {
+  it('is the union of the members arrange would change, skipping pinned and non-finite ones', () => {
+    const pinned = at('p', 0, 0, 10, 10, { movable: false }), broken = at('n', Number.NaN, 0, 10, 10);
+    expect(unionOf([A, B, pinned, broken])).toEqual({ x: 100, y: 100, w: 500, h: 400 });
+    expect(unionOf([pinned, broken])).toBeUndefined();
   });
 });
