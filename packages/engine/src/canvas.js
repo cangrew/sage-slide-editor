@@ -1255,12 +1255,15 @@
     svgTextRefusal(el) { return el.children.length ? 'svg-text-parts' : this.axisAligned(el) ? null : 'svg-text-rotated'; },
     /**
      * True when nothing between the element and the page rotates, skews or flips it: each
-     * ancestor's computed transform and rotate, and each SVG element's transform attribute.
+     * ancestor's computed transform, rotate and scale, each SVG element's transform attribute,
+     * a text's per-glyph rotate attribute, and a textPath (the glyphs follow a curve).
      */
     axisAligned(el) {
       for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+        if (n.localName === 'textPath' || (this.isSvgText(n) && /[1-9]/.test(n.getAttribute('rotate') ?? ''))) return false;
         const cs = getComputedStyle(n);
         if (cs.rotate && cs.rotate !== 'none' && parseFloat(cs.rotate) !== 0) return false;
+        if (cs.scale && cs.scale.includes('-')) return false;
         if (cs.transform && cs.transform !== 'none' && !straight(new DOMMatrix(cs.transform))) return false;
         const own = n.transform?.baseVal?.consolidate?.();
         if (own && !straight(own.matrix)) return false;

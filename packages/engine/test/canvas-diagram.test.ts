@@ -259,7 +259,7 @@ describe('the in-place SVG text editor (C3.1)', () => {
     await p.close();
   });
 
-  it('refuses text that is not axis-aligned: an SVG rotate, or a CSS-rotated box around the drawing', async () => {
+  it('refuses text that is not axis-aligned: an SVG rotate, a CSS-rotated box, a textPath, glyph rotate, a flip', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
       '<text id="rt" x="50" y="25" font-size="6" transform="rotate(30 50 25)">tilted</text>'));
@@ -269,6 +269,13 @@ describe('the in-place SVG text editor (C3.1)', () => {
     await p.evaluate(() => { document.getElementById('dia')!.style.transform = 'rotate(20deg)'; });
     expect(await edit(p, 'dia>svg>text')).toBe(false);
     expect(await msgs(p)).toEqual([{ type: 'refused', id: 'dia>svg>text', reason: 'svg-text-rotated' }]);
+    await p.evaluate(() => { document.getElementById('dia')!.style.transform = ''; document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<path id="cp" d="M10 40 Q50 0 90 40" fill="none"/><text font-size="6"><textPath href="#cp"><tspan id="tp">x</tspan></textPath></text>'
+      + '<text id="gr" x="10" y="45" font-size="6" rotate="0 15">ab</text><text id="fl" x="10" y="50" font-size="6" style="scale: -1 1">ab</text>'); });
+    for (const id of ['tp', 'gr', 'fl']) {
+      expect(await edit(p, id)).toBe(false);
+      expect(await msgs(p)).toEqual([{ type: 'refused', id, reason: 'svg-text-rotated' }]);
+    }
     await p.close();
   });
 
