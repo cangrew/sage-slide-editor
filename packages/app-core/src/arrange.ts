@@ -1,8 +1,8 @@
 // Align, distribute, match size and union moves for a selected set (D3a). Pure: geometry is in
 // stage px and every delta goes back to the member's own CSS px through unit, as canvas.js does.
 
-import { MAX_BATCH_OPS, type EditOp } from './edit-protocol.ts';
-import { type CanvasItem, canvasItemsValid, type CanvasRect, itemsEditOp } from './inspector-canvas.ts';
+import { MAX_BATCH_OPS, type EditOp, type StyleArgs, styleTitle } from './edit-protocol.ts';
+import { type CanvasItem, canvasItemsValid, type CanvasRect, isCanvasMemberIds, itemsEditOp } from './inspector-canvas.ts';
 
 /**
  * One member of the set, as the canvas reports it: left, top, width and height in its own CSS px
@@ -121,4 +121,23 @@ export function arrangeOp(items: ArrangeItem[], c: ArrangeCommand, stage: StageS
   if (out.length > MAX_BATCH_OPS) throw new Error(`arrange changes ${out.length} objects; at most ${MAX_BATCH_OPS} fit in one edit`);
   if (!canvasItemsValid(out)) throw new Error('arrange cannot write these objects: unique element ids and known positions only');
   return itemsEditOp(VERBS[c.kind], out);
+}
+
+/** Why styleAll refuses these ids (too many for one batch, a repeat or an address); undefined when it accepts them. */
+export function styleAllRefusal(ids: readonly string[]): string | undefined {
+  if (ids.length <= 1) return undefined;
+  if (ids.length > MAX_BATCH_OPS) return `styling ${ids.length} objects; at most ${MAX_BATCH_OPS} fit in one edit`;
+  return isCanvasMemberIds([...ids]) ? undefined : 'a set can be styled only by unique element ids, not addresses';
+}
+
+/**
+ * One undo step giving every id the same inline style (Fill & Border for a set): a plain setStyle
+ * for one id, one batch titled like that setStyle for more, undefined without ids. Throws when the
+ * ids are more than one batch holds, repeat, or include an address (a batch carries element ids only).
+ */
+export function styleAll(ids: readonly string[], style: StyleArgs): EditOp | undefined {
+  if (ids.length <= 1) return ids[0] === undefined ? undefined : { op: 'setStyle', args: { id: ids[0], style } };
+  const refused = styleAllRefusal(ids);
+  if (refused) throw new Error(refused);
+  return { op: 'batch', args: { title: styleTitle(style), ops: ids.map((id) => ({ op: 'setStyle', args: { id, style } })) } };
 }

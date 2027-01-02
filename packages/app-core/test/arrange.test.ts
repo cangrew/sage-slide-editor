@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  align, type AlignEdge, type AlignTarget, arrangeItem, type ArrangeItem, arrangeOp, distribute, matchSize, unionMove, unionOf,
+  align, type AlignEdge, type AlignTarget, arrangeItem, type ArrangeItem, arrangeOp, distribute, matchSize, styleAll, styleAllRefusal, unionMove, unionOf,
 } from '../src/arrange.ts';
 import { MAX_BATCH_OPS } from '../src/edit-protocol.ts';
 import type { CanvasItem } from '../src/inspector-canvas.ts';
@@ -128,5 +128,35 @@ describe('unionOf', () => {
     const pinned = at('p', 0, 0, 10, 10, { movable: false }), broken = at('n', Number.NaN, 0, 10, 10);
     expect(unionOf([A, B, pinned, broken])).toEqual({ x: 100, y: 100, w: 500, h: 400 });
     expect(unionOf([pinned, broken])).toBeUndefined();
+  });
+});
+
+describe('styleAll', () => {
+  const style = { background: 'var(--a1)' };
+
+  it('styles one id with a plain setStyle', () => {
+    expect(styleAll(['need1'], style)).toStrictEqual({ op: 'setStyle', args: { id: 'need1', style } });
+  });
+
+  it('styles several ids as one batch of setStyle by id only, titled like the one edit', () => {
+    const op = styleAll(['need1', 'need2', 'need3'], style);
+    expect(op).toStrictEqual({ op: 'batch', args: { title: 'Fill', ops: ['need1', 'need2', 'need3'].map((id) => ({ op: 'setStyle', args: { id, style } })) } });
+  });
+
+  it('has nothing to do without ids', () => {
+    expect(styleAll([], style)).toBeUndefined();
+  });
+
+  it('refuses a set one batch cannot write: addresses, duplicates, or too many', () => {
+    expect(() => styleAll(['a', 'g1>div.t'], style)).toThrow();
+    expect(() => styleAll(['a', 'a'], style)).toThrow();
+    expect(() => styleAll(Array.from({ length: MAX_BATCH_OPS + 1 }, (_, n) => `n${n}`), style)).toThrow();
+  });
+
+  it('names the refusal before any edit, so the inspector can say so up front', () => {
+    expect(styleAllRefusal(['need1', 'need2'])).toBeUndefined();
+    expect(styleAllRefusal(['g1>div.t'])).toBeUndefined();
+    expect(styleAllRefusal(['a', 'g1>div.t'])).toMatch(/not addresses/);
+    expect(styleAllRefusal(Array.from({ length: MAX_BATCH_OPS + 1 }, (_, n) => `n${n}`))).toMatch(/at most 200/);
   });
 });
