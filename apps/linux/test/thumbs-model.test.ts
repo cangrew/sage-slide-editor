@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import { beatMenuItems } from '../src/main/thumbs/beat-menu.ts';
-import { currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily } from '../src/renderer/src/thumbs/inspector-model.ts';
+import type { LastTurnView } from '../src/shared/state/claude.ts';
+import { beatChange, currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily } from '../src/renderer/src/thumbs/inspector-model.ts';
 
 const spine = SpineSnapshot.parse(JSON.stringify({
   chapters: [
@@ -61,5 +62,32 @@ describe('beatMenuItems', () => {
   it('explains why there is nothing to do on a read-only talk or a hold without a beat', () => {
     expect(beatMenuItems(holds[0]!, spine, false)).toEqual([{ kind: 'info', label: 'Read-only talk' }]);
     expect(beatMenuItems(holds[3]!, spine, true)).toEqual([{ kind: 'info', label: 'This hold has no beat in talk.json' }]);
+  });
+});
+
+describe('navigator badges', () => {
+  const turn = (status: LastTurnView['status']): LastTurnView => ({
+    turn: 3, status, files: ['scenes/line.html'], beats: ['line.title'], elements: [], excluded: [], reverted: [], conflicts: [],
+  });
+
+  it('claude wins over other', () => {
+    // Arrange
+    const other = new Set(['line.title', 'line.years']);
+
+    // Act
+    const marks = ['line.title', 'line.years', 'omt.end', undefined].map((b) => beatChange(b, turn('review'), other));
+
+    // Assert
+    expect(marks).toEqual(['claude', 'other', undefined, undefined]);
+  });
+
+  it('accepted shows none', () => {
+    // Act
+    const marks = (['accepted', 'reverted'] as const).map((st) => beatChange('line.title', turn(st), new Set()));
+
+    // Assert
+    expect(marks).toEqual([undefined, undefined]);
+    expect(beatChange('line.title', turn('accepted'), new Set(['line.title']))).toBe('other');
+    expect(beatChange('line.title', null, new Set())).toBeUndefined();
   });
 });

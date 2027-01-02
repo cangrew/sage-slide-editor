@@ -2,6 +2,7 @@
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
 import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
+import type { LastTurnView } from '../../../shared/state/claude.ts';
 
 export interface CurrentBeat {
   ref: string;
@@ -49,4 +50,14 @@ export function primaryFamily(css: string): string {
   const first = css.split(',')[0] ?? css;
   const name = first.replace(/^[\s"']+|[\s"']+$/g, '');
   return name === '' ? 'Font' : name;
+}
+
+/** Who last changed a beat, for the navigator's dot: Claude's turn under review, else a change outside the app. */
+export type BeatChange = 'claude' | 'other';
+
+/** Claude's mark wins over the outside one; an accepted or reverted turn marks nothing. */
+export function beatChange(beat: string | undefined, lastTurn: LastTurnView | null, other: ReadonlySet<string>): BeatChange | undefined {
+  if (beat === undefined) return undefined;
+  if (lastTurn?.status === 'review' && lastTurn.beats.includes(beat)) return 'claude';
+  return other.has(beat) ? 'other' : undefined;
 }

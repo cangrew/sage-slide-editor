@@ -7,6 +7,7 @@ import { navigatorSections, sectionContaining, visibleHolds, type NavigatorSecti
 import { send, useAppState } from '../store.ts';
 import { ChevronIcon, MoonIcon, TrayIcon } from './icons.tsx';
 import { HoldRow, holdRowId } from './HoldRow.tsx';
+import { beatChange } from './inspector-model.ts';
 import './thumbs.css';
 
 export function NavigatorPane() {
@@ -43,7 +44,7 @@ export function NavigatorPane() {
           <SectionHeader section={sec} open={!collapsed.has(sec.id)} />
           {!collapsed.has(sec.id) && sec.holds.map((h) => (
             <HoldRow key={h.index} hold={h} dark={sec.dark} selected={h.index === selected}
-              changed={h.beat !== undefined && changed.has(h.beat)} />
+              changed={beatChange(h.beat, s.claude.lastTurn, changed)} />
           ))}
         </section>
       ))}
