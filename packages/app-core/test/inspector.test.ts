@@ -221,6 +221,11 @@ describe('canvas messages', () => {
     expect(del).toStrictEqual({ type: 'delete', id: 'b' });
     expect(canvasMessageEditOp(del)).toBeUndefined();
     expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
+    const arrow = parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } })!;
+    expect(arrow).toStrictEqual({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } });
+    expect(canvasMessageEditOp(arrow)).toBeUndefined(); // hosts ignore it until A8.10
+    expect(parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200 }, to: { x: 1, y: 2 } })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'arrow', from: { x: 1, y: 2 }, to: { x: 3, y: 4 } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -242,6 +247,14 @@ describe('canvas messages', () => {
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
     });
     expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    expect(parseCanvasMessage({ ...base, cls: '', paint, rotate: 30 })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint, rotate: 30 }),
+    });
+    expect(parseCanvasMessage({ ...base, rotate: '30deg' })).toBeUndefined();
+    expect(parseCanvasMessage({ ...base, rotatable: false })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, rotatable: false }),
+    });
+    expect(parseCanvasMessage({ ...base, rotatable: 'yes' })).toBeUndefined();
     const elliptical = { ...paint, radius: null };
     expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
@@ -380,6 +393,27 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(full)).toMatchObject({ op: 'batch', args: { title: `Move ${MAX_BATCH_OPS} Objects` } });
     expect(parseCanvasMessage({ type: 'moveMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resizeMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
+  });
+
+  it('parses rotate: a finite angle within 360 or null, on an id or an address', () => {
+    expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: 45 })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: 45 });
+    expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: -360 })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: -360 });
+    expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: null })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: null });
+    for (const rotate of [361, -400, Number.NaN, Infinity, '45', '45deg', undefined]) {
+      expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate })).toBeUndefined();
+    }
+    expect(parseCanvasMessage({ type: 'rotate', rotate: 45 })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotate', id: '', rotate: 45 })).toBeUndefined();
+    // an id-less object is turned by its address, as a move is (the sidecar gives it an id)
+    expect(parseCanvasMessage({ type: 'rotate', id: 'card>div.t', rotate: 45 })).toStrictEqual({ type: 'rotate', id: 'card>div.t', rotate: 45 });
+  });
+
+  it('maps rotate to setStyle rotate, titled Rotate', () => {
+    const op = canvasMessageEditOp(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: 45 })!);
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: 45 } } });
+    expect(editOpTitle(op!)).toBe('Rotate');
+    expect(canvasMessageEditOp({ type: 'rotate', id: 'need3', rotate: null }))
+      .toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: null } } });
   });
 
   it('titles plural edits', () => {

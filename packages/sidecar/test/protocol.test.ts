@@ -75,6 +75,22 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setStyle', args: { id: 'x', style: { position: 'fixed' } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: 5 } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: '#fff', textAlign: 'center', fontWeight: 700, fontStyle: null } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { background: 'var(--a1)', borderWidth: '2px', borderStyle: 'solid', borderRadius: 4, opacity: 0.5, zIndex: 3 } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: 2 } } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { borderStyle: 'groove' } } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { zIndex: -1 } } })).toHaveLength(1);
+    for (const style of [{ opacity: '2' }, { opacity: 'auto' }, { zIndex: '-5' }, { zIndex: 'auto' }, { zIndex: '0x10' }, { zIndex: 1e21 }, { background: 'url(javascript:alert(1))' }, { background: 'expression(alert(1))' }, { left: 'url(x)' }]) {
+      expect(check({ op: 'setStyle', args: { id: 'x', style } })).toHaveLength(1);
+    }
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: '0.25', zIndex: 'var(--z)' } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: 45 } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: '-30deg' } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: null } } })).toEqual([]);
+    for (const rotate of [{ deg: 45 }, 400, '45', '1turn', 'var(--r)']) {
+      const p = check({ op: 'setStyle', args: { id: 'x', style: { rotate } } });
+      expect(p, String(rotate)).toHaveLength(1);
+      expect(p[0]).toContain('rotate as degrees from -360 to 360');
+    }
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
     const group = { ids: ['a', 'b'], id: 'g', box: { left: 0, top: 0, width: 10, height: 10 }, children: { a: { left: 0, top: 0 }, b: { left: 5, top: 5 } } };

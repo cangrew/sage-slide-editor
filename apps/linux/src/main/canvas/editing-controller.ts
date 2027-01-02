@@ -190,6 +190,7 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   private handle(msg: CanvasMessage): void {
     const s = this.state;
+    if (msg.type === 'rotate' && !this.canRotate(msg.id)) { this.opts.canvas.reload(); return; } // drop its preview
     switch (msg.type) {
       case 'select': {
         this.selectionGeneration += 1;
@@ -242,6 +243,12 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (op) void this.applyNow(op, !canvasMessageNeedsReload(msg));
       }
     }
+  }
+
+  /** Only a turn of the one selected, rotatable object is believed (the same trust as delete). */
+  private canRotate(id: string): boolean {
+    const s = this.state;
+    return s.selection?.id === id && s.selection.rotatable === true && s.multi.length === 0;
   }
 
   /** The page selected a set (or cleared it): its primary and members' boxes are asked for. */
