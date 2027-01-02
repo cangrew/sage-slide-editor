@@ -1025,8 +1025,8 @@
      * A call's sub picks descendants, staggered. loop replays the whole set. True when started.
      */
     preview(key, calls, { loop = false } = {}) {
-      // never while text is edited: committing it would write the talk files
-      if (!this.on || !this.opts.build || this.suspended || this.editing) return false;
+      // never while text is edited (committing it would write the talk files) or mid-drag
+      if (!this.on || !this.opts.build || this.suspended || this.editing || this.drag) return false;
       this.stopPreview();
       const el = this.el(key);
       if (!el || !Array.isArray(calls)) return false;
@@ -1040,7 +1040,6 @@
       if (!anims.length) return false;
       const p = { el, anims, loop: !!loop };
       this.previewing = p;
-      this.drag = null;
       this.setHover(null);
       this.update();
       this.post({ type: 'preview', state: 'playing' });
@@ -1050,7 +1049,8 @@
 
     /** One call's animations: its targets, with rel applied against each target's inline style. */
     previewCall(el, call) {
-      const targets = call.sub ? [...el.querySelectorAll(':scope' + call.sub)] : [el];
+      // as sel + sub at runtime: a sub with no leading combinator compounds on el itself
+      const targets = call.sub ? [...el.parentElement.querySelectorAll(':scope > *' + call.sub)].filter((t) => el.contains(t)) : [el];
       // opacity is relative only for entrances and emphasis, as the runtime's isScaled
       const scaled = call.kind === 'entrance' || call.kind === 'emphasis';
       const rel = new Set((call.rel ?? []).filter((p) => p !== 'opacity' || scaled));

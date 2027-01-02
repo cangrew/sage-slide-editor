@@ -962,6 +962,24 @@ describe('preview (opts.build)', () => {
     expect(await third()).toBe('0'); // fill none would show its own style (1) until 400 ms
     await stop(p);
     expect(await third()).toBe('1');
+    // a sub with no leading combinator compounds on the element itself, as sel + sub at runtime
+    await p.evaluate(() => document.getElementById('card')!.classList.add('w'));
+    expect(await preview(p, 'card', [{ ...FADE, sub: '.w' }])).toBe(true);
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing.anims[0].effect.target.id)).toBe('card');
+    await stop(p);
+    await p.close();
+  });
+
+  it('refuses mid-drag, so the drag still posts its move and clears its HUD', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const from = await at(p, 200, 150), k = await p.evaluate(() => document.querySelector('.stage')!.getBoundingClientRect().width / 1920);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    await p.mouse.move(from.x + 100 * k, from.y + 80 * k, { steps: 3 });
+    expect(await preview(p, 'a', [FADE])).toBe(false);
+    await p.mouse.up();
+    expect((await msgs(p)).filter((m) => m.type === 'move' || m.type === 'preview')).toEqual([{ type: 'move', id: 'a', left: 200, top: 180 }]);
+    expect(await p.evaluate(() => (document.querySelector('.sc-hud') as HTMLElement | null)?.style.display ?? 'none')).toBe('none');
     await p.close();
   });
 
@@ -972,7 +990,7 @@ describe('preview (opts.build)', () => {
     await allMsgs(p);
     expect(await preview(p, 'a', [{ ...FADE, ease: 'springy' }])).toBe(false);
     expect(await preview(p, 'a', [FADE])).toBe(false);
-    expect(await allMsgs(p)).toEqual([]);
+    expect(await msgs(p)).toEqual([]); // a late format report from the typing is not a write
     await p.close();
   });
 
