@@ -1,0 +1,20 @@
+{
+  "description": "pasteElement id rewriting: the root's id becomes the new id, each descendant id d becomes <id>-<d>. Each map lists [old id, new id] in document order; old is null when the root had no id.",
+  "cases": [
+    {
+      "id": "c5-total-2",
+      "html": "<div id=\"c5-total\" style=\"position:absolute;left:120px;top:960px\"><span class=\"stat-num\" id=\"c5-n\">0</span><span class=\"sub\">patches</span></div>",
+      "map": [["c5-total", "c5-total-2"], ["c5-n", "c5-total-2-c5-n"]]
+    },
+    {
+      "id": "tc-rr-2",
+      "html": "<div class=\"toolcard\" id=\"tc-rr\" data-a><h3>RewardRepair</h3><div class=\"mech\" id=\"m-rr\"><div class=\"mbox\" id=\"mb\">seq2seq</div></div></div>",
+      "map": [["tc-rr", "tc-rr-2"], ["m-rr", "tc-rr-2-m-rr"], ["mb", "tc-rr-2-mb"]]
+    },
+    {
+      "id": "c5-x-box-a1b2",
+      "html": "<div class=\"x-box\" style=\"left:10px;top:20px\"><p id=t>hi</p></div>",
+      "map": [[null, "c5-x-box-a1b2"], ["t", "c5-x-box-a1b2-t"]]
+    }
+  ]
+}
