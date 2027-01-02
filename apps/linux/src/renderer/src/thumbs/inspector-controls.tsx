@@ -45,7 +45,7 @@ export function EmptyHint({ title, children }: { title: string; children: ReactN
   );
 }
 
-const onEnter = (commit: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
+export const onEnter = (commit: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
   if (e.key === 'Enter') { e.preventDefault(); commit(); }
 };
 

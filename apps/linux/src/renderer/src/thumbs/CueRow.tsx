@@ -3,15 +3,15 @@
 // delete, each committed through applyEdit as a cues-model op, and an options popover for the
 // method's option keys. A locked row explains why, with
 // file:line and how many times it ran, and may offer to ask Claude. Clicking a row selects its target.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Cue } from '@sage/app-core/cues-protocol';
 import { InspectorFormat } from '@sage/app-core/inspector';
 import {
   EFFECT_FAMILIES, lockText, OPTION_DEFAULTS, optionFields, removeCue, retime, setDur, setOpt, swapEffect,
-  type CueOptValue, type OptionField,
+  type CueOptValue,
 } from '@sage/app-core/cues-model';
 import { send } from '../store.ts';
-import { applyEdit, NumberField } from './inspector-controls.tsx';
+import { applyEdit, NumberField, onEnter } from './inspector-controls.tsx';
 
 interface Props { cue: Cue; selected?: boolean; onAsk?: (cue: Cue) => void }
 
@@ -59,45 +59,53 @@ function fieldId(cue: Cue, key: NonNullable<Cue['key']>, field: string): string 
   return `cue-${field}.${cue.beat}.${key.method}.${key.sel ?? ''}.${key.nth}`;
 }
 
-const optText = (v: CueOptValue | undefined): string => (v === undefined || v === null ? '' : String(v));
+const isUnset = (v: CueOptValue | undefined): boolean => v === undefined || v === null;
+const optText = (v: CueOptValue | undefined): string => (isUnset(v) ? '' : String(v));
 
-/** What an option field's text means, read by the type of the key's default: an empty field is
- *  null (the key is removed), a number key needs a number, a boolean key true or false. */
-function readOptEdit(text: string, placeholder: CueOptValue): CueOptValue | 'invalid' {
-  const t = text.trim();
-  if (t === '') return null;
-  if (typeof placeholder === 'number') return InspectorFormat.parse(t) ?? 'invalid';
-  if (typeof placeholder === 'boolean') return t === 'true' || t === 'false' ? t === 'true' : 'invalid';
+/** Non-empty text as the type of the key's default, or undefined when it is not one. */
+function parseOpt(t: string, placeholder: CueOptValue): CueOptValue | undefined {
+  if (typeof placeholder === 'number') return InspectorFormat.parse(t);
+  if (typeof placeholder === 'boolean') return t === 'true' || t === 'false' ? t === 'true' : undefined;
   return t;
+}
+
+/** What an option field's text means against the key's value, read by the type of the key's
+ *  default: an empty field is null (the key is removed), a number key needs a number, a boolean
+ *  key true or false. Text that means the current value is no change (" 14" or "14.0" for 14). */
+export function readOptEdit(text: string, value: CueOptValue | undefined, placeholder: CueOptValue): CueOptValue | 'unchanged' | 'invalid' {
+  const t = text.trim();
+  if (t === '') return isUnset(value) ? 'unchanged' : null;
+  const v = parseOpt(t, placeholder);
+  if (v === undefined) return 'invalid';
+  return v === value ? 'unchanged' : v;
 }
 
 interface OptFieldProps {
   id: string; name: string; value: CueOptValue | undefined; placeholder: CueOptValue; disabled: boolean;
-  /** Commits the field's text; false rejects it and the field reverts. */
-  onCommit: (text: string) => boolean;
+  onCommit: (v: CueOptValue) => void;
 }
 
-/** One option key: its written value, the default as placeholder; commits on Enter or blur. */
-function OptField({ id, name, value, placeholder, disabled, onCommit }: OptFieldProps) {
+/** One option key: its written value, the default as placeholder; commits on Enter or blur. A value
+ *  sent and not yet read back is not sent again (Enter then Tab sends one edit, not a stale second). */
+export function OptField({ id, name, value, placeholder, disabled, onCommit }: OptFieldProps) {
   const [text, setText] = useState(optText(value));
-  useEffect(() => setText(optText(value)), [value]);
-  const commit = () => { if (text !== optText(value) && !onCommit(text)) setText(optText(value)); };
+  const pending = useRef<{ v: CueOptValue } | null>(null);
+  useEffect(() => { setText(optText(value)); pending.current = null; }, [value]);
+  const commit = () => {
+    const base = pending.current ? pending.current.v : value;
+    const edit = readOptEdit(text, base, placeholder);
+    if (edit === 'invalid' || edit === 'unchanged') { setText(optText(base)); return; }
+    pending.current = { v: edit };
+    onCommit(edit);
+  };
   return (
     <label className="cue-opt">
       <span>{name}</span>
       <input type="text" value={text} placeholder={optText(placeholder)} disabled={disabled} data-id={`inspector.${id}`}
         title={disabled ? 'Not a literal in the code' : undefined}
-        onChange={(e) => setText(e.target.value)} onBlur={commit}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />
+        onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onEnter(commit)} />
     </label>
   );
-}
-
-function commitOpt(cue: Cue, field: OptionField, text: string): boolean {
-  const v = readOptEdit(text, field.placeholder);
-  if (v === 'invalid') return false;
-  applyEdit(setOpt(cue, field.name, v));
-  return true;
 }
 
 /** The method's option keys in a popover; a key the row cannot edit (not a literal) is disabled. */
@@ -111,7 +119,7 @@ function optionsPopover(cue: Cue, key: NonNullable<Cue['key']>) {
         {fields.map((f) => (
           <OptField key={f.name} id={fieldId(cue, key, `opt-${f.name}`)} name={f.name}
             value={Object.hasOwn(cue.opts, f.name) ? cue.opts[f.name] : undefined} placeholder={f.placeholder}
-            disabled={!cue.editable.includes(f.name)} onCommit={(text) => commitOpt(cue, f, text)} />
+            disabled={!cue.editable.includes(f.name)} onCommit={(v) => applyEdit(setOpt(cue, f.name, v))} />
         ))}
       </div>
     </details>

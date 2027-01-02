@@ -8,8 +8,32 @@ import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
 import { removeCue, retime, setDur, setOpt, swapEffect } from '@sage/app-core/cues-model';
 
 const sent = vi.hoisted(() => [] as unknown[]);
+// A hooks harness: while `on`, useState, useRef and useEffect keep their slots here, so a field
+// component can be called as a function and driven by its handlers, with no DOM renderer.
+const hooks = vi.hoisted(() => ({ on: false, slots: [] as unknown[], i: 0 }));
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>();
+  const slot = (init: unknown) => { const i = hooks.i++; if (!(i in hooks.slots)) hooks.slots[i] = init; return i; };
+  const useEffect = (fn: () => void, deps: unknown[]) => {
+    const i = hooks.i++;
+    const prev = hooks.slots[i] as unknown[] | undefined;
+    if (prev && deps.every((d, k) => Object.is(d, prev[k]))) return;
+    hooks.slots[i] = deps;
+    fn();
+  };
+  return {
+    ...react,
+    useState: (init: unknown) => {
+      if (!hooks.on) return react.useState(init);
+      const i = slot(init);
+      return [hooks.slots[i], (v: unknown) => { hooks.slots[i] = v; }];
+    },
+    useRef: (init: unknown) => (hooks.on ? hooks.slots[slot({ current: init })] : react.useRef(init)),
+    useEffect: (fn: () => void, deps: unknown[]) => (hooks.on ? useEffect(fn, deps) : react.useEffect(fn, deps)),
+  };
+});
 vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => ({}) }));
-const { CueRow } = await import('../src/renderer/src/thumbs/CueRow.tsx');
+const { CueRow, OptField, readOptEdit } = await import('../src/renderer/src/thumbs/CueRow.tsx');
 const { readNumberEdit } = await import('../src/renderer/src/thumbs/inspector-controls.tsx');
 
 const fixture = resolve(__dirname, '../../../tests/rpc/motion/talk.cues.response.json');
@@ -105,7 +129,7 @@ describe('CueRow', () => {
 });
 
 describe('CueRow options popover', () => {
-  type Commit = (text: string) => boolean;
+  type Commit = (v: unknown) => void;
   const commitOf = (cue: Cue, id: string) => withProp(cue, 'id', id).props.onCommit as Commit;
 
   it('lists the option fields with their values and the defaults as placeholders', () => {
@@ -119,19 +143,29 @@ describe('CueRow options popover', () => {
     expect([x.value, x.placeholder]).toStrictEqual([undefined, 0]);
   });
 
+  it('renders the written value and the default placeholder into the input', () => {
+    // Act
+    const html = renderToStaticMarkup(CueRow({ cue: eye }));
+    // Assert
+    expect(html).toContain(`<input type="text" placeholder="40" data-id="inspector.${eyeOpt('y')}" value="14"/>`);
+  });
+
   it('sets y and clears it to null through setOpt', () => {
     // Act
-    const accepted = [commitOf(eye, eyeOpt('y'))('20'), commitOf(eye, eyeOpt('y'))('')];
+    const edits = [readOptEdit('20', 14, 40), readOptEdit('', 14, 40)];
+    edits.forEach((v) => commitOf(eye, eyeOpt('y'))(v));
     // Assert
-    expect(accepted).toStrictEqual([true, true]);
+    expect(edits).toStrictEqual([20, null]);
     expect(sent).toStrictEqual([setOpt(eye, 'y', 20), setOpt(eye, 'y', null)].map((op) => ({ type: 'edit.apply', op })));
   });
 
   it('adds an absent key, keeps ease as text and rejects text that is not a number', () => {
     // Act
-    const accepted = [commitOf(eye, eyeOpt('x'))('-5'), commitOf(eye, eyeOpt('ease'))('in'), commitOf(eye, eyeOpt('blur'))('abc')];
+    const edits = [readOptEdit('-5', undefined, 0), readOptEdit('in', undefined, 'out'), readOptEdit('abc', undefined, 12)];
+    commitOf(eye, eyeOpt('x'))(edits[0]);
+    commitOf(eye, eyeOpt('ease'))(edits[1]);
     // Assert
-    expect(accepted).toStrictEqual([true, true, false]);
+    expect(edits).toStrictEqual([-5, 'in', 'invalid']);
     expect(sent).toStrictEqual([setOpt(eye, 'x', -5), setOpt(eye, 'ease', 'in')].map((op) => ({ type: 'edit.apply', op })));
   });
 
@@ -150,6 +184,67 @@ describe('CueRow options popover', () => {
     // Assert: show has an options slot (op) since E1.3, so hide is the method with none.
     expect(hasPopover(as(eye, 'hide', ['t', 'method']))).toBe(false);
     expect(hasPopover(as(eye, 'show', ['t', 'method', 'op']))).toBe(true);
+  });
+});
+
+describe('OptField', () => {
+  type Input = { value: string; onChange: (e: unknown) => void; onBlur: () => void; onKeyDown: (e: unknown) => void };
+  const enter = { key: 'Enter', preventDefault: () => {} };
+
+  /** Mounts a y field written as 14; `input(value)` renders it (again) and returns its input's props. */
+  function mount() {
+    const onCommit = vi.fn();
+    hooks.slots = [];
+    const input = (value: unknown = 14): Input => {
+      hooks.on = true;
+      hooks.i = 0;
+      try {
+        const field = OptField({ id: 'y', name: 'y', value: value as number, placeholder: 40, disabled: false, onCommit });
+        return elements(field).find((e) => e.type === 'input')!.props as unknown as Input;
+      } finally { hooks.on = false; }
+    };
+    const type = (text: string) => input().onChange({ target: { value: text } });
+    return { onCommit, input, type };
+  }
+
+  it('sends one edit for Enter then blur before the row is reread', () => {
+    // Arrange
+    const { onCommit, input, type } = mount();
+    type('');
+    // Act
+    input().onKeyDown(enter);
+    input().onBlur();
+    // Assert
+    expect(onCommit.mock.calls).toStrictEqual([[null]]);
+  });
+
+  it('sends nothing for untouched or same-value text, and reverts text that is not a number', () => {
+    // Arrange
+    const { onCommit, input, type } = mount();
+    // Act
+    input().onBlur();
+    type(' 14.0');
+    input().onKeyDown(enter);
+    const same = input().value;
+    type('abc');
+    input().onBlur();
+    // Assert
+    expect(onCommit).not.toHaveBeenCalled();
+    expect([same, input().value]).toStrictEqual(['14', '14']);
+  });
+
+  it('follows the reread value and commits the next edit', () => {
+    // Arrange
+    const { onCommit, input, type } = mount();
+    type('20');
+    input().onKeyDown(enter);
+    // Act
+    const reread = input(20).value;
+    type('30');
+    input(20).onBlur();
+    // Assert
+    expect(reread).toBe('20');
+    expect(onCommit.mock.calls).toStrictEqual([[20], [30]]);
   });
 });
 

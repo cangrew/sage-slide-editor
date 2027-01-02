@@ -5352,7 +5352,7 @@ Lists optionFields with defaults as placeholders. It edits through setOpt, adds 
 
 ##### Tests
 - y set and cleared
-- show has no popover
+- hide has no popover (show has an op option since E1.3, so it gets one)
 
 ##### Depends on
 - **E5.3** CueRow component
