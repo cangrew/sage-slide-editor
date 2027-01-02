@@ -14,6 +14,12 @@ export interface CanvasRect {
   h: number;
 }
 
+/** A point in stage px. */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
 /** An element's computed text formatting, as the canvas reports it. */
 export interface CanvasTextInfo {
   bold: boolean;
@@ -72,6 +78,10 @@ export interface CanvasObject {
   root?: string;
   /** Under opts.build: where it sits on the stage, for arrange (canvas rectOf, unit and inFlow). */
   place?: CanvasPlace;
+  /** Under opts.build: its own computed rotate in degrees (0 when none). */
+  rotate?: number;
+  /** Under opts.build: the rotate handle may turn it (never an x-arrow, a drawing's part or inside SVG). */
+  rotatable?: boolean;
 }
 
 /** An object's stage box (stage px), stage px per CSS px, and whether it sits in the page flow. */
@@ -145,6 +155,10 @@ export type CanvasMessage =
   | { type: 'refused'; id: string; reason: string }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
+  /** Building: an arrow endpoint drag ended; from and to are stage px. Hosts ignore it until A8.10. */
+  | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
+  /** Building: a rotate handle drag ended; degrees (within 360), null to clear the key. */
+  | { type: 'rotate'; id: string; rotate: number | null }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean }
   /** The multi-selection changed (empty: cleared). */
@@ -154,6 +168,7 @@ export type CanvasMessage =
   /** The set was resized by its union handles; every item has width and height. */
   | { type: 'resizeMany'; items: CanvasItem[] };
 
+const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
@@ -168,6 +183,7 @@ const objectSchema = z.object({
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
   cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
   place: z.object({ stage: rectSchema, unit: z.number(), flow: z.boolean() }).nullish(),
+  rotate: z.number().nullish(), rotatable: z.boolean().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -181,6 +197,9 @@ const textStateSchema = z.object({
  */
 export const MAX_CANVAS_ITEMS = 500;
 const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
+/** The most degrees a rotate message may carry either way (core's rotate range). */
+const ROTATE_LIMIT = 360;
+const rotateSchema = z.number().min(-ROTATE_LIMIT).max(ROTATE_LIMIT).nullable();
 const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
 const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
 const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
@@ -202,7 +221,7 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, cls, made, paint, root, place, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, place, rotate, rotatable, ...rest } = r.data;
   return {
     ...rest,
     ...(cls != null ? { cls } : {}),
@@ -210,6 +229,8 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
     ...(paint != null ? { paint } : {}),
     ...(root != null ? { root } : {}),
     ...(place != null ? { place } : {}),
+    ...(rotate != null ? { rotate } : {}),
+    ...(rotatable != null ? { rotatable } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
@@ -266,6 +287,14 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'arrow': {
+      const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
+      return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
+    }
+    case 'rotate': {
+      const rotate = rotateSchema.safeParse(body.rotate); // an id or an address, as a move names it
+      return id !== undefined && id.length > 0 && rotate.success ? { type: 'rotate', id, rotate: rotate.data } : undefined;
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     case 'selection': {
       const ids = idsSchema.safeParse(body.ids);
@@ -311,6 +340,7 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
+    case 'rotate': return { op: 'setStyle', args: { id: m.id, style: { rotate: m.rotate } } };
     case 'moveMany': return itemsEditOp('Move', m.items);
     case 'resizeMany': return itemsEditOp('Resize', m.items);
     default: return undefined;
