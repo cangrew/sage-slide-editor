@@ -225,8 +225,7 @@ describe('canvas messages', () => {
   it('rejects hostile multi-selection payloads', () => {
     const item = (i: number) => ({ id: `o${i}`, left: i, top: i });
     const many = (n: number) => Array.from({ length: n }, (_, i) => item(i));
-    expect(parseCanvasMessage({ type: 'moveMany', items: many(MAX_CANVAS_ITEMS) })).toBeDefined();
-    expect(parseCanvasMessage({ type: 'moveMany', items: many(MAX_CANVAS_ITEMS + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'selection', ids: many(MAX_CANVAS_ITEMS).map((o) => o.id) })).toBeDefined();
     expect(parseCanvasMessage({ type: 'selection', ids: many(MAX_CANVAS_ITEMS + 1).map((o) => o.id) })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'moveMany', items: [] })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'moveMany' })).toBeUndefined();
@@ -241,6 +240,9 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'selection', ids: [''] })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'selection', ids: [1] })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: '1', top: 0 }] })).toBeUndefined();
+    const fixed = { id: 'b', left: 1, top: 2, position: 'fixed' };
+    expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: 1, top: 2 }, fixed] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resizeMany', items: [{ ...fixed, width: 3, height: 4 }] })).toBeUndefined();
   });
 
   it('maps moveMany and resizeMany to one batch of setStyle', () => {
@@ -266,9 +268,12 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(resize)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, width: 3, height: 4 } } });
   });
 
-  it('leaves a set larger than a batch holds unsent', () => {
-    const items = Array.from({ length: MAX_BATCH_OPS + 1 }, (_, i) => ({ id: `o${i}`, left: i, top: i }));
-    expect(canvasMessageEditOp(parseCanvasMessage({ type: 'moveMany', items })!)).toBeUndefined();
+  it('refuses a move or resize set larger than a batch holds', () => {
+    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `o${i}`, left: i, top: i, width: 1, height: 1 }));
+    const full = parseCanvasMessage({ type: 'moveMany', items: items(MAX_BATCH_OPS) })!;
+    expect(canvasMessageEditOp(full)).toMatchObject({ op: 'batch', args: { title: `Move ${MAX_BATCH_OPS} Objects` } });
+    expect(parseCanvasMessage({ type: 'moveMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resizeMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
   });
 
   it('titles plural edits', () => {

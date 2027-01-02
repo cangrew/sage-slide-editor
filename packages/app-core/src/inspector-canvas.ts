@@ -134,18 +134,20 @@ const textStateSchema = z.object({
 });
 
 /**
- * The most members a selection, moveMany or resizeMany message may carry. The page runs talk JS
- * Claude wrote, so the parser refuses larger sets, non-finite numbers, duplicate ids and
- * addresses (a batch cannot carry addresses).
+ * The most ids a selection message may carry. The page runs talk JS Claude wrote, so the parser
+ * refuses larger sets, non-finite numbers, duplicate ids, addresses (a batch cannot carry
+ * addresses) and positions setStyle refuses. A moveMany or resizeMany holds at most
+ * MAX_BATCH_OPS members, so a set that could not be written is refused rather than dropped.
  */
 export const MAX_CANVAS_ITEMS = 500;
+const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
 const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
 const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
 const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
-const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: z.string().exactOptional() });
+const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: itemPosition });
 const resizeItemSchema = moveItemSchema.extend({ width: z.number(), height: z.number() });
 const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
-  z.array(item).min(1).max(MAX_CANVAS_ITEMS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
+  z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
 
@@ -238,10 +240,9 @@ function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
   return { op: 'setStyle', args: { id, style: styleArgsPx(box) } };
 }
 
-/** One member gives a plain setStyle; more give one batch (undefined past the batch cap). */
-function itemsEditOp(verb: string, items: CanvasItem[]): EditOp | undefined {
+/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
+function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
   if (items.length === 1) return itemSetStyle(items[0]!);
-  if (items.length > MAX_BATCH_OPS) return undefined;
   return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
 }
 
