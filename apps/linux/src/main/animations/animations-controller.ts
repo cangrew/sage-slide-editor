@@ -103,7 +103,7 @@ async function paint(app: App, status: RefusalStatus, source: string, targets: s
   if (op) await app.editing.apply(op);
 }
 
-type BeatEdit = CopyAnimationsResult['edits'][number];
+type PaintEdit = CopyAnimationsResult['edits'][number];
 /** A JS row the Painter did not copy, with why. */
 interface Skip { row: JsRow; reason: string }
 
@@ -117,7 +117,7 @@ interface Skip { row: JsRow; reason: string }
  */
 function withJsSteps(
   spine: SpineSnapshot, all: CuesResult, copied: CopyAnimationsResult, source: string, targets: readonly string[],
-): { edits: BeatEdit[]; skipped: Skip[] } {
+): { edits: PaintEdit[]; skipped: Skip[] } {
   return copied.jsRows.reduce(({ edits, skipped }, row) => {
     const step = row.editable && ownSel(row, source) ? jsStep(row.cue) : null;
     if (!step) return { edits, skipped: [...skipped, { row, reason: rowReason(row, source) }] };
@@ -166,7 +166,7 @@ const targetCue = (cue: Cue, id: string): CueRow => {
  * Appends steps to the beat's builds, skipping any it already has. With no painted edit for the
  * beat, the targets' own steps are dropped from its current builds first.
  */
-function addSteps(edits: readonly BeatEdit[], beat: string, current: Builds, steps: readonly BuildStep[]): BeatEdit[] {
+function addSteps(edits: readonly PaintEdit[], beat: string, current: Builds, steps: readonly BuildStep[]): PaintEdit[] {
   const prior = edits.find((e) => e.beat === beat);
   const sels = steps.map((s) => s.sel);
   const builds = prior?.builds ?? resetFirst(current.filter((b) => !sels.includes((b as { sel?: unknown }).sel as string)));
