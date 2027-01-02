@@ -188,6 +188,9 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
+/** Whether members obey the moveMany and resizeMany rules: finite numbers, unique element ids, known positions. */
+export const canvasItemsValid = (items: CanvasItem[]): boolean =>
+  (items.some((i) => i.width !== undefined) ? resizeItemsSchema : moveItemsSchema).safeParse(items).success;
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -290,7 +293,7 @@ function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
 }
 
 /** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
-function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+export function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
   if (items.length === 1) return itemSetStyle(items[0]!);
   return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
 }
