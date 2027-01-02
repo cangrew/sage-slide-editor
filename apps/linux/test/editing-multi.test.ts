@@ -1,7 +1,7 @@
 // EditingController with a multi-selection: the page's selection, moveMany and resizeMany
 // messages, the silent restore after a reload and the refresh after a batch.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { routeEditCommand, setObjectEditHandler } from '../src/main/build/clipboard.ts';
+import { routeEditCommand, setObjectEditHandler, TEXT_FOCUS_SELECTOR } from '../src/main/build/clipboard.ts';
 import { editingHarness, item, settle } from './helpers/editing-harness.ts';
 
 const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
@@ -171,5 +171,13 @@ describe('Edit > Select All', () => {
     expect(await to).toBe('object');
     expect(bridged(h)).toEqual([['selectAll']]);
     expect(wc.selectAll).not.toHaveBeenCalled();
+  });
+
+  it('keeps the native command for a focused iframe but not for the canvas webview', () => {
+    // Arrange
+    const focusable = TEXT_FOCUS_SELECTOR.split(',').map((x) => x.trim());
+    // Assert
+    expect(focusable).toContain('iframe');
+    expect(focusable).not.toContain('webview');
   });
 });

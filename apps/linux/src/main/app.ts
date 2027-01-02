@@ -29,7 +29,7 @@ import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
 import { installBuild } from './build/install.ts';
-import { setObjectEditHandler } from './build/clipboard.ts';
+import { setObjectEditHandler, TEXT_FOCUS_SELECTOR } from './build/clipboard.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -216,7 +216,7 @@ export class App {
     if (!wc) return false;
     try {
       return (await wc.executeJavaScript(`(() => { const a = document.activeElement;
-        return !!a && a.isConnected && a.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]'); })()`)) === true;
+        return !!a && a.isConnected && a.matches(${JSON.stringify(TEXT_FOCUS_SELECTOR)}); })()`)) === true;
     } catch {
       return false;
     }

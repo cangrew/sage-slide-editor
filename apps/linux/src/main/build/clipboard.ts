@@ -50,6 +50,13 @@ export function setObjectEditHandler(handler: ObjectEditHandler | null): void {
   objectHandler = handler;
 }
 
+/**
+ * The focused elements of the talk window that keep the native edit commands: text fields, and an
+ * <iframe> (the Claude panel's PDF preview), whose own document has the focus. The canvas
+ * <webview> is left out: its focus is the canvas, so object commands act there.
+ */
+export const TEXT_FOCUS_SELECTOR = 'input, textarea, select, iframe, [contenteditable=""], [contenteditable="true"]';
+
 /** Runs one edit command where it belongs and says where that was. */
 export async function routeEditCommand(cmd: EditCommand, route: EditRoute): Promise<EditTarget> {
   const handler = objectHandler;
