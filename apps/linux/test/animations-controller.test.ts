@@ -7,6 +7,8 @@ import { CommandRegistry } from '../src/main/commands.ts';
 import { installAnimations } from '../src/main/animations/install.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { EditingController } from '../src/main/canvas/editing-controller.ts';
+import { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
+import { parseCanvasMessage } from '@sage/app-core/inspector-canvas';
 
 vi.mock('electron', () => ({}));
 
@@ -30,7 +32,13 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
     selectOnReload: vi.fn((_id: string | undefined) => {}),
     pathListener: undefined as ((m: unknown) => Promise<boolean>) | undefined,
     onPath(fn: (m: unknown) => Promise<boolean>) { this.pathListener = fn; },
+    enabled: undefined as ((bridge: unknown) => void) | undefined,
+    onOverlayEnabled(fn: (bridge: unknown) => void) { this.enabled = fn; },
   };
+}
+
+function fakeBridge() {
+  return { showPath: vi.fn(async (..._a: unknown[]) => true), hidePath: vi.fn(() => {}) };
 }
 
 function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
@@ -41,7 +49,7 @@ function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
   };
   const store = new Store(initialState);
   const app = {
-    store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds),
+    store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds), canvas: { overlay: fakeBridge() },
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
   } as unknown as App;
@@ -176,6 +184,33 @@ describe('animations controller edits', () => {
     // Not that step's element: refused, so the canvas drops its redrawn route.
     expect(await editing.pathListener!({ type: 'path', id: 'title', ref: 'c.b', index: 1, points })).toBe(false);
     expect(applied(editing)).toEqual([batch('Edit Motion Path', [fade, { ...route, params: { points } }])]);
+  });
+
+  it('shows a selected path row on the canvas, again after a reload, and hides it when cleared', async () => {
+    const route = { sel: '#box', preset: 'path-custom', start: 'with', t: 0, return: true, params: { points: [[0, 0], [100, 0]] } };
+    const { app, editing } = edit([fade, route]);
+    app.store.patch('animations', { catalog: [{ id: 'path-custom', name: 'Custom Path', category: 'path', scope: 'builtin', description: null }] });
+    const bridge = (app as unknown as { canvas: { overlay: ReturnType<typeof fakeBridge> } }).canvas.overlay;
+    await app.commands.dispatch({ type: 'animations.selectStep', step: { ref: 'c.b', index: 1 } });
+    expect(bridge.showPath.mock.calls).toEqual([['box', [[0, 0], [100, 0]], { ref: 'c.b', index: 1, closed: true }]]);
+    const reloaded = fakeBridge();
+    editing.enabled!(reloaded); // a successful Edit Motion Path reloads the canvas
+    expect(reloaded.showPath).toHaveBeenCalledTimes(1);
+    await app.commands.dispatch({ type: 'animations.selectStep', step: { ref: 'c.b', index: 0 } }); // a fade: no route
+    await app.commands.dispatch({ type: 'animations.selectStep', step: null });
+    expect(bridge.hidePath).toHaveBeenCalledTimes(2);
+    editing.enabled!(reloaded);
+    expect(reloaded.showPath).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the page the ref and index its path messages need to parse', async () => {
+    const call = vi.fn(async (_body: string, _args: Record<string, unknown>) => true);
+    expect(await new CanvasBridge({ call } as never).showPath('box', [[0, 0], [100, 0]], { ref: 'c.b', index: 1 })).toBe(true);
+    const { opts } = call.mock.calls[0]![1] as { opts: { ref: string; index: number; closed: boolean } };
+    expect(opts.closed).toBe(false);
+    // What canvas.js posts for a drag: {type: 'path', id, ref, index, points} with ref and index from opts.
+    const posted = { kind: 'canvas', type: 'path', id: 'box', ref: opts.ref, index: opts.index, points: [[0, 0], [120, 0]] };
+    expect(parseCanvasMessage(posted)).toMatchObject({ type: 'path', ref: 'c.b', index: 1 });
   });
 
   it('skips an anim.set that changes nothing', async () => {
@@ -345,7 +380,10 @@ describe('editing controller reselection', () => {
   it('reloads the canvas when a dragged path is refused, not when it is taken', async () => {
     const reload = vi.fn();
     const canvas = { overlay: undefined, reload } as never;
-    const ctl = new EditingController({ store: new Store(initialState), sidecar: { current: null } as never, canvas, script: () => '', nativeUndo: () => {} });
+    const store = new Store(initialState);
+    const ctl = new EditingController({ store, sidecar: { current: null } as never, canvas, script: () => '', nativeUndo: () => {} });
+    ctl.canvasMessage({ type: 'refused', id: 'box', reason: 'path-limits' }); // the page would not post it
+    expect(store.state.status).toContain('motion path is too large');
     const taken = [true, false];
     ctl.onPath(async () => taken.shift()!);
     const path = { type: 'path', id: 'box', ref: 'c.b', index: 0, points: [[0, 0], [10, 0]] };

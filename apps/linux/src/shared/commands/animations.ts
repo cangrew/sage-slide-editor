@@ -24,6 +24,8 @@ export const animationsCommands = [
   cmd('animations.show'),
   cmd('animations.reload'),
   cmd('animations.select', { id: id.nullable() }),
+  // The Animation pane's selected row (step index of beat ref), or null: a path step shows its route.
+  cmd('animations.selectStep', { step: z.object({ ref: id, index }).nullable() }),
   // Adds a step to beat ref for sel: a preset (with params) or a build effect.
   cmd('anim.add', {
     ref: id, sel: id, preset: id.optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),

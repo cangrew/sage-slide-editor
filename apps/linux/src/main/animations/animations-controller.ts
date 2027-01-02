@@ -8,6 +8,7 @@ import {
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
+import type { CanvasBridge } from '../canvas/canvas-bridge.ts';
 
 type SetCommand = CommandOf<'anim.set'>;
 
@@ -36,6 +37,32 @@ export function installAnimationEdits(app: App): void {
     if (stepSel(b, m.index) !== `#${m.id}`) throw new RefusedError('The motion path is out of date; select the step again.');
     return { title: 'Edit Motion Path', builds: setParams(b, m.index, { points: m.points }), sel: stepSel(b, m.index) };
   })));
+  installPathOverlay(app);
+}
+
+interface StepRef { ref: string; index: number }
+
+/** Shows the selected row's route on the canvas while it is a path step, and again after each reload. */
+function installPathOverlay(app: App): void {
+  let selected: StepRef | null = null;
+  const show = (bridge: CanvasBridge | undefined): void => {
+    const path = selected && pathOf(app, selected);
+    if (!bridge) return;
+    if (path && selected) void bridge.showPath(path.id, path.points, { ...selected, closed: path.closed });
+    else bridge.hidePath();
+  };
+  app.commands.on('animations.selectStep', (m) => { selected = m.step; show(app.canvas.overlay); });
+  app.editing.onOverlayEnabled((bridge) => { if (selected) show(bridge); });
+}
+
+/** The route of a path preset step on a plain #id, or undefined for any other step. */
+function pathOf(app: App, { ref, index }: StepRef): { id: string; points: [number, number][]; closed: boolean } | undefined {
+  const step = app.editing.currentSpine?.locate(ref)?.beat?.builds?.[index] as
+    { sel?: unknown; preset?: unknown; params?: { points?: unknown }; return?: unknown } | undefined;
+  const id = elementId(step?.sel);
+  const points = step?.params?.points;
+  const isPath = app.store.state.animations.catalog.some((c) => c.id === step?.preset && c.category === 'path');
+  return id && isPath && Array.isArray(points) ? { id, points: points as [number, number][], closed: step?.return === true } : undefined;
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */

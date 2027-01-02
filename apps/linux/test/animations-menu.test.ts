@@ -42,7 +42,7 @@ describe('animations menu', () => {
 describe('installAnimations', () => {
   function fakeApp(state: AppState): App {
     return {
-      store: new Store(state), commands: new CommandRegistry(), window: null, talk: { addHooks: () => undefined }, editing: { onPath: () => undefined },
+      store: new Store(state), commands: new CommandRegistry(), window: null, talk: { addHooks: () => undefined }, editing: { onPath: () => undefined, onOverlayEnabled: () => undefined },
     } as unknown as App;
   }
 

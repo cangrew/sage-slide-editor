@@ -31,7 +31,8 @@
 //   {type: 'rebind'}                                            an in-place edit replaced parts the
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
-//   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'path-limits': a route edit the host would drop
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
@@ -83,6 +84,7 @@
   const PATH_POINTS = 65; // core presets/path.ts: MAX_SEGMENTS + 1
   const PATH_COORD = 1e5; // core presets/path.ts: MAX_COORD
   const EDIT_POINTS = 64; // app-core inspector-canvas.ts accepts at most this many in a path message
+  const EDIT_X = 4 * W, EDIT_Y = 4 * H; // and coordinates within four stage sizes
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
   const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
@@ -121,6 +123,7 @@
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
+  const clampTo = (v, m) => Math.max(-m, Math.min(m, v));
   /** The distance from point p to the segment a-b. */
   const segDist = ([px, py], [ax, ay], [bx, by]) => {
     const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
@@ -697,6 +700,7 @@
 
     /** A press on a marker (not the first: it is the element) starts dragging that point. */
     startPointDrag(e, i) {
+      if (!this.editablePath(this.path.points)) return;
       this.path = { ...this.path, active: i };
       this.drag = { point: i, x0: e.clientX, y0: e.clientY, moved: false, pts0: this.path.points, unit: this.unit(this.el(this.sel)) };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
@@ -710,7 +714,7 @@
       const k = this.geom().k;
       let dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k;
       if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
-      const [x, y] = d.pts0[d.point], pt = [round(x + dx / d.unit), round(y + dy / d.unit)];
+      const [x, y] = d.pts0[d.point], pt = [clampTo(round(x + dx / d.unit), EDIT_X), clampTo(round(y + dy / d.unit), EDIT_Y)];
       this.path = { ...this.path, points: d.pts0.map((q, j) => (j === d.point ? pt : q)) };
       this.update();
     },
@@ -720,17 +724,26 @@
       const p = this.path, el = this.el(p.key);
       if (!el || p.points.length >= EDIT_POINTS) return;
       const o = this.pathOrigin(el), s = this.toStage(e.clientX, e.clientY);
-      const pt = [round(o.x0 + (s.x - o.cx) / o.u), round(o.y0 + (s.y - o.cy) / o.u)];
+      const pt = [clampTo(round(o.x0 + (s.x - o.cx) / o.u), EDIT_X), clampTo(round(o.y0 + (s.y - o.cy) / o.u), EDIT_Y)];
       const legs = p.points.slice(0, p.closed ? undefined : -1).map((a, i) => segDist(pt, a, p.points[(i + 1) % p.points.length]));
-      const at = legs.indexOf(Math.min(...legs)) + 1;
-      this.setPoints([...p.points.slice(0, at), pt, ...p.points.slice(at)], at);
+      const at = legs.indexOf(Math.min(...legs)) + 1, points = [...p.points.slice(0, at), pt, ...p.points.slice(at)];
+      if (this.editablePath(points)) this.setPoints(points, at);
     },
 
     /** Delete with a point clicked removes it (a route keeps at least two). */
     removePoint() {
-      const p = this.path;
-      if (p.points.length > 2) this.setPoints(p.points.filter((_, i) => i !== p.active), null);
+      const p = this.path, points = p.points.filter((_, i) => i !== p.active);
+      if (!this.drag && p.points.length > 2 && this.editablePath(points)) this.setPoints(points, null);
       return true;
+    },
+
+    /** True when the host takes a path message with these points; otherwise posts a refusal. */
+    editablePath(points) {
+      const p = this.path, fits = ([x, y]) => Math.abs(x) <= EDIT_X && Math.abs(y) <= EDIT_Y;
+      const ok = typeof p.ref === 'string' && p.ref !== '' && Number.isInteger(p.index) && p.index >= 0 &&
+        points.length <= EDIT_POINTS && points.every(fits);
+      if (!ok) this.post({ type: 'refused', id: p.key, reason: 'path-limits' });
+      return ok;
     },
 
     setPoints(points, active) {

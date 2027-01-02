@@ -47,6 +47,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private pathListener: ((msg: PathMessage) => Promise<boolean>) | undefined;
+  private enabledListener: ((bridge: CanvasBridge) => void) | undefined;
   /** The element the next reload selects instead of the current selection (an edit's target). */
   private selectionOnReload: string | undefined;
 
@@ -80,6 +81,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears motion paths edited on the canvas (the animations controller writes them); false is a refusal. */
   onPath(listener: (msg: PathMessage) => Promise<boolean>): void {
     this.pathListener = listener;
+  }
+
+  /** Hears each (re-)enable of the overlay after a load: a reload drops what the page drew. */
+  onOverlayEnabled(listener: (bridge: CanvasBridge) => void): void {
+    this.enabledListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -146,6 +152,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id !== null && !this.suspended) this.patch({ selection: obj });
+    if (!this.suspended) this.enabledListener?.(bridge);
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -180,7 +187,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.canvas.reload();
         return;
       case 'refused':
-        this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
+        this.opts.store.set('status', msg.reason === 'path-limits'
+          ? 'This motion path is too large to edit on the canvas; edit its points in talk.json.'
+          : `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
         return;
       default: {
         const op = canvasMessageEditOp(msg);
