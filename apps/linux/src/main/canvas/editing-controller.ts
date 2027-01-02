@@ -55,7 +55,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
 
@@ -150,9 +150,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -168,6 +168,10 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.patch({ textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
     const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;
+    // A pending set (a group or ungroup's members, its first id first) replaces the current
+    // selection; when it cannot be selected, the single selection from enable stands.
+    const set = pending?.ids && pending.ids.length > 1 ? await bridge.selectMany(pending.ids, true) : null;
+    if (set) { this.patch({ selection: set.object, multi: multiOf(set.items) }); return; }
     if (ids.length > 1) { await this.restoreSet(bridge, ids); return; }
     this.patch({ selection: obj, multi: [] });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);

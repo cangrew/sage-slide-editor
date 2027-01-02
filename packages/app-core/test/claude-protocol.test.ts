@@ -126,6 +126,14 @@ describe('models and efforts', () => {
     expect(() => C.sendParams.parse({ text: 'x', effort: 'huge' })).toThrow();
     expect(() => C.statusParams.parse({ state: 'busy' })).toThrow();
   });
+
+  it('send params refuse the context selections the sidecar refuses', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `#e${i}`);
+    expect(C.sendParams.parse({ text: 'x', context: { selection: ids(64) } }).context?.selection).toHaveLength(64);
+    expect(() => C.sendParams.parse({ text: 'x', context: { selection: ids(65) } })).toThrow();
+    expect(() => C.sendParams.parse({ text: 'x', context: { selection: [''] } })).toThrow();
+    expect(() => C.sendParams.parse({ text: 'x', context: { selection: ['a>b'] } })).toThrow();
+  });
 });
 
 describe('client calls', () => {

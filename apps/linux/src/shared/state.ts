@@ -11,6 +11,7 @@ import { initialClaude, type ClaudeState } from './state/claude.ts';
 import { initialThemes, type ThemesState } from './state/themes.ts';
 import { initialPublish, type PublishState } from './state/publish.ts';
 import { initialPresent, type PresentState } from './state/present.ts';
+import type { AskAbout } from './commands/claude.ts';
 import { initialAnimations, type AnimationsState } from './state/animations.ts';
 
 
@@ -81,6 +82,12 @@ export interface SidecarState {
   running: boolean;
 }
 
+/** A status line's Ask Claude action: claude.askAbout's parameters, for the line `status`. */
+export interface StatusAsk {
+  status: string;
+  ask: AskAbout;
+}
+
 export interface AppState {
   document: DocumentState;
   playback: PlaybackState;
@@ -94,6 +101,8 @@ export interface AppState {
   animations: AnimationsState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
+  /** An Ask Claude action for the status line, shown only while `status` is still its line. */
+  statusAsk: StatusAsk | null;
   /** The banner over the canvas (the last good film stays visible under it). */
   error: string | null;
 }
@@ -125,6 +134,7 @@ export const initialState: AppState = {
   present: initialPresent,
   animations: initialAnimations,
   status: null,
+  statusAsk: null,
   error: null,
 };
 

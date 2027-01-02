@@ -138,6 +138,16 @@ export class CanvasBridge {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;
   }
 
+  /** canvas.js planGroup(ids): a live-DOM trial, the page's answer as it came (main checks it), or null. */
+  async planGroup(ids: readonly string[]): Promise<unknown> {
+    return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planGroup([...ids])) : null;', { ids }));
+  }
+
+  /** canvas.js planUngroup(id), unchecked like planGroup's. */
+  async planUngroup(id: string): Promise<unknown> {
+    return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planUngroup(id)) : null;', { id }));
+  }
+
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {
     try { return await this.film.call(body, args); } catch { return null; }
   }
