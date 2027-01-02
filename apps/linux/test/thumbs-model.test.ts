@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import { beatMenuItems } from '../src/main/thumbs/beat-menu.ts';
-import { currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily, turnNote } from '../src/renderer/src/thumbs/inspector-model.ts';
+import type { LastTurnView } from '../src/shared/state/claude.ts';
 
 const spine = SpineSnapshot.parse(JSON.stringify({
   chapters: [
@@ -39,6 +40,32 @@ describe('inspector model', () => {
   it('labels nudges and font families like the Mac app', () => {
     expect([-0.5, -0.1, 0.1, 0.5].map(nudgeLabel)).toEqual(['-0.5', '-0.1', '+0.1', '+0.5']);
     expect([primaryFamily('"Manrope", system-ui, sans-serif'), primaryFamily(''), primaryFamily(" 'Inter Tight' ")]).toEqual(['Manrope', 'Font', 'Inter Tight']);
+  });
+});
+
+describe('turnNote', () => {
+  const turn: LastTurnView = {
+    turn: 4, status: 'review', files: ['scenes/line.html'], beats: ['line.title'], excluded: [], reverted: [], conflicts: [],
+    elements: [{ id: 'c5-new', beat: 'line.title', made: 'claude' }, { id: 'c5-eye', beat: 'line.title', made: 'app' }, { id: 'loose' }],
+  };
+
+  it('says Claude added an element it made and changed one it did not, with the beat when known', () => {
+    // Act
+    const notes = ['c5-new', 'c5-eye', 'loose'].map((id) => turnNote(turn, id));
+
+    // Assert
+    expect(notes).toEqual([
+      { turn: 4, kind: 'added', beat: 'line.title', text: 'Claude added this element to line.title in its last turn.' },
+      { turn: 4, kind: 'changed', beat: 'line.title', text: 'Claude changed this element in line.title in its last turn.' },
+      { turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.' },
+    ]);
+  });
+
+  it('shows no note for an element the turn left alone or a turn no longer under review', () => {
+    expect(turnNote(turn, 'other')).toBeUndefined();
+    expect(turnNote(null, 'c5-eye')).toBeUndefined();
+    expect(turnNote({ ...turn, status: 'accepted' }, 'c5-eye')).toBeUndefined();
+    expect(turnNote({ ...turn, status: 'reverted' }, 'c5-new')).toBeUndefined();
   });
 });
 

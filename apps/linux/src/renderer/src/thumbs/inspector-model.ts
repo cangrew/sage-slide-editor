@@ -2,6 +2,7 @@
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
 import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
+import type { LastTurnView } from '../../../shared/state/claude.ts';
 
 export interface CurrentBeat {
   ref: string;
@@ -49,4 +50,25 @@ export function primaryFamily(css: string): string {
   const first = css.split(',')[0] ?? css;
   const name = first.replace(/^[\s"']+|[\s"']+$/g, '');
   return name === '' ? 'Font' : name;
+}
+
+/** How Claude's last turn touched an element: it made the element, or it changed one already there. */
+export type TurnChangeKind = 'added' | 'changed';
+
+export interface TurnNote {
+  turn: number;
+  kind: TurnChangeKind;
+  beat?: string;
+  text: string;
+}
+
+/** The inspector's note on an element Claude's turn under review changed; none once it is accepted or reverted. */
+export function turnNote(turn: LastTurnView | null, id: string): TurnNote | undefined {
+  if (turn?.status !== 'review') return undefined;
+  const el = turn.elements.find((e) => e.id === id);
+  if (!el) return undefined;
+  const kind: TurnChangeKind = el.made === 'claude' ? 'added' : 'changed';
+  const where = el.beat === undefined ? '' : `${kind === 'added' ? ' to' : ' in'} ${el.beat}`;
+  const text = `Claude ${kind} this element${where} in its last turn.`;
+  return { turn: turn.turn, kind, ...(el.beat !== undefined ? { beat: el.beat } : {}), text };
 }
