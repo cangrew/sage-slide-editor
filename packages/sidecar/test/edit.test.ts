@@ -207,6 +207,8 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit(group({ box: { ...GROUP_BOX, width: -1 } }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-box' } });
     await expect(s.edit(group({ made: 'user' as 'app' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-made' } });
     await expect(s.edit(group({ id: 'c1-ui' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'id-taken' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'onclick', value: 'x()' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'href', value: ' JaVaScript:alert(1)' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {

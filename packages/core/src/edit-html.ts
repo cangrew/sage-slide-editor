@@ -4,7 +4,7 @@ import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './
 import type { SourceFile } from './load.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
-import { checkFragment } from './safe-html.ts';
+import { checkFragment, styleDanger, unsafeCssUrl } from './safe-html.ts';
 
 /** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
 function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
@@ -229,12 +229,61 @@ function insertPoint(text: string, el: SceneElement): number {
   return i;
 }
 
+/** Attributes whose value is a URL a browser may load or navigate to. */
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'data']);
+/** Attributes whose value is CSS that may load a url(...), checked as pasteElement checks them. */
+const CSS_ATTRS = new Set(['style', 'fill', 'stroke', 'mask', 'clip-path']);
+/** SVG animation attributes that can write a URL into another attribute (`<set attributeName="href">`). */
+const ANIM_ATTRS = new Set(['to', 'from']);
+/** URL schemes that run script. */
+const SCRIPT_SCHEME = /^(?:javascript|vbscript):/i;
+/** data: MIME types a frame renders as a document that may run script. */
+const SCRIPT_MIMES = new Set(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml']);
+
+/**
+ * True when `value` is a script URL as a browser reads it: leading whitespace and control
+ * characters dropped, tabs and line breaks removed anywhere, any case, and for data: URLs the
+ * MIME type trimmed of whitespace.
+ */
+function isScriptUrl(value: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  const url = value.replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '');
+  if (SCRIPT_SCHEME.test(url)) return true;
+  if (!/^data:/i.test(url)) return false;
+  const mime = url.slice(5).split(',')[0]!.split(';')[0]!.trim().toLowerCase();
+  return SCRIPT_MIMES.has(mime);
+}
+
+/** The URLs a value of attribute `lower` can carry (`values` is a `;` separated list). */
+function urlsIn(lower: string, value: string): string[] {
+  if (URL_ATTRS.has(lower) || ANIM_ATTRS.has(lower)) return [value];
+  return lower === 'values' ? value.split(';') : [];
+}
+
+/**
+ * Refuse attributes that run script: event handlers (on*), srcdoc, and script URLs in URL
+ * attributes and SVG animation values, and style or paint CSS that pasteElement would refuse.
+ * Removing an attribute (`null`) is always allowed.
+ */
+function checkSafeAttr(name: string, value: string | true | null) {
+  if (value === null) return;
+  const lower = name.toLowerCase();
+  if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
+  if (typeof value !== 'string') return;
+  if (urlsIn(lower, value).some(isScriptUrl)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
+  const css = CSS_ATTRS.has(lower) ? styleDanger(value) ?? unsafeCssUrl(value) : null;
+  if (css !== null) throw new EditError('unsafe-attr', `setAttr does not write ${name} with ${css} (it loads or runs outside the talk)`);
+}
+
 /**
  * Set, add (value string, or `true` for a bare attribute) or remove (`null`) an attribute.
- * An existing value is replaced inside its quotes; quoting style is kept.
+ * An existing value is replaced inside its quotes; quoting style is kept (an unquoted value
+ * that holds `&` is quoted, so a character reference cannot hide a script URL). Throws EditError
+ * 'unsafe-attr' for event handlers, srcdoc and script URLs (checkSafeAttr).
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
+  checkSafeAttr(name, value);
   const el = byId(scene, id), text = scene.text;
   if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
@@ -247,7 +296,7 @@ export function setAttr(scene: SourceFile, id: string, name: string, value: stri
     const vr = attrValueRange(text, loc);
     if (value === true) return edit(scene, [loc.startOffset, loc.endOffset], name);
     if (!vr) return edit(scene, [loc.startOffset, loc.endOffset], `${name}="${escAttr(value, '"')}"`);
-    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
+    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`&]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
     return edit(scene, [vr.start, vr.end], escAttr(value, vr.quote));
   }
   if (value === null) return makeEdit({ [scene.path]: text }, []);

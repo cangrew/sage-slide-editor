@@ -187,7 +187,7 @@ interface EditResult {
 |---|---|
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?, rotate?}, scene?}`: numbers are px (`fontWeight`, `opacity`, `zIndex`: unitless; `rotate`: deg), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys, `background` and `borderColor` take strings only (`fontWeight` also a number). No value may hold a character reference (`&#59`, `&amp;`) or load a resource or run script (`url(`, `image-set(`, `expression(`, `javascript:`, `@import`); else EditFailed `bad-style` (the resource and script forms are also a params error). `borderStyle` is `solid`, `dashed`, `dotted` or `none`; `opacity` is 0 to 1 and `zIndex` an integer from 0 to 2147483647, each a number, a decimal string or `var(--token)`; else EditFailed `bad-style` (and a params error). `rotate` is degrees from -360 to 360, a number (written as `45deg`) or a plain `deg` string such as `-30deg`; else EditFailed `bad-style` (and a params error). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
-| `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes). EditFailed `unsafe-attr` for on*, srcdoc, script URLs and unsafe style or paint CSS |
 | `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
 | `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
 | `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
@@ -416,7 +416,9 @@ All four methods run in the request queue, one at a time with builds and edits.
   end card in). `warnings` are the core's non-fatal diagnostics, among them
   `publish-private-text` (a private chapter or beat label, or the opening of a speaker note, in
   a file the public build ships) and `publish-private-leak` (the same, found only in the
-  finished page; text the engine itself carries is not counted). A failed cut is PublishFailed
+  finished page; text the engine itself carries is not counted), and `publish-asset-large` /
+  `publish-size-large` (one inlined asset over 5 MB, or inlined assets over 25 MB in total,
+  counted as base64 per reference, each naming the files). A failed cut is PublishFailed
   with `data.diagnostics`.
 - `talk.export` rebuilds first (PublishFailed if the build fails), then renders
   `build/index.html` (backups included) in headless Chromium through `@sage/render`. `holds` are
@@ -583,6 +585,59 @@ Direct building: reading one element of the open talk, adding image bytes to its
   descendants included, must be a wire id (`bad-id`), no new id may already be in a
   scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
+
+## Presets
+
+A preset (`sage-preset/1`) is a named, parameterised animation the Timing picker offers. The
+schema is `PresetSchema` in `packages/core/src/presets/schema.ts`. Presets come from three
+scopes: `builtin` (shipped in `@sage/core`), `talk` (the open talk's `presets` member of
+talk.json) and `library` (`<id>.sagepreset` files in the personal preset folder, next to the
+theme library; `SAGE_PRESET_LIBRARY` for the sidecar). Its own section of `protocol.ts`
+(`PresetMethods`, `PresetErrorCode`); fixtures in `tests/rpc/presets/` (a subfolder: the Mac app
+has no preset UI), checked by `presets-protocol.test.ts` and app-core's `preset-protocol.ts`.
+Source: `packages/sidecar/src/presets/`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `presets.list` | none | `{presets: PresetSummary[], problems: string[], notes: string[]}` | |
+| `presets.get` | `{id, scope}` | `{id, scope, doc, path?}` | InvalidParams, PresetInvalid |
+| `presets.expand` | `{id, scope}` or `{doc}`, plus `{params?, dur?}` | `{calls: LoweredCall[] \| null, problems: string[]}` | InvalidParams, PresetInvalid |
+| `presets.save` | `{doc, replace: boolean}` | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.import` | `{text}` (at most 64 KB) | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.export` | `{id, scope}` | `{text, filename}` | InvalidParams, PresetInvalid |
+
+```ts
+interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; name: string;
+  category: 'entrance' | 'emphasis' | 'exit' | 'path'; dur: number; description?: string;
+  made?: 'app' | 'claude'; path?: string /* library only: the absolute .sagepreset file */ }
+```
+
+- **No talk needed.** With no talk open (or a legacy deck) the `talk` scope is empty, so
+  `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
+  PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
+  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the talk
+  presets that shadow a built-in and the library files skipped, and why (a symlink, over 64 KB,
+  invalid, a mismatched id). An id over 128 characters is left out the same way, so every listed
+  id passes the `presets.get` params check. A talk.json that
+  cannot be read (mid-save, say) leaves the `talk` scope empty, with a `talk.json: reason`
+  problem, so the built-in and library presets still list.
+- **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,
+  with `params` overrides and `dur`. A bad override falls back to its default with a problem
+  (`params.distance: 5000 is clamped to 2000`); a call that fails to evaluate gives
+  `calls: null` with the reason in `problems`. It skips the request queue (the preview expands on
+  every debounced change), so a talk id may be one edit stale; `presets.list` and `presets.get`
+  are queued with edits.
+- **Writes.** `presets.save`, `presets.import` and `presets.export` are queued and write only
+  `<id>.sagepreset` files in the library folder (created when missing, atomically). `save` with
+  `replace: false` refuses an id already in the library or built in. `import` takes the file's
+  text, never a path: the main process reads the file the user picked. A taken id becomes
+  `id-2`, `id-3` and so on. `export` gives the canonical text and a `filename` for the main
+  process to write where the user chose. An id over 128 characters is refused, and so is an
+  import whose renamed id would be.
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder or a failed file write), or an export would pass 64 KB. `data.problems`: `field: message` |
 
 ## Setup (Phase 6)
 

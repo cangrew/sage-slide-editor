@@ -22,6 +22,7 @@ export * from './edit.ts';
 export { walk, numLit, fmtNum, beatParam, callSites, TIME_ARGS, type MotionSite, type SiteKind } from './motionast.ts';
 export { staticCues, talkCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATION, type CueKey, type CueLock, type StaticCue, type CueOptValue, type CueOptionSpec, type TalkCue, type TalkCuesOptions } from './cues.ts';
 export { sceneElements, type SceneElement } from './html.ts';
+export { imageSize, sniff, type ImageKind, type ImageSize } from './image-size.ts';
 export {
   template, arrowParts, readArrow, PRIMITIVE_KINDS, MADE_BY, ARROW_HEADS,
   type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions,

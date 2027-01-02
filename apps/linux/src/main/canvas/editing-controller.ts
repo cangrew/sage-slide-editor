@@ -161,9 +161,10 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const ids = pending ? (pending.ids && pending.ids.length > 1 ? [...pending.ids] : [pending.id]) : this.restoreIds();
     this.patch({ textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
-    const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
+    const obj = await bridge.enable(src, pending ? pending.id : ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;
-    if (ids.length > 1) { await this.restoreSet(bridge, ids); return; }
+    // a pending set that cannot be selected keeps the one selection enable made
+    if (ids.length > 1) { await this.restoreSet(bridge, ids, pending ? obj : null); return; }
     this.patch({ selection: obj, multi: [] });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
@@ -176,11 +177,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   /** Reselects the set silently; members gone from the page drop out (one left is a plain selection). */
-  private async restoreSet(bridge: CanvasBridge, ids: readonly string[]): Promise<void> {
+  private async restoreSet(bridge: CanvasBridge, ids: readonly string[], fallback: SelectionItem | null): Promise<void> {
     const generation = ++this.selectionGeneration;
     const r = await bridge.selectMany(ids, true);
     if (this.suspended || generation !== this.selectionGeneration) return; // a newer selection won
-    this.patch({ selection: r?.object ?? null, multi: multiOf(r?.items ?? []) });
+    this.patch({ selection: r?.object ?? fallback, multi: multiOf(r?.items ?? []) });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {

@@ -248,6 +248,56 @@ describe('setAttr', () => {
     expect(() => setAttr(file('<p id="a" hidden title="hidden" hidden>x</p>'), 'a', 'hidden', null)).toThrow(/repeats the hidden/);
     expect(setAttr(file('<p id="a" hidden title="hidden">x</p>'), 'a', 'hidden', null).patches).toHaveLength(1);
   });
+  it('refuses event handlers and srcdoc in any case', () => {
+    for (const n of ['onclick', 'ONLOAD', 'onMouseOver', 'srcdoc', 'SrcDoc']) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, 'v')).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('refuses script URLs in URL attributes', () => {
+    const urls = [' JaVaScript:alert(1)', '\x01\tjavascript:x', 'java\tscript:x', 'VBScript:x', 'data:text/html,<b>', ' DATA:TEXT/HTML;base64,x'];
+    for (const n of ['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'HREF']) {
+      for (const u of urls) expect(() => setAttr(file('<a id="a">x</a>'), 'a', n, u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('still accepts asset URLs, data-name and harmless values', () => {
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'assets/a.png').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'data-name', 'Title card').patches).toHaveLength(1);
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data:image/png;base64,AA').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'title', 'javascript:is fine as text').patches).toHaveLength(1);
+  });
+  it('quotes an unquoted value that holds a character reference', () => {
+    const scene = file('<a id="a" href=x>x</a>');
+    const out = applyPatches(scene.text, setAttr(scene, 'a', 'href', '&#106;avascript:x').patches);
+    expect(out).toBe('<a id="a" href="&amp;#106;avascript:x">x</a>');
+    expect(sceneElements(out)[0]!.attrs.get('href')).toBe('&#106;avascript:x');
+    expect(applyPatches(scene.text, setAttr(scene, 'a', 'href', 'b.html').patches)).toBe('<a id="a" href=b.html>x</a>');
+  });
+  it('refuses data: URLs whose MIME type renders script, with whitespace around it', () => {
+    for (const u of ['data: text/html,<script>x</script>', 'data:\ttext/html ,x', 'data:image/svg+xml,<svg onload=x>', 'DATA:Application/XHTML+XML;base64,x', 'data:text/xml,x', 'data:application/xml,x']) {
+      expect(() => setAttr(file('<iframe id="a"></iframe>'), 'a', 'src', u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data: image/jpeg;base64,AA').patches).toHaveLength(1);
+  });
+  it('refuses script URLs in SVG animation values', () => {
+    for (const [n, v] of [['to', 'javascript:x'], ['from', ' JavaScript:x'], ['values', 'a.html; javascript:x'], ['VALUES', 'javascript:x']] as const) {
+      expect(() => setAttr(file('<set id="a"/>'), 'a', n, v)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<animate id="a"/>'), 'a', 'values', '0;1;0').patches).toHaveLength(1);
+    expect(setAttr(file('<set id="a"/>'), 'a', 'to', '#b').patches).toHaveLength(1);
+  });
+  it('refuses unsafe style and paint CSS and data script URLs', () => {
+    for (const [n, v] of [['style', 'background:url(https://evil.example/x)'], ['style', 'color:\\72ed'], ['data', 'javascript:x'],
+      ['fill', '\\75rl(https://evil.example/#a)'], ['stroke', 'u\\rl(https://e/#a)'], ['mask', 'image-set("https://e/x.png")'],
+      ['style', 'background:url("assets/a/*"),url(https://evil.example/x),url("*/")']] as const) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, v), `${n}=${v}`).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<rect id="a"/>'), 'a', 'fill', 'url(#g)').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'style', 'background:url(assets/a.png)').patches).toHaveLength(1);
+  });
+  it('removes an existing event handler or srcdoc', () => {
+    expect(setAttr(file('<p id="a" onclick="x">x</p>'), 'a', 'onclick', null).patches).toHaveLength(1);
+    expect(setAttr(file('<iframe id="a" srcdoc="x"></iframe>'), 'a', 'srcdoc', null).patches).toHaveLength(1);
+  });
 });
 
 describe('setArrow', () => {

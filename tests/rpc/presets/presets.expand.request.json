@@ -1,0 +1,6 @@
+{
+  "jsonrpc": "2.0",
+  "id": 32,
+  "method": "presets.expand",
+  "params": { "id": "fly-in", "scope": "builtin", "params": { "direction": "right", "distance": 5000 }, "dur": 0.8 }
+}

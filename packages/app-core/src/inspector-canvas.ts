@@ -239,9 +239,7 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
-/** The range core's setStyle accepts for rotate (degrees). */
-const ROTATE_LIMIT = 360;
-const rotateItemSchema = moveItemSchema.extend({ rotate: z.number().min(-ROTATE_LIMIT).max(ROTATE_LIMIT).nullable() });
+const rotateItemSchema = moveItemSchema.extend({ rotate: rotateSchema });
 const ITEMS_SCHEMAS = { moveMany: moveItemsSchema, resizeMany: resizeItemsSchema, rotateMany: itemsSchema(rotateItemSchema) } as const;
 
 const toolKind = z.enum(CANVAS_TOOL_KINDS);
