@@ -23,11 +23,13 @@ export type BeatProps = W.EditOps['setBeat']['props'];
 export type ChapterProps = W.EditOps['setChapter']['props'];
 /** setAttr's value: a string, a bare attribute (true), or removal (null). */
 export type AttrValue = W.EditOps['setAttr']['value'];
+/** setSvgAttrs' value: a number, a string, or removal (null). */
+export type SvgAttrValue = W.EditOps['setSvgAttrs']['attrs'][string];
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
   'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
 ];
 
@@ -49,6 +51,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
+  op('setSvgAttrs', z.object({ id: str, attrs: z.record(str, z.union([z.number(), str, z.null()])).refine((a) => Object.keys(a).length > 0, 'attrs is empty'), scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -125,13 +128,24 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr) edits: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setSvgAttrs) edits: an id or an address. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setSvgAttrs' ? e.args.id : undefined;
+}
+
+const SVG_RESIZE = ['width', 'height', 'r', 'rx', 'ry'];
+const SVG_MOVE = ['x', 'y', 'cx', 'cy', 'x1', 'y1', 'x2', 'y2', 'transform'];
+
+/** The undo menu's name for an SVG attribute change. It looks only at key names (Swift: svgAttrsTitle), so a
+ *  merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape. */
+export function svgAttrsTitle(attrs: Readonly<Record<string, SvgAttrValue>>): string {
+  if (SVG_RESIZE.some((k) => k in attrs)) return 'Resize';
+  if (SVG_MOVE.some((k) => k in attrs)) return 'Move';
+  return 'Edit Shape';
 }
 
 const TITLES: Record<EditOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setSvgAttrs: 'Edit Shape', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
 };
@@ -140,6 +154,7 @@ const TITLES: Record<EditOpName, string> = {
 export function editOpTitle(e: EditOp): string {
   if (e.op === 'setStyle') return styleTitle(e.args.style);
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
+  if (e.op === 'setSvgAttrs') return svgAttrsTitle(e.args.attrs);
   return TITLES[e.op];
 }
 
