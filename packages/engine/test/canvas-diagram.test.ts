@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
-import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { at, drag, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
 // The synthetic pages are enough here, so the ISSTA talk is not compiled.
 useCanvasHarness({ build: false });
@@ -279,6 +279,82 @@ describe('svg info in the select message (C1.4)', () => {
     expect(circle.attrs['stroke-dasharray']).toHaveLength(199);
     expect(circle.paint).toMatchObject({ dash: 'other', stroke: '#000000', strokeWidth: 1 });
     expect((await info(p, 'dia>svg>ellipse')).svg.paint.strokeWidth).toBe('10%');
+    await p.close();
+  });
+});
+
+describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
+  const svgMsgs = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'svg');
+  /** Enters the drawing at a stage point (selecting the part there) and drops the select messages. */
+  const enter = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); await msgs(p); return c; };
+  const attr = (p: Page, q: string, name: string) => p.evaluate(([q, name]) => document.querySelector(q)!.getAttribute(name), [q, name] as const);
+
+  it('moves a rect by its x and y through the viewBox scale, with one svg message', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const c = await enter(p, 180, 140);
+    await drag(p, c, 40, 20, true); // the viewBox scales by 4: 10 and 5 user units
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 5 } }]);
+    expect([await attr(p, '#dia rect', 'x'), await attr(p, '#dia rect', 'y')]).toEqual(['10', '5']);
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), -40, 0))).toEqual({ x: 0 });
+    await p.close();
+  });
+
+  it('moves a rotated circle along the screen through its inverse CTM', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia circle')!.setAttribute('transform', 'rotate(90 70 10)'));
+    const c = await enter(p, 380, 140);
+    await drag(p, c, 40, 0, true); // screen right is the rotated circle's -y
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>circle', attrs: { cy: 0 } }]);
+    await p.close();
+  });
+
+  it('keeps a Shift drag to one axis, leaving the other out and the moved one at its precision', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { const r = document.querySelector('#dia rect')!; r.setAttribute('x', '0.123'); r.setAttribute('y', '5.125'); });
+    const c = await enter(p, 180, 140);
+    await p.keyboard.down('Shift');
+    await drag(p, c, 40, 8, true);
+    await p.keyboard.up('Shift');
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10.123 } }]);
+    expect(await attr(p, '#dia rect', 'y')).toBe('5.125');
+    await p.close();
+  });
+
+  it('nudges a line by both its ends, settling in one svg message', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<line x1="10" y1="30" x2="30" y2="30" stroke="#000" stroke-width="4"/>'));
+    await enter(p, 160, 220);
+    for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Shift+ArrowDown');
+    await p.waitForFunction(() => !(window as any).SageCanvas.nudge);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>line', attrs: { x1: 11, y1: 32.5, x2: 31, y2: 32.5 } }]);
+    await p.close();
+  });
+
+  it('does not move a path, a g or a part whose position has units', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.querySelector('#dia circle')!.setAttribute('cx', '70%');
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text id="placed" x="60" y="48">a<tspan x="70">b</tspan></text>' +
+        '<path id="pp" d="M0 0H50"/><text id="tp" x="0" y="0"><textPath href="#pp">c</textPath></text><rect id="css" x="5" y="5" width="9" height="9" style="x: 50px"/>');
+    });
+    const movable = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMovable(document.querySelector(q)), q);
+    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle'), await movable('#placed'), await movable('#tp'), await movable('#css')])
+      .toEqual([true, true, false, false, false, false, false, false]);
+    await p.close();
+  });
+
+  it('resolves a stage px in small user units, and a drag that can no longer move puts the part back', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const moveAttrs = (dx: number) => p.evaluate((dx) => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), dx, 0), dx);
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(100)'));
+    expect([await moveAttrs(1), await moveAttrs(3)]).toEqual([{ x: 0.0025 }, { x: 0.0075 }]);
+    await p.evaluate(() => document.querySelector('#dia rect')!.removeAttribute('transform'));
+    const c = await enter(p, 180, 140);
+    await p.mouse.move(c.x, c.y); await p.mouse.down(); await p.mouse.move(c.x + 20, c.y, { steps: 3 });
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(0)'));
+    await p.mouse.move(c.x + 40, c.y, { steps: 3 }); await p.mouse.up();
+    expect([await attr(p, '#dia rect', 'x'), await svgMsgs(p)]).toEqual(['0', []]);
     await p.close();
   });
 });

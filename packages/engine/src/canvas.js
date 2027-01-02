@@ -21,6 +21,9 @@
 //                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
 //                                 axisAligned, textEditable, connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
+//   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
+//                                                               settled (opts.diagram): setSvgAttrs
+//                                                               attrs in its user units ({x, y}, ...)
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -78,6 +81,11 @@
   const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
   /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
   const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
+  /** The attribute pairs that place a part, by tag: a move shifts each pair (C2.3). */
+  const SVG_MOVE = { rect: [['x', 'y']], image: [['x', 'y']], use: [['x', 'y']], text: [['x', 'y']],
+    circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
+  /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
+  const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -200,6 +208,7 @@
       this.suspended = playing;
       if (playing) {
         this.leaveText();
+        if (this.drag?.svg) this.applySvgAttrs(this.drag.el, {}, this.drag.svg);
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
@@ -334,10 +343,58 @@
      * in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement) return this.svgMovable(el);
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
     },
+    /**
+     * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
+     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
+     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
+     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
+     * attributes, so it is left to a transform.
+     */
+    svgMovable(el) {
+      const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
+      const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
+      const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
+      const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
+      const tspansPlaced = text && !!el.querySelector('[x],[y],[dx],[dy],textPath');
+      const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
+      const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+    },
+    /** A movable part's placing attributes as numbers (an absent one is 0). */
+    svgPos(el) {
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flat().map((n) => [n, parseFloat(el.getAttribute(n)) || 0]));
+    },
+    /**
+     * The setSvgAttrs attrs that move a part by (dx, dy) stage px from `from` (its svgPos; now by
+     * default), through the inverse of its screen matrix; null when it cannot move. An axis that does
+     * not move is left out, and a moved one keeps its source precision. The delta rounds to what
+     * resolves 0.01 stage px (2 to 6 decimals), so small user units still move. D's align uses it.
+     */
+    svgMoveAttrs(el, dx, dy, from = null) {
+      if (!this.svgMovable(el)) return null;
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
+      const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
+      const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
+      const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
+      const q = (u) => Number(u.toFixed(dp));
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
+    },
+    /**
+     * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
+     * axis left out of attrs goes back to `from`, in case an earlier step of the gesture moved it.
+     */
+    applySvgAttrs(el, attrs, from) {
+      for (const [n, v] of Object.entries(from)) {
+        if (n in attrs) el.setAttribute(n, String(attrs[n]));
+        else if (el.hasAttribute(n)) el.setAttribute(n, String(v));
+      }
+    },
+    /** True when a move changes any attribute (svgMoveAttrs leaves out the unmoved ones). */
+    svgMoved(attrs) { return Object.keys(attrs).length > 0; },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
     editable(el) {
@@ -518,7 +575,9 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), editable,
+        // a drawing part moves by its attributes, not by the hosts' left/top and width/height rows
+        movable: this.movable(el) && !(el instanceof SVGElement),
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
@@ -654,7 +713,7 @@
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !this.editing;
+      const show = this.movable(el) && !(el instanceof SVGElement) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -823,6 +882,7 @@
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
+        svg: this.svgMovable(el) ? this.svgPos(el) : null,
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
@@ -845,6 +905,7 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -855,9 +916,23 @@
       this.update();
     },
 
+    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
+    dragSvg(d, dx, dy, mods, e) {
+      const m = this.moveDelta(d, dx, dy, mods);
+      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
+      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
+      this.update();
+    },
+
     /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
-    moveTo(d, dx, dy, { snap = true, shift = false } = {}) {
-      const u = d.unit, R = d.rect;
+    moveTo(d, dx, dy, mods = {}) {
+      const m = this.moveDelta(d, dx, dy, mods), u = d.unit;
+      return { left: round(d.box.left + m.dx / u), top: round(d.box.top + m.dy / u), width: round(d.box.width), height: round(d.box.height) };
+    },
+    /** A move's (dx, dy) stage px after Shift (one axis) and the smart guides; shows the guides. */
+    moveDelta(d, dx, dy, { snap = true, shift = false } = {}) {
+      const R = d.rect;
       if (shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
       let gx = null, gy = null;
       if (snap) {
@@ -868,7 +943,7 @@
         if (sy) { dy += sy.d; gy = sy.line; }
       }
       this.guides(gx, gy);
-      return { left: round(d.box.left + dx / u), top: round(d.box.top + dy / u), width: round(d.box.width), height: round(d.box.height) };
+      return { dx, dy };
     },
 
     /**
@@ -924,6 +999,12 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
+      if (d.svg && d.moved && !d.handle) {
+        if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+        else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
+        this.update();
+        return;
+      }
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
@@ -1087,6 +1168,7 @@
     nudgeBy(dx, dy) {
       const el = this.el(this.sel);
       if (!el || !this.movable(el)) return;
+      if (this.svgMovable(el)) return this.nudgeSvg(el, dx, dy);
       const n = this.nudge && this.nudge.el === el ? this.nudge : { el, from: this.box(el), flow: this.inFlow(el) };
       n.left = (n.left ?? round(n.from.left)) + dx;
       n.top = (n.top ?? round(n.from.top)) + dy;
@@ -1099,11 +1181,27 @@
       this.update();
     },
 
+    /** nudgeBy for a drawing part: the stage px add up, and one svg message follows once they settle. */
+    nudgeSvg(el, dx, dy) {
+      const n = this.nudge && this.nudge.el === el ? this.nudge : { el, svg: this.svgPos(el), dx: 0, dy: 0 };
+      n.dx += dx; n.dy += dy;
+      n.attrs = this.svgMoveAttrs(el, n.dx, n.dy, n.svg);
+      if (n.attrs) this.applySvgAttrs(el, n.attrs, n.svg);
+      clearTimeout(n.timer);
+      n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
+      this.nudge = n;
+      this.update();
+    },
+
     flushNudge() {
       const n = this.nudge;
       if (!n) return;
       clearTimeout(n.timer);
       this.nudge = null;
+      if (n.svg) {
+        if (n.attrs && this.svgMoved(n.attrs)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
+        return;
+      }
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
         this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
       }
