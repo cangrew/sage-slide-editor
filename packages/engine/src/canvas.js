@@ -35,6 +35,10 @@
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
+//   {type: 'selection', id, ids, items}                         (opts.build) two or more objects are
+//                                                               selected; id is the primary, items
+//                                                               [{id, left, top, width, height, movable}]
+//   Under opts.build a select message with an id also carries ids: [id].
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -62,7 +66,10 @@
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
-// the host to delete the selected object.
+// the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
+// selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
+// always ids (an address stands for its nearest ancestor with an id) and never nest: an added
+// object replaces the members inside it, and one inside a member is refused.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -89,6 +96,8 @@
     /** The film is playing: the overlay is hidden and every event goes to the engine. */
     suspended: false,
     sel: null,
+    /** (opts.build) The ids of a set of two or more selected objects, else empty. */
+    set: [],
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
@@ -147,6 +156,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.set = [];
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
@@ -214,11 +224,18 @@
      */
     revalidate() {
       if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (this.set.length) { this.revalidateSet(); return; }
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
-      const msg = this.info(this.sel);
+      const msg = this.selectMsg(this.sel);
       const key = JSON.stringify(msg);
       if (key !== this._lastInfo) { this._lastInfo = key; this.post(msg); }
+    },
+
+    /** Drops the set's members that are gone or hidden; the rest stay selected. */
+    revalidateSet() {
+      const kept = this.set.filter((m) => { const el = this.el(m); return el && this.visible(el); });
+      if (kept.length !== this.set.length) this.selectSet(kept, kept.includes(this.sel) ? this.sel : kept[0] ?? null);
     },
 
     // --- geometry ----------------------------------------------------------------------
@@ -472,10 +489,9 @@
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
       this.sel = id;
-      this._selecting = true; // the select message carries the rect: no separate rect message
-      this.update();
-      this._selecting = false;
-      const msg = id ? this.info(id) : { type: 'select', id: null };
+      this.set = [];
+      this.redraw();
+      const msg = id ? this.selectMsg(id) : { type: 'select', id: null };
       this.lastRect = id ? this.rectKey(msg.rect) : '';
       this._lastInfo = JSON.stringify(msg);
       if (!silent) this.post(msg);
@@ -483,6 +499,79 @@
     },
 
     selection() { return this.sel; },
+
+    /** The select message for #id; under opts.build it names the selected ids too. */
+    selectMsg(id) {
+      const msg = this.info(id);
+      return this.opts.build ? { ...msg, ids: [id] } : msg;
+    },
+
+    /** Redraws the chrome for a new selection; its message carries the rect, so no rect message. */
+    redraw() {
+      this._selecting = true;
+      this.update();
+      this._selecting = false;
+    },
+
+    /** The selected objects' boxes: the set's members, else the one selection. */
+    items() {
+      const keys = this.set.length ? this.set : this.sel ? [this.sel] : [];
+      return keys.map((id) => [id, this.el(id)]).filter(([, el]) => el).map(([id, el]) => {
+        const b = this.box(el);
+        return { id, left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height), movable: this.movable(el) };
+      });
+    },
+
+    /** The id a set holds for an id or address (its nearest ancestor with an id), when selectable, else null. */
+    memberOf(key) {
+      let n = this.el(key);
+      while (n && n !== this.stage && !n.id) n = n.parentElement;
+      return this.selectable(n) ? n.id : null;
+    },
+
+    /** ids with id added, without nesting: it replaces the members inside it; inside a member, ids as they are. */
+    withMember(ids, id) {
+      const el = this.el(id);
+      if (ids.some((m) => this.el(m).contains(el))) return ids;
+      return [...ids.filter((m) => !el.contains(this.el(m))), id];
+    },
+
+    /** (opts.build) Adds the object to the selected set, or takes it out. Null when nothing changes. */
+    toggle(key) {
+      if (!this.on || !this.opts.build) return null;
+      const id = this.memberOf(key);
+      if (!id) return null;
+      if (!this.set.length && this.sel !== id && this.memberOf(this.sel) === id) return null; // inside the drilled-in object
+      const ids = (this.set.length ? this.set : [this.memberOf(this.sel)]).filter((m) => m && this.el(m)); // drops members gone from the DOM
+      const next = ids.includes(id) ? ids.filter((m) => m !== id) : this.withMember(ids, id);
+      if (next === ids) return null;
+      const primary = next.includes(id) ? id : next.includes(this.sel) ? this.sel : next.at(-1);
+      return this.selectSet(next, primary);
+    },
+
+    /** (opts.build) Selects the objects (ids or addresses; the first is the primary). `silent` as for select. */
+    selectMany(keys, { silent = false } = {}) {
+      if (!this.on || !this.opts.build) return null;
+      if (!Array.isArray(keys) || !keys.every((k) => typeof k === 'string')) throw new TypeError('selectMany: ids must be an array of strings');
+      const members = keys.map((k) => this.memberOf(k)).filter(Boolean);
+      const ids = members.reduce((acc, id) => this.withMember(acc, id), []);
+      const primary = ids.find((m) => this.el(m).contains(this.el(members[0]))) ?? null; // the member covering the first
+      return this.selectSet(ids, primary, { silent });
+    },
+
+    /** Selects the set ids with its primary; fewer than two is a plain selection. */
+    selectSet(ids, primary, { silent = false } = {}) {
+      if (ids.length < 2) return this.select(ids[0] ?? null, { silent });
+      if (primary !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      this.sel = primary;
+      this.set = ids;
+      this.redraw();
+      const msg = { type: 'selection', id: primary, ids, items: this.items() };
+      this.lastRect = this.rectKey(this.clientRect(this.el(primary)));
+      this._lastInfo = '';
+      if (!silent) this.post(msg);
+      return msg;
+    },
 
     /**
      * The host's edit gave an addressed element an id (talk.edit's `assigned`): the element
@@ -661,8 +750,10 @@
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
-      if (key !== this.sel) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, hit);
+      // (opts.build) Shift or Ctrl: a click toggles the object in the set; a drag selects and moves it
+      const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
+      if (key !== this.sel && !toggle) this.select(key);
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, toggle });
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -697,9 +788,9 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, toggle = false } = {}) {
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
@@ -720,6 +811,7 @@
       if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
+      if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
@@ -805,7 +897,8 @@
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
-        if (!d.handle && d.wasSelected && !d.moved) {
+        if (d.toggle) this.toggle(this.keyOf(d.el));
+        else if (!d.handle && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
         }
