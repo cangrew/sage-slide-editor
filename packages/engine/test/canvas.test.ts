@@ -697,3 +697,77 @@ describe('keyboard-only operation', () => {
     await p.close();
   });
 });
+
+describe('building (opts.build)', () => {
+  const H = [1050, 730] as const; // a point on #h's "Hello"
+  it('posts delete for the selection on Delete and Backspace', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Backspace'); // the selection went with the delete
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Control+Backspace'); // Ctrl keys stay the app's
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select(null));
+    await msgs(p);
+    await p.keyboard.press('Delete'); // nothing selected
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('posts a pending nudge before the delete, never after it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Delete');
+    await p.waitForTimeout(120); // past nudgeDelay
+    const m = await msgs(p);
+    expect(m.map((x) => x.type)).toEqual(['move', 'delete', 'select']);
+    expect(m[1]).toEqual({ type: 'delete', id: 'b' });
+    await p.close();
+  });
+
+  it('ignores Delete while dragging and on key repeat', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    const r = await p.evaluate(() => { const b = document.getElementById('b')!.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    await p.mouse.move(r.x + 40, r.y, { steps: 3 });
+    await p.keyboard.press('Delete');
+    await p.mouse.up();
+    expect((await msgs(p)).map((x) => x.type)).not.toContain('delete');
+    await p.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, cancelable: true })));
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('deletes a character while editing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.mouse.click(...Object.values(await at(p, ...H)) as [number, number]);
+    await p.keyboard.type('X');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'text', id: 'h', html: 'Hello <b>bold</b> worl' });
+    await p.close();
+  });
+
+  it('posts nothing without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});

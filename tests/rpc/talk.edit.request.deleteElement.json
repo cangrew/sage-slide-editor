@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 100,
+  "method": "talk.edit",
+  "params": {
+    "op": "deleteElement",
+    "args": {
+      "id": "c5-eye"
+    }
+  }
+}

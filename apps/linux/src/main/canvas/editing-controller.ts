@@ -42,6 +42,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  private deleteListener: ((id: string) => void) | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -67,6 +68,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
     this.spineListener = listener;
     listener(this.spine);
+  }
+
+  /** Hears the overlay's Delete or Backspace on the selected object (the build feature deletes it). */
+  onDelete(listener: (id: string) => void): void {
+    this.deleteListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -125,9 +131,10 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const id = this.state.selection?.id ?? null;
-    this.patch({ textEditing: null, textState: null }); // a reload ends text editing
-    const obj = await bridge.enable(src, id);
-    if (id !== null && !this.suspended) this.patch({ selection: obj });
+    const scope = this.state.scope;
+    this.patch({ scope: null, textEditing: null, textState: null }); // a reload ends text editing
+    const picked = await bridge.enable(src, id, scope); // and re-enters the drawing
+    if (id !== null && !this.suspended) this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -139,8 +146,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     const s = this.state;
     switch (msg.type) {
       case 'select': {
-        const obj = msg.object ?? null;
-        this.patch(obj?.id !== s.textEditing ? { selection: obj, textEditing: null, textState: null } : { selection: obj });
+        const obj = msg.object ?? null, scope = msg.scope ?? null;
+        this.patch(obj?.id !== s.textEditing ? { selection: obj, scope, textEditing: null, textState: null } : { selection: obj, scope });
         return;
       }
       case 'rect':
@@ -154,6 +161,12 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
+        return;
+      case 'delete':
+        // Only a delete of the object selected here is believed, so a stale or mismatched id is
+        // dropped. Talk JS can still post a select first, as it can post moves and text edits:
+        // the delete is one undo step, the same trust as those.
+        if (s.selection?.id === msg.id) this.deleteListener?.(msg.id);
         return;
       case 'rebind':
         this.opts.canvas.reload();
@@ -289,7 +302,22 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   async selectObject(id: string | null): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
-    this.patch({ selection: await this.bridge.select(id, true) });
+    // The select is silent, so the scope it leaves (outside the drawing: none) comes back here.
+    const picked = await this.bridge.pick(id, true);
+    this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
+  }
+
+  /** Edit > Enter Drawing: the canvas posts the select (with its scope) when it enters. */
+  async enterDrawing(): Promise<void> {
+    if (!this.editable || this.state.textEditing !== null || !this.bridge) return;
+    if (!(await this.bridge.enterDrawing())) this.opts.store.set('status', 'The selection is not a drawing.');
+  }
+
+  /** Edit > Leave Drawing: a selection outside the drawing gets no select message, so clear here too. */
+  async leaveDrawing(): Promise<void> {
+    if (!this.editable || this.state.scope === null || this.state.textEditing !== null || !this.bridge) return;
+    await this.bridge.leaveDrawing();
+    this.patch({ scope: null });
   }
 
   // --- presenting --------------------------------------------------------------------
@@ -302,7 +330,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     // Presenting may have ended while the text was being saved: then the overlay stays.
     if (generation !== this.suspendGeneration || !this.suspended) return;
     this.bridge?.disable();
-    this.patch({ selection: null, textEditing: null, textState: null });
+    this.patch({ selection: null, scope: null, textEditing: null, textState: null });
   }
 
   /** Presenting ended: the overlay comes back. */

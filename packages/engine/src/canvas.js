@@ -39,6 +39,9 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
+//                                                               #id selected and no text being edited
+//                                                               (once per press; then selects nothing)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -67,6 +70,10 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
+// and then leaves with the drawing selected, Tab cycles the drawing's parts.
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -88,6 +95,8 @@
   const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
+  /** SVG containers whose contents are never drawn where they stand. */
+  const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter, title, desc, metadata, style, script';
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
@@ -133,8 +142,8 @@
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
       // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). diagram: a drawing's parts
-      // can be entered and selected (the drawing scope); off, a drawing is one object.
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false }, opts);
+      // can be entered and selected (the drawing scope); off, a drawing is one object. build: building is on.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false, build: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -451,6 +460,7 @@
      */
     candidate(el) {
       if (!el || el === this.stage || !this.stage.contains(el)) return false;
+      if (this.inScope(el) && el.closest(NON_RENDERING)) return false; // defs, clip paths: never drawn
       if (el.id) return this.selectable(el);
       if (this.inScope(el)) return this.visible(el) && this.inks(el) && !!this.addressOf(el);
       if (el.closest('#slideno') || (el.closest('svg') && el.tagName.toLowerCase() !== 'svg')) return false;
@@ -1118,6 +1128,7 @@
         if (cmd && this.sel && this.editable(this.el(this.sel))) { e.preventDefault(); e.stopImmediatePropagation(); this.format(cmd); }
         return; // other app shortcuts
       }
+      if (e.repeat && this.opts.build && !this.editing && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return; } // one delete per press
       if (this.key(e.key, { shift: e.shiftKey, alt: e.altKey })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
@@ -1146,21 +1157,90 @@
         }
         return false;
       }
-      if (name === 'Tab') {
-        const objs = this.objects();
-        if (!objs.length) return true;
-        const i = objs.indexOf(this.el(this.sel));
-        const n = i < 0 ? (shift ? objs.length - 1 : 0) : (i + (shift ? -1 : 1) + objs.length) % objs.length;
-        this.select(this.keyOf(objs[n]));
-        return true;
-      }
+      if (this.diagramKey(name, shift)) return true;
+      if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
+      return true;
+    },
+
+    /** Selects the next (Shift: previous) element of a list after the selection; true. */
+    cycle(list, shift) {
+      if (!list.length) return true;
+      const i = list.indexOf(this.el(this.sel));
+      const n = i < 0 ? (shift ? list.length - 1 : 0) : (i + (shift ? -1 : 1) + list.length) % list.length;
+      this.select(this.keyOf(list[n]));
+      return true;
+    },
+
+    /**
+     * Drawing keys (opts.diagram, not while editing text): Enter descends into the selected
+     * drawing or g, Escape climbs one level and then leaves the scope, Tab cycles the scope's
+     * parts. A selection outside the drawing (a host select, a text edit), or a drawing that is
+     * gone, leaves the scope first and tells the host, so the object keys run. True when handled.
+     */
+    diagramKey(name, shift) {
+      if (!this.opts.diagram) return false;
+      if (this.scope && (!this.scopeEl() || this.strayed())) { this.leaveDiagram(); this.select(this.sel); }
+      if (name === 'Enter') return this.descend();
+      if (!this.scope) return false;
+      if (name === 'Tab') return this.cycle(this.parts(), shift);
+      if (name === 'Escape') return this.climb();
+      return false;
+    },
+    /** True when the selection is neither the entered drawing nor a part of it. */
+    strayed() {
+      const el = this.el(this.sel);
+      return !!el && el !== this.scopeEl() && !this.inScope(el);
+    },
+    /** The entered drawing's parts, in document order. */
+    parts() { return [...this.scopeEl().querySelectorAll('*')].filter((n) => this.candidate(n)); },
+    /** The drawing a selected object stands for: itself when an svg, or its only child svg. */
+    drawingOf(el) {
+      if (el instanceof SVGSVGElement) return el;
+      const c = el.firstElementChild;
+      return el.children.length === 1 && c instanceof SVGSVGElement ? c : null;
+    },
+    /** Enter: selects the first part of the selected part, entering the selected drawing first. */
+    descend() {
+      const el = this.el(this.sel);
+      if (!el) return false;
+      const inside = this.inScope(el);
+      const svg = inside ? null : this.drawingOf(el);
+      if (!inside && !(svg && this.enterDiagram(this.keyOf(svg)))) return false;
+      const first = [...(svg || el).children].find((n) => this.candidate(n));
+      if (first) this.select(this.keyOf(first));
+      else if (svg) this.leaveDiagram(); // nothing to select in it
+      return inside || !!first;
+    },
+    /**
+     * Escape in a scope: the enclosing part, or else leave the scope with the drawing selected
+     * (one select message). The drawing is selected even when a click would take the object
+     * holding it, so Escape climbs one level at a time; the next Escape reaches that object.
+     */
+    climb() {
+      const el = this.el(this.sel);
+      const up = el && this.parentCandidate(el);
+      if (up && this.inScope(up)) { this.select(this.keyOf(up)); return true; }
+      const drawing = this.scopeEl();
+      this.exitScope();
+      this.select(el ? this.keyOf(drawing) : null);
+      return true;
+    },
+
+    /** Posts delete for the selection (after any pending move) and clears it; ignored mid-drag. */
+    deleteSelection() {
+      if (this.drag) return true;
+      const id = this.sel;
+      this.flushNudge();
+      this.post({ type: 'delete', id });
+      this.select(null); // a second Delete needs a new selection, not a stale address
       return true;
     },
 
