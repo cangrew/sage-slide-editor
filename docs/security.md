@@ -70,6 +70,48 @@ B1.1 to B1.3, B4.4a, B4.4b, B4.6.
 Note: import stores a preset whose expressions do not evaluate; it is never run as code, and
 `presets.expand` returns `calls: null` with the reason.
 
+## Presets
+
+Source: `packages/core/src/presets/` (format, evaluator, expander), `packages/sidecar/src/presets/`
+(library folder, presets.* RPC), `checkClaudePreset` and the talk_preset_* tools in
+`packages/sidecar/src/claude/tools.ts`, the Linux `library-controller.ts` (import, export,
+delete) and `parseCanvasMessage` in `packages/app-core/src/inspector-canvas.ts`; B11.1 (#279).
+`core presets-security` and `sidecar presets-security` are the two `test/presets-security.test.ts`.
+
+Trust boundaries: a preset document is untrusted wherever it comes from (an imported file, a
+library file, talk.json, a draft over RPC, Claude). It becomes CSS only through the expander; it
+reaches disk only through `PresetLibrary` (library folder) or `setPreset` (talk.json); the main
+process owns every other path. The canvas page shares its window with talk JS, so its preview
+messages are untrusted too.
+
+Caps: 64 KB of preset text (RPC and library files), nesting 16 deep, 8 calls, 32 keyframes, 16
+params, 16 enum values of 16 fields, 256 characters per expression or CSS value (nesting 32
+deep), 64 per `sub`, 80 per name, 500 per description, 60 s per time, ids of at most 128
+characters as lowercase slugs.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A document makes parsePreset or the evaluator throw, or pollutes a prototype | strict zod schema; reserved keys reported; the evaluator throws only PresetError | core presets-security "never throws on any JSON value", "throw only PresetError" (fast-check) |
+| Expander output carries unsafe CSS | every substituted value passes `cssProblem`; colour params pass `isCssColour`, else the default plays | core "fuzzed keyframes ... to safe CSS only" (fast-check), "a colour param override cannot inject CSS" |
+| A value ends its rule, fetches, or escapes its target | `cssProblem` and the `SUB_SELECTOR` class-suffix rule at parse time | core "keyframe and ease injection attempts are refused" |
+| One imported preset hangs the sidecar (ReDoS) | **Fixed by this review.** `SUB_SELECTOR` backtracked exponentially on runs of spaces (64 characters took 0.5 s, longer never ended) and `cssProblem` was quadratic in a long word; both now match in linear time | core "never a throw or a hang" |
+| Over-deep or over-long input | the caps above; deep JSON fails the schema at its first level | core "refuses over-deep and over-long expressions", "never a throw or a hang" |
+| A symlinked library folder or file redirects a read or write | the folder is lstat-checked and refused; files open with O_NOFOLLOW and are skipped; a replace renames over the link, never writing its target | sidecar presets-security "a symlinked library folder", "a symlinked file is skipped" |
+| A planted `../` id walks out of the folder | ids must match `PRESET_ID`; library files whose id does not match their name are skipped | sidecar "a planted ../ id" |
+| A 10 MB import exhausts memory | refused by byte length before JSON.parse, on the wire and in the library | sidecar "refuses a 10 MB import before parsing it" |
+| Two sidecars save at once | temp file, fsync, then rename or link (link fails on a taken id) | sidecar "concurrent saves from separate processes" |
+| import or export opens a path given over RPC | presets.* params are closed shapes; text in, text out | sidecar "every presets method refuses a path" |
+| Claude writes the personal library | its tools get `Pick<PresetLibrary, 'list' \| 'get'>`; talk_preset_save writes only talk.json through setPreset; a file tool write there asks the user | sidecar "no Claude tool reaches the library write path" |
+| Claude saves a preset as the app's | `checkClaudePreset` stamps `made: 'claude'` whatever Claude sends | sidecar "checkClaudePreset always stamps made claude" |
+| preset.delete trashes a file outside the library | only library scope; realpath inside `dirs.presetLibrary`, a regular `<id>.sagepreset` | apps/linux presets-library-controller.test.ts "trashes only a regular <id>.sagepreset inside the library" |
+| talk JS forges a preview message | `parseCanvasMessage` takes only `state` in a closed enum; anything else is dropped | app-core inspector.test.ts "parses preview messages and drops malformed ones" |
+
+Recorded, not fixed: an RPC caller can still send `made: 'claude'` in presets.save and
+presets.import (see Compose made). Stripping it at the RPC entry would also strip it from the
+app's own flows (saving a Claude-made talk preset to the library, export then import), so the fix
+needs a provenance design, not a one-line check. CSS comments (`/*`) pass `cssProblem`; they are
+harmless because lowered keyframes reach the page through Element.animate, never CSS text.
+
 ## Batch cost
 
 Source: `foldEdits` in `packages/sidecar/src/edit.ts`, `MAX_BATCH_OPS` in `protocol.ts`; A1.1.
