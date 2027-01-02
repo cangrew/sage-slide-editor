@@ -580,6 +580,17 @@ describe('line endpoint handles and path/g scale (C2.9)', () => {
     await p.close();
   });
 
+  it('an Alt corner drag on a zero-height path scales only its width and keeps its y', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<path d="M10 40 H30" stroke="#000" stroke-width="4"/>'));
+    await enter(p, 180, 260);
+    expect(await box(p, '#dia svg > path:last-of-type')).toEqual([140, 260, 220, 260]);
+    await pull(p, await handle(p, 'sw'), -40, 20, ['Alt']); // about the centre: the height would grow on both sides
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path:1', attrs: { transform: 'matrix(2 0 0 1 -20 0)' } }]);
+    expect(await box(p, '#dia svg > path:last-of-type')).toEqual([100, 260, 260, 260]);
+    await p.close();
+  });
+
   it('a corner scale merges into the part\'s transform as one value, and a dashed part asks for a reload', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => { const el = document.querySelector('#dia svg > path') as SVGElement; el.setAttribute('transform', 'translate(10 5)'); el.style.strokeDasharray = '80'; });

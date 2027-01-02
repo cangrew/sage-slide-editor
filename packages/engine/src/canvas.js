@@ -507,7 +507,8 @@
     svgScaleAttrs(el, transform, R, r) {
       const g = this.geom(), mp = DOMMatrix.fromMatrix(el.parentNode.getScreenCTM()); // an SVGMatrix does not multiply a DOMMatrix
       const sx = R.w > 0 ? r.width / R.w : 1, sy = R.h > 0 ? r.height / R.h : 1;
-      const c = new DOMMatrix().translate(g.x + r.left * g.k, g.y + r.top * g.k).scale(sx, sy).translate(-(g.x + R.x * g.k), -(g.y + R.y * g.k));
+      const ox = R.w > 0 ? r.left : R.x, oy = R.h > 0 ? r.top : R.y; // an axis with no extent cannot scale, so it keeps its place
+      const c = new DOMMatrix().translate(g.x + ox * g.k, g.y + oy * g.k).scale(sx, sy).translate(-(g.x + R.x * g.k), -(g.y + R.y * g.k));
       return this.svgPrepend(transform, mp.inverse().multiply(c).multiply(mp));
     },
     /** Posts a settled drawing move; a part with an inline dash (B.draw's) asks the host to reload. */
