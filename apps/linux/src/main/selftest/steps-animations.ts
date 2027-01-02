@@ -3,15 +3,15 @@
 // the beat's lastEnd by its 0.6 s and leaves the element at opacity 1 by the hold; a Pulse
 // preview ends with the element's own style back; Spin on #tc-d4c, rotated 15deg inline, starts
 // at 15deg in the film (A3.9); a built-in saved to the preset library (a temp dir under selftest.sh) is applied, which copies it
-// into talk.json; the copy validates after with no new diagnostic codes; undoing every edit
+// into talk.json; the copy validates after with no new diagnostics; undoing every edit
 // restores the sources' hash. The library part runs only in a scratch SAGE_PRESET_LIBRARY.
 // B10.3: the Animation Painter paints #need1's build step and a literal JS entrance onto #need2 and
 // #need3 in one undo step, and Create with Claude... in the gallery pins the preset context and
 // the category's draft in the Claude pane, with no model call.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { relative } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import type { EditArgs, EditOp } from '@sage/app-core/edit-protocol';
 import { presetService } from '@sage/app-core/preset-protocol';
 import { setupCheck } from '@sage/app-core/setup-protocol';
@@ -42,8 +42,13 @@ const STYLE_JS = 'const s = getComputedStyle(document.getElementById(id)); retur
 const PAINT_REF = 'dfb.needs';
 const PAINT_SOURCE = 'need1';
 const PAINT_TARGETS = ['need2', 'need3'];
-/** A beat with only literal JS (dfb.needs has a loop and a helper, which keep a JS step from converting). */
+/** A beat with only literal JS (dfb.needs has a loop and a helper, which keep a JS step from converting).
+ *  It is in another scene on purpose: every dfb beat with literal JS is blocked (dfb.title by its
+ *  helper, dfb.sources by the shared selector), and selectors resolve document-wide. */
 const JS_REF = 'phone.navigation';
+const JS_FILE = 'beats/phone.js';
+/** The source's own JS entrance call, which the paint must leave in place. */
+const SOURCE_CUE = new RegExp(String.raw`B\.in\(\s*['"]#${PAINT_SOURCE}['"]`);
 /** The literal JS entrance the Painter turns into build steps (B6.12). */
 const JS_ENTRANCE: EditArgs<'insertCue'>['cue'] = { method: 'in', sel: `#${PAINT_SOURCE}`, t: 1, dur: 0.5 };
 const CREATE_CARD_JS = `(() => { const b = document.querySelector('[data-id="animations.gallery.create-with-claude"]'); b?.click(); return !!b; })()`;
@@ -107,7 +112,7 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
 
   await libraryStep(app, ctx, log, saved);
   const after = await validate(app, copy, log);
-  const fresh = after?.filter((c) => !clean?.includes(c)) ?? [];
+  const fresh = newDiagnostics(clean, after);
   ctx.check(!!clean && !!after && fresh.length === 0,
     `animations: talkc validate passes on the copy after the edits with no new diagnostics (${fresh.join(', ') || 'none new'})`);
 
@@ -129,7 +134,7 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
 async function paintStep(app: App, ctx: SelfTestContext, copy: string, log: string[], clean: string[] | undefined): Promise<void> {
   const setUp = await edit(app, { op: 'insertCue', args: { ref: JS_REF, cue: JS_ENTRANCE } } as EditOp)
     && await edit(app, { type: 'anim.add', ref: PAINT_REF, sel: `#${PAINT_SOURCE}`, preset: 'pulse' });
-  if (!ctx.check(setUp, `animations: #${PAINT_SOURCE} has a pulse step on ${PAINT_REF} and a literal JS entrance on ${JS_REF} (${status(app)})`)) return;
+  if (!ctx.check(setUp, `animations: #${PAINT_SOURCE} has a pulse step on ${PAINT_REF} and a literal JS entrance on ${JS_REF}`)) return;
   await goToHold(app, holdIndex(app, PAINT_REF));
   const selected = await select(app, PAINT_SOURCE);
   await app.dispatch({ type: 'anim.paintArm' });
@@ -141,10 +146,11 @@ async function paintStep(app: App, ctx: SelfTestContext, copy: string, log: stri
   const has = (ref: string, id: string, f: (s: Record<string, unknown>) => boolean) => builds(ref).some((s) => s.sel === `#${id}` && f(s));
   const copied = PAINT_TARGETS.every((id) => has(PAINT_REF, id, (s) => s.preset === 'pulse')
     && has(JS_REF, id, (s) => s.effect === JS_ENTRANCE.method && s.t === JS_ENTRANCE.t && s.dur === JS_ENTRANCE.dur));
-  ctx.check(painted && copied && app.editing.edits.undoStack.length === depth + 1,
-    `animations: the Painter copied #${PAINT_SOURCE}'s pulse step and JS entrance onto ${PAINT_TARGETS.map((id) => `#${id}`).join(' and ')} as build steps in one undo step (${status(app)})`);
+  const kept = has(PAINT_REF, PAINT_SOURCE, (s) => s.preset === 'pulse') && SOURCE_CUE.test(readFileSync(join(copy, JS_FILE), 'utf8'));
+  ctx.check(painted && copied && kept && app.editing.edits.undoStack.length === depth + 1,
+    `animations: the Painter copied #${PAINT_SOURCE}'s pulse step and JS entrance onto ${PAINT_TARGETS.map((id) => `#${id}`).join(' and ')} as build steps in one undo step, ${kept ? 'keeping' : 'losing'} the source's own (${status(app)})`);
   const after = await validate(app, copy, log);
-  const fresh = after?.filter((c) => !clean?.includes(c)) ?? [];
+  const fresh = newDiagnostics(clean, after);
   ctx.check(!!after && fresh.length === 0, `animations: talkc validate passes on the painted copy with no new diagnostics (${fresh.join(', ') || 'none new'})`);
   const ready = app.canvas.filmHost!.readyCount;
   const undone = !!(await app.editing.edits.undo())
@@ -251,8 +257,15 @@ function hash(root: string): string {
   return h.digest('hex').slice(0, 16);
 }
 
-/** `talkc validate --json` on dir, with the talkc the sidecar reports: each diagnostic's
- *  severity and code when it exits 0 (no errors), else undefined. */
+/** The diagnostic keys that occur more often in after than in clean (a multiset difference). */
+function newDiagnostics(clean: readonly string[] | undefined, after: readonly string[] | undefined): string[] {
+  const count = (keys: readonly string[] | undefined, key: string) => keys?.filter((k) => k === key).length ?? 0;
+  return [...new Set(after)].filter((key) => count(after, key) > count(clean, key));
+}
+
+/** `talkc validate --json` on dir, with the talkc the sidecar reports: each diagnostic as
+ *  severity:code@beat (or @file) when it exits 0 (no errors), else undefined. Lines are left
+ *  out, since edits shift them. */
 async function validate(app: App, dir: string, log: string[]): Promise<string[] | undefined> {
   const client = app.sidecar.current?.client;
   if (!client) return undefined;
@@ -268,8 +281,8 @@ async function validate(app: App, dir: string, log: string[]): Promise<string[] 
 
 function diagnosticCodes(json: string): string[] | undefined {
   try {
-    const { diagnostics } = JSON.parse(json) as { diagnostics: { severity: string; code: string }[] };
-    return diagnostics.map((d) => `${d.severity}:${d.code}`);
+    const { diagnostics } = JSON.parse(json) as { diagnostics: { severity: string; code: string; beat?: string; file?: string }[] };
+    return diagnostics.map((d) => `${d.severity}:${d.code}@${d.beat ?? d.file ?? '-'}`);
   } catch {
     return undefined;
   }
