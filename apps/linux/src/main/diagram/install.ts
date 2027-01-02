@@ -3,6 +3,7 @@ import type { EditArgs } from '@sage/app-core/edit-protocol';
 import type { App } from '../app.ts';
 import type { HeadInsert } from '../canvas/canvas-bridge.ts';
 import type { CommandOf } from '../../shared/commands.ts';
+import { canHead } from '../../shared/commands/diagram.ts';
 
 type Op<K extends 'setSvgAttrs' | 'insertSvgElement' | 'deleteSvgParts'> = { op: K; args: EditArgs<K> };
 
@@ -44,6 +45,7 @@ async function attach(app: App, m: CommandOf<'diagram.attach'>): Promise<void> {
 async function head(app: App, m: CommandOf<'diagram.head'>): Promise<void> {
   const overlay = app.canvas.overlay;
   if (!overlay) { app.store.set('error', `Pause the film to change the heads of #${m.id}.`); return; }
+  if (!canHead(m.id)) { app.store.set('error', `Give the connector ${m.id} an id first: its heads name it by id.`); return; }
   const key = await overlay.headKey(m.id, m.end);
   if (m.on && key) { app.store.set('error', `#${m.id} already has a head at its ${m.end} end.`); return; }
   const op = m.on ? headOnEdit(await overlay.headInsert(m.id, m.end)) : headOffEdit(key);

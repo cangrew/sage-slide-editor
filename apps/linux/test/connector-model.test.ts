@@ -8,6 +8,7 @@ import {
   anchorChange, anchorChoices, canAttach, canDetach, connectorView, detachChange, gapChange, NAMED_ANCHORS, routeChange, type ConnectorChange,
 } from '../src/renderer/src/thumbs/connector-model.ts';
 import { attachEdit, headOffEdit, headOnEdit } from '../src/main/diagram/install.ts';
+import { canHead } from '../src/shared/commands/diagram.ts';
 
 const D = 'M 905 500 L 650 420';
 const SCENE = `<svg id="lines"><path id="nl1" d="${D}" data-from="need1" data-to="bugchip" data-to-anchor="left" data-route="elbow"/></svg>`;
@@ -86,6 +87,14 @@ describe('attaching a line and its arrowheads (C5.7)', () => {
     expect(canAttach(svg({ d: 'M 0 0 L 1 1' }, null))).toBe(true);
     expect(canAttach(svg({}, WIRE))).toBe(false);
     expect(canAttach({ ...svg({}, null), kind: 'line' })).toBe(false);
+    // not nl1's own head, nor any closed shape path
+    expect(canAttach(svg({ 'data-head-of': 'nl1', d: 'M 650 420 L 660 425 L 660 415' }, null))).toBe(false);
+    expect(canAttach(svg({ d: 'M 650 420 L 660 425 L 660 415 Z' }, null))).toBe(false);
+  });
+
+  it('heads are offered only on a connector with an id, since data-head-of names it', () => {
+    expect(canHead('nl1')).toBe(true);
+    expect(canHead('lines>path')).toBe(false);
   });
 
   it('attach is one setSvgAttrs, no batch, that keeps nl1\'s id and d', () => {

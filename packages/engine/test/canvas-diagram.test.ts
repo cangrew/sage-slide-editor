@@ -739,6 +739,8 @@ describe('attaching existing lines and arrowheads (C5.7)', () => {
     expect(guess).toEqual({ 'data-from': 'bugchip', 'data-from-anchor': '0.1333,0.5', 'data-to': 'need1', 'data-to-anchor': '0.8846,0.6' });
     expect(await call(p, 'attachGuess', 'dia>svg>path')).toBeNull(); // no end over another object
     expect(await call(p, 'attachGuess', 'w1')).toBeNull(); // already a connector
+    await p.evaluate(() => document.getElementById('nl1')!.setAttribute('data-head-of', 'w1'));
+    expect(await call(p, 'attachGuess', 'nl1')).toBeNull(); // a head never becomes a connector
     await p.close();
   });
 
@@ -773,10 +775,26 @@ describe('attaching existing lines and arrowheads (C5.7)', () => {
     const p = await opened();
     await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<i id="w1-head"></i>'));
     const d = await p.evaluate(() => (window as any).SageCanvas.wires.headPath('M 300 300 L 800 700', 'to'));
-    expect(await call(p, 'headInsert', 'w1', 'to')).toEqual({ parent: 's1-x-wires', attrs: { id: 'w1-head-2', d, fill: '#000000', 'data-head-of': 'w1', 'data-head': 'to' } });
+    expect(await call(p, 'headInsert', 'w1', 'to')).toEqual({ parent: 's1-x-wires', attrs: { id: 'w1-head-2', d, fill: '#000', 'data-head-of': 'w1', 'data-head': 'to' } });
     expect(await call(p, 'headKey', 'w1', 'to')).toBe('needlines>g>path:1');
     expect(await call(p, 'headKey', 'w1', 'from')).toBeNull();
     expect(await call(p, 'headInsert', 'nl1', 'to')).toBeNull(); // not a connector
+    await p.close();
+  });
+
+  it('a head on a token-stroked connector takes the token, so it follows the theme with its line', async () => {
+    const p = await opened();
+    /** headInsert's fill after w1's stroke is written as `style`, as a `stroke` attribute, or on its layer. */
+    const fill = (on: 'style' | 'attr' | 'layer', v: string) => p.evaluate(([on, v]) => {
+      const w = document.getElementById('w1')!;
+      w.removeAttribute('stroke'); w.removeAttribute('style');
+      if (on === 'style') w.setAttribute('style', `stroke:${v}`);
+      else (on === 'attr' ? w : w.parentElement!).setAttribute('stroke', v);
+      return (window as any).SageCanvas.headInsert('w1', 'to').attrs.fill as string;
+    }, [on, v] as const);
+    expect(await fill('style', 'var(--ink)')).toBe('var(--ink)');
+    expect(await fill('attr', 'var(--accent)')).toBe('var(--accent)');
+    expect(await fill('layer', 'currentColor')).toBe('currentColor');
     await p.close();
   });
 });

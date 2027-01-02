@@ -113,6 +113,7 @@
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** A computed paint string within the select schema's bound ("other" past it). */
   const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
@@ -1240,13 +1241,16 @@
       const el = this.chainAt(p.x, p.y).findLast((n) => n !== path && WIRE_ID.test(n.id));
       return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
     },
-    /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
-    anchorAt(el, p) {
+    /**
+     * The named anchor of el within `near` stage px of p (ANCHOR_SNAP screen px by default), else p's
+     * fraction of el's rest box ("0.25,0.5") rounded by `round`.
+     */
+    anchorAt(el, p, tol = ANCHOR_SNAP / this.geom().k, round = r2) {
       const near = Object.keys(ANCHORS).map((name) => { const q = wires.anchorPoint(el, name); return { name, far: Math.hypot(q.x - p.x, q.y - p.y) }; })
         .reduce((a, b) => (b.far < a.far ? b : a));
-      if (near.far <= ANCHOR_SNAP / this.geom().k) return near.name;
+      if (near.far <= tol) return near.name;
       const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
-      const f = (v, len) => r2(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
+      const f = (v, len) => round(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
       return `${f(t.x, b.w)},${f(t.y, b.h)}`;
     },
     /**
@@ -1286,11 +1290,11 @@
      */
     attachGuess(key) {
       const path = this.el(key);
-      if (!(path instanceof SVGPathElement) || wires.model(path) || !path.getClientRects().length) return null;
+      if (!(path instanceof SVGPathElement) || wires.model(path) || path.hasAttribute('data-head-of') || !path.getClientRects().length) return null;
       const pts = this.endPoints(path), attrs = {};
       for (const end of END_HANDLES) {
         const el = pts[end] && this.objectAt(path, pts[end]);
-        if (el) Object.assign(attrs, { [`data-${end}`]: el.id, [`data-${end}-anchor`]: this.exactAnchor(el, pts[end]) });
+        if (el) Object.assign(attrs, { [`data-${end}`]: el.id, [`data-${end}-anchor`]: this.anchorAt(el, pts[end], 0.5, r4) });
       }
       return Object.keys(attrs).length && this.routeKeeps(path, attrs) ? attrs : null;
     },
@@ -1314,14 +1318,6 @@
       }
       return null;
     },
-    /** The anchor of el at stage point p: a named one within 0.5 px, else p's fraction of its rest box to 4 places. */
-    exactAnchor(el, p) {
-      const named = Object.keys(ANCHORS).find((name) => { const q = wires.anchorPoint(el, name); return Math.hypot(q.x - p.x, q.y - p.y) <= 0.5; });
-      if (named) return named;
-      const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
-      const f = (v, len) => Math.round((len ? Math.min(1, Math.max(0, v / len)) : 0.5) * 1e4) / 1e4;
-      return `${f(t.x, b.w)},${f(t.y, b.h)}`;
-    },
     /** The id or address of connector #id's head at end (data-head-of the id; data-head 'from', else 'to'), or null. */
     headKey(id, end) {
       const h = [...document.querySelectorAll('path[data-head-of]')]
@@ -1341,8 +1337,18 @@
       const base = `${id}-${end === 'from' ? 'tail' : 'head'}`;
       let hid = base;
       for (let i = 2; document.getElementById(hid); i++) hid = `${base}-${i}`;
+      return { parent, attrs: { id: hid, d, fill: this.headFill(path), 'data-head-of': id, 'data-head': end } };
+    },
+    /**
+     * A head's fill: the line's stroke as written (on it or the nearest svg ancestor) when core takes it
+     * as paint (a var(--token), hex or currentColor), so a token follows the theme; else the computed hex.
+     */
+    headFill(path) {
+      let n = path, src = '';
+      for (; !src && n instanceof SVGElement; n = n.parentElement) src = (n.style.getPropertyValue('stroke') || n.getAttribute('stroke') || '').trim();
+      if (/^var\(--[\w-]+\)$|^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$|^currentColor$/.test(src)) return src;
       const c = toHex(getComputedStyle(path).stroke);
-      return { parent, attrs: { id: hid, d, fill: /^#[0-9a-f]{6}$/i.test(c) ? c : 'currentColor', 'data-head-of': id, 'data-head': end } };
+      return /^#[0-9a-f]{6}$/i.test(c) ? c : 'currentColor';
     },
     /** Posts a dragged end's attach or detach: the connector's attrs and its heads' d. */
     dropEnd(d) {

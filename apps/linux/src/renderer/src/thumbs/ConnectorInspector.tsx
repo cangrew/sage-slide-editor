@@ -3,6 +3,7 @@
 // diagram command and one undo. A plain path gets Attach instead (C5.7).
 import { useReducer } from 'react';
 import type { CanvasObject } from '@sage/app-core/inspector-canvas';
+import { canHead } from '../../../shared/commands/diagram.ts';
 import { send } from '../store.ts';
 import { Hint, NumberField, Row, Section } from './inspector-controls.tsx';
 import {
@@ -16,6 +17,7 @@ export function ConnectorInspector({ o, c }: { o: CanvasObject; c: ConnectorView
   const change = (ch: ConnectorChange) => send({ type: 'diagram.connector', id: o.id, ...ch });
   // Bumped when a typed gap is refused, so the field remounts showing the connector's value.
   const [rev, reset] = useReducer((n: number) => n + 1, 0);
+  const noHead = !canHead(o.id), headTip = noHead ? 'Give the connector an id first' : undefined;
   return (
     <Section title="Connector">
       {CONNECTOR_ENDS.map((end) => {
@@ -28,8 +30,8 @@ export function ConnectorInspector({ o, c }: { o: CanvasObject; c: ConnectorView
               {anchorChoices(anchor).map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
             <button type="button" disabled={!canDetach(c, end)} title="A connector keeps one attached end" onClick={() => change(detachChange(end))}>Detach</button>
-            <button type="button" title={`Arrowhead at the ${end} end`} onClick={() => send({ type: 'diagram.head', id: o.id, end, on: true })}>Add head</button>
-            <button type="button" onClick={() => send({ type: 'diagram.head', id: o.id, end, on: false })}>Remove head</button>
+            <button type="button" disabled={noHead} title={headTip ?? `Arrowhead at the ${end} end`} onClick={() => send({ type: 'diagram.head', id: o.id, end, on: true })}>Add head</button>
+            <button type="button" disabled={noHead} title={headTip} onClick={() => send({ type: 'diagram.head', id: o.id, end, on: false })}>Remove head</button>
           </Row>
         );
       })}
