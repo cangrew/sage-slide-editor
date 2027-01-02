@@ -154,9 +154,10 @@ const svgInfoSchema = z.object({
   paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
   truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
 });
-/** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
+/** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. An own
+ *  `__proto__` (which the canvas never sends, and zod would drop without a word) makes the attrs malformed. */
 const attrsFit = (svg: unknown): boolean =>
-  isObject(svg) && isObject(svg.attrs) && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
+  isObject(svg) && isObject(svg.attrs) && !Object.hasOwn(svg.attrs, '__proto__') && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
 // An svg message's bounds: an id or address, and one to SVG_MAX_ATTRS short names with finite
 // numbers, bounded strings or null. core's setSvgAttrs allowlist stays the final gate.
 const SVG_MAX_ID = 1024;
