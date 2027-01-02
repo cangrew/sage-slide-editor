@@ -102,3 +102,66 @@ describe('compose id', () => {
     expect(() => compose(talk, { intent: 'id', root, kind: 'ellipse' })).toThrow(expect.objectContaining({ code: 'bad-id' }));
   });
 });
+
+describe('compose connect', () => {
+  const LAYER_STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+  const bare = { intent: 'connect', beat: 'dfb.needs', root: 'c4', d: 'M 100 100 L 400 100', heads: ['to'] } as const;
+  const eyeToChip = { ...bare, from: 'c4-eye', to: 'bugchip', anchors: { from: 'auto', to: 'auto' } };
+  const dfb = () => read('scenes/dfb.html');
+
+  it('the first connector creates the <root>-x-wires layer, then the path, its head and the lifetime, all keyed by id', () => {
+    const r = compose(talk, eyeToChip, { rand: zero });
+    expect(r.ids).toEqual(['c4-x-wire-0000', 'c4-x-wire-0000-head-to']);
+    const [layer, wire, head, ...lifetime] = opsOf(r);
+    expect(layer).toEqual({ op: 'insertSvgElement', args: { parent: 'c4', tag: 'svg', attrs: { id: 'c4-x-wires', class: 'x-wires', style: LAYER_STYLE }, index: 0 } });
+    expect(wire).toEqual({ op: 'insertSvgElement', args: { parent: 'c4-x-wires', tag: 'path', attrs: {
+      id: 'c4-x-wire-0000', d: 'M 100 100 L 400 100', fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2,
+      'data-from': 'c4-eye', 'data-to': 'bugchip', 'data-from-anchor': 'auto', 'data-to-anchor': 'auto', 'data-route': 'straight', 'data-made': 'app',
+    } } });
+    expect(head).toEqual({ op: 'insertSvgElement', args: { parent: 'c4-x-wires', tag: 'path', attrs: {
+      id: 'c4-x-wire-0000-head-to', d: 'M400 100 L388 106 L388 94 Z', fill: 'var(--ink)', 'data-head-of': 'c4-x-wire-0000', 'data-head': 'to', 'data-made': 'app',
+    } } });
+    expect(lifetime.map((o) => o.op)).toEqual(['setBuilds', 'setBuilds']);
+    expect(JSON.stringify(opsOf(r))).not.toContain('>');
+    expect(paramCheckers['talk.edit'](r.op)).toEqual([]);
+    const original = dfb();
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(dfb()).toMatch(/<svg id="c4-x-wires" class="x-wires" style="[^"]+">\s*<path id="c4-x-wire-0000" d="M 100 100 L 400 100"[^>]*\/>\s*<path id="c4-x-wire-0000-head-to"/);
+    applyInverse(t.root, null, applied.inverse);
+    expect(dfb()).toBe(original);
+  });
+
+  it('the second connector reuses the layer and takes fresh ids for its path and heads', () => {
+    applyEdit(t.root, null, compose(talk, eyeToChip, { rand: zero }).op as EditParams);
+    const r = compose(loadTalk(t.root), { ...bare, to: 'bugchip', anchors: { to: '0.5, 1' }, heads: ['from', 'to'], route: 'elbow' }, { rand: zero });
+    expect(r.ids).toEqual(['c4-x-wire-0001', 'c4-x-wire-0001-head-from', 'c4-x-wire-0001-head-to']);
+    const ops = opsOf(r);
+    expect(ops.map((o) => o.op)).toEqual(['insertSvgElement', 'insertSvgElement', 'insertSvgElement', 'setBuilds', 'setBuilds']);
+    expect(ops[0]!.args).toMatchObject({ parent: 'c4-x-wires', attrs: { id: 'c4-x-wire-0001', 'data-to': 'bugchip', 'data-to-anchor': '0.5,1', 'data-route': 'elbow' } });
+    expect(ops[0]!.args).not.toHaveProperty('attrs.data-from');
+    expect(ops[1]!.args).toMatchObject({ attrs: { id: 'c4-x-wire-0001-head-from', d: 'M100 100 L112 94 L112 106 Z', 'data-head': 'from' } });
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(dfb().match(/id="c4-x-wires"/g)).toHaveLength(1);
+  });
+
+  it('the lifetime steps fade the path in at the beat and out at the next chapter', () => {
+    const [, , , enter, exit] = opsOf(compose(talk, eyeToChip, { rand: zero }));
+    expect(enter).toMatchObject({ op: 'setBuilds', args: { ref: 'dfb.needs' } });
+    expect((enter!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000', preset: 'fade' });
+    expect(exit).toMatchObject({ op: 'setBuilds', args: { ref: 'tools.rr' } });
+    expect((exit!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000', preset: 'fade-out' });
+  });
+
+  it("made 'claude' writes data-made=\"claude\" on the path and its heads", () => {
+    const r = compose(talk, eyeToChip, { made: 'claude', rand: zero });
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(dfb().match(/data-made="claude"/g)).toHaveLength(2);
+  });
+
+  it('refuses both ends free, a d outside the path grammar and a missing target', () => {
+    const free = { ...bare, anchors: {} };
+    expect(() => compose(talk, free)).toThrow(expect.objectContaining({ code: 'bad-intent' }));
+    expect(() => compose(talk, { ...eyeToChip, d: 'M 100 100 L 400' })).toThrow(expect.objectContaining({ code: 'bad-value' }));
+    expect(() => compose(talk, { ...eyeToChip, to: 'nope' })).toThrow(expect.objectContaining({ code: 'no-target' }));
+  });
+});

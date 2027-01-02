@@ -2,8 +2,8 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, defaultArrow, defaultBox, fitImage, insertElement, insertLifetimeOps, loadTalk, newElementId, sceneElements,
-  type LoadedTalk, type MadeBy, type PrimitiveBox, type SourceFile,
+  EditError, applyPatches, defaultArrow, defaultBox, fitImage, insertElement, insertLifetimeOps, insertSvgElement, loadTalk, newElementId, sceneElements,
+  type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SourceFile,
 } from '@sage/core';
 import { takenIds } from '../edit.ts';
 import {
@@ -76,9 +76,83 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
-/** An intent as exact EditParams (insert) or a fresh id (id). Throws EditError for a refused intent. */
-export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult {
+type End = 'from' | 'to';
+/**
+ * A connector drawn between elements (C5.8's connect message plus its beat): at least one end attached, d in
+ * stage px. It goes in the <root>-x-wires layer and enters at `beat` like an insert; route defaults to straight.
+ */
+export interface ComposeConnectIntent {
+  intent: 'connect'; beat: string; root: string; from?: string; to?: string;
+  anchors: { from?: string; to?: string }; d: string; heads: readonly End[]; route?: string;
+}
+
+const LAYER_STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+const WIRE_STROKE = 2, HEAD_LEN = 12, WIRE_IDS = 0x10000;
+const ABSOLUTE_ROUTE = /^\s*M[\d\s.,eE+-]*(?:[LC][\d\s.,eE+-]*)*$/;
+const headId = (wire: string, end: End) => `${wire}-head-${end}`;
+
+/** A wire id under root free in every scene, with its head ids free too; rand picks where the search starts. */
+function freshWireId(talk: LoadedTalk, root: string, heads: readonly End[], rand: () => number = Math.random): string {
+  const taken = takenIds(talk), start = Math.floor(rand() * WIRE_IDS);
+  for (let i = 0; i < WIRE_IDS; i++) {
+    const id = `${root}-x-wire-${((start + i) % WIRE_IDS).toString(16).padStart(4, '0')}`;
+    if (![id, ...heads.map((e) => headId(id, e))].some((x) => taken.has(x))) {
+      if (!heads.every((e) => elementId(headId(id, e))) || !elementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
+      return id;
+    }
+  }
+  throw new EditError('bad-id', `no free id left for ${root}-x-wire`);
+}
+
+/** The head triangle's d at one end of an absolute M, L and C route, pointing along the route's end tangent. */
+function headD(d: string, end: End): string {
+  if (!ABSOLUTE_ROUTE.test(d)) throw new EditError('bad-intent', 'a connector with heads needs a route of absolute M, L and C commands');
+  const n = (d.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number);
+  const pts = Array.from({ length: n.length >> 1 }, (_, i) => ({ x: n[2 * i]!, y: n[2 * i + 1]! }));
+  const [tip, prev] = end === 'to' ? [pts.at(-1), pts.at(-2)] : [pts[0], pts[1]];
+  const len = tip && prev ? Math.hypot(tip.x - prev.x, tip.y - prev.y) : 0;
+  if (!tip || !prev || !(len > 0)) throw new EditError('bad-intent', `the route has no direction at its ${end} end`);
+  const ux = (tip.x - prev.x) / len, uy = (tip.y - prev.y) / len, bx = tip.x - ux * HEAD_LEN, by = tip.y - uy * HEAD_LEN, half = HEAD_LEN / 2;
+  const corners = [[tip.x, tip.y], [bx - uy * half, by + ux * half], [bx + uy * half, by - ux * half]];
+  return `${corners.map(([x, y], i) => `${i ? 'L' : 'M'}${round(x!)} ${round(y!)}`).join(' ')} Z`;
+}
+
+/** Folds the insertSvgElement steps over the scene, so each is refused here as talk.edit would refuse it. */
+function checkSteps(scene: SourceFile, steps: readonly InsertSvgArgs[]): void {
+  steps.reduce((s, a) => ({ ...s, text: applyPatches(s.text, insertSvgElement(s, a).patches, s.path) }), scene);
+}
+
+/** The wire-layer steps for one connector: the layer if absent, the path, its heads; then the path's lifetime. */
+function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?: () => number): ComposeResult {
+  if (i.from === undefined && i.to === undefined) throw new EditError('bad-intent', 'a connector needs at least one attached end; place a free arrow instead');
+  const scene = beatScene(talk, i.beat), root = sceneRoot(scene, i.root);
+  const here = new Set(sceneElements(scene.text).flatMap((e) => (e.id ? [e.id] : [])));
+  const missing = [i.from, i.to].find((t) => t !== undefined && !here.has(t));
+  if (missing !== undefined) throw new EditError('no-target', `#${missing} is not in ${scene.path}`);
+  const layer = `${root}-x-wires`, hasLayer = here.has(layer);
+  if (!hasLayer && takenIds(talk).has(layer)) throw new EditError('duplicate-id', `#${layer} already exists in another scene`);
+  const id = freshWireId(talk, root, i.heads, rand);
+  const anchor = (e: End) => (i[e] === undefined ? undefined : (i.anchors[e] ?? 'auto').replace(/\s+/g, ''));
+  const wire: InsertSvgArgs = { parent: layer, tag: 'path', attrs: defined({
+    id, d: i.d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': WIRE_STROKE, 'data-from': i.from, 'data-to': i.to,
+    'data-from-anchor': anchor('from'), 'data-to-anchor': anchor('to'), 'data-route': i.route ?? 'straight', 'data-made': made,
+  }) };
+  const base = [...(hasLayer ? [] : [{ parent: root, tag: 'svg', attrs: { id: layer, class: 'x-wires', style: LAYER_STYLE }, index: 0 }]), wire];
+  checkSteps(scene, base); // d passes C2.1's path grammar before the heads read it
+  const heads = i.heads.map((e): InsertSvgArgs => ({ parent: layer, tag: 'path', attrs: {
+    id: headId(id, e), d: headD(i.d, e), fill: 'var(--ink)', 'data-head-of': id, 'data-head': e, 'data-made': made,
+  } }));
+  const steps = [...base, ...heads];
+  checkSteps(scene, steps);
+  const svgOps = steps.map((args) => ({ op: 'insertSvgElement' as const, args: args as LeafEditOps['insertSvgElement'] }));
+  const ops = [...svgOps, ...insertLifetimeOps(talk.raw, i.beat, id) as LeafEditParams[]];
+  return { op: { op: 'batch', args: { title: 'Insert Connector', ops } }, ids: [id, ...i.heads.map((e) => headId(id, e))] };
+}
+
+/** An intent as exact EditParams (insert, connect) or a fresh id (id). Throws EditError for a refused intent. */
+export function compose(talk: LoadedTalk, intent: ComposeIntent | ComposeConnectIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
+  if (intent.intent === 'connect') return connect(talk, intent, made, rand);
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
