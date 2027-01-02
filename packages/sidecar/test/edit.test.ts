@@ -213,6 +213,17 @@ describe('the motion guard on group and ungroup', () => {
     } finally { t.cleanup(); }
   });
 
+  it('refuses grouping when only the public cut\'s motion stops selecting a member', () => {
+    const t = tempTalk();
+    try {
+      const js = path.join(t.root, 'beats/end.js');
+      fs.writeFileSync(js, fs.readFileSync(js, 'utf8').replace("B.in('#end-eye',", "B.in('#end > #end-eye',"));
+      const endTop: EditParams = { op: 'groupElements', args: { ids: ['end-eye', 'end-h'], id: 'endtop', box: { left: 200, top: 200, width: 1500, height: 300 },
+        children: { 'end-eye': { left: 0, top: 0 }, 'end-h': { left: 0, top: 60 } } } };
+      expect(() => applyEdit(t.root, null, endTop, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
+    } finally { t.cleanup(); }
+  });
+
   it('refuses a wrapper the motion selects, when grouping and when ungrouping', () => {
     const selectsNeeds = (js: string) => js.replace("B.in('#bugchip',", "B.in('#needs', 2.0, { dur: 0.5 });\n  B.in('#bugchip',");
     const refused = expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'wrapper-referenced' }) });
