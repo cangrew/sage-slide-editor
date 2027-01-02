@@ -138,6 +138,14 @@ describe('LayersController select', () => {
     expect(calls).toEqual(['seek 4', 'select fifty-n', 'select src1']);
   });
 
+  it('does not seek for a row visible at the hold last reached when the playhead sits between holds', async () => {
+    const answer = (times: readonly number[]) => ({ times, rows: [row('c4', null, 'c4', '111'), row('mid', 'c4', 'c4', '011')] });
+    const { ctl, calls, set } = setup(answer);
+    await set({ selectedHold: null, t: 25 }, [...HOLDS]);
+    await ctl.select('mid');
+    expect(calls).toEqual(['select mid']);
+  });
+
   it('adds a row first with selectMany when additive, and takes a selected row out', async () => {
     const { ctl, calls, boot } = setup(snapshot, ['stations', 'src1']);
     await boot(4);

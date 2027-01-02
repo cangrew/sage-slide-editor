@@ -6,7 +6,7 @@ import { HoldTimeline } from '@sage/app-core/transport';
 import { chapterRows, rangeText, revealHold, visibleAt, type LayerObject, type LayerRow } from '@sage/app-core/layers';
 import { z } from 'zod';
 import type { AppState, Hold } from '../../shared/state.ts';
-import type { LayerRowView } from '../../shared/state/layers.ts';
+import { chapterHoldIndex, type LayerRowView } from '../../shared/state/layers.ts';
 import type { Store } from '../state/store.ts';
 
 export const MAX_LAYER_ROWS = 2000;
@@ -108,7 +108,8 @@ export class LayersController {
   async select(id: string, additive = false): Promise<void> {
     const row = this.rows.get(id);
     if (!row) throw new Error(`refused: ${id} is not in the Layers panel`);
-    const now = this.holds.findIndex((h) => h.index === this.opts.store.state.playback.selectedHold);
+    const { selectedHold, t } = this.opts.store.state.playback;
+    const now = chapterHoldIndex(this.holds, selectedHold, t);
     if (!visibleAt(row, now)) {
       const i = revealHold(row, Math.max(now, 0));
       const to = i === undefined ? undefined : this.holds[i];

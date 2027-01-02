@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { Hold } from '../src/shared/state.ts';
-import { animationCounts, currentLayerHold } from '../src/renderer/src/layout/layers-view.ts';
+import { currentLayerHold } from '../src/shared/state/layers.ts';
+import { animationCounts, isDimmed } from '../src/renderer/src/layout/layers-view.ts';
 
 const { chapters } = SpineSnapshot.parse(JSON.stringify({
   chapters: [
@@ -31,5 +32,17 @@ describe('layers view', () => {
     expect(currentLayerHold(holds, 'dfb', null, 9)).toBe(2);
     expect(currentLayerHold(holds, 'dfb', 1, 0)).toBe(-1);
     expect(currentLayerHold(holds, null, 2, 2)).toBe(-1);
+  });
+
+  it('takes the hold ahead before the chapter starts, as the controller picks the chapter', () => {
+    expect(currentLayerHold(holds, 'dfb', null, 1)).toBe(0);
+    expect(currentLayerHold(holds, 'end', null, 1)).toBe(-1);
+  });
+
+  it('dims a row hidden at the current hold, and none when the hold is past the probed ones', () => {
+    expect(isDimmed([true, false], 1)).toBe(true);
+    expect(isDimmed([true, false], 0)).toBe(false);
+    expect(isDimmed([true, false], -1)).toBe(false);
+    expect(isDimmed([true, false], 2)).toBe(false);
   });
 });

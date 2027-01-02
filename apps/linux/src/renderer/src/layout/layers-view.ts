@@ -1,8 +1,7 @@
-// The Layers pane's view model (D6.4): each element's animation count, and the chapter hold the
-// canvas shows (rows hidden there are dimmed). Pure.
+// The Layers pane's view model (D6.4): each element's animation count. Pure. The chapter hold the
+// canvas shows is currentLayerHold in shared/state/layers.ts, shared with the LayersController.
 import { rowsForBeat } from '@sage/app-core/animation-model';
 import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
-import type { Hold } from '../../../shared/state.ts';
 
 const NO_CUES = { cues: [], digests: {} };
 
@@ -17,12 +16,9 @@ export function animationCounts(chapters: readonly SpineChapter[] | null): Reado
 }
 
 /**
- * The index among the chapter's holds of the one the canvas shows: the selected hold, else the
- * last one at or before t. -1 when none is (the rows are then not dimmed).
+ * A row is dimmed when it is hidden at hold `now`. A hold past the ones the row was probed for
+ * (a rebuild added one and the re-probe is in flight) dims nothing rather than every row.
  */
-export function currentLayerHold(holds: readonly Hold[], chapter: string | null, selectedHold: number | null, t: number): number {
-  const own = holds.filter((h) => h.chapter === chapter);
-  const held = own.findIndex((h) => h.index === selectedHold);
-  if (held >= 0 || selectedHold !== null) return held;
-  return own.reduce((last, h, i) => (h.at <= t ? i : last), -1);
+export function isDimmed(visible: readonly boolean[], now: number): boolean {
+  return now >= 0 && now < visible.length && !visible[now];
 }

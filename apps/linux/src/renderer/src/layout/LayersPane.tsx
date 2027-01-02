@@ -1,11 +1,11 @@
 // The Layers navigator tab (D6.4): the chapter's objects in stacking order, topmost first, with
 // their beat ranges. Rows hidden at the current hold are dimmed; clicking one seeks and selects it.
 // Names come from the talk's files, so they only ever render as text.
-import { useMemo, type MouseEvent } from 'react';
+import { memo, useMemo, type MouseEvent } from 'react';
 import { selectedIds } from '../../../shared/state.ts';
-import type { LayerRowView } from '../../../shared/state/layers.ts';
+import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
-import { animationCounts, currentLayerHold } from './layers-view.ts';
+import { animationCounts, isDimmed } from './layers-view.ts';
 import './layers.css';
 
 const INDENT_PX = 14;
@@ -23,7 +23,7 @@ export function LayersPane({ onAnimations }: { onAnimations: (id: string) => voi
     <ul className="layers" role="tree" aria-label="Layers">
       {rows.map((r) => (
         <LayerRow key={r.id} row={r} count={counts.get(r.id) ?? 0} selected={selected.has(r.id)}
-          dimmed={now >= 0 && !r.visible[now]} onAnimations={onAnimations} />
+          dimmed={isDimmed(r.visible, now)} onAnimations={onAnimations} />
       ))}
     </ul>
   );
@@ -33,7 +33,8 @@ interface RowProps {
   row: LayerRowView; count: number; selected: boolean; dimmed: boolean; onAnimations: (id: string) => void;
 }
 
-function LayerRow({ row, count, selected, dimmed, onAnimations }: RowProps) {
+// Memoized: the pane re-renders on every playhead move, a row only when its own props change.
+const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimations }: RowProps) {
   const select = (e: MouseEvent) => send({ type: 'layers.select', id: row.id, additive: e.shiftKey || e.ctrlKey });
   const classes = ['layer-row', selected && 'selected', dimmed && 'dimmed', row.locked && 'locked'].filter(Boolean).join(' ');
   return (
@@ -41,7 +42,7 @@ function LayerRow({ row, count, selected, dimmed, onAnimations }: RowProps) {
       style={{ paddingLeft: ROW_PAD_PX + row.depth * INDENT_PX }}>
       <button type="button" className="layer-name" onClick={select}
         title={`#${row.id} (${row.tag}), ${row.range}${row.locked ? ', locked on the canvas' : ''}`}>
-        {row.made === 'claude' && <span className="claude-dot" aria-label="Made by Claude" title="Made by Claude" />}
+        {row.made === 'claude' && <span className="claude-dot" role="img" aria-label="Made by Claude" title="Made by Claude" />}
         <span className="layer-label">{row.label}</span>
         <span className="layer-range">{row.range}</span>
       </button>
@@ -51,7 +52,7 @@ function LayerRow({ row, count, selected, dimmed, onAnimations }: RowProps) {
       )}
     </li>
   );
-}
+});
 
 function emptyText(chapter: string | null, canEdit: boolean): string {
   if (!canEdit) return 'Layers list the objects of an editable talk.';
