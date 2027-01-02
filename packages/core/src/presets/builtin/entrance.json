@@ -1,0 +1,140 @@
+[
+  {
+    "format": "sage-preset/1", "id": "appear", "name": "Appear", "category": "entrance",
+    "description": "Shows the element at once.",
+    "dur": 0.01,
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "steps(1, start)", "kf": [{ "opacity": 0 }, { "opacity": 1 }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "fade", "name": "Fade", "category": "entrance",
+    "description": "Fades the element in.",
+    "dur": 0.6,
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "out", "kf": [{ "opacity": 0 }, { "opacity": 1 }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "rise", "name": "Rise", "category": "entrance",
+    "description": "Fades in while rising into place.",
+    "dur": 0.8,
+    "params": { "distance": { "type": "number", "label": "Distance (px)", "default": 40, "min": 0, "max": 400, "step": 1 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "out",
+      "kf": [{ "opacity": 0, "translate": "0px {distance}px" }, { "opacity": 1, "translate": "0px 0px" }]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "fly-in", "name": "Fly In", "category": "entrance",
+    "description": "Flies in from one side.",
+    "dur": 0.6,
+    "params": {
+      "direction": {
+        "type": "enum", "label": "From", "default": "left",
+        "values": { "left": { "x": -1, "y": 0 }, "right": { "x": 1, "y": 0 }, "up": { "x": 0, "y": -1 }, "down": { "x": 0, "y": 1 } }
+      },
+      "distance": { "type": "number", "label": "Distance (px)", "default": 200, "min": 0, "max": 2000, "step": 10 }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "out",
+      "kf": [
+        { "opacity": 0, "translate": "{direction.x * distance}px {direction.y * distance}px" },
+        { "opacity": 1, "translate": "0px 0px" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "zoom-in", "name": "Zoom In", "category": "entrance",
+    "description": "Fades in while growing to full size.",
+    "dur": 0.6,
+    "params": { "from": { "type": "number", "label": "Start scale", "default": 0.5, "min": 0, "max": 1, "step": 0.05 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "out", "kf": [{ "opacity": 0, "scale": "{from}" }, { "opacity": 1, "scale": 1 }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "blur-in", "name": "Blur In", "category": "entrance",
+    "description": "Fades in while coming into focus.",
+    "dur": 0.8,
+    "params": { "amount": { "type": "number", "label": "Blur (px)", "default": 12, "min": 0, "max": 64, "step": 1 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "out",
+      "kf": [{ "opacity": 0, "filter": "blur({amount}px)" }, { "opacity": 1, "filter": "blur(0px)" }]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "wipe", "name": "Wipe", "category": "entrance",
+    "description": "Reveals the element edge to edge.",
+    "dur": 0.8,
+    "params": {
+      "direction": {
+        "type": "enum", "label": "From", "default": "left",
+        "values": {
+          "left": { "t": 0, "r": 1, "b": 0, "l": 0 }, "right": { "t": 0, "r": 0, "b": 0, "l": 1 },
+          "up": { "t": 0, "r": 0, "b": 1, "l": 0 }, "down": { "t": 1, "r": 0, "b": 0, "l": 0 }
+        }
+      }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "inOut",
+      "kf": [
+        { "offset": 0, "opacity": 0, "clipPath": "inset({direction.t * 100}% {direction.r * 100}% {direction.b * 100}% {direction.l * 100}%)" },
+        { "offset": 0.01, "opacity": 1 },
+        { "offset": 1, "opacity": 1, "clipPath": "inset(0% 0% 0% 0%)" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "pop", "name": "Pop", "category": "entrance",
+    "description": "Pops in, overshooting its size before settling.",
+    "dur": 0.5,
+    "params": { "overshoot": { "type": "number", "label": "Overshoot", "default": 1.1, "min": 1, "max": 1.5, "step": 0.05 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "out",
+      "kf": [
+        { "offset": 0, "opacity": 0, "scale": 0.6 },
+        { "offset": 0.7, "opacity": 1, "scale": "{overshoot}" },
+        { "offset": 1, "opacity": 1, "scale": 1 }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "drop", "name": "Drop", "category": "entrance",
+    "description": "Drops in from above with a small bounce.",
+    "dur": 0.7,
+    "params": { "distance": { "type": "number", "label": "Distance (px)", "default": 120, "min": 0, "max": 1000, "step": 10 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "spring",
+      "kf": [{ "opacity": 0, "translate": "0px {0 - distance}px" }, { "opacity": 1, "translate": "0px 0px" }]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "words-rise", "name": "Words Rise", "category": "entrance",
+    "description": "Each word fades in and rises, one after another.",
+    "dur": 0.6,
+    "params": {
+      "distance": { "type": "number", "label": "Distance (px)", "default": 20, "min": 0, "max": 200, "step": 1 },
+      "gap": { "type": "number", "label": "Stagger (s)", "default": 0.06, "min": 0, "max": 1, "step": 0.01 }
+    },
+    "calls": [
+      { "fn": "anim", "dur": 0.01, "ease": "linear", "kf": [{ "opacity": 0 }, { "opacity": 1 }] },
+      {
+        "fn": "anim", "sub": " .w", "dur": "dur", "ease": "out", "stagger": "gap",
+        "kf": [{ "opacity": 0, "translate": "0px {distance}px" }, { "opacity": 1, "translate": "0px 0px" }]
+      }
+    ]
+  },
+  {
+    "format": "sage-preset/1", "id": "typewriter", "name": "Typewriter", "category": "entrance",
+    "description": "Types the text out character by character.",
+    "dur": 1.2,
+    "calls": [
+      { "fn": "anim", "dur": 0.01, "ease": "linear", "kf": [{ "opacity": 0 }, { "opacity": 1 }] },
+      { "fn": "type", "dur": "dur", "kf": [{ "type": 0 }, { "type": 1 }] }
+    ]
+  },
+  {
+    "format": "sage-preset/1", "id": "draw-line", "name": "Draw Line", "category": "entrance",
+    "description": "Draws a line or arrow along its stroke.",
+    "dur": 0.8,
+    "calls": [
+      { "fn": "anim", "dur": 0.01, "ease": "linear", "kf": [{ "opacity": 0 }, { "opacity": 1 }] },
+      { "fn": "draw", "dur": "dur", "ease": "inOut", "kf": [{ "draw": 0 }, { "draw": 1 }] }
+    ]
+  }
+]

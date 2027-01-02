@@ -181,6 +181,45 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
+## Connector markup, anchors and reroute
+
+A connector is a line whose ends follow elements: a `<path>` in the scene's wire layer, an
+`<svg id="<root>-x-wires" class="x-wires">` that is the first child of the `.scene` root
+(`position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5`, no
+viewBox, so its units are stage px).
+
+```html
+<path id="c3-x-wire-0a1f" d="M 500 200 L 950 200 L 950 500" fill="none" stroke="var(--ink)" stroke-width="2"
+  data-from="c3-need" data-from-anchor="right" data-to="c3-bug" data-to-anchor="top" data-route="elbow"/>
+<path id="c3-x-wire-0a1f-head-to" d="M950 500 L944 488 L956 488 Z" fill="var(--ink)" data-head-of="c3-x-wire-0a1f" data-head="to"/>
+```
+
+- `data-from` and `data-to` name element ids (or a drawing part's id) in the same scene, never
+  the root, the layer or another wire. One end may be free: leave its attribute out, and the
+  path's own d keeps that end where it is.
+- Anchors (`data-from-anchor`, `data-to-anchor`): `auto` (the default, the edge facing the
+  other end), `center`, `top`, `right`, `bottom`, `left`, `top-left`, `top-right`,
+  `bottom-left`, `bottom-right`, or an `x,y` fraction of the box (`0.25,1`). They follow the
+  element's rest transforms (a CSS `rotate` or scale), not an entrance's offsets or scale (a
+  rotation is followed).
+- `data-route`: `straight` (the default), `elbow` (right angles, leaving a named edge anchor along
+  its edge normal, other anchors along the longer of the two axes) or `curve` (one cubic). `data-gap` pulls each attached end back by that many
+  layer units (a non-negative decimal; anything else is 0).
+- Write d as the route draws it, absolute `M`, `L` and `C` only, so the checks can compare it.
+- Heads are separate filled paths with their own id, `<wire>-head-to` or `<wire>-head-from`,
+  `data-head-of` naming the wire and `data-head` the end, in the same file as the wire. Bring a
+  wire in together with its heads (`B.in('#wire, #wire-head-to', t, { y: 0 })`) so a head never
+  shows alone.
+- `data-made` records who made an element: `app` (the GUI) or `claude` (Claude's element
+  tools); hand-written markup may leave it out.
+- The app makes connectors through `talk.compose` intents (docs/rpc.md, Build):
+  `intent: 'connect'` (from a canvas drag: the layer if absent, the path, its heads, its entrance, one
+  undo step) and `intent: 'arrowToConnector'` (a free `x-arrow` turned into a connector that
+  keeps its id, color and width). Without a tool for them, write the markup above with Edit.
+- After moving or resizing an element a connector names, run `talkc reroute talk/` (it
+  rewrites each stale d and its heads to the route, one write per file; `--check` only lists
+  them, and exits 1 when any is stale). Reroute needs a talk without `talkc validate` errors.
+
 ## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play
@@ -204,6 +243,7 @@ talkc shoot talk/ [--holds] [--around 0.5] [--times 27.5,61.3] [--beats c2.layou
                                                    # PNGs in talk/build/shots (also takes an .html film)
 talkc theme talk/ <theme.talktheme>                # apply a theme (references/themes.md)
 talkc publish talk/ [slug]                         # build/public/<slug>.html, self-contained
+talkc reroute talk/ [--check]                      # redraw stale connectors (see Connectors)
 ```
 
 Diagnostic codes (`talkc validate`): errors `json-syntax`, `file-missing`, `schema-invalid`,
@@ -211,5 +251,7 @@ Diagnostic codes (`talkc validate`): errors `json-syntax`, `file-missing`, `sche
 `asset-missing`, `ghost-entrance`, `ghost-visible` and `render-page-error` (with `--render`);
 warnings `schema-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
 `hold-before-motion-end`, `first-owner-opacity`, `beat-not-in-spine`, `beat-registered-twice`,
-`record-script-failed`, `record-beat-failed`; infos `escape-hatch`, `beat-no-motion`. Each
+`record-script-failed`, `record-beat-failed`, `connector-target-missing`,
+`connector-anchor-invalid`, `connector-head-orphan`, `connector-id-missing`, and with `--render`
+`connector-stale` and `connector-check-skipped`; infos `escape-hatch`, `beat-no-motion`. Each
 diagnostic names the file, line and beat.

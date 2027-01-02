@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": 75,
+  "method": "talk.compose",
+  "params": {
+    "intent": "arrowToConnector",
+    "id": "c4-x-arrow-0000",
+    "to": "bugchip",
+    "anchors": {
+      "to": "auto"
+    },
+    "d": "M 100 100 L 400 100",
+    "heads": [
+      "to"
+    ]
+  }
+}

@@ -117,10 +117,10 @@ Kevin's slides say the fact. Headlines are short claims ("Effectiveness on real 
 - `assets/lib-starter/` — the ISSTA helpers as a starter library, with a README of each helper's signature.
 - `assets/legacy/` — the v1 engine, theme, editor, save server, public-build script and single-file starter.
 - `scripts/new-talk.sh` (scaffold a talk folder), `scripts/talkc.sh` (run talkc), `scripts/legacy/` (v1 scaffold, cplist, shoot, shift-times).
-- `references/engine-api.md` — the talk folder, `talk.json`, `Talk.beat` and every `B` method, `B.set`, the timing rules, the page contract, keys, URL parameters, talkc and its diagnostic codes.
+- `references/engine-api.md`: the talk folder, `talk.json`, `Talk.beat` and every `B` method, `B.set`, the timing rules, the page contract, keys, URL parameters, connectors (lines whose ends follow elements), talkc and its diagnostic codes.
 - `references/style.md` — the visual and writing rules with concrete patterns (title build, device beats, station builds, bar charts, counters, summary, close, recruiting slide).
 - `references/storyboard.md` — the PLAN.md template, the hold budget, and the mapping from holds to beats.
-- `references/gotchas.md` — what the tools cannot catch, and the fixes.
+- `references/gotchas.md`: what the tools cannot catch, and the fixes (connectors included: stale routes, ids, rest boxes).
 - `references/publishing.md` — public build, site locations, QR codes, PDF hosting.
 - `references/themes.md` — the `sage-theme/1` theme format, the built-in themes, and how to make one from a description.
 - `references/legacy/` — the v1 API, gotchas, and the finished single-file ISSTA deck and its plan.

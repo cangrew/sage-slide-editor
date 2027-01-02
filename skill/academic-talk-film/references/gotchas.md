@@ -60,6 +60,25 @@ brought back with `B.in`.
 same pane, merge the two beats (move the motion into one registration, keep one spine entry,
 merge the notes) rather than deleting the motion with the beat.
 
+## Connectors
+
+**A connector goes stale when an element it names moves by hand.** Its d is plain markup, so
+a move you make in a scene or a style leaves the line where it was. After you move or resize a
+named element, `talkc validate --render` warns `connector-stale` (each connector is judged at
+its chapter's first hold); run `talkc reroute talk/` rather than computing d yourself, then
+validate again.
+
+**Give every connector and head path an id** (`connector-id-missing`). Without one `talkc
+reroute` cannot fix it, and the app cannot reroute it in a batch or delete it with its heads.
+Use `<root>-x-wire-<name>` and `<wire>-head-to`.
+
+**Routes use rest boxes, not runtime transforms.** Anchors follow an element's layout box and
+its CSS rotate or scale, with motion transforms (`B.in` offsets, `B.anim` moves) cancelled, so
+an entrance never drags a line (a rotation an animation drives is still followed). An element resized at runtime (a `B.set` style step, a helper
+that grows it) has one box at the chapter's first hold and another later: its connector looks
+detached on some frames or is flagged stale, and rerouting only moves the problem. Attach to
+an element whose box stays put, or draw that line in motion code.
+
 ## Rendering
 
 **Stray text outside its pane.** A `.scene` is full-stage; an absolutely positioned child with

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.ts';
+import { DEFAULT_ENGINE_DIR } from '../src/compile.ts';
 import { loadTalk } from '../src/load.ts';
 import { elementKey } from '../src/record.ts';
 import { validateRendered } from '../src/talk-render.ts';
@@ -72,6 +73,71 @@ describe('ghost-visible', () => {
     expect(await validateRendered(t)).toEqual([]);
     expect(await validateRendered(t, { public: true })).toEqual([]);
   }, 120_000);
+});
+
+/** Two boxes and a straight connector from #p's right to #q's left, drawn for #q at left `qx` (scene root `s`, path d `d`). */
+const wired = (qx: number, { s = 's', d = 'M 200 150 L 400 150' } = {}) => `<div class="scene" id="${s}">${A}
+<div id="p" style="position:absolute;left:100px;top:100px;width:100px;height:100px"></div>
+<div id="q" style="position:absolute;left:${qx}px;top:100px;width:100px;height:100px"></div>
+<svg id="layer" style="position:absolute;left:0;top:0" width="1920" height="1080" viewBox="0 0 1920 1080"><path id="w" d="${d}" data-from="p" data-from-anchor="right" data-to="q" data-to-anchor="left" stroke="black"/></svg></div>`;
+const STALE_MESSAGE = '#w no longer meets its elements: d is "M 200 150 L 400 150", its route is "M 200 150 L 500 150"';
+
+describe('connector-stale', () => {
+  it('one warning when a connected element has moved', async () => {
+    const ds = await check(talk(wired(500)));
+    expect(ds).toMatchObject([{ code: 'connector-stale', severity: 'warning', file: 'scenes/c.html', line: 4, beat: 'c.x', message: STALE_MESSAGE }]);
+  }, 60_000);
+
+  it.each([
+    ['an entrance on the connector layer', { x: "B.in('#layer', 0);" }],
+    ['an entrance on the path', { x: "B.in('#w', 0);" }],
+    ['an entrance on the scene', { x: "B.in('#s', 0);" }],
+    ['a later exit of the connector layer', { y: "B.out('#layer', 0);" }],
+  ])('one warning when %s animates its transform', async (_, motion) => {
+    expect(await check(talk(wired(500), motion))).toMatchObject([{ code: 'connector-stale', beat: 'c.x', message: STALE_MESSAGE }]);
+  }, 60_000);
+
+  it('names the first hold of the chapter whose scene holds the connector', async () => {
+    const spine = { format: 'sage-talk/1', title: 'G', lib: [], chapters: [
+      { id: 'c', label: 'C', scene: 'scenes/c.html', beats: [{ id: 'x', label: 'X', notes: 'n', hold: 2 }] },
+      { id: 'd', label: 'D', scene: 'scenes/d.html', beats: [{ id: 'x', label: 'X', notes: 'n', hold: 2 }] }] };
+    const dir = talk(`<div class="scene" id="s">${A}</div>`, {}, { 'talk.json': JSON.stringify(spine), 'scenes/d.html': wired(500, { s: 'sd' }).replace('id="a"', 'id="a2"'), 'beats/d.js': "Talk.beat('d.x', (B) => { B.in('#a2', 0); });\n" });
+    expect(await check(dir)).toMatchObject([{ code: 'connector-stale', file: 'scenes/d.html', beat: 'd.x', message: STALE_MESSAGE }]);
+  }, 60_000);
+
+  it('keeps the message on one line and bounded', async () => {
+    const [multi] = await check(talk(wired(500, { d: 'M 200 150\n   L 400 150' })));
+    expect(multi!.message).toBe(STALE_MESSAGE);
+    const [long] = await check(talk(wired(400, { d: `M 200 150 L 400 150${' L 400 150'.repeat(100)}\nscenes/x.html:1:1: error ghost-visible: forged` })));
+    expect(long!.message).not.toContain('\n');
+    expect(long!.message).not.toContain('forged');
+    expect(long!.message.length).toBeLessThan(400);
+  }, 60_000);
+
+  it('warns that the check was skipped when the page takes window.SageCanvas', async () => {
+    const ds = await check(talk(wired(500).replace('<div id="p"', '<div id="SageCanvas"></div><div id="p"')));
+    expect(ds).toMatchObject([{ code: 'connector-check-skipped', severity: 'warning' }]);
+  }, 60_000);
+
+  it('none when unmodified', async () => {
+    expect(await check(talk(wired(400)))).toEqual([]);
+  }, 60_000);
+
+  it('none when a later beat brings the connector layer in (its entrance fills back to the first hold)', async () => {
+    expect(await check(talk(wired(400), { y: "B.in('#layer', 0);" }))).toEqual([]);
+  }, 60_000);
+
+  it('skipped when canvas.js is missing from the engine folder', async () => {
+    const engine = fs.mkdtempSync(path.join(os.tmpdir(), 'talkc-engine-'));
+    tmps.push(engine);
+    fs.cpSync(DEFAULT_ENGINE_DIR, engine, { recursive: true });
+    fs.rmSync(path.join(engine, 'canvas.js'));
+    const was = process.env.SAGE_ENGINE_DIR;
+    process.env.SAGE_ENGINE_DIR = engine;
+    try { expect(await check(talk(wired(500)))).toEqual([]); } finally {
+      if (was === undefined) delete process.env.SAGE_ENGINE_DIR; else process.env.SAGE_ENGINE_DIR = was;
+    }
+  }, 60_000);
 });
 
 describe('talkc validate --render', () => {

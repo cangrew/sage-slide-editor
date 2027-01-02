@@ -110,6 +110,29 @@ describe('skill v2 files', () => {
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
   });
 
+  it('teaches the connector convention: engine-api.md, gotchas.md, the SKILL.md index and rpc.md', () => {
+    const api = read('references/engine-api.md'), gotchas = read('references/gotchas.md'), skill = read('SKILL.md');
+    // A unique heading: other connector sections (the x-wires layer) share the '## Connectors' prefix.
+    const heading = '\n## Connector markup, anchors and reroute\n';
+    expect(api.split(heading)).toHaveLength(2);
+    const start = api.indexOf(heading) + 1;
+    const section = api.slice(start, api.indexOf('\n## ', start + 1));
+    for (const term of ['`data-from`', '`data-to`', '`data-from-anchor`', '`data-route`', '`elbow`', '`curve`', '`data-gap`', '`data-head-of`', '`data-head`', 'x-wires', '`data-made`', '`talkc reroute talk/`', "intent: 'arrowToConnector'", "intent: 'connect'"]) {
+      expect(section, term).toContain(term);
+    }
+    for (const fact of ['exits 1 when any is stale', '`talkc validate` errors', 'rotation is followed', 'longer of the two axes']) expect(section, fact).toContain(fact);
+    expect(section.slice(section.indexOf('```html'), section.indexOf('```', section.indexOf('```html') + 3))).not.toContain('data-made');
+    const src = fs.readFileSync(path.join(REPO, 'packages/core/src/validate.ts'), 'utf8') + fs.readFileSync(path.join(REPO, 'packages/core/src/talk-render.ts'), 'utf8');
+    const codes = new Set([...src.matchAll(/^\/\/\s+(connector-[a-z-]+) \(/gm)].map((m) => m[1]!));
+    expect(codes.size).toBeGreaterThanOrEqual(6);
+    for (const c of codes) expect(api, c).toContain('`' + c + '`');
+    expect(gotchas).toContain('## Connectors');
+    for (const term of ['connector-stale', 'connector-id-missing', 'talkc reroute', 'rest box']) expect(gotchas, term).toContain(term);
+    expect(skill).toMatch(/`references\/engine-api\.md`[^\n]*connectors/);
+    expect(skill).toMatch(/`references\/gotchas\.md`[^\n]*connectors/);
+    expect(fs.readFileSync(path.join(REPO, 'docs/rpc.md'), 'utf8')).toContain('skill/academic-talk-film/references/engine-api.md#connector-markup-anchors-and-reroute');
+  });
+
   it('keeps v1 available under legacy/', () => {
     for (const p of ['references/legacy/example-index.html', 'references/legacy/example-plan.md', 'references/legacy/engine-api-v1.md',
       'scripts/legacy/new-talk.sh', 'scripts/legacy/cplist.sh', 'scripts/legacy/shoot.sh', 'scripts/legacy/shift-times.py',
