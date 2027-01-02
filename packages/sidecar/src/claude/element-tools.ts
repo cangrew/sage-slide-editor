@@ -2,8 +2,11 @@
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
 // talkCues rows that animate the element; talk_insert_element runs talk.compose's insert with made
 // 'claude' and applies its batch through talk.edit; talk_delete_element runs compose delete, then talk.edit
-// as Claude. editReport is the shared report of an element or spine edit.
-import { EditError, PRIMITIVE_KINDS, loadTalk, parseAddress, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
+// as Claude; talk_builds reads and sets a beat's build steps. editReport is the shared report of an element or spine edit.
+import {
+  BUILTIN_PRESETS, EditError, PRIMITIVE_KINDS, checkBuildStep, loadTalk, lowerPresetStep, parseAddress, presetCatalog, recordTalk, sceneElements,
+  selectorProblem, talkCues, type LoadedTalk, type PresetCatalog, type TalkCue,
+} from '@sage/core';
 import { z } from 'zod';
 import { compose, composeAt } from '../build/compose.ts';
 import { elementInfo } from '../build/elements.ts';
@@ -12,7 +15,7 @@ import {
   buildParamCheckers, isElementId, RpcError, type ComposeDeleteResult, type ComposeInsertIntent, type EditParams, type EditResult, type ElementBuild, type JsRef,
 } from '../protocol.ts';
 import { truncate } from './paths.ts';
-import { fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
+import { findHold, fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
 import { elementLabel } from './translate.ts';
 
 const MAX_DIAGNOSTICS = 10;
@@ -21,6 +24,9 @@ const MAX_HTML = 4000;
 /** JS ref rows (and build step rows) that one talk_delete_element call lists, and the characters of each selector. */
 const MAX_REFS = 20;
 const MAX_SEL = 200;
+/** Steps, and characters of each, that one talk_builds get lists. */
+const MAX_LISTED_STEPS = 50;
+const MAX_STEP_CHARS = 400;
 const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
 const BAD_KEY = 'id: expected an element id or address, such as c5-eye or tin>div.issue';
 
@@ -193,6 +199,115 @@ function deleteReport(key: string, d: ComposeDeleteResult, shown: readonly strin
   return editReport([head, ...lines].join('\n'), r);
 }
 
+type Step = Record<string, unknown>;
+const isStep = (v: unknown): v is Step => typeof v === 'object' && v !== null && !Array.isArray(v);
+const plural = (n: number) => `${n} build step${n === 1 ? '' : 's'}`;
+
+type RawBeat = { id?: unknown; builds?: unknown };
+type RawTalk = { chapters?: { id?: unknown; beats?: RawBeat[] }[]; public?: { id?: unknown; beats?: RawBeat[] }; presets?: unknown } | null;
+
+/**
+ * The beat's current entries, as written in talk.json (the parsed spine reorders keys; malformed
+ * entries are kept so a write never drops them), null when it has no builds key, and the preset catalog.
+ */
+function beatBuilds(root: string, ref: string): { steps: unknown[] | null; catalog: PresetCatalog } {
+  const raw = loadTalk(root).raw as RawTalk;
+  const pub = raw?.public;
+  const chapters = [...(raw?.chapters ?? []), ...(pub ? [{ ...pub, id: pub.id ?? 'public' }] : [])];
+  const dot = ref.indexOf('.');
+  const beat = chapters.find((c) => c.id === ref.slice(0, dot))?.beats?.find((b) => b.id === ref.slice(dot + 1));
+  const steps = beat?.builds === undefined ? null : Array.isArray(beat.builds) ? beat.builds : [];
+  return { steps, catalog: presetCatalog(raw?.presets, BUILTIN_PRESETS).catalog };
+}
+
+function selProblems(sel: unknown): string[] {
+  if (typeof sel !== 'string' || !sel.trim()) return ['sel must be a non-empty string'];
+  const bad = selectorProblem(sel);
+  return bad ? [`sel ${JSON.stringify(sel)} is not a valid CSS selector: ${bad}`] : [];
+}
+
+/**
+ * What is wrong with one step: checkBuildStep's errors and unknown keys, then an unknown preset or
+ * any preset problem (unknown, mistyped or clamped params, a bad dur), then a missing or invalid sel.
+ */
+function stepProblems(step: unknown, catalog: PresetCatalog): string[] {
+  if (!isStep(step)) return ['a step must be an object'];
+  const sel = selProblems(step.sel);
+  const { errors, warnings } = checkBuildStep(step);
+  if (errors.length || typeof step.preset !== 'string') return [...errors, ...warnings, ...sel];
+  if (!catalog.has(step.preset)) return [`"${step.preset}" is not a known preset`, ...warnings, ...sel];
+  const { problems } = lowerPresetStep({ ...step, sel: String(step.sel ?? ''), preset: step.preset }, catalog);
+  return [...problems.map((m) => `preset "${step.preset}": ${m}`), ...warnings, ...sel];
+}
+
+/** Each problem of `steps` as one line, or [] when every step may be written. */
+function stepsProblems(steps: unknown, catalog: PresetCatalog): string[] {
+  if (!Array.isArray(steps)) return ['- steps must be an array of step objects'];
+  if (!steps.length) return ['- steps is empty: give at least one step'];
+  return steps.flatMap((s, i) => stepProblems(s, catalog).map((m) => `- step ${i}: ${m}`));
+}
+
+type BuildsPlan = { next: Step[] | null; head: string } | { error: string };
+
+/** The new builds an action asks for, with the head of its report, or why it cannot run. */
+function planBuilds(args: Record<string, unknown>, ref: string, current: unknown[] | null, catalog: PresetCatalog): BuildsPlan {
+  const at = `at beat ${ref}.`;
+  const steps = current ?? [];
+  if (args.action === 'remove') {
+    const sel = typeof args.sel === 'string' ? args.sel : '';
+    if (!sel.trim()) return { error: 'remove needs sel (the selector of the steps to drop).' };
+    const kept = steps.filter((s) => !(isStep(s) && s.sel === sel));
+    if (kept.length === steps.length) return { error: `No build step of ${ref} has sel ${sel}.` };
+    return { next: kept.length ? kept as Step[] : null, head: `Removed ${plural(steps.length - kept.length)} of ${sel} ${at}` };
+  }
+  const isClear = args.action === 'set' && (args.steps === null || (Array.isArray(args.steps) && !args.steps.length));
+  if (isClear) return current ? { next: null, head: `Removed the builds ${at}` } : { error: `Beat ${ref} has no builds to remove.` };
+  const problems = stepsProblems(args.steps, catalog);
+  if (problems.length) return { error: ['No build steps were written:', ...problems].join('\n') };
+  const given = args.steps as Step[];
+  return args.action === 'add'
+    ? { next: [...steps as Step[], ...given], head: `Added ${plural(given.length)} ${at}` }
+    : { next: given, head: `Set ${plural(given.length)} ${at}` };
+}
+
+/** The get report: one row per entry, capped at MAX_LISTED_STEPS rows of MAX_STEP_CHARS characters. */
+function listBuilds(h: { beat: string; index: number; label: string }, steps: unknown[]): string {
+  const head = `Builds of ${h.beat} (hold ${h.index}, "${h.label}"): ${steps.length ? `${plural(steps.length)}. Columns: index, step.` : 'none.'}`;
+  const rows = steps.slice(0, MAX_LISTED_STEPS).map((s, i) => truncate(`${i}\t${JSON.stringify(s)}`, MAX_STEP_CHARS));
+  const left = steps.length - rows.length;
+  return [head, ...rows, ...(left > 0 ? [`(${left} more steps left out)`] : [])].join('\n');
+}
+
+function buildsTool(ctx: ToolContext): TalkTool {
+  return {
+    name: 'talk_builds',
+    writes: true,
+    description: 'Reads or changes a beat\'s declarative build steps in talk.json (the same setBuilds as the app). action get lists them; set replaces them (steps null removes them); add appends steps; remove drops every step whose sel equals sel. A step is {sel, effect (in, out, show, hide) or preset (a preset id), t (seconds into the beat; optional for start with or after), start, dur, ease, stagger, repeat, params}. Every step is checked first, so a bad step or an unknown preset writes nothing. Use this instead of editing builds in talk.json by hand.',
+    shape: {
+      beat: z.string().describe("The beat: 'chapter.beat', its id, its label, or a 1-based hold number"),
+      action: z.enum(['get', 'set', 'add', 'remove']).describe('get, set, add or remove'),
+      steps: z.array(z.record(z.string(), z.unknown())).nullable().optional().describe('For set (null removes the builds) and add'),
+      sel: z.string().optional().describe('For remove: the sel of the steps to drop, such as #c5-eye'),
+    },
+    handler: async (args) => {
+      if (!['get', 'set', 'add', 'remove'].includes(String(args.action))) return text('action must be get, set, add or remove.', true);
+      const h = findHold((await ctx.layout()).holds, String(args.beat ?? ''));
+      if (!h) return text(`no beat matches "${String(args.beat)}". Call talk_layout for the list.`, true);
+      const { steps, catalog } = beatBuilds(ctx.talkRoot, h.beat);
+      if (args.action === 'get') return text(listBuilds(h, steps ?? []));
+      if (!ctx.edit) return text('Spine edits are not available here.', true);
+      const plan = planBuilds(args, h.beat, steps, catalog);
+      if ('error' in plan) return text(plan.error, true);
+      try {
+        const r = await ctx.edit({ op: 'setBuilds', args: { ref: h.beat, builds: plan.next as never } });
+        return text(editReport(plan.head, r, h.beat));
+      } catch (e) {
+        return text((e as Error).message, true);
+      }
+    },
+  };
+}
+
 export function elementTools(ctx: ToolContext): TalkTool[] {
   return [
     {
@@ -234,5 +349,6 @@ export function elementTools(ctx: ToolContext): TalkTool[] {
         }
       },
     },
+    buildsTool(ctx),
   ];
 }
