@@ -9,6 +9,10 @@ import { Store } from '../src/main/state/store.ts';
 import { BuildController, IMAGE_TOOL_STATUS, NEW_TEXT, NO_BEAT_STATUS } from '../src/main/build/controller.ts';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import { NO_SCENE_STATUS } from '../src/main/canvas/editing-controller.ts';
+import { insertMenu, insertMenuKey } from '../src/main/build/menu.ts';
+import type { MenuHost } from '../src/main/menu-types.ts';
+import { toolCommand } from '../src/shared/commands/layout.ts';
+import type { CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { editingHarness, settle } from './helpers/editing-harness.ts';
 
 const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
@@ -129,5 +133,64 @@ describe('BuildController.placeAt', () => {
     expect(imageStatus).toBe(IMAGE_TOOL_STATUS);
     expect(b.store.state.status).toBe(NO_BEAT_STATUS);
     expect(b.composed).toEqual([]);
+  });
+});
+
+describe('toolCommand', () => {
+  it('arms a kind, and disarms the kind that is already armed', () => {
+    expect(toolCommand(null, 'box')).toEqual({ type: 'layout.tool', kind: 'box' });
+    expect(toolCommand('text', 'box')).toEqual({ type: 'layout.tool', kind: 'box' });
+    expect(toolCommand('box', 'box')).toEqual({ type: 'layout.tool', kind: null });
+  });
+});
+
+describe('the Insert menu arms the tool', () => {
+  const armed = (tool: CanvasToolKind | null): AppState => ({
+    ...initialState,
+    document: { ...initialState.document, holds: [HOLD] },
+    editing: { ...initialState.editing, canEdit: true, tool },
+    playback: { ...initialState.playback, selectedHold: 7 },
+  });
+  const clicked = (s: AppState, label: string) => {
+    const sent: unknown[] = [];
+    const host = { store: { state: s, subscribe: () => () => {} }, dispatch: async (c: unknown) => { sent.push(c); } } as unknown as MenuHost;
+    const item = (insertMenu(host, s).insert ?? []).find((i) => i.label === label);
+    (item?.click as ((m: { checked: boolean }) => void) | undefined)?.({ checked: false });
+    return { item, sent };
+  };
+
+  it.each([['Text', 'text'], ['Box', 'box'], ['Ellipse', 'ellipse']] as const)('%s sends layout.tool %s', (label, kind) => {
+    const { item, sent } = clicked(armed(null), label);
+    expect(sent).toEqual([{ type: 'layout.tool', kind }]);
+    expect(item).toMatchObject({ type: 'checkbox', checked: false });
+  });
+
+  it('shows the armed kind checked, and clicking it disarms', () => {
+    const { item, sent } = clicked(armed('box'), 'Box');
+    expect(item?.checked).toBe(true);
+    expect(clicked(armed('box'), 'Text').item?.checked).toBe(false);
+    expect(sent).toEqual([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('keeps the armed kind enabled while inserting is off, so choosing it still disarms', () => {
+    const s = { ...armed('box'), playback: { ...armed('box').playback, playing: true } };
+    const { item, sent } = clicked(s, 'Box');
+    expect([item?.enabled, clicked(s, 'Text').item?.enabled]).toEqual([true, false]);
+    expect(sent).toEqual([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('puts the check mark back from the state when arming did nothing', async () => {
+    // Electron flips a checkbox before its click runs; a refused arm leaves the state (and the key) unchanged.
+    const s = armed(null);
+    const host = { store: { state: s, subscribe: () => () => {} }, dispatch: async () => {} } as unknown as MenuHost;
+    const item = (insertMenu(host, s).insert ?? []).find((i) => i.label === 'Box');
+    const menuItem = { checked: true };
+    (item?.click as ((m: typeof menuItem) => void) | undefined)?.(menuItem);
+    await settle();
+    expect(menuItem.checked).toBe(false);
+  });
+
+  it('rebuilds when the armed tool changes', () => {
+    expect(insertMenuKey(armed('box'))).not.toEqual(insertMenuKey(armed(null)));
   });
 });
