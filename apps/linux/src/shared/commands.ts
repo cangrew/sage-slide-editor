@@ -11,6 +11,7 @@ import { publishCommands } from './commands/publish.ts';
 import { presentCommands } from './commands/present.ts';
 import { buildCommands } from './commands/build.ts';
 import { layoutCommands } from './commands/layout.ts';
+import { animationsCommands } from './commands/animations.ts';
 
 
 export const commandSchema = z.discriminatedUnion('type', [
@@ -23,6 +24,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   ...presentCommands,
   ...buildCommands,
   ...layoutCommands,
+  ...animationsCommands,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;

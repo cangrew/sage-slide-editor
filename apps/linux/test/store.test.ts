@@ -5,6 +5,7 @@ import { Store } from '../src/main/state/store.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { emptyEditing, initialState, selectedIds, type EditingState } from '../src/shared/state.ts';
 import { initialLayers } from '../src/shared/state/layers.ts';
+import { initialAnimations } from '../src/shared/state/animations.ts';
 
 describe('Store', () => {
   it('replaces state immutably and coalesces notifications into one per microtask', async () => {
@@ -116,4 +117,23 @@ describe('layers commands', () => {
       expect(commandSchema.safeParse({ type: 'layers.select', id }).success).toBe(ELEMENT_ID.test(id));
     },
   );
+});
+describe('animations slice and commands', () => {
+  it('starts with an empty catalog, no status and nothing previewing', () => {
+    expect(initialState.animations).toEqual(initialAnimations);
+    expect(initialAnimations).toEqual({ catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0 });
+  });
+
+  it('accepts the animations commands', () => {
+    expect(commandSchema.safeParse({ type: 'animations.show' }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'animations.reload' }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'animations.select', id: 'fly-in' }).success).toBe(true);
+    expect(commandSchema.safeParse({ type: 'animations.select', id: null }).success).toBe(true);
+  });
+
+  it('refuses malformed animations commands', () => {
+    expect(commandSchema.safeParse({ type: 'animations.unknown' }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'animations.select', id: '' }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'animations.select' }).success).toBe(false);
+  });
 });

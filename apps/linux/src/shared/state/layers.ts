@@ -2,6 +2,7 @@
 // This feature's slice of AppState (AppState['layers']): the current chapter's objects as a
 // stacking-order tree, flattened into rows, and the ids the user hid in the panel. Plain data
 // only: the main process builds it from the canvas layers probe after validating it (D6.3b).
+import type { Hold } from '@sage/app-core/talk-folder';
 
 /** Who made an element (its data-made mark); null when it carries none. */
 export type LayerMade = 'app' | 'claude';
@@ -34,3 +35,19 @@ export interface LayersState {
 }
 
 export const initialLayers: LayersState = { chapter: null, rows: [], hidden: [] };
+
+/**
+ * The index among a chapter's holds (`own`, in order) of the one the canvas shows: the selected
+ * hold, else the last one at or before t, else the hold ahead. -1 when another chapter's hold is
+ * selected or there are none. The pane dims by it and LayersController.select seeks by it.
+ */
+export function chapterHoldIndex(own: readonly Hold[], selectedHold: number | null, t: number): number {
+  if (selectedHold !== null) return own.findIndex((h) => h.index === selectedHold);
+  if (own.length === 0) return -1;
+  return own.reduce((last, h, i) => (h.at <= t ? i : last), 0);
+}
+
+/** chapterHoldIndex over the holds of `chapter` among all the talk's holds. */
+export function currentLayerHold(holds: readonly Hold[], chapter: string | null, selectedHold: number | null, t: number): number {
+  return chapterHoldIndex(holds.filter((h) => h.chapter === chapter), selectedHold, t);
+}
