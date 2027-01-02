@@ -41,6 +41,17 @@ function talk() {
   return t.root;
 }
 
+/** A temp talk whose tools chapter names motion file ../outside.js, a copy of beats/tools.js. */
+function outsideMotion() {
+  const root = talk();
+  const spinePath = path.join(root, 'talk.json');
+  const spine = JSON.parse(fs.readFileSync(spinePath, 'utf8')) as { chapters: { id: string; motion?: string }[] };
+  const chapters = spine.chapters.map((c) => (c.id === 'tools' ? { ...c, motion: '../outside.js' } : c));
+  fs.writeFileSync(spinePath, JSON.stringify({ ...spine, chapters }, null, 2));
+  fs.copyFileSync(path.join(root, 'beats/tools.js'), path.join(root, '../outside.js'));
+  return root;
+}
+
 describe('talk_element', () => {
   it('#c5-eye reports its scene and JS rows', async () => {
     const r = await elementTool(talk())('c5-eye');
@@ -145,6 +156,17 @@ describe('talk_cues', () => {
     expect(lines).toContainEqual(expect.stringMatching(/^locked\tjs [^\t]+\t[^\t]+\tbeats\/tools\.js@\d+-\d+\thelper$/));
     expect(lines.slice(1).every((l) => /^(literal|locked)\t/.test(l))).toBe(true);
     expect(r.text).not.toContain('tools.ntr');
+  });
+
+  it('leaves out rows of a motion file outside the talk, as talk.cues does', async () => {
+    const root = outsideMotion();
+    const r = await appTool(root, 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toMatch(/^Motion rows of tools\.rr \("[^"]+", hold \d+\): 0\.$/);
+    const e = await elementTool(root)('c5-eye');
+    expect(e.isError, e.text).toBe(false);
+    expect(e.text).not.toContain('outside.js');
+    expect(e.text).not.toContain('tools.rr');
   });
 
   it('an unknown beat', async () => {

@@ -5,7 +5,7 @@
 import { loadTalk, recordTalk, sceneElements, talkCues, type LoadedTalk, type TalkCue } from '@sage/core';
 import { z } from 'zod';
 import { elementInfo } from '../build/elements.ts';
-import { sceneFiles, sceneFor } from '../edit.ts';
+import { containedMotion, sceneFiles, sceneFor } from '../edit.ts';
 import { isElementId, RpcError, type EditResult, type ElementBuild } from '../protocol.ts';
 import { truncate } from './paths.ts';
 import { findHold, fmtDiag, r3, text, type TalkTool, type ToolContext } from './tools.ts';
@@ -47,7 +47,7 @@ const literalLine = (c: TalkCue) => [c.lock ? 'locked' : 'literal', ...cueCols(c
 async function describeCues(ctx: ToolContext, key: string): Promise<{ text: string; isError?: boolean }> {
   const h = findHold((await ctx.layout()).holds, key);
   if (!h) return { text: `no beat matches "${key}". Call talk_layout for the list.`, isError: true };
-  const talk = loadTalk(ctx.talkRoot);
+  const talk = containedMotion(ctx.talkRoot, loadTalk(ctx.talkRoot));
   const rows = talkCues(talk, recordTalk(talk), { ref: h.beat });
   const head = `Motion rows of ${h.beat} ("${h.label}", hold ${h.index}): ${rows.length}.`;
   if (!rows.length) return { text: head };
@@ -87,7 +87,8 @@ function describeElement(root: string, id: string): string {
   const shared = sharedIds(talk, info.ids.filter((i) => i !== id));
   const keys = info.ids.filter((i) => !shared.includes(i));
   const animates = (t: string) => keys.some((k) => keyUnder(t, k));
-  const rows = talkCues(talk, recordTalk(talk)).filter((r) => r.targets.some(animates));
+  const motion = containedMotion(root, talk);
+  const rows = talkCues(motion, recordTalk(motion)).filter((r) => r.targets.some(animates));
   const kept = cutAt(info.html, MAX_HTML);
   const made = info.made ? `made by ${info.made === 'claude' ? 'Claude' : 'the app'}` : 'made by the author';
   return [
