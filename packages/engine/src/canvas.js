@@ -258,8 +258,8 @@
     let cur = { x: 0, y: 0 }, start = cur;
     return g.map(({ U, pts }) => { const f = cur; cur = U === 'Z' ? start : pts[pts.length - 1]; start = U === 'M' ? cur : start; return f; });
   };
-  /** The control polygon of segment s from pen f, or null when it cannot be split (Z, arcs, S, T). */
-  const pdPoly = (s, f) => ('LHV'.includes(s.U) ? [f, s.pts[0]] : 'QC'.includes(s.U) ? [f, ...s.pts] : null);
+  /** The control polygon of segment s from pen f (Z closes to its start), or null when it cannot be split (arcs, S, T). */
+  const pdPoly = (s, f) => ('LHVZ'.includes(s.U) ? [f, s.pts[0]] : 'QC'.includes(s.U) ? [f, ...s.pts] : null);
   /** De Casteljau: the levels of polygon q at t (the last level is the point on the curve). */
   const pdCast = (q, t) => (q.length === 1 ? [q] : [q, ...pdCast(q.slice(1).map((b, k) => pdLerp(q[k], b, t)), t)]);
   const pdAt = (s, f, t) => { const q = pdPoly(s, f); return q && pdCast(q, t).at(-1)[0]; };
@@ -275,8 +275,9 @@
   const pdSplice = (p, a, b, text, last) => {
     const first = p.segs[a], next = p.segs[b + 1], tk = p.tokens;
     let i = first.letter >= 0 ? first.letter : first.nums[0];
-    const j = (p.segs[b].nums.at(-1) ?? p.segs[b].letter) + 1;
+    let j = (p.segs[b].nums.at(-1) ?? p.segs[b].letter) + 1;
     if (!text && tk[i - 1]?.t === 'sep') i -= 1; // a removal takes its separator along
+    else if (!text && i === 0 && tk[j]?.t === 'sep') j += 1;
     const implied = last === 'M' ? 'L' : last === 'm' ? 'l' : last;
     const mid = text + (p.kind === 'd' && next?.letter === -1 && implied !== next.cmd ? ` ${next.cmd}` : '');
     const before = mid || tk[i - 1]?.text || '', after = tk[j];
@@ -359,14 +360,16 @@
         return g.map((s, j) => (j === i ? { ...s, pts: s.pts.map((q, m) => (m === k ? { x, y } : q)) } : s));
       });
     },
+    /** Geometry of p; closed (a polygon) adds its implicit closing edge as a Z. */
+    geomOf(p, closed) { const g = pdGeom(p); return closed ? [...g, { U: 'Z', rel: false, pts: [g[0].pts[0]] }] : g; },
     /** The segment count and at(seg, t): a point in user units, or null where it cannot be split. */
-    sampler(text, kind) {
-      const g = pdGeom(this.parse(text, kind)), fs = pdFroms(g);
+    sampler(text, kind, closed) {
+      const g = this.geomOf(this.parse(text, kind), closed), fs = pdFroms(g);
       return { count: g.length, at: (seg, t) => (g[seg] ? pdAt(g[seg], fs[seg], t) : null) };
     },
     /** Splits segment seg at t (de Casteljau for C and Q), new numbers to dp decimals. */
-    split(text, kind, seg, t, dp = 2) {
-      const p = this.parse(text, kind), g = pdGeom(p), s = g[seg], f = pdFroms(g)[seg];
+    split(text, kind, seg, t, dp = 2, closed = false) {
+      const p = this.parse(text, kind), g = this.geomOf(p, closed), s = g[seg], f = pdFroms(g)[seg];
       if (!s || !(t > 0 && t < 1)) throw new Error(`pathd: cannot split segment ${seg} at ${t}`);
       if (s.U === 'A') throw pdRefuse('arc');
       if (!pdAt(s, f, t)) throw pdRefuse('smooth');
@@ -374,25 +377,34 @@
       const lv = pdCast(pdPoly(s, f), t).map((l) => l.map(r)), m = lv.at(-1)[0];
       const halves = [lv.slice(1).map((l) => l[0]), [...lv.slice(1, -1).map((l) => l.at(-1)).reverse(), s.pts.at(-1)]];
       const sep = pdPairSep(p), w = (h, from) => pdSegText(kind, s.U, s.rel, from, h, sep);
+      if (s.U === 'Z') { // a line to m before the close, or a last point before a polygon's implicit one
+        const L = pdSegText(kind, 'L', s.rel, f, [m], sep), v = String(text), end = v.trimEnd().length;
+        return p.segs[seg] ? pdSplice(p, seg, seg, `${L} ${p.segs[seg].cmd}`, p.segs[seg].cmd) : `${v.slice(0, end)} ${L}${v.slice(end)}`;
+      }
       return pdSplice(p, seg, seg, `${w(halves[0], f)} ${w(halves[1], m)}`, p.segs[seg].cmd);
     },
-    /** Removes vertex n; curves on both sides merge into one C from the outer handles. */
+    /** Removes vertex n; curves on both sides merge into one C from the outer handles. The
+     *  segments after the edit keep their absolute points: a relative one whose pen moved is rewritten. */
     remove(text, kind, n) {
       const p = this.parse(text, kind), g = pdGeom(p), fs = pdFroms(g), all = this.nodesOf(g), v = all[n];
       if (!v) throw new Error(`pathd: no vertex ${n}`);
       if (all.length - 1 < 2) throw pdRefuse('min-vertices');
       const i = v.seg, s = g[i], nx = g[i + 1], drawn = nx && !'MZ'.includes(nx.U);
       const sep = pdPairSep(p), w = (U, rel, pts) => pdSegText(kind, U, rel, fs[i], pts, sep);
-      if (!drawn) return pdSplice(p, i, s.U === 'M' && nx?.U === 'Z' ? i + 1 : i, '', p.segs[i - 1]?.cmd); // an end vertex goes
+      const cut = (a, b, text, last) => { // the tail after b keeps its geometry
+        const q = this.parse(pdSplice(p, a, b, text, last), kind), h = pdGeom(q), tail = g.slice(b + 1);
+        return pdWrite(q, [...h.slice(0, h.length - tail.length), ...tail]);
+      };
+      if (!drawn) return cut(i, s.U === 'M' && nx?.U === 'Z' ? i + 1 : i, '', p.segs[i - 1]?.cmd); // an end vertex goes
       const ne = nx.pts[nx.pts.length - 1];
-      if (s.U === 'M') return pdSplice(p, i, i + 1, w('M', s.rel, [ne]), p.segs[i].cmd);
+      if (s.U === 'M') return cut(i, i + 1, w('M', s.rel, [ne]), p.segs[i].cmd);
       if (s.U === 'A' || nx.U === 'A') throw pdRefuse('arc');
       if ('ST'.includes(s.U) || 'ST'.includes(nx.U)) throw pdRefuse('smooth');
-      if (nx.U === 'L' && !nx.rel) return pdSplice(p, i, i, '', p.segs[i - 1].cmd); // the next line keeps its bytes
+      if (nx.U === 'L' && !nx.rel) return cut(i, i, '', p.segs[i - 1].cmd); // the next line keeps its bytes
       const line = 'LHV'.includes(s.U) && 'LHV'.includes(nx.U);
       const pts = line ? [ne] : [pdHandle(s, fs[i], false), pdHandle(nx, fs[i + 1], true), ne];
       const U = line ? 'L' : 'C';
-      return pdSplice(p, i, i + 1, w(U, nx.rel, pts), nx.rel ? U.toLowerCase() : U);
+      return cut(i, i + 1, w(U, nx.rel, pts), nx.rel ? U.toLowerCase() : U);
     },
   };
 
@@ -1875,9 +1887,10 @@
     /** A double-click near a segment of the part in node mode splits it there. True when it did or was refused. */
     splitAt(p) {
       const el = this.el(this.sel), a = this.nodes.attr, from = el.getAttribute(a), m = el.getScreenCTM();
+      const closed = el.localName === 'polygon';
       if (this.drag || !m) return false;
       let sm;
-      try { sm = PATHD.sampler(from, a); } catch (err) { return false; } // the host wrote a value the model cannot read
+      try { sm = PATHD.sampler(from, a, closed); } catch (err) { return false; } // the host wrote a value the model cannot read
       const k = this.geom().k, dist = (seg, t) => {
         const q = sm.at(seg, t), c = q && new DOMPoint(q.x, q.y).matrixTransform(m), s = c && this.toStage(c.x, c.y);
         return s ? Math.hypot(s.x - p.x, s.y - p.y) : Infinity;
@@ -1894,7 +1907,7 @@
         return !!why && this.chainAt(p.x, p.y).at(-1) === el && this.applyNodeEdit(el, a, () => { throw pdRefuse(why); });
       }
       const dp = this.svgDp(m.inverse(), k);
-      return this.applyNodeEdit(el, a, () => PATHD.split(from, a, best.seg, best.t, dp),
+      return this.applyNodeEdit(el, a, () => PATHD.split(from, a, best.seg, best.t, dp, closed),
         (text) => PATHD.nodes(text, a).findIndex((v) => v.seg === best.seg));
     },
     /** Delete or Backspace in node mode removes the selected vertex (else nothing); never the part. */

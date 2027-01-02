@@ -786,6 +786,8 @@ describe('add and remove vertices (C2.14)', () => {
     await msgs(p);
     await click2(p, 360, 220);
     expect(await msgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>polygon', attrs: { points: '60,25 65,30 70,35 80,25' } }]);
+    await click2(p, 380, 200); // the closing edge, from the last point back to the first
+    expect(await msgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>polygon', attrs: { points: '60,25 65,30 70,35 80,25 70,25' } }]);
     await p.close();
   });
 
