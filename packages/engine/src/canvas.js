@@ -61,6 +61,8 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
+// and then leaves with the drawing selected, Tab cycles the drawing's parts.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -69,6 +71,8 @@
   const INLINE = new Set(['SPAN', 'B', 'I', 'EM', 'STRONG', 'SMALL', 'CODE', 'BR', 'U', 'SUB', 'SUP', 'A', 'MARK', 'S']);
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
+  /** SVG containers whose contents are never drawn where they stand. */
+  const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter, title, desc, metadata, style, script';
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
@@ -379,6 +383,7 @@
      */
     candidate(el) {
       if (!el || el === this.stage || !this.stage.contains(el)) return false;
+      if (this.inScope(el) && el.closest(NON_RENDERING)) return false; // defs, clip paths: never drawn
       if (el.id) return this.selectable(el);
       if (this.inScope(el)) return this.visible(el) && this.inks(el) && !!this.addressOf(el);
       if (el.closest('#slideno') || (el.closest('svg') && el.tagName.toLowerCase() !== 'svg')) return false;
@@ -1013,14 +1018,8 @@
         }
         return false;
       }
-      if (name === 'Tab') {
-        const objs = this.objects();
-        if (!objs.length) return true;
-        const i = objs.indexOf(this.el(this.sel));
-        const n = i < 0 ? (shift ? objs.length - 1 : 0) : (i + (shift ? -1 : 1) + objs.length) % objs.length;
-        this.select(this.keyOf(objs[n]));
-        return true;
-      }
+      if (this.diagramKey(name, shift)) return true;
+      if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
@@ -1028,6 +1027,70 @@
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
+      return true;
+    },
+
+    /** Selects the next (Shift: previous) element of a list after the selection; true. */
+    cycle(list, shift) {
+      if (!list.length) return true;
+      const i = list.indexOf(this.el(this.sel));
+      const n = i < 0 ? (shift ? list.length - 1 : 0) : (i + (shift ? -1 : 1) + list.length) % list.length;
+      this.select(this.keyOf(list[n]));
+      return true;
+    },
+
+    /**
+     * Drawing keys (opts.diagram, not while editing text): Enter descends into the selected
+     * drawing or g, Escape climbs one level and then leaves the scope, Tab cycles the scope's
+     * parts. A selection outside the drawing (a host select, a text edit), or a drawing that is
+     * gone, leaves the scope first and tells the host, so the object keys run. True when handled.
+     */
+    diagramKey(name, shift) {
+      if (!this.opts.diagram) return false;
+      if (this.scope && (!this.scopeEl() || this.strayed())) { this.leaveDiagram(); this.select(this.sel); }
+      if (name === 'Enter') return this.descend();
+      if (!this.scope) return false;
+      if (name === 'Tab') return this.cycle(this.parts(), shift);
+      if (name === 'Escape') return this.climb();
+      return false;
+    },
+    /** True when the selection is neither the entered drawing nor a part of it. */
+    strayed() {
+      const el = this.el(this.sel);
+      return !!el && el !== this.scopeEl() && !this.inScope(el);
+    },
+    /** The entered drawing's parts, in document order. */
+    parts() { return [...this.scopeEl().querySelectorAll('*')].filter((n) => this.candidate(n)); },
+    /** The drawing a selected object stands for: itself when an svg, or its only child svg. */
+    drawingOf(el) {
+      if (el instanceof SVGSVGElement) return el;
+      const c = el.firstElementChild;
+      return el.children.length === 1 && c instanceof SVGSVGElement ? c : null;
+    },
+    /** Enter: selects the first part of the selected part, entering the selected drawing first. */
+    descend() {
+      const el = this.el(this.sel);
+      if (!el) return false;
+      const inside = this.inScope(el);
+      const svg = inside ? null : this.drawingOf(el);
+      if (!inside && !(svg && this.enterDiagram(this.keyOf(svg)))) return false;
+      const first = [...(svg || el).children].find((n) => this.candidate(n));
+      if (first) this.select(this.keyOf(first));
+      else if (svg) this.leaveDiagram(); // nothing to select in it
+      return inside || !!first;
+    },
+    /**
+     * Escape in a scope: the enclosing part, or else leave the scope with the drawing selected
+     * (one select message). The drawing is selected even when a click would take the object
+     * holding it, so Escape climbs one level at a time; the next Escape reaches that object.
+     */
+    climb() {
+      const el = this.el(this.sel);
+      const up = el && this.parentCandidate(el);
+      if (up && this.inScope(up)) { this.select(this.keyOf(up)); return true; }
+      const drawing = this.scopeEl();
+      this.exitScope();
+      this.select(el ? this.keyOf(drawing) : null);
       return true;
     },
 
