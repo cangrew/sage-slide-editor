@@ -29,6 +29,7 @@ import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
 import { installBuild } from './build/install.ts';
+import { installLayout } from './layout/install.ts';
 import { setObjectEditHandler } from './build/clipboard.ts';
 
 import { runSelfTest } from './selftest/index.ts';
@@ -97,6 +98,7 @@ export class App {
     installPublish(this);
     installPresent(this);
     installBuild(this);
+    installLayout(this);
     setObjectEditHandler({
       run: (cmd) => this.dispatch({ type: `edit.${cmd}` }),
       textFieldFocused: () => this.textFieldFocused(),
