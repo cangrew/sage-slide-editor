@@ -1,19 +1,26 @@
 // The Animation pane (Direct Building B6.4): the build steps of the current beat, or of the element
-// selected on the canvas, with Add Animation. JS rows render through renderJsCue (E5.5).
+// selected on the canvas, with Add Animation. Literal JS rows render through renderJsCue (CueRow by
+// default, E5.5); locked JS rows and build steps share the list as AnimationRow.
 import { useState, type ReactNode } from 'react';
 import type { JsRow } from '@sage/app-core/animation-model';
 import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
-import { AnimationRow } from './AnimationRow.tsx';
+import { AnimationRow, isInlineCue, renderCueRow } from './AnimationRow.tsx';
 import { animTarget, isCatalogReady, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
 import './animations.css';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
 
-export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => ReactNode }) {
+interface Props {
+  renderJsCue?: (row: JsRow) => ReactNode;
+  /** The tab shown first (Beat unless given). */
+  initialMode?: PaneMode;
+}
+
+export function AnimationPane({ renderJsCue = renderCueRow, initialMode = 'beat' }: Props) {
   const s = useAppState();
-  const [mode, setMode] = useState<PaneMode>('beat');
+  const [mode, setMode] = useState<PaneMode>(initialMode);
   const ref = currentBeat(s.document.holds, s.playback.selectedHold, s.thumbs.spine)?.ref ?? null;
   const elementId = animTarget(s.editing.selection);
   const hasUnnamed = !!s.editing.selection && !elementId;
@@ -34,8 +41,8 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
         ? <div className="placeholder">{emptyText(mode, ref, elementId, hasUnnamed)}</div>
         : (
           <ol className="anim-rows">
-            {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (r.origin === 'js' && renderJsCue
-              ? <li key={key}>{renderJsCue(r)}</li>
+            {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (isInlineCue(r)
+              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r)}</li>
               : <AnimationRow key={key} row={r} bar={bars.get(key)} canEdit={s.editing.canEdit}
                 actions={rowActions(r, { chapters, holds: s.document.holds, start: bars.get(key)?.start ?? r.start ?? 0 })} />))}
           </ol>

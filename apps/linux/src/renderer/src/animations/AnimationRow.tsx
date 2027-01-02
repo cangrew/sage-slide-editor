@@ -1,10 +1,12 @@
 // One row of the Animation pane (Direct Building B6.4, B6.5): the kind icon, the step's label and
-// target, its timeline bar, and up, down, remove and Play-from. A JS row is read-only: it shows
-// why it is locked and offers Ask Claude instead.
+// target, its timeline bar, and up, down, remove and Play-from. A literal JS row edits inline
+// through CueRow (E5.5); any other JS row is read-only: it shows why it is locked and offers Ask
+// Claude instead.
 import type { AnimationRow as Row, JsRow } from '@sage/app-core/animation-model';
 import type { Command } from '../../../shared/commands.ts';
 import { rightTabRequests } from '../App.tsx';
 import { send } from '../store.ts';
+import { CueRow } from '../thumbs/CueRow.tsx';
 import { askClaude, lockReason, rowView, type BarGeometry, type RowActions } from './animations-view.ts';
 
 interface Props { row: Row; bar?: BarGeometry | undefined; actions: RowActions | null; canEdit: boolean }
@@ -21,6 +23,12 @@ function askAbout(row: JsRow) {
   send(askClaude(row));
   rightTabRequests.dispatchEvent(new CustomEvent('show', { detail: 'claude' }));
 }
+
+/** A JS row CueRow edits: unlocked, with the cue key its edits address. */
+export const isInlineCue = (row: Row): row is JsRow => row.origin === 'js' && row.lock === null && row.cue.key !== undefined;
+
+/** The pane's default renderJsCue: an inline editor for the row's cue. */
+export const renderCueRow = (row: JsRow) => <CueRow cue={row.cue} />;
 
 export function AnimationRow({ row, bar, actions, canEdit }: Props) {
   const v = rowView(row);
