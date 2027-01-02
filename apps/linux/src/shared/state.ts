@@ -4,6 +4,7 @@
 import type { Diagnostic } from '@sage/app-core/sidecar-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasObject, CanvasTextState } from '@sage/app-core/inspector-canvas';
+import type { ElementResult } from '@sage/app-core/build-protocol';
 
 export type { CanvasObject, CanvasTextState, Diagnostic, Hold };
 import { initialThumbs, type ThumbsState } from './state/thumbs.ts';
@@ -12,6 +13,7 @@ import { initialThemes, type ThemesState } from './state/themes.ts';
 import { initialPublish, type PublishState } from './state/publish.ts';
 import { initialPresent, type PresentState } from './state/present.ts';
 import { initialMotion, type MotionState } from './state/motion.ts';
+import { initialAnimations, type AnimationsState } from './state/animations.ts';
 
 
 export interface ChapterView {
@@ -56,6 +58,8 @@ export interface EditingState {
   canEdit: boolean;
   /** The object selected on the canvas (rect: where the format bar floats, in canvas px). */
   selection: CanvasObject | null;
+  /** talk.element for the selection (its source, scene and build steps); null while fetching or when unknown. */
+  element: ElementResult | null;
   /** The id whose text has the caret. */
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
@@ -85,6 +89,7 @@ export interface AppState {
   publish: PublishState;
   present: PresentState;
   motion: MotionState;
+  animations: AnimationsState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
   /** The banner over the canvas (the last good film stays visible under it). */
@@ -96,7 +101,7 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, textEditing: null, textState: null,
+  canEdit: false, selection: null, element: null, textEditing: null, textState: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
 
@@ -111,6 +116,7 @@ export const initialState: AppState = {
   publish: initialPublish,
   present: initialPresent,
   motion: initialMotion,
+  animations: initialAnimations,
   status: null,
   error: null,
 };

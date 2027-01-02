@@ -1,8 +1,9 @@
-// edit-html.ts — scene edits on source text: setText, setStyle, setAttr. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, insertElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
-import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
+import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit } from './patch.ts';
+import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+import { template, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 
 function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
@@ -32,6 +33,103 @@ function hasDuplicateAttr(text: string, el: SceneElement, name: string): boolean
   const tag = text.slice(st.startOffset, st.endOffset).replace(/"[^"]*"|'[^']*'/g, (m) => " ".repeat(m.length));
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return (tag.match(new RegExp(`\\s${esc}(?=[\\s=/>])`, "gi"))?.length ?? 0) > 1;
+}
+
+/** The whitespace that starts the line before `offset`, or null when other text precedes it there. */
+function lineIndent(text: string, offset: number): string | null {
+  const lead = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset);
+  return /^[ \t]*$/.test(lead) ? lead : null;
+}
+
+/** One indentation unit, a tab when the parent is tab-indented, else two spaces. */
+const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
+
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+
+/** True when the element is still open where its source range ends (an implied end tag, as in `<p>a</div>`). */
+function isImplicitlyClosed(text: string, el: SceneElement): boolean {
+  if (el.loc.endTag || VOID_TAGS.has(el.tag)) return false;
+  const st = el.loc.startTag;
+  return !st || !text.slice(st.startOffset, st.endOffset).endsWith('/>');
+}
+
+/**
+ * A patch that inserts `html` as the index-th element child of `parent` (default: last). It
+ * goes on its own line at the previous sibling's indentation (the next sibling's when it is
+ * first), inline when that sibling shares its line, and an empty parent gets the parent's
+ * indentation plus one unit.
+ */
+export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: string, index?: number): Patch {
+  const text = scene.text, st = parent.loc.startTag, et = parent.loc.endTag;
+  if (!st || !et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset && e.loc.endOffset === parent.loc.endOffset && e.tag === parent.tag);
+  if (me === -1) throw new EditError('stale-path', `the parent <${parent.tag}> is not in ${scene.path}`);
+  const kids = els.filter((e) => e.parent === me);
+  const at = index ?? kids.length;
+  if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const patch = (offset: number, newText: string): Patch => ({ file: scene.path, range: [offset, offset], newText });
+  const prev = kids[at - 1];
+  if (prev) {
+    if (isImplicitlyClosed(text, prev)) throw new EditError('no-end-tag', `the <${prev.tag}> before index ${at} has no explicit end tag`);
+    const ind = lineIndent(text, prev.loc.startOffset);
+    return patch(prev.loc.endOffset, ind === null ? html : eol + ind + html);
+  }
+  const next = kids[0];
+  if (next) {
+    const ind = lineIndent(text, next.loc.startOffset);
+    return patch(next.loc.startOffset, ind === null ? html : html + eol + ind);
+  }
+  const own = lineIndent(text, st.startOffset) ?? '';
+  const closeOnOwnLine = text.slice(st.endOffset, et.startOffset).includes('\n');
+  return patch(st.endOffset, eol + own + indentUnit(own) + html + (closeOnOwnLine ? '' : eol + own));
+}
+
+export interface InsertElementArgs {
+  kind: PrimitiveKind;
+  /** The id of the .scene element the new element goes in. */
+  root: string;
+  id: string;
+  box: PrimitiveBox;
+  text?: string;
+  src?: string;
+  alt?: string;
+  made?: MadeBy;
+  /** Position among the root's element children (default: last). */
+  index?: number;
+}
+
+/**
+ * True when a browser resolves src to a file under the talk root. URL parsing drops leading controls and
+ * spaces and any tab or newline (so ' java\tscript:' is still a script URL), and reads a backslash as a
+ * slash (so two leading backslashes make a network path). After that the ref must be local, not start at '/', and have
+ * no '..' segment, written plainly or percent-encoded.
+ */
+function isTalkFileRef(src: string): boolean {
+  const ref = src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, '').replace(/\\/g, '/');
+  if (!isLocalRef(ref) || ref.startsWith('/')) return false;
+  return !ref.split(/[?#]/)[0]!.split('/').some((seg) => /^(?:\.|%2e){2}$/i.test(seg));
+}
+
+/** Insert a primitive (template()) into the .scene element #root of this file. */
+export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
+  const { kind, root, index, ...opts } = args;
+  const els = sceneElements(scene.text);
+  const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
+  if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
+  if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
+  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
+  if (kind === 'image' && opts.src && !isTalkFileRef(opts.src)) {
+    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
+  }
+  let html: string;
+  try {
+    html = template(kind, opts);
+  } catch (e) {
+    throw new EditError('bad-element', (e as Error).message);
+  }
+  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, roots[0]!, html, index)]);
 }
 
 /** Where a new attribute goes: just before `>` or `/>` of the start tag. */
@@ -85,14 +183,59 @@ export interface StyleProps {
   textDecoration?: string | null | undefined;
   // 'relative' when the canvas moves an object that sat in the page flow.
   position?: string | null | undefined;
+  // Fill and border (the inspector). borderStyle: solid, dashed, dotted or none.
+  background?: string | null | undefined;
+  borderColor?: string | null | undefined;
+  borderWidth?: number | string | null | undefined;
+  borderStyle?: string | null | undefined;
+  borderRadius?: number | string | null | undefined;
+  // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+  opacity?: number | string | null | undefined;
+  zIndex?: number | string | null | undefined;
 }
 
 /** The properties setStyle writes. */
-export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position'] as const;
+export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position',
+  'background', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'zIndex'] as const;
 /** The positions setStyle writes (the canvas makes an object in the page flow relative). */
 const POSITIONS = new Set(['relative', 'absolute', 'static']);
 /** Properties whose numbers are written without a unit. */
-const UNITLESS = new Set(['fontWeight']);
+const UNITLESS = new Set(['fontWeight', 'opacity', 'zIndex']);
+/** Properties that take strings only (the text keys, fills and the enumerated keys). */
+const STRING_KEYS = new Set(['color', 'textAlign', 'fontStyle', 'fontFamily', 'textDecoration', 'position', 'background', 'borderColor', 'borderStyle']);
+/** The border styles setStyle writes. */
+const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'none']);
+/** The largest z-index setStyle writes (a CSS integer that never prints in exponent form). */
+const Z_INDEX_MAX = 2147483647;
+/** A var(--token) reference, the only non-numeric string opacity and zIndex take. */
+const VAR_TOKEN = /^var\(--[\w-]+\)$/;
+/** Range checks for the unitless numeric keys: the string form, then the value. */
+const NUMBER_RANGES: Record<string, [text: RegExp, ok: (n: number) => boolean, what: string]> = {
+  opacity: [/^(?:\d+(?:\.\d+)?|\.\d+)$/, (n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
+  zIndex: [/^\d+$/, (n) => Number.isInteger(n) && n >= 0 && n <= Z_INDEX_MAX, `an integer from 0 to ${Z_INDEX_MAX}`],
+};
+/**
+ * A character reference: setStyle writes an existing style attribute's text raw, so the HTML
+ * parser would decode `&#59` into a `;` that ends the declaration.
+ */
+const CHAR_REF = /&[#A-Za-z]/;
+/** Values that load a resource or run script (url( and its kin, expression(, javascript:, @import). */
+const UNSAFE_CSS = /(?:url|src|image|image-set|image-rect|cross-fade|element|expression)\s*\(|javascript:|@import/i;
+
+/** True when a style string would load a resource or run script. Shared with the sidecar's wire check. */
+export const isUnsafeStyle = (v: string) => UNSAFE_CSS.test(v);
+
+/**
+ * opacity and zIndex: true when `v` is in range, as a number or a plain decimal string, or is a
+ * var(--token). Other keys are always in range. Shared with the sidecar's wire check.
+ */
+export function styleInRange(key: string, v: number | string): boolean {
+  const range = NUMBER_RANGES[key];
+  if (!range) return true;
+  if (typeof v === 'number') return range[1](v);
+  const t = v.trim();
+  return VAR_TOKEN.test(t) || (range[0].test(t) && range[1](Number(t)));
+}
 
 const kebab = (p: string) => p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const cssValue = (v: number | string, key = '') =>
@@ -101,17 +244,26 @@ const cssValue = (v: number | string, key = '') =>
 /**
  * A string must be a single declaration's value: outside quoted strings no `;`, braces, angle
  * brackets, line breaks or stray quotes, which would end the declaration (or the attribute)
- * and smuggle in others.
+ * and smuggle in others; anywhere, no character reference and nothing that loads a resource.
  */
 function checkStyleValue(key: string, v: unknown) {
   if (v === null || v === undefined) return;
   if (typeof v === 'number') {
+    if (STRING_KEYS.has(key)) throw new EditError('bad-style', `${key}: expected a string or null`);
     if (!Number.isFinite(v)) throw new EditError('bad-style', `${key}: not a finite number`);
     return;
   }
   if (typeof v !== 'string') throw new EditError('bad-style', `${key}: expected a number, a string or null`);
   const bare = v.replace(/"[^"\n\r]*"|'[^'\n\r]*'/g, '');
-  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare) || CHAR_REF.test(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (isUnsafeStyle(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} may not load a resource or run script`);
+}
+
+/** opacity and zIndex: a number or decimal string must be in range; var(--token) passes. */
+function checkStyleRange(key: string, v: unknown) {
+  const range = NUMBER_RANGES[key];
+  if (!range || v === null || v === undefined) return;
+  if (!styleInRange(key, v as number | string)) throw new EditError('bad-style', `${key}: expected ${range[2]} or var(--token)`);
 }
 
 interface Decl { name: string; start: number; end: number; valueStart: number; valueEnd: number }
@@ -176,7 +328,7 @@ export function patchStyle(css: string, props: Readonly<Record<string, number | 
 }
 
 /**
- * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight: unitless),
+ * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight, opacity, zIndex: unitless),
  * strings CSS values; null removes (every occurrence).
  */
 export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit {
@@ -184,6 +336,8 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     if (!(STYLE_KEYS as readonly string[]).includes(k)) throw new EditError('bad-style', `setStyle cannot set ${k}`);
     checkStyleValue(k, v);
     if (k === 'position' && v != null && !POSITIONS.has(v as string)) throw new EditError('bad-style', `position: ${JSON.stringify(v)} is not relative, absolute or static`);
+    if (k === 'borderStyle' && v != null && !BORDER_STYLES.has(v as string)) throw new EditError('bad-style', `borderStyle: ${JSON.stringify(v)} is not solid, dashed, dotted or none`);
+    checkStyleRange(k, v);
   }
   const el = byId(scene, id), text = scene.text;
   const loc = el.loc.attrs?.style;

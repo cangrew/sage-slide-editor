@@ -133,24 +133,43 @@ public struct StyleArgs: Codable, Equatable, Sendable {
     public var textDecoration: Settable<StyleValue>?
     /// "relative" when the canvas moves an object that sat in the page flow.
     public var position: Settable<StyleValue>?
+    // Fill and border (inspector). borderStyle: solid, dashed, dotted or none. Like color, background and
+    // borderColor decode loosely (a number becomes .px); the sidecar and core refuse anything but a string.
+    public var background: Settable<StyleValue>?
+    public var borderColor: Settable<StyleValue>?
+    public var borderWidth: Settable<StyleValue>?
+    public var borderStyle: Settable<StyleValue>?
+    public var borderRadius: Settable<StyleValue>?
+    // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+    public var opacity: Settable<StyleValue>?
+    public var zIndex: Settable<StyleValue>?
     public init(left: Settable<StyleValue>? = nil, top: Settable<StyleValue>? = nil, width: Settable<StyleValue>? = nil,
                 height: Settable<StyleValue>? = nil, fontSize: Settable<StyleValue>? = nil,
                 color: Settable<StyleValue>? = nil, textAlign: Settable<StyleValue>? = nil, fontWeight: Settable<StyleValue>? = nil,
                 fontStyle: Settable<StyleValue>? = nil, fontFamily: Settable<StyleValue>? = nil, textDecoration: Settable<StyleValue>? = nil,
-                position: Settable<StyleValue>? = nil) {
+                position: Settable<StyleValue>? = nil,
+                background: Settable<StyleValue>? = nil, borderColor: Settable<StyleValue>? = nil, borderWidth: Settable<StyleValue>? = nil,
+                borderStyle: Settable<StyleValue>? = nil, borderRadius: Settable<StyleValue>? = nil,
+                opacity: Settable<StyleValue>? = nil, zIndex: Settable<StyleValue>? = nil) {
         self.left = left; self.top = top; self.width = width; self.height = height; self.fontSize = fontSize
         self.color = color; self.textAlign = textAlign; self.fontWeight = fontWeight
         self.fontStyle = fontStyle; self.fontFamily = fontFamily; self.textDecoration = textDecoration
         self.position = position
+        self.background = background; self.borderColor = borderColor; self.borderWidth = borderWidth
+        self.borderStyle = borderStyle; self.borderRadius = borderRadius; self.opacity = opacity; self.zIndex = zIndex
     }
-    private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position }
+    private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position,
+                                             background, borderColor, borderWidth, borderStyle, borderRadius, opacity, zIndex }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func v(_ k: CodingKeys) throws -> Settable<StyleValue>? { try c.decodeSettable(StyleValue.self, forKey: k) }
         self.init(left: try v(.left), top: try v(.top), width: try v(.width), height: try v(.height), fontSize: try v(.fontSize),
                   color: try v(.color), textAlign: try v(.textAlign), fontWeight: try v(.fontWeight),
                   fontStyle: try v(.fontStyle), fontFamily: try v(.fontFamily), textDecoration: try v(.textDecoration),
-                  position: try v(.position))
+                  position: try v(.position),
+                  background: try v(.background), borderColor: try v(.borderColor), borderWidth: try v(.borderWidth),
+                  borderStyle: try v(.borderStyle), borderRadius: try v(.borderRadius),
+                  opacity: try v(.opacity), zIndex: try v(.zIndex))
     }
     /// True when only text-formatting keys are set.
     public var isTextFormat: Bool {
@@ -168,6 +187,11 @@ public struct StyleArgs: Codable, Equatable, Sendable {
         if fontWeight != nil { return "Bold" }
         if fontStyle != nil { return "Italic" }
         if textDecoration != nil { return "Underline" }
+        if background != nil { return "Fill" }
+        if borderColor != nil || borderWidth != nil || borderStyle != nil { return "Border" }
+        if borderRadius != nil { return "Corner Radius" }
+        if opacity != nil { return "Opacity" }
+        if zIndex != nil { return "Arrange" }
         return "Style"
     }
     /// Pixel values; nil leaves a property alone.
@@ -229,6 +253,30 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// insertElement args: a new x-<kind> element in the .scene #root. `made` (default app) becomes data-made.
+public struct InsertElementArgs: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case text, box, ellipse, image }
+    public enum MadeBy: String, Codable, Sendable { case app, claude }
+    public struct Box: Codable, Equatable, Sendable {
+        public var x: Double
+        public var y: Double
+        public var w: Double
+        public var h: Double
+        public init(x: Double, y: Double, w: Double, h: Double) { self.x = x; self.y = y; self.w = w; self.h = h }
+    }
+    public var kind: Kind
+    public var root: String
+    public var id: String
+    public var box: Box
+    public var text: String?
+    public var src: String?
+    public var alt: String?
+    public var made: MadeBy?
+    public init(kind: Kind, root: String, id: String, box: Box, text: String? = nil, src: String? = nil, alt: String? = nil, made: MadeBy? = nil) {
+        self.kind = kind; self.root = root; self.id = id; self.box = box; self.text = text; self.src = src; self.alt = alt; self.made = made
+    }
+}
+
 /// One talk.edit operation (`{op, args}` on the wire).
 public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
@@ -240,14 +288,20 @@ public enum EditOp: Codable, Equatable, Sendable {
     case moveBeat(ref: String, chapter: String, index: Int)
     case setHold(ref: String, hold: Double?)
     case setNotes(ref: String, notes: String?)
+    /// Replaces the beat's builds array (steps as JSON objects); nil removes it, sent as an explicit null.
+    case setBuilds(ref: String, builds: [JSONValue]?)
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    case insertElement(InsertElementArgs)
+    /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
+    indirect case batch(title: String, ops: [EditOp])
 
     /// The element an element op (setText, setStyle, setAttr) edits: an id or an address.
     public var elementId: String? {
         switch self {
         case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _): id
+        case .insertElement(let args): args.id
         default: nil
         }
     }
@@ -263,18 +317,28 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .moveBeat: "moveBeat"
         case .setHold: "setHold"
         case .setNotes: "setNotes"
+        case .setBuilds: "setBuilds"
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .insertElement: "insertElement"
+        case .batch: "batch"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter"]
+                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "batch"]
+
+    /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
+    public static let maxBatchOps = 200
+    /// The characters JS `String.prototype.trim` strips, so a blank title means the same on every side.
+    private static let jsTrimmed = CharacterSet.whitespacesAndNewlines
+        .subtracting(CharacterSet(charactersIn: "\u{0085}"))
+        .union(CharacterSet(charactersIn: "\u{FEFF}"))
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props
+        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops, kind, root, box, text, src, alt, made
     }
 
     public init(from decoder: Decoder) throws {
@@ -291,9 +355,29 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "moveBeat": self = .moveBeat(ref: try a.decode(String.self, forKey: .ref), chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index))
         case "setHold": self = .setHold(ref: try a.decode(String.self, forKey: .ref), hold: try a.decode(Double?.self, forKey: .hold))
         case "setNotes": self = .setNotes(ref: try a.decode(String.self, forKey: .ref), notes: try a.decode(String?.self, forKey: .notes))
+        case "setBuilds": self = .setBuilds(ref: try a.decode(String.self, forKey: .ref), builds: try a.decode([JSONValue]?.self, forKey: .builds))
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "insertElement":
+            self = .insertElement(InsertElementArgs(
+                kind: try a.decode(InsertElementArgs.Kind.self, forKey: .kind), root: try a.decode(String.self, forKey: .root),
+                id: try a.decode(String.self, forKey: .id), box: try a.decode(InsertElementArgs.Box.self, forKey: .box),
+                text: try a.decodeIfPresent(String.self, forKey: .text), src: try a.decodeIfPresent(String.self, forKey: .src),
+                alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(InsertElementArgs.MadeBy.self, forKey: .made)))
+        case "batch":
+            let ops = try a.decode([EditOp].self, forKey: .ops)
+            if ops.contains(where: { $0.name == "batch" }) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch cannot contain a batch")
+            }
+            if !(1...EditOp.maxBatchOps).contains(ops.count) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch holds 1 to \(EditOp.maxBatchOps) ops")
+            }
+            let title = try a.decode(String.self, forKey: .title)
+            if title.trimmingCharacters(in: EditOp.jsTrimmed).isEmpty {
+                throw DecodingError.dataCorruptedError(forKey: .title, in: a, debugDescription: "a batch needs a non-empty title")
+            }
+            self = .batch(title: title, ops: ops)
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }
     }
@@ -322,12 +406,20 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(hold, forKey: .hold)
         case .setNotes(let ref, let notes):
             try a.encode(ref, forKey: .ref); try a.encode(notes, forKey: .notes)
+        case .setBuilds(let ref, let builds):
+            try a.encode(ref, forKey: .ref); try a.encode(builds, forKey: .builds)
         case .stretchBeat(let ref, let factor):
             try a.encode(ref, forKey: .ref); try a.encode(factor, forKey: .factor)
         case .setBeat(let ref, let props):
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .insertElement(let e):
+            try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id); try a.encode(e.box, forKey: .box)
+            try a.encodeIfPresent(e.text, forKey: .text); try a.encodeIfPresent(e.src, forKey: .src)
+            try a.encodeIfPresent(e.alt, forKey: .alt); try a.encodeIfPresent(e.made, forKey: .made)
+        case .batch(let title, let ops):
+            try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
     }
 
@@ -343,9 +435,12 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .moveBeat: "Move Beat"
         case .setHold: "Set Hold"
         case .setNotes: "Edit Notes"
+        case .setBuilds: "Timing"
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .insertElement: "Insert"
+        case .batch(let title, _): title
         }
     }
 }

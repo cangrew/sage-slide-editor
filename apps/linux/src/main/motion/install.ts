@@ -46,7 +46,7 @@ export class MotionController implements TalkHooks {
       return;
     }
     if (gen !== this.generation) return;
-    this.opts.store.set('motion', { cues: result.cues, files: result.digests, generation: gen, error: null });
+    this.opts.store.set('motion', { cues: result.cues, files: result.digests, loaded: true, generation: gen, error: null });
   }
 
   private clear(generation: number, error: string | null = null): void {

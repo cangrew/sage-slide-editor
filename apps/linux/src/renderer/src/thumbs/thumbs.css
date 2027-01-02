@@ -78,6 +78,10 @@
 .insp-toggles button, .insp-segmented button { min-width: 28px; padding: 2px 8px; }
 .insp-toggles button.on, .insp-segmented button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .insp-segmented { display: inline-flex; }
+.insp-swatches { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.insp-swatches button { min-width: 0; padding: 1px 5px; font-size: 11px; }
+.insp-swatches button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.insp-slider { flex: 1; min-width: 80px; }
 .insp-segmented button { border-radius: 0; margin-left: -1px; }
 .insp-segmented button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
 .insp-segmented button:last-child { border-radius: 0 5px 5px 0; }
@@ -100,3 +104,4 @@
 .insp-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 8px 0; text-align: center; }
 .insp-empty h3 { margin: 0; font-size: 14px; }
 .insp-empty p { margin: 0; color: var(--muted); }
+.insp-link { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; }
