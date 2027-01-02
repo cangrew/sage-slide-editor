@@ -1287,10 +1287,10 @@ describe('multi-selection (opts.build)', () => {
     await msgs(p);
     await resizeSet(p, 'se', 40, 20);
     expect(await msgs(p)).toEqual([{ type: 'resize', id: key, left: 1000, top: 100, width: 440, height: 220 }]);
-    // a rotated one shows no resize handles while D8.3 hides them on a turned object (D8.8 adds rotated resize)
+    // a rotated one shows no resize handles: D8.3 hides them on a turned object, and D8.8 brings resizing back
     await C(p, 'select', 'rg');
     await msgs(p);
-    expect(await p.evaluate(() => getComputedStyle(document.querySelector('.sage-canvas-overlay .sc-h[data-h="e"]')!).display)).toBe('none');
+    expect(await p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-h')).filter((n) => getComputedStyle(n).display !== 'none').length)).toBe(0);
     await p.close();
   });
 
