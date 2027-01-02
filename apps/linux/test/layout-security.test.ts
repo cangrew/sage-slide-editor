@@ -27,9 +27,22 @@ describe('the editing controller with hostile messages', () => {
     ['a rotate past 360', { type: 'rotateMany', items: two.map((i) => ({ ...i, rotate: 400 })) }],
     ['a rotate of a set member', { type: 'rotate', id: 'need1', rotate: 45 }],
     ['a rotate of an unselected object', { type: 'rotate', id: 'evil', rotate: 45 }],
+    ['a foreign-id moveMany', { type: 'moveMany', items: [two[0], { ...two[1], id: 'evil' }] }],
+    ['a foreign-id rotateMany', { type: 'rotateMany', items: [{ ...two[1], rotate: 45 }, { id: 'evil', left: 1, top: 1, rotate: 90 }] }],
+    ['a resizeMany of no selected object', { type: 'resizeMany', items: [{ id: 'evil', left: 0, top: 0, width: 1, height: 1 }] }],
   ])('performs nothing for %s', async (_name, msg) => {
     const h = setup();
     h.ctl.canvasMessage(canvas(msg));
+    await settle();
+    expect(h.ops).toEqual([]);
+  });
+
+  it('drops a one-item rotateMany or a moveMany with nothing selected', async () => {
+    const h = setup();
+    h.store.patch('editing', { selection: item('need1', { rotatable: true }), multi: [] });
+    h.ctl.canvasMessage(canvas({ type: 'rotateMany', items: [{ ...two[0], rotate: 45 }] }));
+    h.store.patch('editing', { selection: null });
+    h.ctl.canvasMessage(canvas({ type: 'moveMany', items: two }));
     await settle();
     expect(h.ops).toEqual([]);
   });
@@ -47,9 +60,10 @@ describe('the editing controller with hostile messages', () => {
     h.ctl.canvasMessage(canvas({ type: 'rotate', id: 'need2', rotate: 45 })); // not rotatable: dropped
     await settle();
     expect(h.ops.map((o) => o.op)).toEqual(['batch', 'setStyle']);
+    expect(h.ops[1]).toMatchObject({ args: { id: 'need1' } });
   });
 
-  it('drops a place with an unknown kind, a non-finite box or no armed tool', () => {
+  it('drops a place with an unknown kind, a non-finite box or another armed tool', () => {
     const h = setup();
     const placed: unknown[] = [];
     h.ctl.onPlace((p) => placed.push(p));
@@ -72,12 +86,16 @@ describe('hostile layers snapshots', () => {
 
   it('keeps the valid baseline and leaves out a row with a bad id', () => {
     expect(parseLayersSnapshot(snap([row('c4'), row('src1', { made: 'claude' })]), 1)?.map((o) => o.id)).toEqual(['c4', 'src1']);
-    expect(parseLayersSnapshot(snap([row('c4'), row('bad id"><script>')]), 1)?.map((o) => o.id)).toEqual(['c4']);
+    expect(parseLayersSnapshot(snap([row('c4'), row('bad id"><script>'), row('c5', { root: 'bad root' })]), 1)?.map((o) => o.id)).toEqual(['c4']);
+    expect(parseLayersSnapshot(snap([row('c4', { parent: 'a>b' })]), 1)?.[0]?.parent).toBeNull();
+    expect(parseLayersSnapshot(snap(Array.from({ length: MAX_LAYER_ROWS }, (_, i) => row(`r${i}`))), 1)).toHaveLength(MAX_LAYER_ROWS);
   });
 
   it.each([
     ['over the row cap', snap(Array.from({ length: MAX_LAYER_ROWS + 1 }, (_, i) => row(`r${i}`)))],
     ['a long name', snap([row('c4', { name: 'n'.repeat(121) })])],
+    ['a long snippet', snap([row('c4', { snippet: 's'.repeat(121) })])],
+    ['a long tag', snap([row('c4', { tag: 'x'.repeat(41) })])],
     ['a long id', snap([row('x'.repeat(257))])],
     ['a made value other than app or claude', snap([row('c4', { made: 'user' })])],
     ['a non-finite z', snap([row('c4', { z: Infinity })])],
@@ -107,6 +125,7 @@ describe('a hostile planGroup result', () => {
     for (const bad of [
       { ...PLAN, ids: ['need1', 'evil'], children: { need1: PLAN.children.need1, evil: PLAN.children.need2 } },
       { ...PLAN, ids: ['need1', 'need2', 'need3'] },
+      { ...PLAN, ids: ['need1', 'need1'] },
       { ...PLAN, box: { ...PLAN.box, width: NaN } },
       { ...PLAN, children: { ...PLAN.children, need2: { left: Infinity, top: 0 } } },
     ]) expect(await group(bad)).toEqual([]);

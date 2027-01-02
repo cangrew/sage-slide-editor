@@ -110,15 +110,15 @@ layout message and probe answer is checked in main before any edit is sent. Test
 
 | Surface | Caps and checks | Test |
 |---|---|---|
-| selection | at most 500 (`MAX_CANVAS_ITEMS`) distinct element ids, no addresses, no empty id | "hostile selection messages" |
-| moveMany, resizeMany, rotateMany | 1 to 200 (`MAX_BATCH_OPS`) items with distinct ids, never addresses (a batch cannot carry them); left, top, width and height finite numbers; position relative, absolute or static | "hostile %s batches"; Linux "performs nothing for %s" |
+| selection | at most 500 (`MAX_CANVAS_ITEMS`) distinct non-empty ids without `>` (no addresses) | "hostile selection messages" |
+| moveMany, resizeMany, rotateMany | 1 to 200 (`MAX_BATCH_OPS`) items with distinct ids, never addresses (a batch cannot carry them); left, top, width and height finite numbers; position relative, absolute or static; in main, moveMany and rotateMany ids all selected (rotateMany only for a set), resizeMany at least one selected id, else the page reloads | "hostile %s batches"; Linux "performs nothing for %s", "a one-item rotateMany" |
 | rotate, rotateMany rotate | a finite number from -360 to 360, or null; a lone rotate applies only to the one selected, rotatable object (no set), else the page reloads | "hostile rotate messages"; Linux "a rotate of a set member", "of an unselected object", the foreign-id and not-rotatable baseline |
 | place | tool text, box, ellipse or image with a box of finite numbers and non-negative size, or arrow with finite x1, y1, x2, y2; a non-empty root; applied only when that tool is armed in main | "hostile place and tool messages"; Linux "drops a place with an unknown kind" |
 | tool | one of the place kinds, or null | same |
 | layers snapshot | at most 2000 rows (`MAX_LAYER_ROWS`), names and snippets at most 120 code points, raw ids at most 256 chars, tag and kind at most 40, made app, claude or null, finite times and z, bits one per probed time; else the whole snapshot is dropped. A row whose id or root is not an element id is left out | "hostile layers snapshots" |
 | planGroup, planUngroup | ids exactly the selection (no duplicates), children exactly those ids, finite box and offsets, non-negative size; any other answer is dropped with nothing sent | "a hostile planGroup result"; layout-group.test.ts |
 
-Note: batch item ids are not checked against the current selection. A lone or selected x-group's
-resizeMany legitimately carries its children, which are not selected, and the page can already
-post a single move or resize for any element id, with the same trust as text edits: each is one
-undoable edit through the sidecar's own checks.
+Note: a resizeMany may name ids beyond the selection, as a selected x-group's resize carries its
+unselected children, and a set member's rotatability is checked only on the page (the selection
+probe's items carry none). The page can already post a single move or resize for any element id,
+with the same trust as text edits: each is one undoable edit through the sidecar's own checks.

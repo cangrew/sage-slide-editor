@@ -191,7 +191,7 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   private handle(msg: CanvasMessage): void {
     const s = this.state;
-    if (msg.type === 'rotate' && !this.canRotate(msg.id)) { this.opts.canvas.reload(); return; } // drop its preview
+    if (!this.believes(msg)) { this.opts.canvas.reload(); return; } // drop its preview
     switch (msg.type) {
       case 'select': {
         this.selectionGeneration += 1;
@@ -246,10 +246,20 @@ export class EditingController implements CanvasListener, TalkHooks {
     }
   }
 
-  /** Only a turn of the one selected, rotatable object is believed (the same trust as delete). */
-  private canRotate(id: string): boolean {
-    const s = this.state;
-    return s.selection?.id === id && s.selection.rotatable === true && s.multi.length === 0;
+  /**
+   * Only a turn of the one selected, rotatable object, or a batch of selected objects, is believed
+   * (the same trust as delete). A rotateMany turns a set; a resizeMany also carries an x-group's
+   * unselected children, so it needs only one selected id.
+   */
+  private believes(msg: CanvasMessage): boolean {
+    const s = this.state, selected = new Set(selectedIds(s));
+    switch (msg.type) {
+      case 'rotate': return s.selection?.id === msg.id && s.selection.rotatable === true && s.multi.length === 0;
+      case 'moveMany': return msg.items.every((i) => selected.has(i.id));
+      case 'rotateMany': return s.multi.length > 0 && msg.items.every((i) => selected.has(i.id));
+      case 'resizeMany': return msg.items.some((i) => selected.has(i.id));
+      default: return true;
+    }
   }
 
   /** The page selected a set (or cleared it): its primary and members' boxes are asked for. */
