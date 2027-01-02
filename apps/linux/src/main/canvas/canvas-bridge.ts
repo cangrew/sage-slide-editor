@@ -1,20 +1,51 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
 import {
-  canvasCommand, canvasCommandValue, parseCanvasMessage, parseCanvasStack,
+  canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
 } from '@sage/app-core/inspector-canvas';
+import type { SelectionItem } from '../../shared/state.ts';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
-const objectFrom = (json: unknown): CanvasObject | null => {
+const objectOf = (v: unknown): CanvasObject | null => {
+  if (typeof v !== 'object' || v === null) return null;
+  const m = parseCanvasMessage({ kind: 'canvas', ...v });
+  return m?.type === 'select' ? (m.object ?? null) : null;
+};
+
+const parsed = (json: unknown): unknown => {
   if (typeof json !== 'string') return null;
-  try {
-    const m = parseCanvasMessage({ kind: 'canvas', ...(JSON.parse(json) as object) });
-    return m?.type === 'select' ? (m.object ?? null) : null;
-  } catch {
-    return null;
-  }
+  try { return JSON.parse(json); } catch { return null; }
+};
+
+const objectFrom = (json: unknown): CanvasObject | null => objectOf(parsed(json));
+
+// The page runs talk JS, so its items are checked like its selection messages: every member an
+// object, at most MAX_CANVAS_ITEMS distinct element ids, no addresses; else the whole result is dropped.
+const itemsFrom = (json: unknown): SelectionItem[] | null => {
+  const list = parsed(json);
+  if (!Array.isArray(list) || list.length > MAX_CANVAS_ITEMS) return null;
+  const items = list.map(objectOf);
+  return items.every((i) => i !== null) && isCanvasMemberIds(items.map((i) => i.id)) ? items : null;
+};
+
+/** Every selected member's info, as a JSON string (the page's items() only has boxes). */
+const ITEMS_JS = 'JSON.stringify(SageCanvas.items().map((i) => SageCanvas.info(i.id)))';
+
+/** What selectMany left selected: the primary's object and every member's. */
+export interface CanvasSelection {
+  object: CanvasObject | null;
+  items: SelectionItem[];
+}
+
+/** The page's primary and members, as [primary info JSON, items JSON]. */
+const SELECTION_JS = `const id = SageCanvas.selection();
+      return [id ? JSON.stringify(SageCanvas.info(id)) : null, ${ITEMS_JS}];`;
+
+const selectionFrom = (r: unknown): CanvasSelection | null => {
+  const items = Array.isArray(r) ? itemsFrom(r[1]) : null;
+  return items && Array.isArray(r) ? { object: objectFrom(r[0]), items } : null;
 };
 
 export class CanvasBridge {
@@ -38,6 +69,27 @@ export class CanvasBridge {
   async select(id: string | null, silent = false): Promise<CanvasObject | null> {
     const body = 'if (!window.SageCanvas) return null; const m = SageCanvas.select(id, { silent }); return m && m.id ? JSON.stringify(m) : null;';
     return objectFrom(await this.safe(body, { id, silent }));
+  }
+
+  /** Selects the objects (ids or addresses; the first is the primary); null when the overlay is off. */
+  async selectMany(ids: readonly string[], silent = false): Promise<CanvasSelection | null> {
+    const body = `if (!window.SageCanvas || !SageCanvas.on || !SageCanvas.selectMany([...ids], { silent })) return null; ${SELECTION_JS}`;
+    return selectionFrom(await this.safe(body, { ids, silent }));
+  }
+
+  /** What the page has selected now (its primary and every member); null when the overlay is off. */
+  async selected(): Promise<CanvasSelection | null> {
+    return selectionFrom(await this.safe(`if (!window.SageCanvas || !SageCanvas.on) return null; ${SELECTION_JS}`));
+  }
+
+  /** The selected objects (the set, else the one selection); empty when the overlay is off or the page's answer is bad. */
+  async items(): Promise<SelectionItem[]> {
+    return itemsFrom(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ITEMS_JS} : null;`)) ?? [];
+  }
+
+  /** Selects every object the canvas shows (it posts the selection); false when it did not, as before the page has selectAll (D1.3). */
+  async selectAll(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.selectAll && SageCanvas.selectAll());')) === true;
   }
 
   async adopt(key: string, id: string): Promise<void> {
