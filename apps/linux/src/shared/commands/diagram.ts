@@ -24,4 +24,6 @@ export const diagramCommands = [
   // attach a plain path where it is drawn; an arrowhead on or off at one end of a connector
   cmd('diagram.attach', { id }),
   cmd('diagram.head', { id, end: z.enum(['from', 'to']), on: z.boolean() }),
+  // a free arrow (x-arrow) becomes a connector attached to the objects under its ends
+  cmd('diagram.convertArrow', { id }),
 ] as const;

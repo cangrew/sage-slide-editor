@@ -37,6 +37,7 @@ const ARROW_EDITED = 'arrow-edited';
 export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
 /** A connector the connect tool drew, with an end on an element. */
 export type ConnectMessage = Extract<CanvasMessage, { type: 'connect' }>;
+export type ConvertMessage = Extract<CanvasMessage, { type: 'convert' }>;
 
 export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
 export const BAD_CONNECT_ID_STATUS = "That element's id cannot hold a connector end.";
@@ -60,6 +61,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   private connectListener: ((connect: ConnectMessage) => void) | undefined;
+  private convertListener: ((convert: ConvertMessage) => void) | undefined;
   private menuListener: ((msg: Extract<CanvasMessage, { type: 'menu' }>) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
   private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
@@ -106,6 +108,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears a connector the connect tool drew (the diagram feature composes it). */
   onConnect(listener: (connect: ConnectMessage) => void): void {
     this.connectListener = listener;
+  }
+
+  /** Hears a free arrow's end dropped on an element (the diagram feature converts it). */
+  onConvert(listener: (convert: ConvertMessage) => void): void {
+    this.convertListener = listener;
   }
 
   /** Hears the overlay's right-click (the build feature checks it and shows its context menu). */
@@ -267,6 +274,9 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'arrow':
         // Like delete, only an endpoint drag of the object selected here is believed.
         if (s.selection?.id === msg.id) void this.editArrow(msg);
+        return;
+      case 'convert': // like arrow, believed only for the arrow selected here
+        if (s.selection?.id === msg.id) this.convertListener?.(msg);
         return;
       case 'menu':
         this.menuListener?.(msg);

@@ -29,7 +29,7 @@ function fakeApp(route?: (id: string, attrs: unknown) => EditOp | 'off' | null) 
   const applied: EditOp[] = [], errors: (string | null)[] = [];
   const app = {
     commands: new CommandRegistry(),
-    editing: { apply: async (op: EditOp) => { applied.push(op); }, onConnect: () => {} },
+    editing: { apply: async (op: EditOp) => { applied.push(op); }, onConnect: () => {}, onConvert: () => {} },
     canvas: { overlay: route && { route: async (id: string, attrs: unknown) => route(id, attrs) } },
     store: { set: (key: string, v: string | null) => { if (key === 'error') errors.push(v); } },
   };

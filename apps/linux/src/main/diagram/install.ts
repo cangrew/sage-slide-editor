@@ -2,13 +2,16 @@
 // draws). The canvas enters and leaves drawings itself; the editing controller asks it to for the
 // Edit menu items. A drawn connector is composed (talk.compose connect) and applied as one batch.
 // The Connector inspector, Attach and arrowheads write their edits through the overlay's answers.
+// A free arrow converts (talk.compose arrowToConnector) from a dropped end, the menu or the context menu.
 import { compose, type ComposeParams, type ComposeResult } from '@sage/app-core/build-protocol';
 import type { EditArgs, EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import { selectedBeat, type AppState } from '../../shared/state.ts';
 import type { App } from '../app.ts';
 import { NO_BEAT_STATUS, NOT_EDITABLE_STATUS, PLAYING_STATUS } from '../build/controller.ts';
-import type { HeadInsert } from '../canvas/canvas-bridge.ts';
+import type { ConvertDrop, ConvertPlan, HeadInsert } from '../canvas/canvas-bridge.ts';
 import type { ConnectMessage } from '../canvas/editing-controller.ts';
+import { registerContextItems } from '../build/context-menu.ts';
+import { convertContextItems, isArrowSelected } from './menu.ts';
 import type { CommandOf } from '../../shared/commands.ts';
 import { canHead } from '../../shared/commands/diagram.ts';
 import type { Store } from '../state/store.ts';
@@ -19,8 +22,8 @@ export interface ConnectDeps {
   store: Store<AppState>;
   /** The canvas takes edits now (an editable talk, paused, not suspended). */
   editable: () => boolean;
-  /** talk.compose connect on the open talk's sidecar (throws when it refuses). */
-  compose: (p: Extract<ComposeParams, { intent: 'connect' }>) => Promise<ComposeResult>;
+  /** talk.compose connect or arrowToConnector on the open talk's sidecar (throws when it refuses). */
+  compose: (p: Extract<ComposeParams, { intent: 'connect' | 'arrowToConnector' }>) => Promise<ComposeResult>;
   saveText: () => Promise<void>;
   /** Selects the new path once the canvas reloads; returns its cancel. */
   selectAfterReload: (id: string, text: boolean) => () => void;
@@ -36,12 +39,18 @@ export async function connectDrawn(d: ConnectDeps, m: ConnectMessage): Promise<b
   const beat = selectedBeat(d.store.state);
   if (!beat) return refuse('status', NO_BEAT_STATUS);
   const { type: _, ...drawn } = m;
+  return applyComposed(d, 'draw a connector', { intent: 'connect', beat, ...drawn });
+}
+
+/** Composes a connector and applies it as one undo step with its path selected; false after saying why not. */
+async function applyComposed(d: ConnectDeps, what: string, p: Parameters<ConnectDeps['compose']>[0]): Promise<boolean> {
   let r: ComposeResult;
   try {
-    r = await d.compose({ intent: 'connect', beat, ...drawn });
+    r = await d.compose(p);
     if (!r.op || r.ids[0] === undefined) throw new Error('talk.compose returned no connector');
   } catch (e) {
-    return refuse('error', `Could not draw a connector: ${(e as Error).message}`);
+    d.store.set('error', `Could not ${what}: ${(e as Error).message}`);
+    return false;
   }
   if (!d.editable()) return false; // play or a suspended overlay during the compose keeps the edit out
   const cancel = d.selectAfterReload(r.ids[0]!, false);
@@ -98,25 +107,47 @@ async function head(app: DiagramApp, m: CommandOf<'diagram.head'>): Promise<void
   else app.store.set('error', m.on ? `#${m.id} cannot take a head: its d is not a drawn route.` : `#${m.id} has no head at its ${m.end} end.`);
 }
 
+export interface ConvertDeps extends ConnectDeps {
+  /** The overlay's plan for the arrow (canvas-bridge convertPlan), or null when no end can attach. */
+  convertPlan: (id: string, drop?: ConvertDrop) => Promise<ConvertPlan | null>;
+}
+
+/** Converts the selected free arrow #id into a connector, one undo step that keeps its id and builds. */
+export async function convertArrow(d: ConvertDeps, id: string, drop?: ConvertDrop): Promise<boolean> {
+  const refuse = (key: 'status' | 'error', text: string) => { d.store.set(key, text); return false; };
+  const s = d.store.state;
+  if (s.editing.selection?.id !== id || !isArrowSelected(s)) return refuse('status', 'Select a free arrow to convert it to a connector.');
+  if (s.playback.playing) return refuse('status', PLAYING_STATUS);
+  if (!d.editable()) return refuse('status', NOT_EDITABLE_STATUS);
+  await d.saveText();
+  const plan = await d.convertPlan(id, drop);
+  if (!plan) return refuse('error', `#${id} cannot become a connector: neither end is over an object with an id.`);
+  return applyComposed(d, `convert #${id}`, { intent: 'arrowToConnector', id, ...plan });
+}
+
 export function installDiagram(app: DiagramApp): void {
   const client = () => {
     const c = app.sidecar.current?.client;
     if (!c) throw new Error('the sidecar is not running');
     return c;
   };
-  const deps: ConnectDeps = {
+  const deps: ConvertDeps = {
     store: app.store,
     editable: () => app.editing.editable,
     compose: async (p) => compose(client(), p),
     saveText: () => app.editing.saveCanvasText(),
     selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
+    convertPlan: async (id, drop) => (await app.canvas.overlay?.convertPlan(id, drop)) ?? null,
   };
   app.editing.onConnect((m) => { void connectDrawn(deps, m); });
+  app.editing.onConvert((m) => { void convertArrow(deps, m.id, { end: m.end === 'tail' ? 'from' : 'to', target: m.target, anchor: m.anchor }); });
+  registerContextItems(convertContextItems);
   app.commands
     .on('diagram.enterDrawing', () => app.editing.enterDrawing())
     .on('diagram.leaveDrawing', () => app.editing.leaveDrawing())
     .on('diagram.connector', (m) => connector(app, m))
     .on('diagram.attach', (m) => attach(app, m))
-    .on('diagram.head', (m) => head(app, m));
+    .on('diagram.head', (m) => head(app, m))
+    .on('diagram.convertArrow', async (m) => { await convertArrow(deps, m.id); });
 }

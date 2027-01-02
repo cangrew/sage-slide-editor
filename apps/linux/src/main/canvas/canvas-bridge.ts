@@ -1,5 +1,6 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
+import { composeParamsSchema, type ComposeParams } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import {
   canvasCommand, canvasCommandValue, canvasMessageEditOp, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
@@ -11,6 +12,27 @@ import { CANVAS_OPTIONS } from './canvas-script.ts';
 
 /** A head path for insertSvgElement: its svg or g parent (an id or address) and its attributes. */
 export interface HeadInsert { parent: string; attrs: Record<string, string> }
+/** A free arrow's end dropped on #target at anchor (the canvas convert message, end as from or to). */
+export interface ConvertDrop { end: 'from' | 'to'; target: string; anchor: string }
+/** What talk.compose arrowToConnector takes beside the arrow's id: attached ends, anchors, d and heads. */
+export type ConvertPlan = Omit<Extract<ComposeParams, { intent: 'arrowToConnector' }>, 'intent' | 'id' | 'made'>;
+
+// The dropped end attaches to its target; without a drop, each end to the object under it (attachGuess's
+// hit test and 4-place anchors). An attached end sits on its anchor, a free one where it is drawn.
+const CONVERT_PLAN_JS = `
+const C = window.SageCanvas, el = C && C.on && C.el(id), ends = el && C.isArrow(el) && C.arrowEnds(el);
+if (!ends) return null;
+const r = (v, k) => Math.round(v * k) / k;
+const at = (end) => {
+  const t = drop ? (drop.end === end ? document.getElementById(drop.target) : null) : C.objectAt(el, ends[end]);
+  return t && { id: t.id, el: t, anchor: drop ? drop.anchor : C.anchorAt(t, ends[end], 0.5, (v) => r(v, 1e4)) };
+};
+const a = { from: at('from'), to: at('to') }, head = el.dataset.head;
+const [p, q] = ['from', 'to'].map((end) => (a[end] ? C.wires.anchorPoint(a[end].el, a[end].anchor) : ends[end]));
+const plan = { anchors: {}, d: 'M ' + [p.x, p.y].map((v) => r(v, 100)).join(' ') + ' L ' + [q.x, q.y].map((v) => r(v, 100)).join(' '),
+  heads: head === 'both' ? ['from', 'to'] : head === 'none' ? [] : ['to'] };
+for (const end of ['from', 'to']) if (a[end]) { plan[end] = a[end].id; plan.anchors[end] = a[end].anchor; }
+return JSON.stringify(plan);`;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): boolean => isRecord(v) && Object.values(v).every((x) => typeof x === 'string');
 
@@ -191,6 +213,19 @@ export class CanvasBridge {
       const { d, heads } = JSON.parse(r) as { d: unknown; heads: unknown };
       const m = parseCanvasMessage({ kind: 'canvas', type: 'wire', id, end: 'to', attrs: { ...attrs, d }, heads });
       return (m && canvasMessageEditOp(m)) ?? null;
+    } catch { return null; }
+  }
+
+  /** How free arrow `id` becomes a connector (a dropped end, or each end on the object under it), or null. */
+  async convertPlan(id: string, drop?: ConvertDrop): Promise<ConvertPlan | null> {
+    const r = await this.safe(CONVERT_PLAN_JS, { id, drop: drop ?? null });
+    if (typeof r !== 'string') return null;
+    try {
+      // checked as talk.compose would check it, since the page runs talk JS
+      const p = composeParamsSchema.safeParse({ intent: 'arrowToConnector', id, ...(JSON.parse(r) as object) });
+      if (!p.success || p.data.intent !== 'arrowToConnector') return null;
+      const { intent: _, id: _id, made: _made, ...plan } = p.data;
+      return plan;
     } catch { return null; }
   }
 
