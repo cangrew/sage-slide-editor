@@ -55,6 +55,9 @@ const listing = (dir: string, path: string) => ({
   problems: [], notes: [dir],
 });
 
+// talkCopy lists the built-ins beside its read: an empty list, so only the read decides the copy.
+const copyReply = (got: unknown) => (method: string) => (method === 'presets.list' ? { presets: [], problems: [], notes: [] } : got);
+
 describe('preset library management', () => {
   it('names the renamed id when an import clashes', async () => {
     const file = join(root, `pop-${process.pid}.sagepreset`);
@@ -164,24 +167,24 @@ describe('preset library management', () => {
   });
 
   it('copies a library preset named constructor under its own id', async () => {
-    const t = setup(() => ({ id: 'constructor', scope: 'library', doc: doc('constructor') }));
+    const t = setup(copyReply({ id: 'constructor', scope: 'library', doc: doc('constructor') }));
     await t.run({ type: 'preset.copyToTalk', id: 'constructor', scope: 'library' });
     expect(t.status()).toBe('Copied constructor into the talk as constructor.');
   });
 
   it('never copies a built-in under its own id, even with an empty catalog', async () => {
-    const t = setup(() => ({ id: 'fade-in', scope: 'builtin', doc: doc('fade-in') }));
+    const t = setup(copyReply({ id: 'fade-in', scope: 'builtin', doc: doc('fade-in') }));
     await t.run({ type: 'preset.copyToTalk', id: 'fade-in', scope: 'builtin' });
     expect(t.status()).toBe('Copied fade-in into the talk as fade-in-2.');
   });
 
   it('copies into talk.json as one undo step, refused while playing or once read-only', async () => {
-    const t = setup(() => ({ id: 'pop', scope: 'library', doc: doc('pop') }));
+    const t = setup(copyReply({ id: 'pop', scope: 'library', doc: doc('pop') }));
     t.store.patch('playback', { playing: true });
     await t.run({ type: 'preset.copyToTalk', id: 'pop', scope: 'library' });
     expect(t.status()).toBe('Pause the film to change animations.');
     t.store.patch('playback', { playing: false });
-    const u = setup(() => { u.editing.editable = false; return { id: 'pop', scope: 'library', doc: doc('pop') }; });
+    const u = setup((method) => { u.editing.editable = false; return copyReply({ id: 'pop', scope: 'library', doc: doc('pop') })(method); });
     await u.run({ type: 'preset.copyToTalk', id: 'pop', scope: 'library' });
     expect([t.editing.apply, u.editing.apply].map((f) => f.mock.calls.length)).toEqual([0, 0]);
     await t.run({ type: 'preset.copyToTalk', id: 'pop', scope: 'library' });
