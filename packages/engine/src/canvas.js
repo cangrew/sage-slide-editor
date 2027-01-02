@@ -98,6 +98,7 @@
   /** A selected connector's end handles (C5.5), at its d's first and last points. */
   const END_HANDLES = ['from', 'to'];
   const ANCHOR_SNAP = 10; // screen px within which a dropped end takes a named anchor
+  const WIRE_ID = /^[A-Za-z_][\w-]*$/; // the ids core's setSvgAttrs takes for data-from and data-to
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
@@ -1174,9 +1175,9 @@
       if (!m?.from || !m.to || !ctm) return false;
       return path.isPointInStroke(new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()));
     },
-    /** What an end dropped at stage point p attaches to: the outermost object with an id there and its anchor, or null. */
+    /** What an end dropped at stage point p attaches to: the outermost object with a usable id there and its anchor, or null. */
     endTarget(path, p) {
-      const el = this.chainAt(p.x, p.y).find((n) => n.id && n !== path);
+      const el = this.chainAt(p.x, p.y).find((n) => n !== path && WIRE_ID.test(n.id));
       return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
     },
     /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
@@ -1188,18 +1189,23 @@
       const f = (v, len) => r2(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
       return `${f(t.x, b.w)},${f(t.y, b.h)}`;
     },
-    /** A connector end's drag: it attaches over an object or is free at the pointer; the d and the heads follow. */
+    /**
+     * A connector end's drag: it attaches over an object or is free at the pointer; the d and the heads follow.
+     * The last attached end stays where it was over empty stage, so the path stays a connector.
+     */
     dragEnd(d, e) {
       const path = d.el, p = this.toStage(e.clientX, e.clientY), pts = this.endPoints(path);
       const [a, b] = (d.end === 'from' ? [p, pts.to] : [pts.from, p]).map((q) => q && wires.toLayer(path, q));
       if (!a || !b) return;
-      const at = this.endTarget(path, p), ends = { [`data-${d.end}`]: at?.target ?? null, [`data-${d.end}-anchor`]: at?.anchor ?? null };
+      d.home ??= { target: path.getAttribute(`data-${d.end}`), anchor: path.getAttribute(`data-${d.end}-anchor`) };
+      const last = !path.hasAttribute(`data-${d.end === 'from' ? 'to' : 'from'}`);
+      const at = this.endTarget(path, p) ?? (last ? d.home : null), ends = { [`data-${d.end}`]: at?.target ?? null, [`data-${d.end}-anchor`]: at?.anchor ?? null };
       for (const [n, v] of Object.entries(ends)) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); }
       path.setAttribute('d', `M ${a.x} ${a.y} L ${b.x} ${b.y}`); // the free end where routeOf reads it
       const route = wires.routeOf(path) ?? path.getAttribute('d');
       path.setAttribute('d', route);
       d.wire = { attrs: { d: route, ...ends }, heads: this.followHeads(path, route) };
-      this.hud(at ? `${at.target}  ${at.anchor}` : null, e.clientX, e.clientY);
+      this.hud(at ? `${at.target}  ${at.anchor ?? 'auto'}` : null, e.clientX, e.clientY);
       this.update();
     },
     /** Redraws the heads (paths with an id and data-head-of the connector's id) on route; their {id, d}. */

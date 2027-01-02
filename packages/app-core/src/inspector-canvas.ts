@@ -102,6 +102,13 @@ export function describeCanvasObject(id: string): string {
   return `${parts[parts.length - 1]!.split(':')[0]} in #${parts[0]}`;
 }
 
+/** The status line for a refused canvas press: 'connector-attached' for a connector's body, else a block's text. */
+export function canvasRefusalStatus(id: string, reason: string): string {
+  return reason === 'connector-attached'
+    ? `${describeCanvasObject(id)} is attached at both ends: drag an end handle to move it.`
+    : `${describeCanvasObject(id)} holds other blocks: click it again to select the text inside, or double-click the text.`;
+}
+
 /** A format-bar command for SageCanvas.format(cmd, value). */
 export type CanvasFormat =
   | { kind: 'bold' } | { kind: 'italic' } | { kind: 'underline' }

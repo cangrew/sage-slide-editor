@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { styleArgsPx } from '../src/edit-protocol.ts';
 import {
-  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
+  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, canvasRefusalStatus, describeCanvasObject,
   InspectorFormat, parseCanvasMessage, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
@@ -246,6 +246,11 @@ describe('canvas messages', () => {
     for (const bad of [{ end: 'mid' }, { heads: undefined }, { heads: Array(5).fill(msg.heads[0]) }, { heads: [{ id: '', d: '' }] }, { attrs: {} }]) {
       expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
     }
+  });
+
+  it('words a refused press by its reason', () => {
+    expect(canvasRefusalStatus('blk', 'block-children')).toMatch(/^#blk holds other blocks/);
+    expect(canvasRefusalStatus('w1', 'connector-attached')).toBe('#w1 is attached at both ends: drag an end handle to move it.');
   });
 
   it('parses the format-bar messages', () => {

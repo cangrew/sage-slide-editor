@@ -646,6 +646,19 @@ describe('connector end handles, attach and detach (C5.5)', () => {
     await p.close();
   });
 
+  it('detach: the last attached end stays attached over empty stage, and an id core would refuse counts as empty', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1500, 900);
+    await msgs(p);
+    await dragEnd(p, 'from', 200, 900);
+    expect((await msgs(p))[0]).toMatchObject({ attrs: { 'data-from': 'dia', 'data-from-anchor': null } });
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.model(document.getElementById('w1')))).toMatchObject({ from: 'dia', to: null });
+    await p.evaluate(() => { document.getElementById('bare')!.id = 'a.b'; });
+    await dragEnd(p, 'to', 1296, 203);
+    expect((await msgs(p))[0]).toMatchObject({ attrs: { 'data-to': null } });
+    await p.close();
+  });
+
   it('head follows: the heads track the dragged end live, and a from end moves its own head', async () => {
     const p = await opened();
     const h = await handle(p, 'from'), c = await at(p, 1500, 900);

@@ -112,6 +112,13 @@ public struct CanvasObject: Codable, Equatable, Sendable {
         guard parts.count > 1, let base = parts.first, let last = parts.last else { return "#\(id)" }
         return "\(last.split(separator: ":").first ?? last) in #\(base)"
     }
+
+    /// The status line for a refused canvas press: "connector-attached" for a connector's body, else a block's text.
+    public static func refusalStatus(_ id: String, reason: String) -> String {
+        reason == "connector-attached"
+            ? "\(describe(id)) is attached at both ends: drag an end handle to move it."
+            : "\(describe(id)) holds other blocks: click it again to select the text inside, or double-click the text."
+    }
 }
 
 /// A box in the canvas web view's coordinates (CSS px = points, top-left origin).
