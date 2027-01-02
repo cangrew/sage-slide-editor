@@ -43,6 +43,11 @@ export function installPresetLibrary(app: App, deps: PresetLibraryDeps): void {
   };
   app.commands
     .on('preset.saveToLibrary', act(async (m, s) => {
+      if (m.scope === 'builtin') {
+        // Every built-in id is reserved in the library, so a copy goes through import and takes a free id.
+        const r = await s.importPreset({ text: (await s.exportPreset({ id: m.id, scope: 'builtin' })).text });
+        return `Saved ${m.id} to the library as ${r.id}.`;
+      }
       const { doc } = await s.getPreset({ id: m.id, scope: m.scope });
       const r = await s.savePreset({ doc, replace: m.replace ?? false });
       return `Saved ${r.id} to the library.`;

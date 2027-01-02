@@ -129,6 +129,14 @@ describe('preset library management', () => {
     expect(seen).toEqual([['presets.get', { id: 'pop', scope: 'talk' }], ['presets.save', { doc: doc('pop'), replace: false }]]);
   });
 
+  it('saves a built-in to the library under a free id through import', async () => {
+    const seen: unknown[] = [];
+    const t = setup((method, params) => { seen.push([method, params]); return method === 'presets.export' ? { text: '{"id":"fade-in"}\n', filename: 'fade-in.sagepreset' } : written('fade-in-2', '/lib'); });
+    await t.run({ type: 'preset.saveToLibrary', id: 'fade-in', scope: 'builtin' });
+    expect(seen).toEqual([['presets.export', { id: 'fade-in', scope: 'builtin' }], ['presets.import', { text: '{"id":"fade-in"}\n' }]]);
+    expect(t.status()).toBe('Saved fade-in to the library as fade-in-2.');
+  });
+
   it('copies into talk.json as one undo step, refused while playing or once read-only', async () => {
     const t = setup(() => ({ id: 'pop', scope: 'library', doc: doc('pop') }));
     t.store.patch('playback', { playing: true });
