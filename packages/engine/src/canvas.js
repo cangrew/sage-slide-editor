@@ -46,6 +46,9 @@
 //                                                               box {left, top, width, height} in stage
 //                                                               px (a click, or a side drawn to 0:
 //                                                               width and height 0)
+//   {type: 'place', kind: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
+//                                                               is the press, the head the release,
+//                                                               in stage px
 //   {type: 'tool', kind: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
@@ -81,7 +84,10 @@
 // Tool mode: setTool(kind) (text, box, ellipse or image; null disarms) shows a crosshair, and a
 // press on the stage draws a box instead of selecting: both corners snap like a move, a HUD shows
 // W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
-// disarms, so one arming places one element.
+// disarms, so one arming places one element. setTool('arrow') draws an endpoint drag instead: the
+// press is the tail and the release the head, each snapped to target edges and centres, Shift keeps
+// the angle on ANGLE_STEP degree steps and the HUD shows length and angle. endpointDrag(e, done) is
+// the reusable drag (C5.8 connectors).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -92,7 +98,9 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
-  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image']);
+  const LINE_KINDS = new Set(['arrow']);
+  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', ...LINE_KINDS]);
+  const ANGLE_STEP = 15; // degrees: Shift steps of a drawn line (A12.5 endpoints, D8.4 rotate)
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -213,6 +221,7 @@
         this.guides(null, null);
         this.hud(null);
         this.drawBox(null);
+        this.drawLine(null);
         this.hover = null;
       }
       this.film.classList.toggle('sage-canvas-on', !playing);
@@ -611,13 +620,16 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div><div class="sc-hud"></div>';
+        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
+        `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
         .sage-canvas-overlay { --sc-accent: #0a84ff; }
         .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover, .sage-canvas-overlay .sc-draw { position:absolute; display:none; box-sizing:border-box; }
         .sage-canvas-overlay .sc-draw { outline:var(--sc-px) solid var(--sc-accent); background:rgba(10,132,255,0.08); }
+        .sage-canvas-overlay .sc-line { position:absolute; left:0; top:0; display:none; overflow:visible; }
+        .sage-canvas-overlay .sc-line line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 2); }
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
@@ -1001,7 +1013,7 @@
       if (kind != null && !TOOL_KINDS.has(kind)) throw new Error(`setTool: unknown kind ${kind}`);
       if (!this.on) return;
       if (kind) this.leaveText();
-      if (this.drag?.draw) { this.drag = null; this.guides(null, null); this.hud(null); this.drawBox(null); }
+      if (this.drag?.draw) { this.drag = null; this.guides(null, null); this.hud(null); this.drawBox(null); this.drawLine(null); }
       this.toolKind = kind ?? null;
       this.film.classList.toggle('sc-tool', !!kind);
       this.setHover(null);
@@ -1023,6 +1035,7 @@
     },
 
     startDraw(e) {
+      if (LINE_KINDS.has(this.toolKind)) return this.endpointDrag(e, (d) => this.placeLine(d));
       const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
       this.drag = { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false,
         result: { left: round(a.x), top: round(a.y), width: 0, height: 0 } };
@@ -1045,6 +1058,7 @@
     moveDraw(d, e) {
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
+      if (d.done) return this.moveLine(d, e);
       const b = this.snapPoint(this.toStage(e.clientX, e.clientY), !e[this.opts.noSnapKey]);
       const r = this.drawRect(d.a, b, { shift: e.shiftKey, alt: e.altKey });
       d.result = r.box;
@@ -1061,10 +1075,54 @@
       Object.assign(n.style, { display: 'block', left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
     },
 
+    /**
+     * Starts an endpoint drag: the press (snapped) is the tail a, the drag moves the head b, and
+     * the release calls done(d) with d.root, d.a and d.b in stage px after disarming the tool.
+     */
+    endpointDrag(e, done) {
+      const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
+      this.drag = { draw: true, done, kind: this.toolKind, root: this.rootAt(p), a, b: a, x0: e.clientX, y0: e.clientY, moved: false };
+      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+    },
+
+    /** Head b turned about tail a to the nearest ANGLE_STEP degree step, keeping its length. */
+    stepHead(a, b) {
+      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (ANGLE_STEP * Math.PI) / 180;
+      const t = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
+      return { x: a.x + len * Math.cos(t), y: a.y + len * Math.sin(t), gx: null, gy: null };
+    },
+
+    moveLine(d, e) {
+      const p = this.toStage(e.clientX, e.clientY);
+      const b = e.shiftKey ? this.stepHead(d.a, p) : this.snapPoint(p, !e[this.opts.noSnapKey]);
+      d.b = b;
+      this.guides(b.gx, b.gy);
+      this.drawLine(d.a, b);
+      const len = Math.hypot(b.x - d.a.x, b.y - d.a.y), deg = (Math.atan2(b.y - d.a.y, b.x - d.a.x) * 180) / Math.PI;
+      this.hud(`L ${round(len)}   ${round(deg) || 0}\u00b0`, e.clientX, e.clientY);
+    },
+
+    /** Shows the line being drawn from a to b (stage px), or hides it with null. */
+    drawLine(a, b) {
+      const n = this.overlay?.querySelector('.sc-line');
+      if (!n) return;
+      n.style.display = a ? 'block' : 'none';
+      if (!a) return;
+      const l = n.querySelector('line');
+      for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) l.setAttribute(k, String(v));
+    },
+
+    placeLine(d) {
+      const { a, b } = d;
+      this.post({ type: 'place', kind: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
+    },
+
     endDraw(d) {
       this.drawBox(null);
+      this.drawLine(null);
       this.setTool(null);
       if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
+      if (d.done) return d.done(d);
       const b = d.result, flat = !b.width || !b.height;
       this.post({ type: 'place', kind: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
     },

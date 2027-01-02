@@ -1154,3 +1154,79 @@ describe('draw-to-place tool mode', () => {
     await p.close();
   });
 });
+
+describe('arrow tool endpoint drag', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const hudText = (p: Page) => p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-hud')!.textContent);
+  const lineShown = (p: Page) => p.evaluate(() => getComputedStyle(document.querySelector('.sage-canvas-overlay .sc-line')!).display !== 'none');
+  /** Presses at stage point a and drags to b, holding `keys`; returns the HUD text before release. */
+  async function press(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
+    const s = await at(p, ...a), e = await at(p, ...b);
+    for (const k of keys) await p.keyboard.down(k);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
+    await p.mouse.move(e.x, e.y, { steps: 3 });
+    return hudText(p);
+  }
+  async function release(p: Page, keys: string[] = []) {
+    await p.mouse.up();
+    for (const k of keys) await p.keyboard.up(k);
+  }
+  const noSnap = (p: Page) => p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+
+  it('posts the press as the tail and the release as the head', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    await C(p, 'setTool', 'arrow');
+    expect(await press(p, [1500, 200], [1200, 300])).toBe('L 316   162°');
+    expect(await lineShown(p)).toBe(true);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await lineShown(p)).toBe(false);
+    await p.close();
+  });
+
+  it('snaps each endpoint to target edges and centres', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'arrow');
+    // the tail snaps to #a's right edge and centre (300, 150), the head to #b's left edge and centre (600, 500)
+    expect(await press(p, [303, 152], [597, 497])).toBe('L 461   49°');
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'place', kind: 'arrow', root: 's1', x1: 300, y1: 150, x2: 600, y2: 500 }]);
+    await p.close();
+  });
+
+  it('keeps the angle on 15 degree steps with Shift', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    const angle = (m: Msg) => Math.atan2((m.y2 as number) - (m.y1 as number), (m.x2 as number) - (m.x1 as number)) * 180 / Math.PI;
+    const length = (m: Msg) => Math.hypot((m.x2 as number) - (m.x1 as number), (m.y2 as number) - (m.y1 as number));
+    await C(p, 'setTool', 'arrow');
+    expect(await press(p, [1200, 300], [1300, 330], ['Shift'])).toBe('L 104   15°');
+    await release(p, ['Shift']);
+    let m = (await msgs(p))[0]!;
+    expect([m.x1, m.y1]).toEqual([1200, 300]);
+    expect(angle(m)).toBeCloseTo(15, 1);
+    expect(length(m)).toBeCloseTo(Math.hypot(100, 30), 0);
+    await C(p, 'setTool', 'arrow');
+    expect(await press(p, [1200, 300], [1100, 210], ['Shift'])).toBe('L 135   -135°');
+    await release(p, ['Shift']);
+    m = (await msgs(p))[0]!;
+    expect(angle(m)).toBeCloseTo(-135, 1);
+    await p.close();
+  });
+
+  it('disarms on Escape mid-drag and places nothing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'arrow');
+    await press(p, [1200, 300], [1400, 400]);
+    await p.keyboard.press('Escape');
+    expect(await lineShown(p)).toBe(false);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await p.close();
+  });
+});
