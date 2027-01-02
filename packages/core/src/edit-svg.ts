@@ -1,7 +1,8 @@
 // edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write, and deleteSvgParts. Only allowlisted names
 // with checked values are written (never on*, href or url(...)); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
-import { addressIndex, attrEdit, byId, elementRemovalRange, indexById, isAddress, patchStyle, removalGuard, resolveAddress, styleEdit, widenToLine } from './edit-html.ts';
+// insertSvgElement adds one allowlisted shape (or g, text, tspan) inside an svg or g.
+import { addressIndex, attrEdit, byId, elementRemovalRange, indexById, insertChildPatch, isAddress, isImplicitlyClosed, patchStyle, removalGuard, resolveAddress, styleEdit, widenToLine } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
@@ -88,6 +89,9 @@ function checked(name: string, v: SvgAttrValue): string | null {
   return text;
 }
 
+/** SVG elements whose children are parsed as HTML. */
+const HTML_POINTS = new Set(['foreignobject', 'desc', 'title']);
+
 /** The element an id or address names; it must be an svg or sit inside one. */
 function svgPart(scene: SourceFile, id: string): SceneElement {
   const el = isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id);
@@ -95,7 +99,7 @@ function svgPart(scene: SourceFile, id: string): SceneElement {
   let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
   while (i >= 0 && els[i]!.tag.toLowerCase() !== 'svg') {
     i = els[i]!.parent;
-    if (i >= 0 && els[i]!.tag.toLowerCase() === 'foreignobject') i = -1; // HTML content, not SVG
+    if (i >= 0 && HTML_POINTS.has(els[i]!.tag.toLowerCase())) i = -1; // HTML content, not SVG
   }
   if (i < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
   return el;
@@ -178,4 +182,79 @@ export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit
   // Parts that share a line only fill it together: widen the joined ranges, then join again.
   const widened = joinTouching(patches).map((p): Patch => ({ ...p, range: widenToLine(scene.text, p.range) }));
   return makeEdit({ [scene.path]: scene.text }, joinTouching(widened));
+}
+
+/** Tags insertSvgElement writes; each other tag (script, foreignObject, a, use, image, animate, set, style, iframe, svg) is refused. */
+const SHAPES = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
+const CONTAINERS = new Set(['g', 'text', 'tspan']);
+const CLASS = /^[\w-]{1,64}(?:\s+[\w-]{1,64}){0,15}$/;
+
+export interface InsertSvgArgs {
+  /** The id or element address of the svg or g the new part goes in (a tspan goes in a text). */
+  parent: string;
+  tag: string;
+  /** C2.1's allowlisted attributes plus id and class; a var() paint becomes inline style. */
+  attrs?: Readonly<Record<string, SvgAttrValue | undefined>>;
+  /** Text content, for text and tspan only. */
+  text?: string;
+  /** Position among the parent's element children (default: last). */
+  index?: number;
+}
+
+/** The markup of the new part: shapes self-close, g, text and tspan carry an explicit end tag. */
+function svgMarkup(scene: SourceFile, tag: string, attrs: InsertSvgArgs['attrs'], text?: string): string {
+  if (!SHAPES.has(tag) && !CONTAINERS.has(tag)) throw new EditError('bad-tag', `<${tag}> cannot be inserted into an SVG`);
+  if (text !== undefined && tag !== 'text' && tag !== 'tspan') throw new EditError('bad-element', `<${tag}> takes no text`);
+  const entries = Object.entries(attrs ?? {}).filter((e): e is [string, SvgAttrValue] => e[1] !== undefined);
+  const out = entries.map(([n, v]) => [n, n === 'id' || n === 'class' ? ownAttr(scene, n, v) : written(n, v)] as const);
+  const style = out.filter(([n, v]) => PAINT.has(n) && TOKEN.test(v)).map(([n, v]) => `${n}:${v}`).join(';');
+  const list = out.filter(([n, v]) => !(PAINT.has(n) && TOKEN.test(v))).map(([n, v]) => ` ${n}="${v}"`).join('') + (style ? ` style="${style}"` : '');
+  if (SHAPES.has(tag)) return `<${tag}${list}/>`;
+  if (text !== undefined && (typeof text !== 'string' || text.length > MAX_VALUE)) throw new EditError('bad-value', `text: expected a string of at most ${MAX_VALUE} characters`);
+  const eol = scene.text.includes('\r\n') ? '\r\n' : '\n';
+  const body = (text ?? '').replace(/\r\n|\r|\n/g, eol).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<${tag}${list}>${body}</${tag}>`;
+}
+
+/** checked(), but null is refused: an insert has no attribute to remove. */
+function written(name: string, v: SvgAttrValue): string {
+  const text = checked(name, v);
+  if (text === null) throw new EditError('bad-value', `${name}: a new part takes a value, not null`);
+  return text;
+}
+
+/** Checks an id (well formed and unused in the file, html and body included) or a class list. */
+function ownAttr(scene: SourceFile, name: 'id' | 'class', v: SvgAttrValue): string {
+  const text = typeof v === 'string' ? v : '';
+  if (!(name === 'id' ? ID : CLASS).test(text)) throw new EditError('bad-value', `${name}: ${JSON.stringify(v)} is not ${name === 'id' ? 'an id' : 'a class list'}`);
+  const inTags = new RegExp(`\\sid\\s*=\\s*(["']?)${text}\\1(?=[\\s/>]|$)`, 'i'); // ID allows no regex metacharacters
+  if (name === 'id' && (inTags.test(scene.text) || sceneElements(scene.text).some((e) => e.id === text))) throw new EditError('duplicate-id', `#${text} already exists in ${scene.path}`);
+  return text;
+}
+
+/** Inserts one SVG part into the svg or g `args.parent` (an id or an element address) in one Edit. */
+export function insertSvgElement(scene: SourceFile, args: InsertSvgArgs): Edit {
+  const tag = args.tag;
+  const html = svgMarkup(scene, tag, args.attrs, args.text);
+  const parent = svgPart(scene, args.parent), ptag = parent.tag.toLowerCase();
+  const fits = tag === 'tspan' ? ptag === 'text' : ptag === 'svg' || ptag === 'g';
+  if (!fits) throw new EditError('bad-parent', `<${tag}> cannot go inside <${parent.tag}>`);
+  const patch = ptag === 'text' ? textChildPatch(scene, parent, html, args.index) : insertChildPatch(scene, parent, html, args.index);
+  return makeEdit({ [scene.path]: scene.text }, [patch]);
+}
+
+/** Places a tspan in a text as is: whitespace there renders, so none is added, and the
+ *  insertion lands before the element child at `index` (or before the end tag when last). */
+function textChildPatch(scene: SourceFile, parent: SceneElement, html: string, index?: number): Patch {
+  const et = parent.loc.endTag;
+  if (!et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
+  const els = sceneElements(scene.text);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset && e.tag === parent.tag);
+  const kids = els.filter((e) => e.parent === me);
+  const at = index ?? kids.length;
+  if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
+  const prev = kids[at - 1];
+  if (prev && isImplicitlyClosed(scene.text, prev)) throw new EditError('no-end-tag', `the <${prev.tag}> before index ${at} has no explicit end tag`);
+  const offset = at < kids.length ? kids[at]!.loc.startOffset : et.startOffset;
+  return { file: scene.path, range: [offset, offset], newText: html };
 }
