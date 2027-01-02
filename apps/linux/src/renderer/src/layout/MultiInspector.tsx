@@ -1,16 +1,20 @@
 // The inspector's Object tab for a selected set: 'N objects', a chip for every member (click one
 // to select it alone) and the set's union X/Y, which move every movable member as one undo step.
+// Fill & Border styles every painted member as one undo step, showing the primary's paint.
 import { useState } from 'react';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
+import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { SelectionItem } from '../../../shared/state.ts';
 import { send } from '../store.ts';
 import { applyEdit, Hint, NumberField, Row, Section } from '../thumbs/inspector-controls.tsx';
+import { FillBorderSection } from '../thumbs/FillBorderSection.tsx';
+import { fillBorderFromPaint, fillBorderOp, type FillBorder } from '../thumbs/inspector-model.ts';
 import { multiTitle, setMovers, unionMoveOp, unionOrigin } from './multi-model.ts';
 
-/** Applies the union move; the reason when it is refused (too many members for one edit, or one not placed). */
-function moveTo(items: readonly SelectionItem[], to: { x?: number; y?: number }): string | null {
+/** Applies the edit `make` builds; the reason when it is refused (too many members for one edit, or one not placed). */
+function applyOrReason(make: () => EditOp | undefined): string | null {
   try {
-    const op = unionMoveOp(items, to);
+    const op = make();
     if (op) applyEdit(op);
     return null;
   } catch (e) {
@@ -18,10 +22,31 @@ function moveTo(items: readonly SelectionItem[], to: { x?: number; y?: number })
   }
 }
 
+/** The members Fill & Border styles: painted ones, less arrows (their stroke has its own section). */
+const paintedMembers = (items: readonly SelectionItem[]) => items.filter((i) => i.paint && i.tag !== 'x-arrow');
+
+/** Fill & Border for the painted members, showing the primary's paint (else the first member's). */
+function SetFillBorder({ items, primary }: { items: readonly SelectionItem[]; primary?: string }) {
+  const [refused, setRefused] = useState<string | null>(null);
+  const members = paintedMembers(items);
+  const shown = members.find((i) => i.id === primary) ?? members[0];
+  if (!shown?.paint) return null;
+  const ids = members.map((i) => i.id);
+  const commit = (change: Partial<FillBorder>) => setRefused(applyOrReason(() => fillBorderOp(ids, change)));
+  return (
+    <>
+      {/* Opacity stays off: whether each member starts hidden (data-a) is known only for the primary. */}
+      <FillBorderSection ids={ids} values={fillBorderFromPaint(shown.paint)} computedBorderStyle={shown.paint.borderStyle}
+        opacityAllowed={null} onCommit={commit} />
+      {refused && <Hint>Cannot style the set: {refused}.</Hint>}
+    </>
+  );
+}
+
 export function MultiInspector({ items, primary }: { items: readonly SelectionItem[]; primary?: string }) {
   const origin = unionOrigin(items), placed = setMovers(items) !== null;
   const [refused, setRefused] = useState<string | null>(null);
-  const move = (to: { x?: number; y?: number }) => setRefused(moveTo(items, to));
+  const move = (to: { x?: number; y?: number }) => setRefused(applyOrReason(() => unionMoveOp(items, to)));
   return (
     <div className="insp-stack">
       <div className="insp-object">
@@ -44,6 +69,7 @@ export function MultiInspector({ items, primary }: { items: readonly SelectionIt
         {placed && !origin && <Hint>None of these can move on its own (inline text or parts of an SVG drawing), so they move with their containers.</Hint>}
         {refused && <Hint>Cannot move the set: {refused}.</Hint>}
       </Section>
+      <SetFillBorder items={items} primary={primary} />
     </div>
   );
 }
