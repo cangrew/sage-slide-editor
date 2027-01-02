@@ -259,17 +259,25 @@ export interface CopyAnimationsResult {
   skipped: number;
 }
 
-/** Core's element Id pattern (packages/core/src/schema.ts), so '#id' selects exactly that element; a test keeps them in step. */
-const ELEMENT_ID = /^[A-Za-z0-9_-]+$/;
+/** An id that makes a valid CSS id selector unescaped: an ident start, then ident characters. */
+const ELEMENT_ID = /^(?:--|-?(?:[A-Za-z_]|[^\0-\x7F]))(?:[\w-]|[^\0-\x7F])*$/u;
 
 function idSelector(id: string): string {
   if (!ELEMENT_ID.test(id)) throw new RangeError(`not an element id: ${JSON.stringify(id)}`);
   return `#${id}`;
 }
 
+/** A copy of step for sel that starts with it: a beat step keeps its t, others go 'with' it at t 0. */
+function copyStep(step: unknown, sel: string): Step {
+  const copy: Step = { ...structuredClone(asStep(step)), sel };
+  return copy.start === undefined || copy.start === 'beat' ? copy : { ...copy, start: 'with', t: 0 };
+}
+
 /**
  * In every beat where '#fromId' has build steps, each target's exact '#id' steps are replaced by
- * copies of the source's, appended in order with their start modes, sel rewritten to the target.
+ * copies of the source's, in source order, each placed right after its source step so that it starts
+ * and ends with it (and the steps after it keep their timing). Steps of other elements that were
+ * anchored to a removed target step keep their start field and anchor to the step now before them.
  * Beats the copy would not change are left out. Throws a RangeError for an id that is not an element id.
  */
 export function copyAnimations(
@@ -277,13 +285,15 @@ export function copyAnimations(
 ): CopyAnimationsResult {
   const from = idSelector(fromId);
   const targets = [...new Set(toIds.map(idSelector))].filter((sel) => sel !== from);
+  const painted = (step: unknown): unknown[] => {
+    const { sel } = asStep(step);
+    if (targets.includes(sel as string)) return [];
+    return sel === from ? [step, ...targets.map((t) => copyStep(step, t))] : [step];
+  };
   const edits = targets.length === 0 ? [] : spine.refs.flatMap((beat) => {
     const builds = spine.locate(beat)?.beat.builds ?? [];
-    const source = builds.filter((s) => asStep(s).sel === from);
-    if (source.length === 0) return [];
-    const kept = builds.filter((s) => !targets.includes(asStep(s).sel as string));
-    const copies = targets.flatMap((sel) => source.map((s) => ({ ...structuredClone(asStep(s)), sel })));
-    const next = resetFirst([...kept, ...copies]);
+    if (!builds.some((s) => asStep(s).sel === from)) return [];
+    const next = resetFirst(builds.flatMap(painted));
     return jsonEqual(next, builds) ? [] : [{ beat, builds: next }];
   });
   const jsRows = rowsForElement(spine, cues, fromId).flatMap((r) => (r.origin === 'js' ? [r] : []));

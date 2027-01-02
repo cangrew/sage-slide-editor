@@ -5,7 +5,7 @@ import {
   setParams, setStart, setTiming,
 } from '../src/animation-model.ts';
 import { cuesResultSchema, type Cue, type CuesResult } from '../src/cues-protocol.ts';
-import { BeatSchema } from '../../core/src/schema.ts';
+import { lowerStep, resolveAnchors } from '../../core/src/builds.ts';
 import { SpineSnapshot } from '../src/inspector.ts';
 import { fixtureJSON, rpcDir } from './support/fixtures.ts';
 
@@ -204,9 +204,9 @@ describe('copyAnimations', () => {
   it('copies the source steps to one target in every beat where the source has steps', () => {
     const { edits, jsRows, skipped } = copyAnimations(talk(), noCues, 'p', ['r']);
     expect(edits).toStrictEqual([{ beat: 'a.x', builds: [
-      { sel: '#p', effect: 'in', t: 0.5, dur: 2 }, { sel: '#q', effect: 'show', start: 'after', t: 0 },
-      { sel: '#p', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } },
-      { sel: '#r', effect: 'in', t: 0.5, dur: 2 }, { sel: '#r', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } },
+      { sel: '#p', effect: 'in', t: 0.5, dur: 2 }, { sel: '#r', effect: 'in', t: 0.5, dur: 2 },
+      { sel: '#q', effect: 'show', start: 'after', t: 0 },
+      { sel: '#p', preset: 'pulse', start: 'with', t: 1, params: { n: 2 } }, { sel: '#r', preset: 'pulse', start: 'with', t: 0, params: { n: 2 } },
     ] }]);
     expect([jsRows, skipped]).toStrictEqual([[], 0]);
   });
@@ -215,7 +215,7 @@ describe('copyAnimations', () => {
     const { edits } = copyAnimations(talk(), noCues, 'p', ['q', 'p', 's']);
     expect(edits.map((e) => e.beat)).toStrictEqual(['a.x']);
     expect(edits[0]!.builds.map((b) => [asSel(b), (b as { start?: string }).start])).toStrictEqual([
-      ['#p', undefined], ['#p', 'with'], ['#r', 'after'], ['#q', undefined], ['#q', 'with'], ['#s', undefined], ['#s', 'with'],
+      ['#p', undefined], ['#q', undefined], ['#s', undefined], ['#p', 'with'], ['#q', 'with'], ['#s', 'with'], ['#r', 'after'],
     ]);
   });
 
@@ -251,13 +251,35 @@ describe('copyAnimations', () => {
     }
   });
 
-  it('accepts exactly the ids that core accepts', () => {
-    for (const id of ['r', 'a-b_9', 'Z', 'a.b', 'a b', '#r', 'é', '']) {
-      const coreOk = BeatSchema.safeParse({ id, label: id }).success;
-      const paints = () => copyAnimations(talk(), noCues, 'p', [id]);
-      if (coreOk) expect(paints).not.toThrow();
-      else expect(paints).toThrow(RangeError);
-    }
+  it('accepts only ids that make a valid CSS id selector', () => {
+    for (const id of ['r', 'a-b_9', 'Z', '_x', '-x', '--x', 'é']) expect(() => copyAnimations(talk(), noCues, 'p', [id])).not.toThrow();
+    for (const id of ['1a', '2col', '-1', '-', 'a.b', 'a b', '#r', '']) expect(() => copyAnimations(talk(), noCues, 'p', [id])).toThrow(RangeError);
+  });
+
+  // Beat-relative starts through core's resolveAnchors, as [sel, start] pairs.
+  const starts = (steps: readonly unknown[]) => {
+    const lowered = steps.map((s) => lowerStep(s as Record<string, unknown>, new Map())!);
+    const at = resolveAnchors(lowered, 0, () => 1);
+    return lowered.map((l, i) => [l.sel, at[i]]);
+  };
+
+  it('starts every copy with its source step and keeps the other steps timing', () => {
+    const builds = [
+      { sel: '#q', effect: 'in', t: 0, dur: 2 }, { sel: '#p', effect: 'in', start: 'after', t: 0, dur: 1 },
+      { sel: '#z', effect: 'in', start: 'after', t: 0, dur: 3 }, { sel: '#p', effect: 'out', start: 'with', t: 0.5 },
+      { sel: '#y', effect: 'in', start: 'after', t: 0 },
+    ];
+    const [edit] = copyAnimations(spine({}, { x: builds }), noCues, 'p', ['r', 's']).edits;
+    const painted = starts(edit!.builds);
+    const of = (sel: string) => painted.filter(([s]) => s === sel).map(([, t]) => t);
+    expect([of('#p'), of('#r'), of('#s')]).toStrictEqual([[2, 3.5], [2, 3.5], [2, 3.5]]);
+    expect(painted.filter(([s]) => ['#q', '#z', '#p', '#y'].includes(s as string))).toStrictEqual(starts(builds));
+  });
+
+  it('keeps the start field of a step that was anchored to a removed target step', () => {
+    const builds = [{ sel: '#p', effect: 'in', t: 0 }, { sel: '#r', effect: 'in', t: 1 }, { sel: '#q', effect: 'show', start: 'with', t: 0 }];
+    const [edit] = copyAnimations(spine({}, { x: builds }), noCues, 'p', ['r']).edits;
+    expect(edit!.builds).toStrictEqual([{ sel: '#p', effect: 'in', t: 0 }, { sel: '#r', effect: 'in', t: 0 }, builds[2]]);
   });
 });
 
