@@ -55,9 +55,9 @@ describe('turnNote', () => {
 
     // Assert
     expect(notes).toEqual([
-      { turn: 4, kind: 'claudeMade', beat: 'line.title', text: 'Claude changed this element it made, in line.title, in its last turn.' },
-      { turn: 4, kind: 'changed', beat: 'line.title', text: 'Claude changed this element in line.title in its last turn.' },
-      { turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.' },
+      { turn: 4, kind: 'claudeMade', beat: 'line.title', text: 'Claude changed this element it made, in line.title, in its last turn.', ask: { id: 'c5-new', beat: 'line.title' } },
+      { turn: 4, kind: 'changed', beat: 'line.title', text: 'Claude changed this element in line.title in its last turn.', ask: { id: 'c5-eye', beat: 'line.title' } },
+      { turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.', ask: { id: 'loose' } },
     ]);
   });
 
@@ -71,6 +71,38 @@ describe('turnNote', () => {
     expect(turnNote(null, 'c5-eye')).toBeUndefined();
     expect(turnNote({ ...turn, status: 'accepted' }, 'c5-eye')).toBeUndefined();
     expect(turnNote({ ...turn, status: 'reverted' }, 'c5-new')).toBeUndefined();
+  });
+
+  it('shows no note for an element whose scene file was already reverted', () => {
+    // Arrange
+    const chapters = SpineSnapshot.parse(JSON.stringify({
+      chapters: [
+        { id: 'a', label: 'A', scene: 'scenes/a.html', beats: [{ id: 'one', label: 'One' }] },
+        { id: 'b', label: 'B', scene: 'scenes/b.html', beats: [{ id: 'two', label: 'Two' }] },
+      ],
+    })).chapters;
+    const partial: LastTurnView = {
+      ...turn, files: ['scenes/a.html', 'scenes/b.html'], reverted: ['scenes/a.html'],
+      elements: [{ id: 'a-title', beat: 'a.one' }, { id: 'b-title', beat: 'b.two' }],
+    };
+
+    // Act / Assert
+    expect(turnNote(partial, 'a-title', chapters)).toBeUndefined();
+    expect(turnNote(partial, 'b-title', chapters)?.beat).toBe('b.two');
+  });
+
+  it('drops a beat Ask Claude cannot send and an id it cannot name', () => {
+    // Arrange
+    const odd: LastTurnView = { ...turn, elements: [{ id: 'c5-eye', beat: '' }, { id: 'a b', beat: 'x'.repeat(513) }] };
+
+    // Act
+    const empty = turnNote(odd, 'c5-eye');
+    const long = turnNote(odd, 'a b');
+
+    // Assert
+    expect(empty).toEqual({ turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.', ask: { id: 'c5-eye' } });
+    expect(long?.beat).toBeUndefined();
+    expect(long?.ask).toEqual({});
   });
 });
 

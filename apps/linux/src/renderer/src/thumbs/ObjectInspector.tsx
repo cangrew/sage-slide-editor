@@ -52,9 +52,10 @@ export function ObjectInspector() {
 
 /** Claude's last turn changed this element: say how, and offer Ask Claude and Accept. */
 function TurnNoteSection({ id }: { id: string }) {
-  const note = turnNote(useAppState().claude.lastTurn, id);
+  const s = useAppState();
+  const note = turnNote(s.claude.lastTurn, id, s.thumbs.spine);
   if (!note) return null;
-  const ask = () => send({ type: 'claude.askAbout', id, topic: 'turn', ...(note.beat !== undefined ? { beat: note.beat } : {}) });
+  const ask = () => send({ type: 'claude.askAbout', topic: 'turn', ...note.ask });
   return (
     <Section title="Claude">
       <Hint>{note.text}</Hint>

@@ -1,6 +1,7 @@
 // The current beat and hold the inspector edits (TalkWindowModel+Editing.swift): the hold the
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
 import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
+import { CONTEXT_ID_RE } from '@sage/app-core/claude-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { LastTurnView } from '../../../shared/state/claude.ts';
 
@@ -63,17 +64,34 @@ export interface TurnNote {
   kind: TurnChangeKind;
   beat?: string;
   text: string;
+  /** What claude.askAbout can carry: the id and beat only when they pass its checks. */
+  ask: { id?: string; beat?: string };
+}
+
+/** claude.askAbout's limit on a beat name (commands/common.ts `id`). */
+const MAX_ASK_NAME = 512;
+const askableBeat = (beat: string | undefined): string | undefined =>
+  beat !== undefined && beat.length > 0 && beat.length <= MAX_ASK_NAME ? beat : undefined;
+const askableId = (id: string): boolean => id.length <= MAX_ASK_NAME && CONTEXT_ID_RE.test(id) && !id.startsWith('#');
+
+/** True when the element's beat lives in a scene file a partial revert already restored. */
+function isReverted(turn: LastTurnView, beat: string | undefined, spine: readonly SpineChapter[] | null): boolean {
+  if (beat === undefined || turn.reverted.length === 0) return false;
+  const scene = spine?.find((c) => c.id === beat.split('.')[0])?.scene;
+  return scene !== undefined && turn.reverted.includes(scene);
 }
 
 /** The inspector's note on an element Claude's turn under review changed; none once it is accepted or reverted. */
-export function turnNote(turn: LastTurnView | null, id: string): TurnNote | undefined {
+export function turnNote(turn: LastTurnView | null, id: string, spine: readonly SpineChapter[] | null = null): TurnNote | undefined {
   if (turn?.status !== 'review') return undefined;
   const el = turn.elements.find((e) => e.id === id);
-  if (!el) return undefined;
+  if (!el || isReverted(turn, el.beat, spine)) return undefined;
+  const beat = askableBeat(el.beat);
   const kind: TurnChangeKind = el.made === 'claude' ? 'claudeMade' : 'changed';
-  const where = el.beat === undefined ? '' : ` in ${el.beat}`;
+  const where = beat === undefined ? '' : ` in ${beat}`;
   const text = kind === 'claudeMade'
     ? `Claude changed this element it made${where === '' ? '' : `,${where},`} in its last turn.`
     : `Claude changed this element${where} in its last turn.`;
-  return { turn: turn.turn, kind, ...(el.beat !== undefined ? { beat: el.beat } : {}), text };
+  const ask = { ...(askableId(id) ? { id } : {}), ...(beat !== undefined ? { beat } : {}) };
+  return { turn: turn.turn, kind, ...(beat !== undefined ? { beat } : {}), text, ask };
 }
