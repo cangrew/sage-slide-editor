@@ -1210,18 +1210,26 @@
       const p = this.toStage(e.clientX, e.clientY), r = d.rot;
       const rotate = snapRotate((Math.atan2(p.x - r.cx, r.cy - p.y) * 180) / Math.PI - r.offset, mods);
       d.result = r.set ? { rotate, items: this.turnSet(r, rotate) } : { rotate };
-      if (r.set) r.set.members.forEach((m, i) => { this.placeAt(m.el, d.result.items[i].left, d.result.items[i].top, m.flow); m.el.style.rotate = `${d.result.items[i].rotate}deg`; });
-      else d.el.style.rotate = `${rotate}deg`;
+      if (!r.set) d.el.style.rotate = `${rotate}deg`;
       this.hud(`${rotate}°`, e.clientX, e.clientY);
       this.update();
     },
-    /** Each member's left, top and rotate after the set turns `delta` degrees about its union centre. */
+    /**
+     * Turns each member `delta` degrees about the union centre, previewed inline, and gives its
+     * left, top and rotate. The centre after the turn alone is measured (a transform-origin off
+     * the centre moves it), and the shift to the target is mapped into the parent's turned frame.
+     */
     turnSet(r, delta) {
       const t = (delta * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
       return r.set.members.map((m) => {
-        const vx = m.cx - r.cx, vy = m.cy - r.cy;
-        const dx = r.cx + vx * cos - vy * sin - m.cx, dy = r.cy + vx * sin + vy * cos - m.cy;
-        return { left: round(m.box.left + dx / m.unit) || 0, top: round(m.box.top + dy / m.unit) || 0, rotate: r2(normDeg(m.own + delta)) }; // no -0
+        const rotate = r2(normDeg(m.own + delta)), vx = m.cx - r.cx, vy = m.cy - r.cy;
+        this.placeAt(m.el, m.box.left, m.box.top, m.flow);
+        m.el.style.rotate = `${rotate}deg`;
+        const f = this.rectOf(m.el), dx = r.cx + vx * cos - vy * sin - (f.x + f.w / 2), dy = r.cy + vx * sin + vy * cos - (f.y + f.h / 2);
+        const p = (-this.angleOf(m.el.parentElement) * Math.PI) / 180, pc = Math.cos(p), ps = Math.sin(p);
+        const left = round(m.box.left + (dx * pc - dy * ps) / m.unit) || 0, top = round(m.box.top + (dx * ps + dy * pc) / m.unit) || 0; // no -0
+        this.placeAt(m.el, left, top, m.flow);
+        return { left, top, rotate };
       });
     },
     /** A rotate drag's elements get their style attributes back exactly as they were. */

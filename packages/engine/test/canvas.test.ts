@@ -1737,6 +1737,39 @@ describe('rotating a set (opts.build)', () => {
     await p.close();
   });
 
+  const centres = (p: Page) => p.evaluate(() => ['a', 'b'].map((id) => {
+    const r = document.getElementById(id)!.getBoundingClientRect();
+    return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+  }));
+  it('turns members of a turned parent about the union centre, with left/top in the parent frame', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const P = document.createElement('div');
+      P.id = 'P';
+      P.style.cssText = 'position:absolute;left:0;top:0;width:1000px;height:700px;rotate:180deg';
+      document.getElementById('s1')!.prepend(P);
+      P.append(document.getElementById('a')!, document.getElementById('b')!);
+    });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await turn(p, 90);
+    expect(await centres(p)).toEqual([[300, 650], [650, 100]]);
+    expect(await posted(p)).toEqual([{ type: 'rotateMany', items: [{ id: 'a', left: 600, top: 0, rotate: 90 }, { id: 'b', left: 200, top: 500, rotate: 90 }] }]);
+    await p.close();
+  });
+
+  it('keeps a member with a corner transform-origin on its turned centre', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.transformOrigin = '0 0'; });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await turn(p, 90);
+    expect(await centres(p)).toEqual([[700, 50], [350, 600]]);
+    const [a] = (await posted(p))[0]!.items as { left: number; top: number }[];
+    expect([a!.left, a!.top]).toEqual([750, -50]);
+    await p.close();
+  });
+
   it('shows no union handle when a member is an x-arrow', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<svg class="x-arrow" id="arr" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="#333" stroke-width="2"/></svg>'));
