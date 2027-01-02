@@ -36,8 +36,8 @@ export interface CanvasObject {
   height: number;
   fontSize: number;
   movable: boolean;
-  /** It or an ancestor has data-locked: the canvas click and marquee pass over it (Layers selects it). */
-  locked: boolean;
+  /** It or an ancestor has data-locked: the canvas click and marquee pass over it (Layers selects it). Missing means false. */
+  locked?: boolean;
   editable: boolean;
   html?: string;
   src?: string;

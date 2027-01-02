@@ -7,6 +7,7 @@ import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
   InspectorFormat, parseCanvasMessage, SpineSnapshot,
 } from '../src/inspector.ts';
+import type { CanvasObject } from '../src/inspector-canvas.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
 
@@ -141,6 +142,10 @@ describe('canvas messages', () => {
       type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, movable: false, locked: true }),
     });
     expect(parseCanvasMessage({ ...select, locked: 'yes' })).toBeUndefined();
+    // A literal without `locked` still types as a CanvasObject (older fixtures leave it out), and the parser defaults it.
+    const unlocked: CanvasObject = { id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false };
+    expect(unlocked.locked ?? false).toBe(false);
+    expect(parseCanvasMessage(select)).toMatchObject({ object: { locked: false } });
     expect(parseCanvasMessage({ ...select, tag: undefined })).toBeUndefined();
     const withSrc = parseCanvasMessage({ ...select, html: 'Hi', src: 'a.png' });
     expect(withSrc).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, html: 'Hi', src: 'a.png' }) });
