@@ -165,6 +165,13 @@ describe('ungroupElement', () => {
     expect(refusal(wrap('left:1px', ab), { id: 'g', children: { a: pos.a, b: { left: 1 } as never } })).toBe('bad-children');
   });
 
+  it('refuses a wrapper that is not a div', () => {
+    const svg = '<div id="s"><svg id="g" width="10"><rect id="a" x="1"/></svg></div>';
+    expect(refusal(svg, { id: 'g', children: { a: pos.a } })).toBe('bad-parent');
+    const tbody = '<table id="s"><tbody id="g"><tr id="a"><td>x</td></tr></tbody></table>';
+    expect(refusal(tbody, { id: 'g', children: { a: pos.a } })).toBe('bad-parent');
+  });
+
   it('refuses a missing wrapper and an empty one', () => {
     expect(refusal(wrap('left:1px', ab), { id: 'nope', children: pos })).toBe('no-element');
     expect(refusal(wrap('left:1px', ' '), { id: 'g', children: {} })).toBe('no-members');

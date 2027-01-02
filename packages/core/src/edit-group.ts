@@ -154,6 +154,7 @@ function gapsOf(text: string, inner: [number, number], kids: readonly { el: Scen
 export function ungroupElement(scene: SourceFile, opts: UngroupOptions): Edit {
   const text = scene.text, els = sceneElements(text);
   const wrapper = memberOf(els, scene, opts.id);
+  if (wrapper.tag !== 'div') throw new EditError('bad-parent', `#${opts.id} is a <${wrapper.tag}>, not a div`);
   checkWrapperStyle(wrapper);
   const { startTag, endTag } = wrapper.loc;
   if (!startTag || !endTag) throw new EditError('bad-parent', `#${opts.id} has no closing tag`);
