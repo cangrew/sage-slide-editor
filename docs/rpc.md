@@ -188,6 +188,7 @@ interface EditResult {
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `setSvgAttrs` | `{id, attrs: {[name]: number \| string \| null}, scene?}`: allowlisted attributes of one SVG part (geometry, `d`, `points`, `transform`, paint, dash, cap, join, opacity, font, text anchor, connector `data-*`, `data-made`), each value checked against its grammar (else EditFailed `bad-attr` or `bad-value`; a non-SVG element is `not-svg`). `attrs` must not be empty. A `var()` token for `fill` or `stroke` goes to inline style; any other value is written as the attribute and drops the inline declaration that would beat it. `null` removes both. One edit, so one undo |
 | `insertSvgElement` | `{parent, tag, attrs?, text?, index?, scene?}`: one `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `path`, `g`, `text` or `tspan` inside the `svg` or `g` `parent` (an id or an address; a `tspan` goes in a `text`) at `index` among its element children (default last). `attrs` are the allowlisted SVG attributes (numbers, strings) plus `id` and `class`; any other tag is EditFailed `bad-tag`, and an `id` already used in any scene of the talk is `duplicate-id`. `text` is for `text` and `tspan` only |
 | `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
 | `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
@@ -236,7 +237,7 @@ interface EditResult {
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-root`, `duplicate-id`, `layers-root`, `unsafe-html`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
+| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-root`, `duplicate-id`, `layers-root`, `unsafe-html`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, `bad-style`, `bad-attr`, `bad-value`, `not-svg`, `overlap`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
 
 ### Batch

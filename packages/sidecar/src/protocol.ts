@@ -345,6 +345,8 @@ export interface LeafEditOps {
   deleteElement: { id: string; scene?: string };
   /** Restack #id among its element siblings: a direction, or the sibling index to take. */
   reorderElement: { id: string; to: StackTo; scene?: string };
+  /** Allowlisted SVG attributes of an SVG part; core checks each name and value. null removes. */
+  setSvgAttrs: { id: string; attrs: Record<string, number | string | null>; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -386,7 +388,7 @@ export interface LeafEditOps {
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertSvgElement', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements', 'ungroupElement', 'insertElement', 'pasteElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'insertSvgElement', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements', 'ungroupElement', 'insertElement', 'pasteElement'];
 export const MAX_BATCH_OPS = 200;
 export const MAX_PASTE_HTML = 256 * 1024;
 
@@ -414,7 +416,7 @@ export interface EditResult {
   /** stretchBeat only: calls rewritten, and those left alone. */
   stretch?: { stretched: number; skipped: StretchSkip[] };
   /**
-   * setText/setStyle/setAttr/reorderElement on an element address (`g1>div.t`, an element without an id):
+   * setText/setStyle/setAttr/setSvgAttrs/reorderElement on an element address (`g1>div.t`, an element without an id):
    * the id the edit gave the element, which the host selects from now on.
    */
   assigned?: string;
@@ -495,6 +497,7 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   },
   deleteElement: { id: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   reorderElement: { id: [true, isStr, 'a string'], to: [true, isStackTo, 'front, back, forward, backward or {index}'], scene: [false, isStr, 'a string'] },
+  setSvgAttrs: { id: [true, isStr, 'a string'], attrs: [true, (v) => isObj(v) && Object.keys(v).length > 0 && Object.values(v).every(styleValue), 'a non-empty {name: number, string or null}'], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],
