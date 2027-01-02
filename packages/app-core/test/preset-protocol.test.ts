@@ -9,7 +9,12 @@ import * as P from '../src/preset-protocol.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
 const dir = join(rpcDir, 'presets');
-const names = fixtureNames(dir);
+// The write methods (presets.save, import, export) have no app-core schemas yet: only reads and errors are checked.
+const isRead = (name: string) => {
+  const method = parseFixtureName(name)?.method;
+  return !method || (P.PresetMethod.all as readonly string[]).includes(method);
+};
+const names = fixtureNames(dir).filter(isRead);
 
 const requestSchemas: Record<string, z.ZodType> = {
   [P.PresetMethod.get]: P.getParamsSchema,

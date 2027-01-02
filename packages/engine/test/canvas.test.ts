@@ -887,6 +887,146 @@ describe('building (opts.build)', () => {
   });
 });
 
+describe('multi-selection (opts.build)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const ids = (m: Msg | undefined) => m && { type: m.type, id: m.id, ids: m.ids };
+  async function click(p: Page, x: number, y: number, key?: string) {
+    const c = await at(p, x, y);
+    if (key) await p.keyboard.down(key);
+    await p.mouse.click(c.x, c.y);
+    if (key) await p.keyboard.up(key);
+  }
+
+  it('toggles objects in and out of the set with Shift or Ctrl-click', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await click(p, 150, 150);
+    expect(ids((await msgs(p))[0])).toEqual({ type: 'select', id: 'a', ids: ['a'] });
+    await click(p, 700, 500, 'Shift');
+    const m = await msgs(p);
+    expect(m.map(ids)).toEqual([{ type: 'selection', id: 'b', ids: ['a', 'b'] }]);
+    expect(m[0]?.items).toEqual([
+      { id: 'a', left: 100, top: 100, width: 200, height: 100, movable: true },
+      { id: 'b', left: 600, top: 400, width: 300, height: 200, movable: true },
+    ]);
+    await click(p, 150, 150, 'Shift'); // out again: one object left, a plain select
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'b', ids: ['b'] }]);
+    await click(p, 150, 150, 'Control');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'a', ids: ['b', 'a'] }]);
+    expect(await C(p, 'selection')).toBe('a'); // the primary
+    await click(p, 1050, 730); // a plain click starts over
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'h', ids: ['h'] }]);
+    expect(await C(p, 'items')).toHaveLength(1);
+    await p.keyboard.down('Shift'); // a Shift-drag still selects and moves, on one axis
+    await drag(p, await at(p, 700, 500), 100, 10);
+    await p.keyboard.up('Shift');
+    expect((await msgs(p)).map((x) => [x.type, x.id, x.left, x.top])).toEqual([['select', 'b', 600, 400], ['move', 'b', 700, 400]]);
+    await p.close();
+  });
+
+  it('maps an address to its id\'d ancestor; a set never holds addresses', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const ttl = await p.evaluate(() => (window as any).SageCanvas.keyOf(document.querySelector('#card .ttl')));
+    expect(ttl).toContain('>');
+    await C(p, 'select', 'a');
+    await msgs(p);
+    expect(ids(await C(p, 'toggle', ttl))).toEqual({ type: 'selection', id: 'card', ids: ['a', 'card'] });
+    await C(p, 'select', ttl); // an addressed single selection joins the set as its ancestor
+    await msgs(p);
+    expect(ids(await C(p, 'toggle', 'b'))).toEqual({ type: 'selection', id: 'b', ids: ['card', 'b'] });
+    expect(ids(await C(p, 'selectMany', [ttl, 'a', 'missing']))).toEqual({ type: 'selection', id: 'card', ids: ['card', 'a'] });
+    await p.close();
+  });
+
+  it('replaces members inside an added ancestor and refuses one inside a member', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
+    await C(p, 'selectMany', ['a', 'ttl']);
+    await msgs(p);
+    expect(ids(await C(p, 'toggle', 'card'))).toEqual({ type: 'selection', id: 'card', ids: ['a', 'card'] });
+    expect(await C(p, 'toggle', 'ttl')).toBeNull(); // #card already covers it
+    expect(ids(await C(p, 'selectMany', ['ttl', 'b', 'card']))).toEqual({ type: 'selection', id: 'card', ids: ['b', 'card'] }); // card took the first key's place
+    expect((await msgs(p)).map((x) => x.type)).toEqual(['selection', 'selection']);
+    await p.close();
+  });
+
+  it('restores a set silently with selectMany and reports it through items()', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const m = await C(p, 'selectMany', ['b', 'a'], { silent: true });
+    expect(ids(m)).toEqual({ type: 'selection', id: 'b', ids: ['b', 'a'] });
+    expect(await msgs(p)).toEqual([]);
+    expect(await C(p, 'selection')).toBe('b');
+    expect((await C(p, 'items')).map((i: { id: string }) => i.id)).toEqual(['b', 'a']);
+    await C(p, 'selectMany', [], { silent: true });
+    expect(await C(p, 'items')).toEqual([]);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('forgets the set on disable and drops members gone from the DOM', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.SageCanvas.disable();
+      w.SageCanvas.enable({ build: true, post: (m: unknown) => w.__msgs.push(m) });
+    });
+    expect(await C(p, 'items')).toEqual([]);
+    expect(ids(await C(p, 'toggle', 'b'))).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => document.getElementById('b')!.remove());
+    expect(ids(await C(p, 'toggle', 'h'))).toEqual({ type: 'selection', id: 'h', ids: ['a', 'h'] });
+    await p.close();
+  });
+
+  it('drops a named object that does not show instead of taking its container', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { const t = document.querySelector<HTMLElement>('#card .ttl')!; t.id = 'ttl'; t.style.opacity = '0'; });
+    expect(ids(await C(p, 'selectMany', ['ttl', 'b']))).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    await expect(C(p, 'selectMany', [1, 'a'])).rejects.toThrow('selectMany: ids must be an array of strings');
+    await p.close();
+  });
+
+  it('revalidates every member: a hidden one leaves the set, the rest stay', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.opacity = '0'; });
+    await C(p, 'revalidate');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'a', ids: ['a'] }]);
+    await p.evaluate(() => { document.getElementById('b')!.style.opacity = '1'; });
+    await C(p, 'selectMany', ['a', 'b', 'h'], { silent: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.opacity = '0'; }); // the primary
+    await C(p, 'revalidate');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'b', ids: ['b', 'h'] }]);
+    await C(p, 'revalidate'); // nothing changed: no message
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps a drilled-in address when Shift-clicking inside the same object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'card>div.ttl');
+    await msgs(p);
+    expect(await C(p, 'toggle', 'card>div.dsc')).toBeNull();
+    expect(await C(p, 'toggle', 'card>div.ttl')).toBeNull();
+    expect(await C(p, 'selection')).toBe('card>div.ttl');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps one selection and the old messages without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await click(p, 150, 150);
+    await click(p, 700, 500, 'Shift');
+    const m = await msgs(p);
+    expect(m.map((x) => [x.type, x.id, 'ids' in x])).toEqual([['select', 'a', false], ['select', 'b', false]]);
+    expect(await C(p, 'toggle', 'a')).toBeNull();
+    expect(await C(p, 'selectMany', ['a', 'b'])).toBeNull();
+    expect(await C(p, 'selection')).toBe('b');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
 describe('build info (activeRoot, stack, paint)', () => {
   const C = (p: Page, js: string) => p.evaluate(js);
   it('reports the visible scene as the active root on a 2-scene page', async () => {

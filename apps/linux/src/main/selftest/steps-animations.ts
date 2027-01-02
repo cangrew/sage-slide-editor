@@ -3,16 +3,21 @@
 // the beat's lastEnd by its 0.6 s and leaves the element at opacity 1 by the hold; a Pulse
 // preview ends with the element's own style back; Spin on #tc-d4c, rotated 15deg inline, starts
 // at 15deg in the film (A3.9); a built-in saved to the preset library (a temp dir under selftest.sh) is applied, which copies it
-// into talk.json; the copy validates after with no new diagnostic codes; undoing every edit
+// into talk.json; the copy validates after with no new diagnostics; undoing every edit
 // restores the sources' hash. The library part runs only in a scratch SAGE_PRESET_LIBRARY.
+// B10.3: the Animation Painter paints #need1's build step and a literal JS entrance onto #need2 and
+// #need3 in one undo step, and Create with Claude... in the gallery pins the preset context and
+// the category's draft in the Claude pane, with no model call.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { relative } from 'node:path';
-import type { EditOp } from '@sage/app-core/edit-protocol';
+import { readFileSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import type { EditArgs, EditOp } from '@sage/app-core/edit-protocol';
 import { presetService } from '@sage/app-core/preset-protocol';
 import { setupCheck } from '@sage/app-core/setup-protocol';
 import type { App } from '../app.ts';
+import { claudeOf } from '../claude/install.ts';
+import { clickTab, pageEval } from '../claude/selftest-helpers.ts';
 import { OVERLAY_ON_JS } from './page-scripts.ts';
 import { sleep, waitFor, type FeatureSteps, type SelfTestContext } from './runner.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
@@ -33,6 +38,22 @@ const STYLE_AT_JS = 'T.seek(t); const s = getComputedStyle(document.getElementBy
 const PULSE_JS = 'return Math.max(1, ...document.getElementById(id).getAnimations().filter((a) => a.playState !== "finished")'
   + '.flatMap((a) => a.effect.getKeyframes()).map((k) => parseFloat(k.scale)).filter((n) => n > 0))';
 const STYLE_JS = 'const s = getComputedStyle(document.getElementById(id)); return [s.opacity, s.scale, s.rotate, s.translate, s.transform].join(" ");';
+
+const PAINT_REF = 'dfb.needs';
+const PAINT_SOURCE = 'need1';
+const PAINT_TARGETS = ['need2', 'need3'];
+/** A beat with only literal JS (dfb.needs has a loop and a helper, which keep a JS step from converting).
+ *  It is in another scene on purpose: every dfb beat with literal JS is blocked (dfb.title by its
+ *  helper, dfb.sources by the shared selector), and selectors resolve document-wide. */
+const JS_REF = 'phone.navigation';
+const JS_FILE = 'beats/phone.js';
+/** The source's own JS entrance call, which the paint must leave in place. */
+const SOURCE_CUE = new RegExp(String.raw`B\.in\(\s*['"]#${PAINT_SOURCE}['"]`);
+/** The literal JS entrance the Painter turns into build steps (B6.12). */
+const JS_ENTRANCE: EditArgs<'insertCue'>['cue'] = { method: 'in', sel: `#${PAINT_SOURCE}`, t: 1, dur: 0.5 };
+const CREATE_CARD_JS = `(() => { const b = document.querySelector('[data-id="animations.gallery.create-with-claude"]'); b?.click(); return !!b; })()`;
+const CHIP_JS = `!!document.querySelector('.right-pane [data-testid="claude.context"]') && document.querySelector('.right-pane .tabs .on')?.textContent === 'Claude'`;
+const EMPHASIS_DRAFT = 'Create an emphasis preset that ';
 
 interface BeatLayout { start: number; lastEnd: number; at: number }
 
@@ -91,7 +112,7 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
 
   await libraryStep(app, ctx, log, saved);
   const after = await validate(app, copy, log);
-  const fresh = after?.filter((c) => !clean?.includes(c)) ?? [];
+  const fresh = newDiagnostics(clean, after);
   ctx.check(!!clean && !!after && fresh.length === 0,
     `animations: talkc validate passes on the copy after the edits with no new diagnostics (${fresh.join(', ') || 'none new'})`);
 
@@ -104,6 +125,70 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], 
   const end = hash(copy);
   log.push(`hash ${start} -> ${end}, ${total} undos`);
   ctx.check(total === EDITS && end === start, `animations: undoing all ${total} edits restored the sources' hash (${end === start ? 'equal' : 'differs'})`);
+
+  await paintStep(app, ctx, copy, log, clean);
+  await createWithClaudeStep(app, ctx);
+}
+
+/** Paints #need1's pulse step (dfb.needs) and literal JS entrance (JS_REF) onto #need2 and #need3 (B6.11, B6.12); one undo restores the hash. */
+async function paintStep(app: App, ctx: SelfTestContext, copy: string, log: string[], clean: string[] | undefined): Promise<void> {
+  const setUp = await edit(app, { op: 'insertCue', args: { ref: JS_REF, cue: JS_ENTRANCE } } as EditOp)
+    && await edit(app, { type: 'anim.add', ref: PAINT_REF, sel: `#${PAINT_SOURCE}`, preset: 'pulse' });
+  if (!ctx.check(setUp, `animations: #${PAINT_SOURCE} has a pulse step on ${PAINT_REF} and a literal JS entrance on ${JS_REF}`)) return;
+  await goToHold(app, holdIndex(app, PAINT_REF));
+  const selected = await select(app, PAINT_SOURCE);
+  await app.dispatch({ type: 'anim.paintArm' });
+  const armed = selected && app.store.state.animations.painter?.source === PAINT_SOURCE;
+  const start = hash(copy), depth = app.editing.edits.undoStack.length;
+  const painted = armed && await edit(app, { type: 'canvas.selectMany', ids: PAINT_TARGETS });
+  const builds = (ref: string) => (app.editing.currentSpine?.locate(ref)?.beat.builds ?? []) as Record<string, unknown>[];
+  log.push(`paint: ${JSON.stringify(builds(PAINT_REF))} ${JSON.stringify(builds(JS_REF))} (${status(app)})`);
+  const has = (ref: string, id: string, f: (s: Record<string, unknown>) => boolean) => builds(ref).some((s) => s.sel === `#${id}` && f(s));
+  const copied = PAINT_TARGETS.every((id) => has(PAINT_REF, id, (s) => s.preset === 'pulse')
+    && has(JS_REF, id, (s) => s.effect === JS_ENTRANCE.method && s.t === JS_ENTRANCE.t && s.dur === JS_ENTRANCE.dur));
+  const kept = has(PAINT_REF, PAINT_SOURCE, (s) => s.preset === 'pulse') && SOURCE_CUE.test(readFileSync(join(copy, JS_FILE), 'utf8'));
+  ctx.check(painted && copied && kept && app.editing.edits.undoStack.length === depth + 1,
+    `animations: the Painter copied #${PAINT_SOURCE}'s pulse step and JS entrance onto ${PAINT_TARGETS.map((id) => `#${id}`).join(' and ')} as build steps in one undo step, ${kept ? 'keeping' : 'losing'} the source's own (${status(app)})`);
+  const after = await validate(app, copy, log);
+  const fresh = newDiagnostics(clean, after);
+  ctx.check(!!after && fresh.length === 0, `animations: talkc validate passes on the painted copy with no new diagnostics (${fresh.join(', ') || 'none new'})`);
+  const ready = app.canvas.filmHost!.readyCount;
+  const undone = !!(await app.editing.edits.undo())
+    && await waitFor(30, () => app.canvas.filmHost!.readyCount > ready && !app.editing.edits.state.busy);
+  ctx.check(undone && hash(copy) === start, `animations: one undo of the paint restored the sources' hash (${hash(copy) === start ? 'equal' : 'differs'})`);
+}
+
+/** Create with Claude... on the Emphasis tab pins the preset context and the category's draft; nothing is sent. */
+async function createWithClaudeStep(app: App, ctx: SelfTestContext): Promise<void> {
+  const claude = claudeOf(app);
+  if (!ctx.check(!!claude, 'animations: the Claude pane runs')) return;
+  const chat = claude!.chat;
+  let sends = 0;
+  chat.commands = { send: async () => { sends += 1; }, interrupt: async () => {}, reset: async () => {} };
+  try {
+    const selected = await select(app, PAINT_SOURCE);
+    await app.dispatch({ type: 'animations.show', gallery: true });
+    const shown = await waitFor(5, () => pageEval<boolean>(app, `!!document.querySelector('.preset-gallery')`));
+    const chose = selected && shown && await clickTab(app, '.preset-gallery', 'Emphasis') && await pageEval<boolean>(app, CREATE_CARD_JS);
+    const asked = await waitFor(5, () => chat.state.draft === EMPHASIS_DRAFT && chat.state.contextPinned);
+    const chip = await waitFor(5, () => pageEval<boolean>(app, CHIP_JS));
+    const c = chat.state.context;
+    ctx.check(chose && asked && chip && c?.topic === 'preset' && c.selection.join() === PAINT_SOURCE && c.beat === PAINT_REF
+      && sends === 0 && chat.state.phase === 'idle',
+    `animations: Create with Claude... pinned the preset chip (${c?.topic ?? '-'}, ${c?.selection.join() ?? '-'}, ${c?.beat ?? '-'}) and drafted "${chat.state.draft}" with no model call (${sends} sends)`);
+  } finally {
+    chat.commands = claude!.liveCommands;
+    chat.setDraft('');
+    chat.removeContext();
+    await clickTab(app, '.right-pane', 'Inspector');
+  }
+}
+
+/** Selects #id on the canvas, once its overlay is on. */
+async function select(app: App, id: string): Promise<boolean> {
+  await waitFor(10, async () => (await canvasCall(app, OVERLAY_ON_JS)) === true);
+  await app.editing.selectObject(id);
+  return app.store.state.editing.selection?.id === id;
 }
 
 /** A Pulse preview at the hold plays and then leaves #d4c-out with its own style. */
@@ -163,7 +248,7 @@ async function edit(app: App, what: Parameters<App['dispatch']>[0] | EditOp): Pr
 
 const layout = async (app: App) => (await canvasCall(app, LAYOUT_JS, { ref: REF })) as BeatLayout | undefined;
 const styleAt = async (app: App, id: string, t: number) => (await canvasCall(app, STYLE_AT_JS, { id, t })) as { opacity: number; rotate: string };
-const holdIndex = (app: App) => app.store.state.document.holds.find((h) => h.beat === REF)?.index ?? 1;
+const holdIndex = (app: App, ref = REF) => app.store.state.document.holds.find((h) => h.beat === ref)?.index ?? 1;
 const status = (app: App) => app.store.state.animations.status ?? 'no status';
 
 function hash(root: string): string {
@@ -172,8 +257,15 @@ function hash(root: string): string {
   return h.digest('hex').slice(0, 16);
 }
 
-/** `talkc validate --json` on dir, with the talkc the sidecar reports: each diagnostic's
- *  severity and code when it exits 0 (no errors), else undefined. */
+/** The diagnostic keys that occur more often in after than in clean (a multiset difference). */
+function newDiagnostics(clean: readonly string[] | undefined, after: readonly string[] | undefined): string[] {
+  const count = (keys: readonly string[] | undefined, key: string) => keys?.filter((k) => k === key).length ?? 0;
+  return [...new Set(after)].filter((key) => count(after, key) > count(clean, key));
+}
+
+/** `talkc validate --json` on dir, with the talkc the sidecar reports: each diagnostic as
+ *  severity:code@beat (or @file) when it exits 0 (no errors), else undefined. Lines are left
+ *  out, since edits shift them. */
 async function validate(app: App, dir: string, log: string[]): Promise<string[] | undefined> {
   const client = app.sidecar.current?.client;
   if (!client) return undefined;
@@ -189,8 +281,8 @@ async function validate(app: App, dir: string, log: string[]): Promise<string[] 
 
 function diagnosticCodes(json: string): string[] | undefined {
   try {
-    const { diagnostics } = JSON.parse(json) as { diagnostics: { severity: string; code: string }[] };
-    return diagnostics.map((d) => `${d.severity}:${d.code}`);
+    const { diagnostics } = JSON.parse(json) as { diagnostics: { severity: string; code: string; beat?: string; file?: string }[] };
+    return diagnostics.map((d) => `${d.severity}:${d.code}@${d.beat ?? d.file ?? '-'}`);
   } catch {
     return undefined;
   }

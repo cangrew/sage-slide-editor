@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
+import { canvasObject } from '@sage/app-core/inspector-canvas';
 import { menuTemplate, type MenuHost } from '../src/main/menu.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import type { Command } from '../src/shared/commands.ts';
@@ -43,6 +44,17 @@ describe('animations menu', () => {
     expect(viewItem(host(initialState), 'Add Animation...', 'F&ormat')?.enabled).toBe(false);
   });
 
+  it('enables Format > Animation Painter only when the canvas can edit a selection', () => {
+    const painterItem = (canEdit: boolean) => {
+      const s = withTalk();
+      const h = host({ ...s, editing: { ...s.editing, canEdit, selection: canvasObject({ id: 'need1' }) } });
+      const format = menuTemplate(h, h.store.state).find((m) => m.label === 'F&ormat');
+      return (format?.submenu as MenuItemConstructorOptions[]).find((i) => i.label === 'Animation Painter');
+    };
+    expect(painterItem(true)?.enabled).toBe(true);
+    expect(painterItem(false)?.enabled).toBe(false);
+  });
+
   it('disables Show Animations without a talk', () => {
     expect(viewItem(host(initialState), 'Show Animations')?.enabled).toBe(false);
   });
@@ -52,6 +64,7 @@ describe('installAnimations', () => {
   function fakeApp(state: AppState): App {
     return {
       store: new Store(state), commands: new CommandRegistry(), window: null, talk: { addHooks: () => undefined },
+      watchKeys: () => undefined,
     } as unknown as App;
   }
 

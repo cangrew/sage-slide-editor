@@ -42,7 +42,7 @@ const card = (p: PresetSummary): PresetCardView => ({
   ...(p.made ? { made: p.made } : {}),
 });
 
-const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null } as const;
+const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null, painter: null } as const;
 
 /**
  * Fills the slice from presets.list, but only while an editable talk is open; a reply that a

@@ -2,7 +2,7 @@
 // selected on the canvas, with Add Animation. JS rows render through renderJsCue (E5.5).
 import { useState, type ReactNode } from 'react';
 import type { JsRow } from '@sage/app-core/animation-model';
-import { useAppState } from '../store.ts';
+import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
@@ -34,6 +34,7 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
       <Tabs value={mode} onChange={setMode} items={MODES} />
       <button type="button" className="anim-add" data-id="animations.add" disabled={!add || !s.editing.canEdit}
         title={add ? `Animate #${elementId} on ${ref}` : addBlocker(ref, hasUnnamed)} aria-expanded={picking} onClick={add}>Add Animation</button>
+      <PainterButton armed={!!s.animations.painter} disabled={!elementId || !s.editing.canEdit} />
       {picking && <PresetGallery beat={ref} elementId={elementId} onDone={() => setPicking(false)} />}
       {rows.length === 0
         ? <div className="placeholder">{emptyText(mode, ref, elementId, hasUnnamed)}</div>
@@ -47,6 +48,16 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
         )}
       {s.animations.status && <p className="anim-status" role="status">{s.animations.status}</p>}
     </div>
+  );
+}
+
+/** Click arms the Painter for one paint (or cancels it); double-click keeps it armed until Escape. */
+function PainterButton({ armed, disabled }: { armed: boolean; disabled: boolean }) {
+  return (
+    <button type="button" className="anim-painter" data-id="animations.painter" aria-pressed={armed} disabled={disabled && !armed}
+      title="Copy this element's animations to the next selection (double-click to keep painting)"
+      onClick={() => send(armed ? { type: 'anim.paintCancel' } : { type: 'anim.paintArm' })}
+      onDoubleClick={() => send({ type: 'anim.paintArm', sticky: true })}>Animation Painter</button>
   );
 }
 
