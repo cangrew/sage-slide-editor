@@ -17,6 +17,7 @@
   "devDependencies": {
     "@resvg/resvg-js": "2.6.2",
     "@sage/app-core": "workspace:*",
+    "@sage/core": "workspace:*",
     "@sage/sidecar": "workspace:*",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

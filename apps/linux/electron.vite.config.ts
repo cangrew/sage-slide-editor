@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 
-const BUNDLED = ['@sage/app-core', '@sage/sidecar'];
+const BUNDLED = ['@sage/app-core', '@sage/core', '@sage/sidecar'];
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({

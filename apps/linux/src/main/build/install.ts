@@ -22,6 +22,8 @@ export function installBuild(app: App): void {
     spine: () => app.editing.currentSpine,
     apply: (op) => app.editing.apply(op),
     known: () => knownPresets(app.store.state.animations.catalog),
+    // TODO(A9.5): pass `timingLocked` from the motion slice (lockFor). Until then nothing in main
+    // refuses build.timing for an element Claude's JS animates.
     element: (id) => {
       const client = app.sidecar.current?.client;
       return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
