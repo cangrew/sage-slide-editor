@@ -1431,6 +1431,19 @@ describe('draw-to-place tool mode', () => {
     await p.close();
   });
 
+  it('places into the scene of what shows under the press when every scene is opaque', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    await p.evaluate(() => document.querySelector('.stage')!.insertAdjacentHTML('afterbegin',
+      '<div class="scene" id="s2" style="position:absolute;inset:0"><div id="low" style="position:absolute;left:1100px;top:100px;width:300px;height:200px;background:#3c3"></div></div>'));
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]); // on #low in s2, below s1, which paints nothing there
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 700], [1300, 750]); // empty stage: the topmost scene
+    expect((await msgs(p)).map((m) => [m.type, m.root])).toEqual([['place', 's2'], ['place', 's1']]);
+    await p.close();
+  });
+
   it('posts a zero box for a draw that snaps one side to nothing', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, 'setTool', 'box');

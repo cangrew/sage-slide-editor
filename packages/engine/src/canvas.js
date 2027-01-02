@@ -2002,8 +2002,15 @@
     },
     tool() { return this.toolKind; },
 
-    /** The id of the topmost visible scene containing a stage point, else null. */
+    /**
+     * The id of the scene that holds what shows at a stage point (a talk may keep every scene
+     * opaque and fade their contents), else of the topmost visible scene containing it, else null.
+     */
     rootAt(p) {
+      const g = this.geom(), hit = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((e) => this.stage.contains(e) && e !== this.stage && this.visible(e) && this.paints(e) && e.closest('.scene[id]'));
+      const own = hit?.closest('.scene[id]');
+      if (own && this.visible(own)) return own.id;
       const scenes = [...this.stage.querySelectorAll('.scene[id]')].reverse();
       const inside = (s) => { const r = this.rectOf(s); return p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h; };
       return scenes.find((s) => this.visible(s) && inside(s))?.id ?? null;
