@@ -1,6 +1,6 @@
 // The Claude pane's side of the app (TalkWindowModel+Claude.swift) and the Materials tab's
 // model: claude.* notifications into the chat, the sidecar's app.ask / app.state / app.goto
-// requests, the canvas following the beat Claude last edited unless pinned, talk.json's
+// requests, reviewing and reverting Claude's last turn, the canvas following the beat Claude last edited unless pinned, talk.json's
 // materials (re-listed on open, rebuild and outside change) and the material preview.
 import { realpathSync } from 'node:fs';
 import { ClaudeChat, type ChatCommands } from '@sage/app-core/claude-chat';
@@ -8,6 +8,8 @@ import {
   claudeInterrupt, claudeReset, claudeSend, createAppRequestHandler, isModel,
   type AskDecision, type Effort,
 } from '@sage/app-core/claude-protocol';
+import { inverseForFiles, type EditResult, type Inverse } from '@sage/app-core/edit-protocol';
+import { EditSession } from '@sage/app-core/edit-session';
 import { loadMaterials } from '@sage/app-core/materials';
 import { jsonEqual, type JSONValue } from '@sage/app-core/json';
 import type { KeyValueStore } from '@sage/app-core/platform';
@@ -37,6 +39,8 @@ export interface ClaudeControllerOptions {
   seek: (t: number) => void;
   roots: FilmRoots;
   shell: MaterialsShell;
+  /** Applies a turn's inverse as one undoable step (EditSession.performRevert). */
+  revert: (inverse: Inverse) => Promise<EditResult>;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -114,6 +118,35 @@ export class ClaudeController implements TalkHooks {
   }
 
   setEffort(effort: Effort): void { this.chat.setEffort(effort); }
+
+  // --- the last turn --------------------------------------------------------------------
+
+  acceptTurn(turn: number): void { this.chat.accept(turn); }
+
+  /**
+   * Reverts `file` of the turn under review, or every file not reverted yet. Files the sidecar
+   * refuses (changed after the turn) are marked as conflicts and the others still revert.
+   */
+  async revertTurn(turn: number, file?: string): Promise<void> {
+    const t = this.chat.reviewTurn;
+    if (t?.turn.turn !== turn) throw new Error(`Turn ${turn} is not waiting for review.`);
+    if (file !== undefined && !t.turn.files.includes(file)) throw new Error(`${file} is not one of turn ${turn}'s files.`);
+    await this.revertFiles(turn, t.turn.inverse, file !== undefined ? [file] : t.turn.files.filter((f) => !t.reverted.includes(f)));
+  }
+
+  private async revertFiles(turn: number, inverse: Inverse, files: readonly string[]): Promise<void> {
+    if (files.length === 0) return;
+    try {
+      await this.opts.revert(inverseForFiles(inverse, files));
+      this.chat.markReverted(turn, files);
+    } catch (e) {
+      if (!EditSession.isConflict(e)) throw e;
+      const named = (EditSession.conflictFiles(e) ?? []).filter((f) => files.includes(f));
+      const refused = named.length > 0 ? named : files;
+      this.chat.markConflict(turn, refused);
+      await this.revertFiles(turn, inverse, files.filter((f) => !refused.includes(f)));
+    }
+  }
 
   /** Moves the canvas to the hold of a beat Claude edited (the rebuild then reloads it there). */
   private follow(beat: string): void {

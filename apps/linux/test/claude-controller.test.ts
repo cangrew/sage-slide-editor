@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { memoryStore } from '@sage/app-core/platform';
-import type { SidecarClient } from '@sage/app-core/sidecar-client';
+import { rpcFault, type SidecarClient } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
+import type { EditResult, Inverse } from '@sage/app-core/edit-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
@@ -37,11 +39,20 @@ function setup() {
   const seeks: number[] = [];
   const shell = { revealed: [] as string[], reveal(p: string) { this.revealed.push(p); }, open: async () => '' };
   const settings = memoryStore();
+  const reverts: Inverse[] = [];
+  /** Files the fake sidecar refuses to revert (they changed after the turn). */
+  const changedSince = new Set<string>();
+  const revert = async (inv: Inverse): Promise<EditResult> => {
+    const refused = Object.keys(inv.digests).filter((f) => changedSince.has(f));
+    if (refused.length > 0) throw rpcFault(ErrorCode.editConflict, 'changed', { files: refused });
+    reverts.push(inv);
+    return { inverse: { patches: [], digests: {} }, changed: Object.keys(inv.digests), ok: true, diagnostics: [] };
+  };
   const ctl = new ClaudeController({
-    store, settings, client: async () => client, roots: new FilmRoots(), shell,
+    store, settings, client: async () => client, roots: new FilmRoots(), shell, revert,
     seek: (t) => { seeks.push(t); store.patch('playback', { t }); },
   });
-  return { base, talk, store, calls, seeks, shell, settings, ctl };
+  return { base, talk, store, calls, seeks, shell, settings, ctl, reverts, changedSince };
 }
 
 describe('chat', () => {
@@ -89,6 +100,48 @@ describe('chat', () => {
     expect(seeks).toEqual([5]);
     expect(store.state.playback.selectedHold).toBe(1);
     expect(store.state.claude.lastEditedBeat).toBe('line.two');
+  });
+});
+
+describe('last turn', () => {
+  const patch = (file: string) => ({ file, range: [0, 1] as [number, number], newText: `old ${file}` });
+  const turn = {
+    turn: 3, files: ['scenes/a.html', 'talk.json'], beats: ['line.two'], elements: [{ id: 'eye', beat: 'line.two' }],
+    excluded: [{ file: 'assets/x.png', reason: 'binary' }],
+    inverse: { patches: [patch('scenes/a.html'), patch('talk.json')], digests: { 'scenes/a.html': 'a'.repeat(64), 'talk.json': 'b'.repeat(64) } },
+  };
+
+  test('a turn shows in the slice without its inverse and accept keeps it', () => {
+    const { ctl, store, reverts } = setup();
+    ctl.notification('claude.turn', turn);
+    expect(store.state.claude.lastTurn).toEqual({
+      turn: 3, status: 'review', files: turn.files, beats: turn.beats, elements: turn.elements, excluded: turn.excluded, reverted: [], conflicts: [],
+    });
+    ctl.acceptTurn(3);
+    expect(store.state.claude.lastTurn?.status).toBe('accepted');
+    expect(reverts).toEqual([]);
+  });
+
+  test('revert one file sends only its inverse, then revert all sends the rest', async () => {
+    const { ctl, store, reverts } = setup();
+    ctl.notification('claude.turn', turn);
+    await ctl.revertTurn(3, 'talk.json');
+    expect(reverts.map((r) => Object.keys(r.digests))).toEqual([['talk.json']]);
+    expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: ['talk.json'] });
+    await ctl.revertTurn(3);
+    expect(reverts.map((r) => r.patches.map((p) => p.file))).toEqual([['talk.json'], ['scenes/a.html']]);
+    expect(store.state.claude.lastTurn).toMatchObject({ status: 'reverted', reverted: ['talk.json', 'scenes/a.html'] });
+    await expect(ctl.revertTurn(3)).rejects.toThrow(/not waiting for review/);
+  });
+
+  test('a file changed since the turn is a conflict and the others still revert', async () => {
+    const { ctl, store, reverts, changedSince } = setup();
+    changedSince.add('scenes/a.html');
+    ctl.notification('claude.turn', turn);
+    await ctl.revertTurn(3);
+    expect(reverts.map((r) => Object.keys(r.digests))).toEqual([['talk.json']]);
+    expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: ['talk.json'], conflicts: ['scenes/a.html'] });
+    await expect(ctl.revertTurn(3, 'beats/none.js')).rejects.toThrow(/not one of turn 3/);
   });
 });
 
