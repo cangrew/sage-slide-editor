@@ -173,9 +173,19 @@ describe('EditSession', () => {
     expect(await s.externalChange(['talk.json', 'scenes/c5.html'], ['talk.json'])).toBe(1);
     expect(titles(s.undoStack)).toStrictEqual(['Set Hold']);
     expect(s.redoStack).toHaveLength(0);
-    // a rebasable path listed without being in paths changes nothing; no paths still clears
+    // no paths still clears, whatever is rebasable
     expect(await s.externalChange(undefined, ['talk.json'])).toBe(1);
     expect(s.canUndo).toBe(false);
+  });
+
+  it('a rebasable path that is not in paths changes nothing', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html' };
+    const s = new EditSession(fake);
+    await s.perform(setHold(1));
+    await s.perform(setNotes('x'));
+    expect(await s.externalChange(['scenes/c5.html'], ['talk.json'])).toBe(0);
+    expect(titles(s.undoStack)).toStrictEqual(['Set Hold', 'Edit Notes']);
   });
 
   it('keeps only the topmost entry per stack for a rebasable path: the log rebases one step', async () => {

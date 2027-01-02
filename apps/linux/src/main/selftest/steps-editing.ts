@@ -294,6 +294,7 @@ async function rebasableKept(e: Editing, ctx: SelfTestContext, copy: string, log
     `edit: the unlogged write's undo was refused by a conflict and pruned (undo ${r ? 'applied' : 'refused'}, pruned ${pruned}, ${e.edits.undoStack.length} entries left, '${error}') and talk.json kept Claude's bytes (${claudeKept})`);
   const rebuilt = await waitFor(10, () => e.film.readyCount > readyBefore && !e.edits.state.busy); // the watcher's change rebuild lands before the copy goes
   log.push(`rebasable: kept ${kept}, undo ${r ? 'applied' : 'refused'}, conflict ${conflicted}, claude's bytes ${claudeKept}, rebuilt ${rebuilt}`);
+  ctx.check(rebuilt, 'edit: the change rebuild after Claude\'s write landed before the copy is torn down');
 }
 
 /** talk.json with 'Claude: ' put at the start of beat twotests' notes, or undefined without them. */
