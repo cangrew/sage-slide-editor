@@ -64,8 +64,8 @@
 // Space is never taken from the engine unless the caret is in text.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
 // the host to delete the selected object, and preview(key, calls, {loop}) plays LoweredCall
-// anim calls on one element without touching the film (fill none: stopPreview, a press or a key
-// ends it, and the element shows its own style again).
+// anim calls on one element without touching the film (fill backwards, so a delay shows the first
+// keyframe: stopPreview, a press or a key ends it, and the element shows its own style again).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -77,9 +77,9 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
-  const ANGLE = /^(?:z\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
+  const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
   const DEG = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
-  /** A z rotation in deg (NaN when it is not a plain angle). */
+  /** A z rotation in deg (NaN for any other axis or form, which then plays absolute). */
   const degrees = (v) => { const m = ANGLE.exec(String(v).trim()); return m ? m[1] * DEG[m[2]] : NaN; };
   /** A scale value as numbers ([] when unset, none, or not plain numbers). */
   const scales = (v) => {
@@ -95,8 +95,9 @@
    */
   const REL = {
     opacity: (v, st) => {
+      if (typeof v !== 'number') return v; // as the runtime's scaleKf
       const o = parseFloat(st.opacity) / (String(st.opacity).trim().endsWith('%') ? 100 : 1);
-      return +v * (Number.isFinite(o) ? o : 1);
+      return v * (Number.isFinite(o) ? o : 1);
     },
     rotate: (v, st) => {
       const a = degrees(st.rotate), b = degrees(v);
@@ -603,7 +604,7 @@
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
-      if (!this.suspended && !this._selecting) this.reportRect(el);
+      if (!this.suspended && !this.previewing && !this._selecting) this.reportRect(el);
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -1020,15 +1021,15 @@
 
     /**
      * Plays LoweredCall anim calls on the element `key` names (opts.build only, while paused):
-     * el.animate with fill none, so the film's time and the element's style are untouched.
+     * el.animate with fill backwards, so the film's time and the element's style are untouched.
      * A call's sub picks descendants, staggered. loop replays the whole set. True when started.
      */
     preview(key, calls, { loop = false } = {}) {
-      if (!this.on || !this.opts.build || this.suspended) return false;
+      // never while text is edited (committing it would write the talk files) or mid-drag
+      if (!this.on || !this.opts.build || this.suspended || this.editing || this.drag) return false;
       this.stopPreview();
       const el = this.el(key);
       if (!el || !Array.isArray(calls)) return false;
-      this.leaveText();
       const anims = [];
       try {
         for (const c of calls) if (c?.fn === 'anim' && Array.isArray(c.kf)) anims.push(...this.previewCall(el, c));
@@ -1039,7 +1040,6 @@
       if (!anims.length) return false;
       const p = { el, anims, loop: !!loop };
       this.previewing = p;
-      this.drag = null;
       this.setHover(null);
       this.update();
       this.post({ type: 'preview', state: 'playing' });
@@ -1049,12 +1049,15 @@
 
     /** One call's animations: its targets, with rel applied against each target's inline style. */
     previewCall(el, call) {
-      const targets = call.sub ? [...el.querySelectorAll(':scope' + call.sub)] : [el];
-      const rel = new Set(call.rel ?? []);
+      // as sel + sub at runtime: a sub with no leading combinator compounds on el itself
+      const targets = call.sub ? [...el.parentElement.querySelectorAll(':scope > *' + call.sub)].filter((t) => el.contains(t)) : [el];
+      // opacity is relative only for entrances and emphasis, as the runtime's isScaled
+      const scaled = call.kind === 'entrance' || call.kind === 'emphasis';
+      const rel = new Set((call.rel ?? []).filter((p) => p !== 'opacity' || scaled));
       return targets.map((t, i) => t.animate(call.kf.map((k) => this.relKeyframe(k, rel, t.style)), {
         duration: Math.max(1, (+call.dur || 0) * 1000),
         delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
-        fill: 'none',
+        fill: 'backwards',
         easing: Object.hasOwn(EASE, call.ease ?? 'out') ? EASE[call.ease ?? 'out'] : call.ease,
       }));
     },
