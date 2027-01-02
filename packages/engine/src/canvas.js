@@ -55,7 +55,9 @@
 // Chrome: a 1 px outline with small square handles (larger invisible hit zones); a lighter
 // outline shows what a click would select. Dragging and resizing show a size/position HUD.
 // Snapping (hold Cmd to disable): only to smart guides, the other visible objects' edges and
-// centres and the stage's, within 5 screen px; there is no grid. Shift-drag keeps to one axis;
+// centres and the stage's, within 5 screen px; there is no grid. A move also snaps to equal
+// spacing: the gap between two neighbours in its row or column, or the middle between them, with
+// pink .sc-gap markers over the equal gaps. Shift-drag keeps to one axis;
 // Shift on a corner keeps the aspect ratio (images always do); Option resizes about the centre.
 // Clicks: a click on empty stage deselects. Keys while something is selected: arrows
 // nudge 1 px (Shift: 10 px), Enter edits its text (all selected), typing a character starts
@@ -617,6 +619,7 @@
         .sage-canvas-overlay .sc-gx, .sage-canvas-overlay .sc-gy { position:absolute; display:none; background:#ffb400; }
         .sage-canvas-overlay .sc-gx { top:0; height:${H}px; width:var(--sc-px); margin-left:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
+        .sage-canvas-overlay .sc-gap { position:absolute; display:none; box-sizing:border-box; min-width:var(--sc-px); min-height:var(--sc-px); background:#ff2d78; }
         .sage-canvas-overlay .sc-hud { position:absolute; display:none; white-space:pre; font:500 calc(var(--sc-px) * 11)/1.2 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric:tabular-nums; color:#fff; background:rgba(28,28,30,0.86); padding:calc(var(--sc-px) * 3) calc(var(--sc-px) * 6); border-radius:calc(var(--sc-px) * 4); }
         .film.sage-canvas-on .stage [contenteditable] { outline: none; cursor: text; user-select: text; -webkit-user-select: text; caret-color: #0a84ff; }
         .film.sage-canvas-on .stage { cursor: default; }`;
@@ -723,28 +726,72 @@
       if (rect) this.post({ type: 'rect', id: this.sel, rect });
     },
 
-    guides(gx, gy) {
+    /** Shows the guide lines at gx/gy (null hides one) and the equal-gap markers (rects in stage px). */
+    guides(gx, gy, gaps = []) {
       const x = this.overlay?.querySelector('.sc-gx'), y = this.overlay?.querySelector('.sc-gy');
       if (!x || !y) return;
+      this.placeGaps(gaps);
       x.style.display = gx == null ? 'none' : 'block';
       y.style.display = gy == null ? 'none' : 'block';
       if (gx != null) x.style.left = `${gx}px`;
       if (gy != null) y.style.top = `${gy}px`;
     },
 
+    /** Draws the equal-gap markers from a pool of .sc-gap nodes; the rest hide. */
+    placeGaps(rects) {
+      const o = this.overlay, pool = [...o.querySelectorAll('.sc-gap')];
+      const added = rects.slice(pool.length).map(() => {
+        const n = document.createElement('div');
+        n.className = 'sc-gap';
+        o.querySelector('.sc-hud').before(n);
+        return n;
+      });
+      [...pool, ...added].forEach((n, i) => (rects[i] ? this.placeRect(n, rects[i]) : (n.style.display = 'none')));
+    },
+
     // --- snapping --------------------------------------------------------------------------
 
     /** Snap lines (stage px) from the stage and every other visible object; exclude: an element or a Set of them. */
     targets(exclude) {
-      const xs = [0, W / 2, W], ys = [0, H / 2, H];
+      const xs = [0, W / 2, W], ys = [0, H / 2, H], rects = [];
       const ex = exclude instanceof Set ? [...exclude] : [exclude];
       for (const o of this.objects()) {
         if (ex.some((e) => o === e || o.contains(e) || e.contains(o))) continue;
         const r = this.rectOf(o);
+        rects.push(r);
         xs.push(r.x, r.x + r.w / 2, r.x + r.w);
         ys.push(r.y, r.y + r.h / 2, r.y + r.h);
       }
-      return { xs, ys };
+      return { xs, ys, rects };
+    },
+    /**
+     * Equal-spacing spots on axis 'x' or 'y' for a box of size len spanning lo..hi across it:
+     * [{at, marks: [[from, to], ...]}] from each pair of neighbours in that row (or column),
+     * after the second or before the first at their gap, or centred between them.
+     */
+    gapSpots(rects, a, lo, hi, len) {
+      const [p, s, q, t] = a === 'x' ? ['x', 'w', 'y', 'h'] : ['y', 'h', 'x', 'w'];
+      const row = rects.filter((r) => r[q] < hi && r[q] + r[t] > lo).sort((u, v) => u[p] - v[p]);
+      const clear = (at) => !row.some((r) => r[p] < at + len && r[p] + r[s] > at);
+      const spots = [];
+      for (let i = 1; i < row.length; i++) {
+        const l = row[i - 1], r = row[i], a0 = l[p] + l[s], b0 = r[p], g = b0 - a0, end = r[p] + r[s];
+        if (g < 0) continue;
+        spots.push({ at: end + g, marks: [[a0, b0], [end, end + g]] });
+        spots.push({ at: l[p] - g - len, marks: [[l[p] - g, l[p]], [a0, b0]] });
+        const m = (g - len) / 2;
+        if (m > 0) spots.push({ at: a0 + m, marks: [[a0, a0 + m], [b0 - m, b0]] });
+      }
+      return spots.filter((sp) => clear(sp.at));
+    },
+    /** The snap for a box at pos (size len) on one axis: a guide line or an equal gap, the nearer. */
+    snapAxis(pos, len, lines, spots) {
+      const line = this.nearest([pos, pos + len / 2, pos + len], lines);
+      const gap = this.nearest([pos], spots.map((sp) => sp.at));
+      if (gap && (!line || Math.abs(gap.d) < Math.abs(line.d))) {
+        return { d: gap.d, line: null, marks: spots.find((sp) => sp.at === gap.line).marks };
+      }
+      return line && { ...line, marks: [] };
     },
     /** The snap distance in stage px (opts.snap is screen px). */
     snapDist() { return this.opts.snap / this.geom().k; },
@@ -896,15 +943,22 @@
     snapMove(d, dx, dy, { snap = true, shift = false } = {}) {
       const R = d.rect;
       if (shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
-      let gx = null, gy = null;
+      let gx = null, gy = null, sx = null, sy = null;
       if (snap) {
         const t = this.targets(d.members ? new Set(d.members.map((m) => m.el)) : d.el);
-        const sx = shift && !dx ? null : this.nearest([R.x + dx, R.x + dx + R.w / 2, R.x + dx + R.w], t.xs);
-        const sy = shift && !dy ? null : this.nearest([R.y + dy, R.y + dy + R.h / 2, R.y + dy + R.h], t.ys);
+        const x0 = R.x + dx, y0 = R.y + dy;
+        sx = shift && !dx ? null : this.snapAxis(x0, R.w, t.xs, this.gapSpots(t.rects, 'x', y0, y0 + R.h, R.w));
+        sy = shift && !dy ? null : this.snapAxis(y0, R.h, t.ys, this.gapSpots(t.rects, 'y', x0, x0 + R.w, R.h));
         if (sx) { dx += sx.d; gx = sx.line; }
         if (sy) { dy += sy.d; gy = sy.line; }
       }
-      this.guides(gx, gy);
+      // the markers run across the moved box's middle
+      const cy = R.y + dy + R.h / 2, cx = R.x + dx + R.w / 2;
+      const gaps = [
+        ...(sx?.marks ?? []).map(([a, b]) => ({ x: a, y: cy, w: b - a, h: 0 })),
+        ...(sy?.marks ?? []).map(([a, b]) => ({ x: cx, y: a, w: 0, h: b - a })),
+      ];
+      this.guides(gx, gy, gaps);
       return { dx, dy };
     },
 
