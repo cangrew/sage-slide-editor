@@ -27,11 +27,13 @@ export type ChapterProps = W.EditOps['setChapter']['props'];
 export type AttrValue = W.EditOps['setAttr']['value'];
 /** reorderElement's target: a direction, or the sibling index to take. */
 export type StackTo = W.StackTo;
+/** setSvgAttrs' value: a number, a string, or removal (null). */
+export type SvgAttrValue = W.EditOps['setSvgAttrs']['attrs'][string];
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
   'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'groupElements', 'ungroupElement', 'batch',
 ];
 
@@ -97,6 +99,7 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setArrow', z.object({
     id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
   })),
+  op('setSvgAttrs', z.object({ id: str, attrs: z.record(str, z.union([z.number(), str, z.null()])).refine((a) => Object.keys(a).length > 0, 'attrs is empty'), scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -218,13 +221,24 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement) edits or creates, an id or an address; pasteElement's new id. */
+/** The element an element op (setText, setStyle, setAttr, setSvgAttrs, setArrow, deleteElement, reorderElement, insertElement) edits or creates, an id or an address; pasteElement's new id. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' || e.op === 'insertElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setSvgAttrs' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' || e.op === 'insertElement' ? e.args.id : undefined;
+}
+
+const SVG_RESIZE = ['width', 'height', 'r', 'rx', 'ry'];
+const SVG_MOVE = ['x', 'y', 'cx', 'cy', 'x1', 'y1', 'x2', 'y2', 'transform'];
+
+/** The undo menu's name for an SVG attribute change. It looks only at key names (Swift: svgAttrsTitle), so a
+ *  merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape. */
+export function svgAttrsTitle(attrs: Readonly<Record<string, SvgAttrValue>>): string {
+  if (SVG_RESIZE.some((k) => k in attrs)) return 'Resize';
+  if (SVG_MOVE.some((k) => k in attrs)) return 'Move';
+  return 'Edit Shape';
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setSvgAttrs: 'Edit Shape', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
   setPreset: 'Animation Preset', stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
   deleteCue: 'Delete Animation', insertCue: 'Add Animation', pasteElement: 'Paste', insertElement: 'Insert', groupElements: 'Group', ungroupElement: 'Ungroup',
@@ -242,6 +256,7 @@ export function editOpTitle(e: EditOp): string {
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
   if (e.op === 'batch') return e.args.title;
   if (e.op === 'setCue' && isRetime(e.args.set)) return 'Retime Animation';
+  if (e.op === 'setSvgAttrs') return svgAttrsTitle(e.args.attrs);
   return TITLES[e.op];
 }
 

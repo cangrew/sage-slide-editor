@@ -52,7 +52,7 @@ describe('talk.edit on a temp copy', () => {
   }, 60_000);
   afterAll(async () => { await s.close(); t.cleanup(); });
 
-  const cases: { name: string; p: EditParams; check: (r: EditResult, root: string) => void }[] = [
+  const cases: { name: string; p: EditParams; check: (r: EditResult, root: string) => void; assigned?: string }[] = [
     { name: 'setText', p: { op: 'setText', args: { id: 't-g', html: 'How far <b>are</b> we?' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('>How far <b>are</b> we?</h1>') },
     { name: 'setStyle', p: { op: 'setStyle', args: { id: 'c1-bench', style: { top: 870, height: 150, fontSize: 30 } } },
@@ -60,11 +60,19 @@ describe('talk.edit on a temp copy', () => {
     { name: 'setStyle (text)', p: { op: 'setStyle', args: { id: 't-g', style: { color: '#ff2d78', textAlign: 'center', fontWeight: 700, fontStyle: 'italic', textDecoration: 'underline', fontFamily: '"Inter Tight", sans-serif' } } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('style="margin-top:8px;font-size:104px;color:#ff2d78;text-align:center;font-weight:700;font-style:italic;text-decoration:underline;font-family:&quot;Inter Tight&quot;, sans-serif"') },
     { name: 'setText (an element without an id)', p: { op: 'setText', args: { id: 'c1-bench>p.sub:1', html: 'Unit tests set the bar.' } },
-      check: (_r, root) => { expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('<p id="c1-bench-sub" class="sub" style="margin-top:10px;font-size:34px">Unit tests set the bar.</p>'); } },
+      check: (_r, root) => { expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('<p id="c1-bench-sub" class="sub" style="margin-top:10px;font-size:34px">Unit tests set the bar.</p>'); }, assigned: 'c1-bench-sub' },
     { name: 'setAttr', p: { op: 'setAttr', args: { id: 'c1-eye', name: 'title', value: 'APR' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('id="c1-eye" data-a style="position:absolute;left:120px;top:110px" title="APR"') },
     { name: 'insertElement', p: { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-note', box: { x: 100, y: 200, w: 300, h: 80 }, made: 'claude' } },
       check: (r, root) => { expect(r.changed).toEqual(['scenes/tools.html']); expect(fs.readFileSync(path.join(root, 'scenes/tools.html'), 'utf8')).toContain('<div class="x-box" id="c5-note" data-a data-made="claude" style="position:absolute;left:100px;top:200px;width:300px;height:80px;'); } },
+    { name: 'setAttr (an SVG element without an id)', p: { op: 'setAttr', args: { id: 'need1>svg>rect:2', name: 'fill', value: '#ffd60a' } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="14" y="6" width="78" height="64" rx="8" fill="#ffd60a" stroke="#1d1d1f" stroke-width="3"/>'),
+      assigned: 'need1-rect' },
+    { name: 'setSvgAttrs (x and y on an address)', p: { op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: { x: 20, y: 7.5 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="20" y="7.5" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/>'),
+      assigned: 'need1-rect' },
+    { name: 'setSvgAttrs (nl1 stroke)', p: { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<path id="nl1" d="M 905 500 L 650 420" stroke="#d93b2b" stroke-width="4"/>') },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },
@@ -99,14 +107,14 @@ describe('talk.edit on a temp copy', () => {
       } },
   ];
 
-  it.each(cases)('$name: writes as the app, rebuilds, and the inverse restores every byte', async ({ p, check }) => {
+  it.each(cases)('$name: writes as the app, rebuilds, and the inverse restores every byte', async ({ p, check, assigned }) => {
     await quiet([changed, built]); // nothing from an earlier case may still be in flight
     const before = SOURCES(t.root);
     const nChanged = changed.length, nBuilt = built.length;
     const r = await s.edit(p);
     expect(editResultCheckers['talk.edit'](r)).toEqual([]);
     if (p.op === 'stretchBeat') expect(r.stretch?.stretched).toBeGreaterThan(3);
-    expect(r.assigned).toBe(p.op === 'setText' && p.args.id.includes('>') ? 'c1-bench-sub' : undefined); // only the edit names it, not a redo
+    expect(r.assigned).toBe(assigned); // only the edit names it, not a redo
     expect(r.ok).toBe(true);
     expect(r.changed.length).toBeGreaterThan(0);
     for (const f of r.changed) expect(r.inverse.digests[f]).toBe(sha256(fs.readFileSync(path.join(t.root, f))));

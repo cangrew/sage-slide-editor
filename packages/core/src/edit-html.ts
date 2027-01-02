@@ -14,7 +14,7 @@ function indexById(scene: SourceFile, els: readonly SceneElement[], id: string):
   return found[0]!;
 }
 
-function byId(scene: SourceFile, id: string): SceneElement {
+export function byId(scene: SourceFile, id: string): SceneElement {
   const els = sceneElements(scene.text);
   return els[indexById(scene, els, id)]!;
 }
@@ -282,10 +282,15 @@ function checkSafeAttr(name: string, value: string | true | null) {
  * 'unsafe-attr' for event handlers, srcdoc and script URLs (checkSafeAttr).
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
-  if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
   checkSafeAttr(name, value);
-  const el = byId(scene, id), text = scene.text;
-  if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
+  return attrEdit(scene, byId(scene, id), name, value);
+}
+
+/** setAttr on an element already found (by id, or by address for setSvgAttrs). */
+export function attrEdit(scene: SourceFile, el: SceneElement, name: string, value: string | true | null): Edit {
+  if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
+  const text = scene.text;
+  if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${el.id ?? el.tag} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
   if (loc) {
     if (value === null) {
@@ -476,16 +481,21 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     if (k === 'borderStyle' && v != null && !BORDER_STYLES.has(v as string)) throw new EditError('bad-style', `borderStyle: ${JSON.stringify(v)} is not solid, dashed, dotted or none`);
     checkStyleRange(k, v);
   }
-  const el = byId(scene, id), text = scene.text;
+  return styleEdit(scene, byId(scene, id), props as Record<string, number | string | null | undefined>);
+}
+
+/** Patches an element's inline style (see patchStyle); the props are not checked here. */
+export function styleEdit(scene: SourceFile, el: SceneElement, props: Readonly<Record<string, number | string | null | undefined>>): Edit {
+  const text = scene.text;
   const loc = el.loc.attrs?.style;
   const vr = loc ? attrValueRange(text, loc) : null;
   if (loc && vr) {
-    const next = patchStyle(text.slice(vr.start, vr.end), props as Record<string, number | string | null | undefined>);
+    const next = patchStyle(text.slice(vr.start, vr.end), props);
     if (!vr.quote) return edit(scene, [vr.start, vr.end], `"${next.split('"').join('&quot;')}"`);
     // `next` is raw attribute text (entities kept as written): escape only the quote.
     return edit(scene, [vr.start, vr.end], next.split(vr.quote).join(vr.quote === "'" ? "&#39;" : "&quot;"));
   }
-  const next = patchStyle('', props as Record<string, number | string | null | undefined>);
+  const next = patchStyle('', props);
   if (!next) return makeEdit({ [scene.path]: text }, []);
   if (loc) return edit(scene, [loc.startOffset, loc.endOffset], `style="${escAttr(next, '"')}"`);
   const at = insertPoint(text, el);
@@ -564,6 +574,9 @@ function checkArrowResult(slice: string, at: number, patches: readonly Patch[], 
 // the first class when it is a plain name (letters, digits, `_`, `-`), and `:n` when it is the
 // n-th (0-based, n > 0) sibling with that tag and class. `>` cannot appear in the ids the app
 // writes, so an id containing it is an address. canvas.js computes the same addresses.
+// Steps are always lowercase; a step matches a tag case-insensitively, so `foreignobject` and
+// `lineargradient` name the camelCase SVG elements parse5 reports as foreignObject and
+// linearGradient (and the browser as the same, before canvas.js lowercases them).
 
 export interface AddressStep { tag: string; cls: string; n: number }
 
@@ -605,7 +618,7 @@ export function resolveAddress(scene: SourceFile, address: string): { el: SceneE
   const key = ['#' + a.base];
   for (const s of a.steps) {
     const kids = els.flatMap((e, i) => (e.parent === cur ? [i] : []));
-    const same = kids.filter((i) => els[i]!.tag === s.tag && stepClass(els[i]!.attrs.get('class')) === s.cls);
+    const same = kids.filter((i) => els[i]!.tag.toLowerCase() === s.tag && stepClass(els[i]!.attrs.get('class')) === s.cls);
     const next = same[s.n];
     if (next === undefined) {
       throw new EditError('stale-path', `${address} is not in ${scene.path} (the film may have generated it, or the source changed); give it an id in the scene to edit it`);

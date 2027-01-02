@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat, ungroupElement,
+  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setSvgAttrs, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { guardMotionTargets } from './edit-guards.ts';
@@ -99,8 +99,8 @@ function guardRuntimeText(keys: readonly string[], id: string, html: string, key
 export type RuntimeGuard = (id: string, html: string, key?: string) => void;
 const guardNow = (talk: LoadedTalk): RuntimeGuard => (id, html, key) => guardRuntimeText(runtimeTextKeys(talk), id, html, key);
 
-type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'deleteElement' | 'reorderElement' }>;
-const ELEMENT_OPS: ReadonlySet<string> = new Set(['setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement']);
+type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'setSvgAttrs' | 'deleteElement' | 'reorderElement' }>;
+const ELEMENT_OPS: ReadonlySet<string> = new Set(['setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'deleteElement', 'reorderElement']);
 
 /** The element an element op names (an id or an address), or undefined for other ops. */
 const elementOp = (p: EditParams): ElementParams | undefined => (ELEMENT_OPS.has(p.op) ? (p as ElementParams) : undefined);
@@ -125,6 +125,7 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
     case 'setAttr': op = setAttr(r.scene, r.id, p.args.name, p.args.value); break;
     case 'deleteElement': op = deleteElement(r.scene, r.id); break;
     case 'reorderElement': op = reorderElement(r.scene, r.id, p.args.to); break;
+    case 'setSvgAttrs': op = setSvgAttrs(r.scene, r.id, p.args.attrs); break;
   }
   if (p.op === 'reorderElement' && !op.patches.length) return makeEdit({ [scene.path]: scene.text }, []); // already there: no id written
   const next = applyPatches(r.scene.text, op.patches, scene.path);
@@ -184,6 +185,7 @@ export function computeEdit(
         const { id, scene, ...props } = p.args;
         return setArrow(sceneFor(talk, id, scene), id, props);
       }
+      case 'setSvgAttrs': return setSvgAttrs(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.attrs);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);

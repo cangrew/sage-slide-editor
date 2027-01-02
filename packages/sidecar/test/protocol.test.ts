@@ -83,6 +83,9 @@ describe('editing fixtures', () => {
       expect(check({ op: 'setStyle', args: { id: 'x', style } })).toHaveLength(1);
     }
     expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: '0.25', zIndex: 'var(--z)' } } })).toEqual([]);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: 1, stroke: '#000', fill: null } } })).toEqual([]);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: Infinity } } })).toHaveLength(1);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: {} } })).toHaveLength(1);
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
     expect(check({ op: 'reorderElement', args: { id: 'x', to: 'top' } })).toEqual(['params.args.to: expected front, back, forward, backward or {index}']);
