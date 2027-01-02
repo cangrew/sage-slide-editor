@@ -13,6 +13,7 @@ import type {
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
 import type { Themer } from '../themes/index.ts';
+import type { LibraryScope, PresetEntry, PresetLibrary } from '../presets/library.ts';
 import { RpcError } from '../protocol.ts';
 
 export interface ToolContext {
@@ -21,11 +22,13 @@ export interface ToolContext {
   build(): Promise<BuildResult>;
   materials(): Materials;
   /** talk.json's chapters (ids and beat ids), for placing a new beat. */
-  spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[] }>;
+  spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[]; presets?: unknown }>;
   /** The sidecar's talk.edit, writing as Claude. Absent: the spine tools report an error. */
   edit?(p: EditParams): Promise<EditResult>;
   /** Themes and fonts; absent: the theme tools report an error. */
   themer?: Themer;
+  /** Built-in, talk and library presets (reads only); absent: the preset tools report an error. */
+  presets?: Pick<PresetLibrary, 'list' | 'get'>;
   app: {
     state(): Promise<AppStateResult>;
     goto(p: AppGotoParams): Promise<AppGotoResult>;
@@ -215,6 +218,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
       },
     },
     ...themeTools(ctx),
+    ...presetTools(ctx),
     {
       name: 'talk_materials',
       description: 'The paper materials attached to this talk (talk.json "materials"): resolved paths and a short inventory of each folder.',
@@ -317,6 +321,51 @@ function themeTools(ctx: ToolContext): TalkTool[] {
           ...(Array.isArray(args.styles) ? { styles: args.styles as ('normal' | 'italic')[] } : {}),
         }, 'claude');
         return [`Embedded ${r.family}: ${r.files.join(', ')}.`, `Use font-family: ${r.fontFamily};`, r.edit.ok ? 'The talk rebuilt.' : 'The rebuild failed.'].join('\n');
+      }),
+    },
+  ];
+}
+
+// --- Presets (talk_preset_list, talk_preset_get) ---------------------------------------------
+
+const SCOPES = ['builtin', 'talk', 'library'] as const satisfies readonly LibraryScope[];
+/** Without a scope, get looks where a talk's own choice wins: the talk, the library, built-in. */
+const GET_ORDER: readonly LibraryScope[] = ['talk', 'library', 'builtin'];
+
+const presetLine = (e: PresetEntry) =>
+  `${e.id}\t${e.scope}\t${e.doc.name}\t${e.doc.category}\t${r3(e.doc.dur)} s\t${e.doc.made === 'claude' ? 'made by Claude' : e.doc.description ?? ''}`;
+
+function presetTools(ctx: ToolContext): TalkTool[] {
+  const run = (fn: (lib: Pick<PresetLibrary, 'list' | 'get'>, talkRaw: unknown, args: Record<string, unknown>) => ToolResult) => async (args: Record<string, unknown>) => {
+    if (!ctx.presets) return text('Presets are not available here.', true);
+    const talkRaw = ctx.spine ? (await ctx.spine()).presets : undefined;
+    return fn(ctx.presets, talkRaw, args);
+  };
+  const scope = z.enum(SCOPES).optional();
+  return [
+    {
+      name: 'talk_preset_list',
+      description: 'The animation presets the picker offers: built-in, this talk\'s (talk.json "presets") and the user\'s library. Columns: id, scope, name, category, duration, description. An id can exist in more than one scope. Give scope to list one.',
+      shape: { scope: scope.describe('Only this scope: builtin, talk or library') },
+      handler: run((lib, talkRaw, args) => {
+        const { entries, problems, notes } = lib.list(talkRaw);
+        const shown = entries.filter((e) => !args.scope || e.scope === args.scope);
+        const lines = ['id\tscope\tname\tcategory\tdur\tdescription', ...shown.map(presetLine)];
+        if (problems.length) lines.push('', `Problems in talk.json presets (${problems.length}):`, ...problems.slice(0, 10));
+        if (notes.length) lines.push('', `Library notes (${notes.length}):`, ...notes.slice(0, 10));
+        return text(lines.join('\n'));
+      }),
+    },
+    {
+      name: 'talk_preset_get',
+      description: 'One preset\'s full sage-preset/1 document (params, calls, keyframes), by id. Give scope when the id is in more than one; without it the talk\'s wins, then the library\'s, then the built-in.',
+      shape: { id: z.string().describe('Preset id, as talk_preset_list shows it'), scope: scope.describe('builtin, talk or library') },
+      handler: run((lib, talkRaw, args) => {
+        const id = String(args.id ?? '').trim();
+        const want = typeof args.scope === 'string' ? args.scope as LibraryScope : undefined;
+        const hit = (want ? [want] : GET_ORDER).map((sc) => lib.get(id, sc, talkRaw)).find((e) => e);
+        if (!hit) return text(`no ${want ? `${want} ` : ''}preset "${id}". Call talk_preset_list for the list.`, true);
+        return text(`${hit.id} (${hit.scope})\n${JSON.stringify(hit.doc, null, 2)}`);
       }),
     },
   ];
