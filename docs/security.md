@@ -8,7 +8,7 @@ mitigation in the code, and the test that pins it. `security.test.ts` is
 copy of `fixtures/issta26`. Later reviews add their own sections (B11.1, C4.12, D9.1, F8.1);
 A11.2 signs off the release.
 
-Signed off against the code for A11.1 (#233).
+Signed off against the code for A11.1 (#233); the Diagram section for C4.12 (#366).
 
 ## assets.add
 
@@ -112,6 +112,28 @@ a string that ended the string, a line or the `</script>` block would do the sam
 | A value of an unexpected type on the wire (object, array, non-finite number) | `EDIT_ARGS`: setCue `set.opts` values are number, string, boolean or null (null removes the key); insertCue `cue.opts` values are number, string or boolean; `t` and `dur` finite numbers | protocol.test.ts "check setCue keys and set values", "check insertCue methods and option values" |
 | An op writes a method that is not an authoring call (a `B.lib` helper, a prototype name) | insertCue's `cue.method` must be a CUE_OPTIONS method in `EDIT_ARGS` and in core `methodAllowed`; setCue's `method` may only swap within EFFECT_FAMILIES; deleteCue writes nothing, it only removes a located statement (`cue-locked`, `cue-not-statement`) | protocol.test.ts "check insertCue methods and option values"; cueedit.test.ts "refuses a method outside CUE_OPTIONS, an unknown option key and a non-literal value"; sidecar edit.test.ts "reports core errors as EditFailed with the core code" |
 | A stale key rewrites or removes the wrong call | setCue and deleteCue take a CueKey whose `text` must match the call (`cue-stale`) | cueedit.test.ts "refuses a stale text guard with cue-stale and an unknown key with cue-not-found" |
+
+## Diagram
+
+Source: `setSvgAttrs`, `insertSvgElement` and `deleteSvgParts` in `packages/core/src/edit-svg.ts`;
+`parseCanvasMessage` in `packages/app-core/src/inspector-canvas.ts`; C2.1, C2.3, C4.1, C4.10.
+Tests: core `edit-svg-security.test.ts` and app-core `inspector-security.test.ts`; each core case
+checks its EditError code, and sidecar `edit.test.ts` "reports core errors" checks a refused op
+leaves the scene file's bytes unchanged. The text and connect caps are
+reviewed with their parsers (C3.2, C5.8), the nodes and convert caps in A11.2.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A diagram op writes or targets script, foreignObject, iframe, a, use, image, animate, set, style, feImage, textPath, mpath, animateMotion, animateTransform or discard | insertSvgElement writes only shapes, g, text and tspan (bad-tag); all three ops refuse a part or parent with one of these tags, and setSvgAttrs and insertSvgElement also one inside such a tag, up to the outermost svg so a nested svg hides nothing (bad-tag) | "the tag <script>", "an existing <script> target", "a <use> parent", "a <style> part", "a target inside an <a>, past a nested svg too" |
+| An event handler or link attribute runs code or loads content | setSvgAttrs and insertSvgElement write allowlisted names only; `on*` in any case, href, xlink:href and style are bad-attr | "onclick", "ONLOAD in upper case", "href", "xlink:href" |
+| A value loads a URL or runs script | `url(` and `javascript:` refused in any case after dropping whitespace (bad-value), then each value meets its grammar | "fill url(", "stroke spaced url (", "data-head split JaVa Script:" |
+| An id or class breaks out of its attribute | insertSvgElement checks id and class against plain word patterns (bad-value) | "an id or class that carries markup" |
+| A huge op costs parse and write work | values and text at most 4096 characters (bad-value); at most 32 attributes per op (too-many-attrs), counted before any check; deleteSvgParts takes 1 to 200 keys | "d over 4096 characters", "33 attributes", "33 attributes, one a handler (counted first)", "over 200 keys" |
+| The canvas page (talk JS) sends an oversized or malformed svg message | zod bounds: an id of 1 to 1024 characters, 1 to 32 attributes counted before parsing, names up to 64 and values up to 4096 characters, finite numbers, strings or null; an own `__proto__` drops the message | inspector-security.test.ts "drops 33 attributes", "drops a prototype-named string beside a real one" |
+| The canvas page sends an oversized or malformed select svg info block | the same attribute bounds, a kind up to 32 and paint up to 256 characters, exact field types; the block is dropped and the selection kept | "drops an svg block with a million attributes", "a connector object" |
+
+Note: the app-core bounds only keep the page from handing the app unbounded work. setSvgAttrs in
+core stays the gate for every name and value, so a bounded message with `onclick` still fails there.
 
 ## Canvas page messages
 

@@ -297,6 +297,7 @@ export function setAttr(scene: SourceFile, id: string, name: string, value: stri
 /** setAttr on an element already found (by id, or by address for setSvgAttrs). */
 export function attrEdit(scene: SourceFile, el: SceneElement, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
+  checkSafeAttr(name, value);
   const text = scene.text;
   if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${el.id ?? el.tag} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];

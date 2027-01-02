@@ -246,7 +246,10 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit(group({ id: 'c1-ui' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'id-taken' } });
     // #wsvg lives in layers.html, not in the scene of #need1: the new id must be unique across the talk
     await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'wsvg' } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'duplicate-id' } });
+    const dfb = path.join(t.root, 'scenes/dfb.html'), dfbBefore = fs.readFileSync(dfb, 'utf8');
     await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'script' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-tag' } });
+    await expect(s.edit({ op: 'setSvgAttrs', args: { id: 'need1>svg>rect:0', attrs: { fill: 'url(#x)' } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-value' } });
+    expect(fs.readFileSync(dfb, 'utf8')).toBe(dfbBefore); // a refused diagram op writes no byte
     // #need1 is in dfb.html and #qm in layers.html: one deleteSvgParts edits one scene
     await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'qm'] } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cross-scene' } });
     await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['nl1', 'wsvg>g:0'], scene: 'scenes/dfb.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
