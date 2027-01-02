@@ -6,7 +6,9 @@ import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
 import { applyPatches } from '../../../packages/core/src/patch.ts';
 import { THEME_TOKENS } from '../src/renderer/src/thumbs/inspector-model.ts';
-import { dashChange, parseDash, shapePaint, shapePaintOp, wellPick } from '../src/renderer/src/thumbs/shape-model.ts';
+import {
+  dashChange, geometryOp, geometryRows, mergeTranslate, parseDash, shapePaint, shapePaintOp, wellPick,
+} from '../src/renderer/src/thumbs/shape-model.ts';
 
 const SCENE = '<svg id="lines"><path id="nl1" d="M 905 500 L 650 420"/><rect id="r1" x="0" y="0" width="9" height="9" fill="#fff"/></svg>';
 
@@ -86,5 +88,60 @@ describe('shape paint', () => {
 
   it('an unknown cap reads as butt', () => {
     expect(shapePaint(svg({ paint: { ...svg().paint, cap: 'weird' } })).cap).toBe('butt');
+  });
+});
+
+describe('shape geometry', () => {
+  const rows = (kind: string, attrs: Record<string, string>) =>
+    geometryRows(svg({ kind, attrs })).rows.map((r) => [r.label, r.value]);
+
+  it('maps each kind to its geometry attributes', () => {
+    // Assert
+    expect(rows('rect', { x: '10', y: '20px', width: '30', height: '40' })).toStrictEqual([['X', 10], ['Y', 20], ['W', 30], ['H', 40]]);
+    expect(rows('circle', { cx: '5', cy: '6', r: '7' })).toStrictEqual([['X', 5], ['Y', 6], ['R', 7]]);
+    expect(rows('ellipse', { cx: '5', cy: '6', rx: '7', ry: '8' })).toStrictEqual([['X', 5], ['Y', 6], ['RX', 7], ['RY', 8]]);
+    expect(rows('line', { x1: '1', y1: '2', x2: '3', y2: '4' })).toStrictEqual([['X1', 1], ['Y1', 2], ['X2', 3], ['Y2', 4]]);
+    expect(rows('text', { x: '1 2 3' })).toStrictEqual([['X', '1 2 3'], ['Y', 0]]);
+    expect(rows('path', { transform: 'translate(12, -3) scale(2)' })).toStrictEqual([['X', 12], ['Y', -3]]);
+    expect(rows('g', {})).toStrictEqual([['X', 0], ['Y', 0]]);
+    expect(rows('other', { x: '1' })).toStrictEqual([]);
+    expect(rows('rect', { width: '50%' })[2]).toStrictEqual(['W', '50%']);
+  });
+
+  it('a row change sends only its attribute, and a negative size is refused', () => {
+    // Arrange
+    const rect = svg({ kind: 'rect', attrs: { x: '0', y: '0', width: '9', height: '9' } });
+
+    // Act and assert
+    expect(geometryOp('r1', rect, 'x', 4)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'r1', attrs: { x: 4 } } });
+    expect(geometryOp('r1', rect, 'width', -1)).toBeUndefined();
+    expect(geometryOp('r1', svg({ kind: 'circle' }), 'r', 0)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'r1', attrs: { r: 0 } } });
+  });
+
+  it('merges a path move into its leading translate, keeping the rest of the list', () => {
+    // Assert
+    expect(mergeTranslate(undefined, 5, 6)).toBe('translate(5 6)');
+    expect(mergeTranslate('translate(1,2) scale(2)', 5, 2)).toBe('translate(5 2) scale(2)');
+    expect(mergeTranslate('translate(7)', 7, 3)).toBe('translate(7 3)');
+    expect(mergeTranslate('scale(2)', 5, 6)).toBe('translate(5 6) scale(2)');
+    const path = svg({ attrs: { transform: 'translate(1 2)' } });
+    expect(geometryOp('nl1', path, 'tx', 8)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: { transform: 'translate(8 2)' } } });
+    const op = geometryOp('nl1', svg(), 'ty', 4)!;
+    const out = applyPatches(SCENE, setSvgAttrs({ path: 'scenes/s.html', text: SCENE }, op.args.id, op.args.attrs).patches);
+    expect(out).toContain('<path id="nl1" d="M 905 500 L 650 420" transform="translate(0 4)"/>');
+  });
+
+  it('refuses geometry on a rotated part, with a hint', () => {
+    // Arrange
+    const rotated = svg({ kind: 'rect', attrs: { x: '1', transform: 'rotate(30)' }, axisAligned: false });
+
+    // Act
+    const g = geometryRows(rotated);
+
+    // Assert
+    expect(g.disabled).toBe(true);
+    expect(g.hint).toMatch(/rotat/i);
+    expect(geometryOp('r1', rotated, 'x', 4)).toBeUndefined();
+    expect(geometryRows(svg({ kind: 'rect' })).disabled).toBe(false);
   });
 });

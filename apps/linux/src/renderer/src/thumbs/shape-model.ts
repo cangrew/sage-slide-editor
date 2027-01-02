@@ -68,3 +68,60 @@ export function shapePaintOp(id: string, change: Partial<ShapePaint>): { op: 'se
   const attrs = Object.fromEntries(FIELDS.filter((f) => change[f] !== undefined).map((f) => [ATTR[f], change[f]!]));
   return { op: 'setSvgAttrs', args: { id, attrs } };
 }
+
+/** The pseudo attributes of a part moved by transform: its leading translate's x and y. */
+type Offset = 'tx' | 'ty';
+export interface GeometryRow { label: string; attr: string; value: number | string }
+export interface Geometry { rows: GeometryRow[]; disabled: boolean; hint?: string }
+
+const BOX: [string, string][] = [['X', 'x'], ['Y', 'y'], ['W', 'width'], ['H', 'height']];
+const MOVED: [string, Offset][] = [['X', 'tx'], ['Y', 'ty']];
+/** The rows per kind (label, attribute). Kinds not listed (svg, tspan, other) have none. */
+const KIND_ROWS: Record<string, [string, string][]> = {
+  rect: BOX, image: BOX, use: BOX, text: BOX.slice(0, 2),
+  circle: [['X', 'cx'], ['Y', 'cy'], ['R', 'r']],
+  ellipse: [['X', 'cx'], ['Y', 'cy'], ['RX', 'rx'], ['RY', 'ry']],
+  line: [['X1', 'x1'], ['Y1', 'y1'], ['X2', 'x2'], ['Y2', 'y2']],
+  path: MOVED, polyline: MOVED, polygon: MOVED, g: MOVED,
+};
+const SIZES = new Set(['width', 'height', 'r', 'rx', 'ry']);
+const NOT_ALIGNED = 'Geometry applies to parts without rotation or skew. Move or resize this one on the canvas.';
+
+const NUMBER = /^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)(?:px)?\s*$/i;
+/** A user-unit number, or the text as written when it is not one ("50%", "1 2 3"); absent is 0. */
+function userNumber(v: string | undefined): number | string {
+  if (v === undefined) return 0;
+  const m = NUMBER.exec(v);
+  return m && Number.isFinite(Number(m[1])) ? Number(m[1]) : v;
+}
+
+const LEADING_TRANSLATE = /^\s*translate\s*\(\s*([^,\s)]+)(?:\s*,?\s*([^,\s)]+))?\s*\)\s*,?\s*/;
+
+/** The leading translate of a transform list ([0, 0] when it does not start with one). */
+function leadingTranslate(transform: string | undefined): [number, number] {
+  const m = LEADING_TRANSLATE.exec(transform ?? '');
+  return m ? [Number(m[1]) || 0, Number(m[2] ?? 0) || 0] : [0, 0];
+}
+
+/** `transform` with its leading translate set to (x, y), or one prepended, so a move stays one translate. */
+export function mergeTranslate(transform: string | undefined, x: number, y: number): string {
+  const rest = (transform ?? '').replace(LEADING_TRANSLATE, '').trim();
+  return rest === '' ? `translate(${x} ${y})` : `translate(${x} ${y}) ${rest}`;
+}
+
+/** The geometry rows for a part: disabled, with a hint, when it is rotated or skewed. */
+export function geometryRows(svg: CanvasSvgInfo): Geometry {
+  const [tx, ty] = leadingTranslate(svg.attrs.transform);
+  const rows = (KIND_ROWS[svg.kind] ?? []).map(([label, attr]) =>
+    ({ label, attr, value: attr === 'tx' ? tx : attr === 'ty' ? ty : userNumber(svg.attrs[attr]) }));
+  return svg.axisAligned ? { rows, disabled: false } : { rows, disabled: true, hint: NOT_ALIGNED };
+}
+
+/** The setSvgAttrs op a row change sends: undefined on a rotated part or a negative size. */
+export function geometryOp(id: string, svg: CanvasSvgInfo, attr: string, value: number): { op: 'setSvgAttrs'; args: EditArgs<'setSvgAttrs'> } | undefined {
+  if (!svg.axisAligned || !Number.isFinite(value) || (SIZES.has(attr) && value < 0)) return undefined;
+  if (attr !== 'tx' && attr !== 'ty') return { op: 'setSvgAttrs', args: { id, attrs: { [attr]: value } } };
+  const [tx, ty] = leadingTranslate(svg.attrs.transform);
+  const transform = attr === 'tx' ? mergeTranslate(svg.attrs.transform, value, ty) : mergeTranslate(svg.attrs.transform, tx, value);
+  return { op: 'setSvgAttrs', args: { id, attrs: { transform } } };
+}
