@@ -5,7 +5,7 @@ import { describeEditError } from '@sage/app-core/fonts';
 import { presetService, type PresetSummary } from '@sage/app-core/preset-protocol';
 import type { App } from '../app.ts';
 import type { PresetCardView } from '../../shared/state/animations.ts';
-import { installAnimationEdits } from './animations-controller.ts';
+import { installAnimationEdits, installAnimationPreview } from './animations-controller.ts';
 
 export function installAnimations(app: App): void {
   const { store } = app;
@@ -16,18 +16,20 @@ export function installAnimations(app: App): void {
     closed: () => catalog.open(false),
   });
   app.commands
-    .on('animations.show', () => {
+    .on('animations.show', (m) => {
       if (!store.state.document.talk) return; // matches the menu item's enabled state
       app.window?.focus();
-      store.patch('animations', { shown: store.state.animations.shown + 1 });
+      store.patch('animations', { shown: store.state.animations.shown + 1, gallery: m.gallery ?? false });
     })
     .on('animations.reload', () => catalog.load())
     .on('animations.select', (m) => store.patch('animations', { selectedId: m.id }));
   installAnimationEdits(app);
+  installAnimationPreview(app);
 }
 
 const card = (p: PresetSummary): PresetCardView => ({
   id: p.id, name: p.name, category: p.category, scope: p.scope, description: p.description ?? null,
+  ...(p.made ? { made: p.made } : {}),
 });
 
 const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null } as const;

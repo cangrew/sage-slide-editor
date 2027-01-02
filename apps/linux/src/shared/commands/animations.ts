@@ -1,6 +1,7 @@
 // The Animation pane and the preset catalog (Direct Building B6).
 // This feature's commands (validated by the main process before they run).
 import { z } from 'zod';
+import { presetScopeSchema } from '@sage/app-core/preset-protocol';
 import { cmd, id } from './common.ts';
 
 /** A build step's index in its beat's builds array. */
@@ -21,20 +22,31 @@ const newParams = paramRecord(paramValue);
 const start = z.enum(['beat', 'with', 'after']);
 
 export const animationsCommands = [
-  cmd('animations.show'),
+  // gallery opens the preset gallery too (Format > Add Animation...).
+  cmd('animations.show', { gallery: z.boolean().optional() }),
   cmd('animations.reload'),
   cmd('animations.select', { id: id.nullable() }),
-  // Adds a step to beat ref for sel: a preset (with params) or a build effect.
+  // Adds a step to beat ref for sel: a preset (with params) or a build effect. A library preset
+  // is copied into talk.json in the same undo step.
   cmd('anim.add', {
-    ref: id, sel: id, preset: id.optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),
+    ref: id, sel: id, preset: id.optional(), scope: z.enum(['builtin', 'library', 'talk']).optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),
     params: newParams.optional(), index: index.optional(),
   }).refine((c) => (c.preset === undefined) !== (c.effect === undefined), 'give exactly one of preset and effect')
-    .refine((c) => c.params === undefined || c.preset !== undefined, 'params need a preset'),
+    .refine((c) => c.params === undefined || c.preset !== undefined, 'params need a preset')
+    .refine((c) => c.scope === undefined || c.preset !== undefined, 'a scope needs a preset'),
   cmd('anim.remove', { ref: id, index }),
   cmd('anim.move', { ref: id, from: index, to: index }),
+  // Moves step index of beat ref to beat to (at toIndex, or last).
+  cmd('anim.moveToBeat', { ref: id, index, to: id, toIndex: index.optional() }),
   // Changes one step: a null dur goes back to the default.
   cmd('anim.set', {
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
     params: params.optional(), preset: id.optional(),
   }),
+  // Previews a preset on element target (a canvas key); the gallery sends one per hover.
+  cmd('anim.preview', {
+    target: id, preset: id, scope: presetScopeSchema.optional(),
+    params: newParams.optional(), dur: seconds.optional(), loop: z.boolean().optional(),
+  }),
+  cmd('anim.previewStop'),
 ] as const;
