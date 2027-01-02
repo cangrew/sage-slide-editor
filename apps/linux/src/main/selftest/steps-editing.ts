@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { InspectorFormat } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { App } from '../app.ts';
+import { SVG_TEXT_STATUS } from '../canvas/editing-controller.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
 import { KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
@@ -265,9 +266,14 @@ export async function insertShapeStep(app: App, ctx: SelfTestContext, source: st
     ctx.check(await waitFor(5, () => !!part && e.sel?.id === part[1] && e.s.editing.scope === 'need1>svg'),
       `insert shape: after the reload the new rect is selected in the drawing (selection ${e.sel?.id ?? 'none'}, scope ${e.s.editing.scope ?? 'none'})`);
     await shot(app, ctx, 'insert-shape.png');
-    const before = e.film.readyCount;
-    await e.edits.undo();
-    await waitFor(30, () => e.film.readyCount > before && !e.edits.state.busy);
+    const undo = async () => { const before = e.film.readyCount; await e.edits.undo(); await waitFor(30, () => e.film.readyCount > before && !e.edits.state.busy); };
+    await undo();
+    await e.call("SageCanvas.select(null, { scope: 'need1>svg' }); return true;");
+    await waitFor(5, () => e.s.editing.scope === 'need1>svg');
+    await app.dispatch({ type: 'diagram.insertShape', kind: 'text' });
+    const text = await waitFor(30, () => /^need1-x-text-/.test(e.sel?.id ?? '') && (e.s.editing.textEditing === e.sel?.id || e.s.status === SVG_TEXT_STATUS));
+    ctx.check(text, `insert shape: a new text is selected and edits or says why not (selection ${e.sel?.id ?? 'none'}, status ${e.s.status ?? 'none'})`);
+    await undo();
     const end = sources(copy);
     const same = start.size === end.size && [...start].every(([k, v]) => end.get(k)?.equals(v) === true);
     ctx.check(same, 'insert shape: one undo left every source file byte-identical');

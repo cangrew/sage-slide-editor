@@ -10,7 +10,8 @@ const { initialState } = await import('../src/shared/state.ts');
 const { Store } = await import('../src/main/state/store.ts');
 const { insertShape, NO_SCOPE_STATUS } = await import('../src/main/diagram/install.ts');
 const { diagramMenu } = await import('../src/main/diagram/menu.ts');
-const { EditingController } = await import('../src/main/canvas/editing-controller.ts');
+const { EditingController, SVG_TEXT_STATUS } = await import('../src/main/canvas/editing-controller.ts');
+const { SHAPE_KINDS } = await import('../src/shared/commands/diagram.ts');
 type AppState = typeof initialState;
 type Deps = Parameters<typeof insertShape>[0];
 
@@ -31,7 +32,7 @@ function rig(info: typeof INFO | null = INFO) {
 
 describe('diagram.insertShape', () => {
   it('accepts each shape kind and refuses others', () => {
-    for (const kind of ['rect', 'roundRect', 'ellipse', 'line', 'arrow', 'text']) {
+    for (const kind of SHAPE_KINDS) {
       expect(commandSchema.safeParse({ type: 'diagram.insertShape', kind }).success).toBe(true);
     }
     expect(commandSchema.safeParse({ type: 'diagram.insertShape', kind: 'script' }).success).toBe(false);
@@ -45,13 +46,13 @@ describe('diagram.insertShape', () => {
       op: 'insertSvgElement',
       args: {
         parent: 'need1>svg>g', tag: 'rect',
-        attrs: { id: 'need1-x-box-00aa', x: 40, y: 30, width: 80, height: 50, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'data-made': 'app' },
+        attrs: { id: 'need1-x-box-00aa', x: 40, y: 30, width: 80, height: 50, fill: 'none', stroke: 'currentColor', 'stroke-width': 1, 'data-made': 'app' },
       },
     }]);
     expect(r.selected).toEqual([{ id: 'need1-x-box-00aa', scope: 'need1>svg', editText: false }]);
   });
 
-  it('takes the compose kind, tag and paint for each shape, and text starts editing', async () => {
+  it('takes the compose kind, tag and paint for each shape, and asks a text to start editing', async () => {
     const kinds = { roundRect: ['box', 'rect'], ellipse: ['ellipse', 'ellipse'], line: ['arrow', 'line'], arrow: ['arrow', 'path'], text: ['text', 'text'] } as const;
     for (const [shape, [kind, tag]] of Object.entries(kinds)) {
       const r = rig();
@@ -64,6 +65,18 @@ describe('diagram.insertShape', () => {
       expect(op.args.attrs.stroke ?? op.args.attrs.fill).toMatch(/^(var\(--ink\)|#ffd60a)$/); // a var() paint stays in attrs for core
       expect(r.selected).toEqual([{ id: `need1-x-${kind}-00aa`, scope: 'need1>svg', editText: shape === 'text' }]);
     }
+  });
+
+  it('keeps the default stroke at 2 stage px and the font size unrounded in a scaled drawing', async () => {
+    const attrsAt = async (scale: number, kind: 'rect' | 'text') => {
+      const r = rig({ ...INFO, scale });
+      await insertShape(r.deps, kind);
+      return (r.applied[0] as { args: { attrs: Record<string, unknown> } }).args.attrs;
+    };
+    expect((await attrsAt(0.1, 'rect'))['stroke-width']).toBe(0.2);
+    expect((await attrsAt(0.002, 'rect'))['stroke-width']).toBe(0.01);
+    expect((await attrsAt(0.1, 'text'))['font-size']).toBe(3.2);
+    expect((await attrsAt(0.002, 'text'))['font-size']).toBe(1); // shapeTemplate's smallest font size
   });
 
   it('says to enter a drawing, and asks nothing more, outside a scope', async () => {
@@ -87,22 +100,23 @@ describe('diagram.insertShape', () => {
   });
 });
 
-describe('EditingController.selectInScope', () => {
-  const part = { id: 'need1-x-text-00aa', tag: 'text', left: 0, top: 0, width: 4, height: 2, fontSize: 16, movable: false, editable: true };
-  /** A controller over a fake overlay whose first pick misses (the part is not on the page yet). */
-  function editing() {
-    const store = new Store<AppState>({ ...initialState, editing: { ...initialState.editing, canEdit: true } });
-    const calls: unknown[][] = [];
-    const bridge = {
-      pick: async () => null,
-      enable: async (...a: unknown[]) => { calls.push(['enable', ...a]); return a[1] === part.id ? { object: part, scope: 'need1>svg' } : null; },
-      beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
-    };
-    const opts = { store, sidecar: { current: undefined }, canvas: { overlay: bridge }, script: () => 'canvas.js', nativeUndo: () => {} };
-    const ctl = new EditingController(opts as unknown as ConstructorParameters<typeof EditingController>[0]);
-    return { store, ctl, bridge, calls };
-  }
+const part = { id: 'need1-x-text-00aa', tag: 'text', left: 0, top: 0, width: 4, height: 2, fontSize: 16, movable: false, editable: true };
+/** A controller over a fake overlay whose pick misses (the part is not on the page yet) unless `onPage`. */
+function editing({ canBeginText = true, onPage = false } = {}) {
+  const store = new Store<AppState>({ ...initialState, editing: { ...initialState.editing, canEdit: true } });
+  const calls: unknown[][] = [];
+  const bridge = {
+    pick: async () => (onPage ? { object: part, scope: 'need1>svg' } : null),
+    enable: async (...a: unknown[]) => { calls.push(['enable', ...a]); return a[1] === part.id ? { object: part, scope: 'need1>svg' } : null; },
+    beginText: async (id: string) => { calls.push(['beginText', id]); return canBeginText; },
+  };
+  const canvas = { overlay: bridge, reload: () => { calls.push(['reload']); } };
+  const opts = { store, sidecar: { current: undefined }, canvas, script: () => 'canvas.js', nativeUndo: () => {} };
+  const ctl = new EditingController(opts as unknown as ConstructorParameters<typeof EditingController>[0]);
+  return { store, ctl, bridge, calls };
+}
 
+describe('EditingController.selectInScope', () => {
   it('selects a missed part in its scope on the next reload only, and starts its text', async () => {
     const e = editing();
     await e.ctl.selectInScope(part.id, 'need1>svg', true);
@@ -128,6 +142,30 @@ describe('EditingController.selectInScope', () => {
     e.ctl.booted(e.bridge as never);
     await vi.waitFor(() => expect(e.calls).toHaveLength(2));
     expect(e.calls[1]).toEqual(['enable', 'canvas.js', null, null]);
+  });
+
+  it('says why a new text cannot take the caret', async () => {
+    const e = editing({ canBeginText: false, onPage: true });
+    await e.ctl.selectInScope(part.id, 'need1>svg', true);
+    expect([e.store.state.editing.selection, e.store.state.status]).toEqual([part, SVG_TEXT_STATUS]);
+  });
+
+  it('reloads the canvas when a canvas edit in flight kept the insert from showing', async () => {
+    const e = editing();
+    (e.ctl as unknown as { canvasEditsInFlight: number }).canvasEditsInFlight = 1;
+    e.ctl.rebuilt({ ok: true, diagnostics: [], ms: 0, trigger: 'edit' });
+    await e.ctl.selectInScope(part.id, 'need1>svg', false);
+    expect(e.calls).toEqual([['reload']]);
+  });
+
+  it('drops the pending part at a reload that cannot restore, so a later reload keeps its own selection', async () => {
+    const e = editing();
+    await e.ctl.selectInScope(part.id, 'need1>svg', false);
+    e.store.patch('editing', { canEdit: false });
+    e.ctl.booted(e.bridge as never);
+    e.store.patch('editing', { canEdit: true });
+    e.ctl.booted(e.bridge as never);
+    await vi.waitFor(() => expect(e.calls).toEqual([['enable', 'canvas.js', null, null]]));
   });
 });
 

@@ -30,6 +30,8 @@ export interface EditingOptions {
 }
 
 const COLOR_DEBOUNCE_MS = 250;
+/** Shown when a new part's text cannot take the caret (the canvas does not edit SVG text in place yet). */
+export const SVG_TEXT_STATUS = 'The new text is selected. Text in a drawing cannot be edited in place yet.';
 
 export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
@@ -45,6 +47,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private deleteListener: ((id: string) => void) | undefined;
   /** A part to select in its drawing when the canvas next reloads (an insert's rebuild). */
   private pendingSelect: { id: string; scope: string; editText: boolean } | undefined;
+  /** False when the last rebuild was a canvas edit's, which the canvas does not reload. */
+  private lastRebuildReloaded = true;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -98,7 +102,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.setSpine(undefined);
   }
 
-  rebuilt(_b: BuiltParams): void {
+  rebuilt(b: BuiltParams): void {
+    this.lastRebuildReloaded = !(b.trigger === 'edit' && this.ownsRebuild());
     this.reloadSpine();
   }
 
@@ -130,17 +135,21 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   private async restore(bridge: CanvasBridge): Promise<void> {
+    const pending = this.pendingSelect;
+    this.pendingSelect = undefined; // this reload's only: a later one must not take the selection
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const pending = this.pendingSelect;
-    this.pendingSelect = undefined;
     const id = pending?.id ?? this.state.selection?.id ?? null;
     const scope = pending?.scope ?? this.state.scope;
     this.patch({ scope: null, textEditing: null, textState: null }); // a reload ends text editing
     const picked = await bridge.enable(src, id, scope); // and re-enters the drawing
     if (id !== null && !this.suspended) this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
-    if (pending?.editText && picked?.object?.id === pending.id) await bridge.beginText(pending.id);
+    if (pending?.editText && picked?.object?.id === pending.id) await this.beginText(bridge, pending.id);
+  }
+
+  private async beginText(bridge: CanvasBridge, id: string): Promise<void> {
+    if (!(await bridge.beginText(id))) this.opts.store.set('status', SVG_TEXT_STATUS);
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -320,10 +329,14 @@ export class EditingController implements CanvasListener, TalkHooks {
   async selectInScope(id: string, scope: string, editText: boolean): Promise<void> {
     this.pendingSelect = { id, scope, editText };
     const picked = await this.bridge?.pick(id, true, scope);
-    if (picked?.object?.id !== id || this.pendingSelect?.id !== id) return; // not on the page yet
+    if (picked?.object?.id !== id || this.pendingSelect?.id !== id) {
+      // not on the page yet; a canvas edit in flight kept the insert's rebuild from reloading it
+      if (!this.lastRebuildReloaded) this.opts.canvas.reload();
+      return;
+    }
     this.pendingSelect = undefined;
     this.patch({ selection: picked.object, scope: picked.scope });
-    if (editText) await this.bridge?.beginText(id);
+    if (editText && this.bridge) await this.beginText(this.bridge, id);
   }
 
   /** Edit > Enter Drawing: the canvas posts the select (with its scope) when it enters. */
