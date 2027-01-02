@@ -96,6 +96,12 @@ describe('compose id', () => {
     expect(r).toEqual({ ids: ['c5-x-box-0001'] });
   });
 
+  it('names a group wrapper, a kind only the id intent takes', () => {
+    expect(buildParamCheckers['talk.compose']({ intent: 'id', root: 'c5', kind: 'group' })).toEqual([]);
+    expect(compose(talk, { intent: 'id', root: 'c5', kind: 'group' }, { rand: zero })).toEqual({ ids: ['c5-x-group-0000'] });
+    expect(buildParamCheckers['talk.compose']({ intent: 'insert', beat: 'tools.rr', kind: 'group' })).toHaveLength(1);
+  });
+
   it('refuses a root too long for the id to fit the wire', () => {
     const root = 'a'.repeat(128);
     expect(buildParamCheckers['talk.compose']({ intent: 'id', root, kind: 'ellipse' })).toEqual([]);

@@ -32,4 +32,6 @@ export const layoutCommands = [
   cmd('layers.toggleHidden', { id: layerId }),
   // A row dropped right above or below a sibling row: restacks the painted order (stackPlan).
   cmd('layers.restack', { id: layerId, over: layerId, above: z.boolean() }),
+  cmd('layout.group'),
+  cmd('layout.ungroup'),
 ] as const;
