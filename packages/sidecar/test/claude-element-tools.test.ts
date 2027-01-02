@@ -87,6 +87,30 @@ describe('talk_element', () => {
     expect(r.text).toMatch(/\tjs in #c5-total \.sub\t/);
   });
 
+  it('matches a motion key by its whole id, even when the id holds a slash', async () => {
+    const root = talk();
+    const results = path.join(root, 'scenes/results.html');
+    fs.writeFileSync(results, fs.readFileSync(results, 'utf8').replace(/(<div[^>]* id="[^"]+"[^>]*>)/, '$1<i id="tin/x">z</i>'));
+    const beats = path.join(root, 'beats/tools.js');
+    fs.writeFileSync(beats, fs.readFileSync(beats, 'utf8').replace(/( *)B\.in\('#tin'.*\n/, "$&$1B.in('#tin\\\\/x', 0.3, { dur: 0.2 });\n"));
+    const r = await elementTool(root)('tin');
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toMatch(/\tjs in #tin\t/);
+    expect(r.text).not.toContain('#tin\\/x');
+  });
+
+  it('leaves out motion on an inner id that is also written in another scene file', async () => {
+    const root = talk();
+    const results = path.join(root, 'scenes/results.html');
+    fs.writeFileSync(results, fs.readFileSync(results, 'utf8').replace(/(<div[^>]* id="[^"]+"[^>]*>)/, '$1<i id="m-rr"></i>'));
+    const beats = path.join(root, 'beats/tools.js');
+    fs.writeFileSync(beats, fs.readFileSync(beats, 'utf8').replace(/( *)B\.in\('#tin'.*\n/, "$&$1B.in('#m-rr', 0.3, { dur: 0.2 });\n"));
+    const r = await elementTool(root)('tc-rr');
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).not.toMatch(/\tjs in #m-rr\t/);
+    expect(r.text).toContain('Motion on #m-rr is left out: each of those ids is also written elsewhere in the scene files, so its rows may animate another copy.');
+  });
+
   it('never cuts the html inside a surrogate pair', async () => {
     const root = talk();
     const scene = path.join(root, 'scenes/tools.html');
