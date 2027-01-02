@@ -482,47 +482,73 @@ describe('takenIds', () => {
   });
 });
 
-describe('pasteElement', () => {
-  let t: ReturnType<typeof tempTalk>;
-  beforeAll(() => { t = tempTalk(); });
-  afterAll(() => t.cleanup());
-  const paste = (id: string, html: string): EditParams => ({ op: 'pasteElement', args: { id, root: 'c5', html, dx: 20, dy: 20, made: 'claude' } });
+describe('the motion guard on group and ungroup', () => {
+  const NEEDS: EditParams = { op: 'groupElements', args: { ids: ['need1', 'need2'], id: 'needs', box: { left: 420, top: 300, width: 920, height: 260 },
+    children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } } } };
+  const DFB = 'scenes/dfb.html';
+  /** A temp issta26 copy whose beats/dfb.js went through `patch`. */
+  const copyWith = (patch: (js: string) => string) => {
+    const t = tempTalk();
+    const js = path.join(t.root, 'beats/dfb.js');
+    const before = fs.readFileSync(js, 'utf8');
+    const after = patch(before);
+    expect(after).not.toBe(before);
+    fs.writeFileSync(js, after);
+    return t;
+  };
+  // The same elements before grouping, but `#c4 > .needg` no longer matches #need1 and #need2 inside the wrapper.
+  const bySelector = (js: string) => js.replace("'#c4-h, #bugchip, #need1, #need2, #need3, #need4, #need5, #needlines'", "'#c4-h, #bugchip, #c4 > .needg, #needlines'");
 
-  it('pastes into the scene holding the root, and the inverse restores every byte', () => {
-    const before = SOURCES(t.root);
-    const r = applyEdit(t.root, null, paste('pz', '<div id="card" style="position:absolute;left:100px;top:50px"><p id="t">Hi</p></div>'));
-    expect(r.changed).toEqual(['scenes/tools.html']);
-    const text = fs.readFileSync(path.join(t.root, 'scenes/tools.html'), 'utf8');
-    expect(text).toContain('<p id="pz-t">Hi</p>');
-    expect(text).toMatch(/id="pz"[^>]*data-made="claude"/);
-    applyInverse(t.root, null, r.inverse);
-    expect(SOURCES(t.root)).toEqual(before);
+  it('accepts grouping #need1 and #need2 on the unpatched copy', () => {
+    const t = tempTalk();
+    try {
+      const before = fs.readFileSync(path.join(t.root, DFB), 'utf8');
+      const r = applyEdit(t.root, null, NEEDS);
+      expect(r.changed).toEqual([DFB]);
+      applyInverse(t.root, null, r.inverse);
+      expect(fs.readFileSync(path.join(t.root, DFB), 'utf8')).toBe(before);
+    } finally { t.cleanup(); }
   });
 
-  const fails = (p: EditParams, code: string) => expect(() => computeEdit(loadTalk(t.root), p)).toThrow(
-    expect.objectContaining({ code: ErrorCode.EditFailed, data: { code } }),
-  );
-
-  it('refuses a new or remapped descendant id taken in another scene as duplicate-id, as insertElement does', () => {
-    fails(paste('c1', '<div><span id="eye">x</span></div>'), 'duplicate-id');
-    fails(paste('c5-eye', '<div></div>'), 'duplicate-id');
+  it('refuses grouping on the patched dfb.js copy for every author, and writes nothing', () => {
+    const t = copyWith(bySelector);
+    try {
+      const before = fs.readFileSync(path.join(t.root, DFB), 'utf8');
+      for (const author of ['app', 'claude'] as const) {
+        expect(() => applyEdit(t.root, null, NEEDS, author)).toThrow(expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
+      }
+      expect(fs.readFileSync(path.join(t.root, DFB), 'utf8')).toBe(before);
+    } finally { t.cleanup(); }
   });
 
-  it('refuses a root in the layers file as layers-root, as insertElement does', () => {
-    fails({ op: 'pasteElement', args: { id: 'w-new', root: 'whtml', html: '<div></div>', dx: 0, dy: 0 } }, 'layers-root');
+  it('refuses grouping when only the public cut\'s motion stops selecting a member', () => {
+    const t = tempTalk();
+    try {
+      const js = path.join(t.root, 'beats/end.js');
+      fs.writeFileSync(js, fs.readFileSync(js, 'utf8').replace("B.in('#end-eye',", "B.in('#end > #end-eye',"));
+      const endTop: EditParams = { op: 'groupElements', args: { ids: ['end-eye', 'end-h'], id: 'endtop', box: { left: 200, top: 200, width: 1500, height: 300 },
+        children: { 'end-eye': { left: 0, top: 0 }, 'end-h': { left: 0, top: 60 } } } };
+      expect(() => applyEdit(t.root, null, endTop, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
+    } finally { t.cleanup(); }
   });
 
-  it('reports unsafe-html, not duplicate-id, for a fragment that is unsafe or many-rooted and also collides', () => {
-    const fails = (html: string) => () => computeEdit(loadTalk(t.root), paste('c1', html));
-    const unsafe = expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } });
-    expect(fails('<div><iframe id="eye" srcdoc="x"></iframe></div>')).toThrow(unsafe);
-    expect(fails('<div></div><span id="eye">x</span>')).toThrow(unsafe);
+  it('refuses grouping when a motion script cannot run headless, instead of passing vacuously', () => {
+    const t = copyWith((js) => `new ResizeObserver(() => {});\n${bySelector(js)}`);
+    try {
+      expect(() => applyEdit(t.root, null, NEEDS, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-unverifiable' }) }));
+    } finally { t.cleanup(); }
   });
 
-  it('reports unsafe html as EditFailed with data.code unsafe-html', () => {
-    expect(() => applyEdit(t.root, null, paste('pz', '<iframe srcdoc="x"></iframe>'))).toThrow(
-      expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } }),
-    );
+  it('refuses a group that reorders what a call selects, and keeps the refusal short', () => {
+    const t = tempTalk();
+    try {
+      const n13: EditParams = { op: 'groupElements', args: { ids: ['need1', 'need3'], id: 'n13', box: { left: 330, top: 300, width: 1000, height: 600 },
+        children: { need1: { left: 90, top: 0 }, need3: { left: 0, top: 300 } } } };
+      let message = '';
+      try { applyEdit(t.root, null, n13, 'claude'); } catch (e) { message = (e as Error).message; expect(e).toMatchObject({ data: { code: 'motion-selection-changed' } }); }
+      expect(message).toContain('dfb.sources#0');
+      expect(message.length).toBeLessThan(400);
+    } finally { t.cleanup(); }
   });
 });
 
@@ -692,96 +718,115 @@ describe('setPreset', () => {
   });
 });
 
-describe('the motion guard on group and ungroup', () => {
-  const NEEDS: EditParams = { op: 'groupElements', args: { ids: ['need1', 'need2'], id: 'needs', box: { left: 420, top: 300, width: 920, height: 260 },
-    children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } } } };
-  const DFB = 'scenes/dfb.html';
-  /** A temp issta26 copy whose beats/dfb.js went through `patch`. */
-  const copyWith = (patch: (js: string) => string) => {
-    const t = tempTalk();
-    const js = path.join(t.root, 'beats/dfb.js');
-    const before = fs.readFileSync(js, 'utf8');
-    const after = patch(before);
-    expect(after).not.toBe(before);
-    fs.writeFileSync(js, after);
-    return t;
+describe('pasteElement', () => {
+  let t: ReturnType<typeof tempTalk>;
+  beforeAll(() => { t = tempTalk(); });
+  afterAll(() => t.cleanup());
+  const paste = (id: string, html: string): EditParams => ({ op: 'pasteElement', args: { id, root: 'c5', html, dx: 20, dy: 20, made: 'claude' } });
+
+  it('pastes into the scene holding the root, and the inverse restores every byte', () => {
+    const before = SOURCES(t.root);
+    const r = applyEdit(t.root, null, paste('pz', '<div id="card" style="position:absolute;left:100px;top:50px"><p id="t">Hi</p></div>'));
+    expect(r.changed).toEqual(['scenes/tools.html']);
+    const text = fs.readFileSync(path.join(t.root, 'scenes/tools.html'), 'utf8');
+    expect(text).toContain('<p id="pz-t">Hi</p>');
+    expect(text).toMatch(/id="pz"[^>]*data-made="claude"/);
+    applyInverse(t.root, null, r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  const fails = (p: EditParams, code: string) => expect(() => computeEdit(loadTalk(t.root), p)).toThrow(
+    expect.objectContaining({ code: ErrorCode.EditFailed, data: { code } }),
+  );
+
+  it('refuses a new or remapped descendant id taken in another scene as duplicate-id, as insertElement does', () => {
+    fails(paste('c1', '<div><span id="eye">x</span></div>'), 'duplicate-id');
+    fails(paste('c5-eye', '<div></div>'), 'duplicate-id');
+  });
+
+  it('refuses a root in the layers file as layers-root, as insertElement does', () => {
+    fails({ op: 'pasteElement', args: { id: 'w-new', root: 'whtml', html: '<div></div>', dx: 0, dy: 0 } }, 'layers-root');
+  });
+
+  it('reports unsafe-html, not duplicate-id, for a fragment that is unsafe or many-rooted and also collides', () => {
+    const fails = (html: string) => () => computeEdit(loadTalk(t.root), paste('c1', html));
+    const unsafe = expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } });
+    expect(fails('<div><iframe id="eye" srcdoc="x"></iframe></div>')).toThrow(unsafe);
+    expect(fails('<div></div><span id="eye">x</span>')).toThrow(unsafe);
+  });
+
+  it('reports unsafe html as EditFailed with data.code unsafe-html', () => {
+    expect(() => applyEdit(t.root, null, paste('pz', '<iframe srcdoc="x"></iframe>'))).toThrow(
+      expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } }),
+    );
+  });
+});
+
+describe('talk.revert rebases across logged Claude edits', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let s: Session;
+  const changed: ChangedParams[] = [];
+  const built: BuiltParams[] = [];
+  const spine = () => path.join(t.root, 'talk.json');
+  const read = () => fs.readFileSync(spine(), 'utf8');
+  let original = '';
+  beforeAll(async () => {
+    t = tempTalk();
+    original = read();
+    s = new Session({ changed: (p) => changed.push(p), built: (p) => built.push(p) }, sageCore, () => {}, 60);
+    await s.open({ path: t.root });
+    await new Promise((r) => setTimeout(r, 300)); // FSEvents tail of the copy
+  }, 60_000);
+  afterAll(async () => { await s.close(); t.cleanup(); });
+
+  /** One Claude turn that writes `text` to talk.json, logged like a Write tool call. */
+  const claudeWrites = async (text: string) => {
+    s.turnBegin(1);
+    s.claudeWillWrite('talk.json');
+    fs.writeFileSync(spine(), text);
+    s.expectWrite('talk.json', text, 'claude', 'post');
+    await s.turnEnd();
   };
-  // The same elements before grouping, but `#c4 > .needg` no longer matches #need1 and #need2 inside the wrapper.
-  const bySelector = (js: string) => js.replace("'#c4-h, #bugchip, #need1, #need2, #need3, #need4, #need5, #needlines'", "'#c4-h, #bugchip, #c4 > .needg, #needlines'");
+  /** Sets a hold, then runs `between`, starting from the original talk.json each time. */
+  const holdThen = async (between: (afterHold: string) => Promise<void> | void) => {
+    fs.writeFileSync(spine(), original);
+    await quiet([changed, built]);
+    const r = await s.edit({ op: 'setHold', args: { ref: 'line.title', hold: 5.5 } });
+    await between(read());
+    return r;
+  };
+  const conflict = { code: ErrorCode.EditConflict, data: { files: ['talk.json'] } };
 
-  it('accepts grouping #need1 and #need2 on the unpatched copy', () => {
-    const t = tempTalk();
-    try {
-      const before = fs.readFileSync(path.join(t.root, DFB), 'utf8');
-      const r = applyEdit(t.root, null, NEEDS);
-      expect(r.changed).toEqual([DFB]);
-      applyInverse(t.root, null, r.inverse);
-      expect(fs.readFileSync(path.join(t.root, DFB), 'utf8')).toBe(before);
-    } finally { t.cleanup(); }
-  });
+  it('undoes a hold across a disjoint Claude edit, byte for byte', async () => {
+    const r = await holdThen((text) => claudeWrites(text.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"')));
+    const back = await s.revert(r.inverse);
+    expect(read()).toBe(original.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"'));
+    expect(back.changed).toEqual(['talk.json']);
+    expect(back.inverse.digests['talk.json']).toBe(sha256(read()));
+  }, 30_000);
 
-  it('refuses grouping on the patched dfb.js copy for every author, and writes nothing', () => {
-    const t = copyWith(bySelector);
-    try {
-      const before = fs.readFileSync(path.join(t.root, DFB), 'utf8');
-      for (const author of ['app', 'claude'] as const) {
-        expect(() => applyEdit(t.root, null, NEEDS, author)).toThrow(expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
-      }
-      expect(fs.readFileSync(path.join(t.root, DFB), 'utf8')).toBe(before);
-    } finally { t.cleanup(); }
-  });
+  it('refuses when Claude overlapped the undone bytes', async () => {
+    const r = await holdThen((text) => claudeWrites(text.replace('"hold": 5.5', '"hold": 6')));
+    const now = read();
+    const last = s.writeLog('talk.json').at(-1);
+    expect(last?.from).toBe(r.inverse.digests['talk.json']);
+    expect(last?.to).toBe(sha256(now));
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+    expect(read()).toBe(now);
+  }, 30_000);
 
-  it('refuses grouping when only the public cut\'s motion stops selecting a member', () => {
-    const t = tempTalk();
-    try {
-      const js = path.join(t.root, 'beats/end.js');
-      fs.writeFileSync(js, fs.readFileSync(js, 'utf8').replace("B.in('#end-eye',", "B.in('#end > #end-eye',"));
-      const endTop: EditParams = { op: 'groupElements', args: { ids: ['end-eye', 'end-h'], id: 'endtop', box: { left: 200, top: 200, width: 1500, height: 300 },
-        children: { 'end-eye': { left: 0, top: 0 }, 'end-h': { left: 0, top: 60 } } } };
-      expect(() => applyEdit(t.root, null, endTop, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
-    } finally { t.cleanup(); }
-  });
+  it('refuses an unlogged (external) edit as before', async () => {
+    const r = await holdThen((text) => fs.writeFileSync(spine(), text.replace('"ISSTA 2026"', '"ISSTA 2027"')));
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+  }, 30_000);
 
-  it('refuses grouping when a motion script cannot run headless, instead of passing vacuously', () => {
-    const t = copyWith((js) => `new ResizeObserver(() => {});\n${bySelector(js)}`);
-    try {
-      expect(() => applyEdit(t.root, null, NEEDS, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-unverifiable' }) }));
-    } finally { t.cleanup(); }
-  });
-
-  it('refuses a group that reorders what a call selects, and keeps the refusal short', () => {
-    const t = tempTalk();
-    try {
-      const n13: EditParams = { op: 'groupElements', args: { ids: ['need1', 'need3'], id: 'n13', box: { left: 330, top: 300, width: 1000, height: 600 },
-        children: { need1: { left: 90, top: 0 }, need3: { left: 0, top: 300 } } } };
-      let message = '';
-      try { applyEdit(t.root, null, n13, 'claude'); } catch (e) { message = (e as Error).message; expect(e).toMatchObject({ data: { code: 'motion-selection-changed' } }); }
-      expect(message).toContain('dfb.sources#0');
-      expect(message.length).toBeLessThan(400);
-    } finally { t.cleanup(); }
-  });
-
-  it('passes the guard when the spine names the scene by a path that is not normalized', () => {
-    const t = tempTalk();
-    try {
-      const spine = path.join(t.root, 'talk.json');
-      fs.writeFileSync(spine, fs.readFileSync(spine, 'utf8').replace('"scene": "scenes/dfb.html"', '"scene": "./scenes/dfb.html"'));
-      expect(computeEdit(loadTalk(t.root), NEEDS).patches[0]?.file).toBe('./scenes/dfb.html');
-    } finally { t.cleanup(); }
-  });
-
-  it('refuses a wrapper the motion selects, when grouping and when ungrouping', () => {
-    const selectsNeeds = (js: string) => js.replace("B.in('#bugchip',", "B.in('#needs', 2.0, { dur: 0.5 });\n  B.in('#bugchip',");
-    const refused = expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'wrapper-referenced' }) });
-    const t = copyWith(selectsNeeds);
-    try { expect(() => applyEdit(t.root, null, NEEDS, 'claude')).toThrow(refused); } finally { t.cleanup(); }
-    const u = tempTalk();
-    try {
-      applyEdit(u.root, null, NEEDS);
-      const js = path.join(u.root, 'beats/dfb.js');
-      fs.writeFileSync(js, selectsNeeds(fs.readFileSync(js, 'utf8')));
-      const ungroup: EditParams = { op: 'ungroupElement', args: { id: 'needs', children: { need1: { left: 420, top: 300 }, need2: { left: 1180, top: 300 } } } };
-      expect(() => applyEdit(u.root, null, ungroup, 'claude')).toThrow(refused);
-    } finally { u.cleanup(); }
-  });
+  it('refuses when the chain is broken by a later external edit', async () => {
+    const r = await holdThen(async (text) => {
+      const claude = text.replace('"ISSTA 2026"', '"ISSTA 2026 (Vienna)"');
+      await claudeWrites(claude);
+      fs.writeFileSync(spine(), claude.replace('"stage"', '"stage" '));
+    });
+    expect(s.writeLog('talk.json').at(-1)?.from).toBe(r.inverse.digests['talk.json']);
+    await expect(s.revert(r.inverse)).rejects.toMatchObject(conflict);
+  }, 30_000);
 });

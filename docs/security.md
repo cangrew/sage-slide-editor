@@ -117,3 +117,37 @@ a string that ended the string, a line or the `</script>` block would do the sam
 
 Placeholder: the messages the canvas page (which runs talk JS) sends to the app are reviewed in
 A11.1b.
+
+## Claude tools, context, turns and rebase
+
+Source: `packages/sidecar/src/claude/` (`edit-tools.ts`, `compose-tools.ts`, `tools.ts`,
+`policy.ts`, `paths.ts`, `context.ts`, `turn.ts`, `bridge.ts`) and core `rebase.ts`; F2.2, F4.7,
+F5.9 to F5.13, F7.1 to F7.3. Tests are in `packages/sidecar/test/claude-security.test.ts`
+("cs" below); each case is refused and leaves every talk file unchanged. Signed off for F8.1 (#402).
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| Claude writes through an op or intent the GUI does not expose to it (setPreset, beat ops, raw files) | `CLAUDE_EDIT_OPS` and `CLAUDE_COMPOSE_INTENTS` are allowlists, checked per batch step before talk.edit; setPreset is not listed (no talk_preset_save on this base, so Claude cannot write presets at all) | cs "talk_edit and talk_compose are deny by default" |
+| Claude's elements pass as the person's | `claudeMade` forces `made: 'claude'` on insertElement, pasteElement and groupElements and `data-made="claude"` on insertSvgElement; setAttr and setSvgAttrs may not write `data-made` | cs "forces made claude on insertElement, ..." |
+| A tool's path argument reads or writes outside the talk and materials through `..` or a symlink (a dangling one included) | `decide` checks `realWithin` and `realish`: paths resolved through every link before the talk and readRoots test; outside, the person is asked | cs "no tool path leaves the talk or its materials"; fixed here (the check was lexical, so a link inside the talk was read and written freely) |
+| A Glob pattern lists files elsewhere (`/etc/**`, `../outside/*`, `*/../..`) | `toolPath` checks a Glob from its pattern's base (the segments before the first wildcard); a `..` after a wildcard searches from the file system root, so it asks | same case; fixed here (only the `path` argument was checked) |
+| Claude grants itself Bash or plants code through a control file in the talk (`.sage/permissions.json`, `.sage/session.json`, `.git/hooks/*`, `.claude/settings.json`) | writes under `.sage`, `.git` or `.claude` always ask, and no saved rule allows them; `PermissionStore.read` drops a Bash or write rule with no prefix, which "Allow for this talk" never saves | cs "control files inside the talk ... are never written without the person"; fixed here (they were auto-allowed as writes in the talk) |
+| An image copy pulls a file from elsewhere | talk_compose `from` is realpathed into the talk or a materials folder, `src` into assets/ | same case |
+| talk_theme_apply reads a theme package from any absolute path | a path must resolve inside the talk or materials; library themes go by id or name | same case; fixed here |
+| A copied image carries script | the copy goes through assets.add (A5.4): size cap, image type, SVG allowlist (script, on*, foreignObject refused) | cs "an image copied in from materials passes the assets.add checks" |
+| setAttr, setSvgAttrs, insertSvgElement or pasteElement writes a handler, a script URL, srcdoc or foreignObject | core setAttr denylist, `svgProblem` in edit-tools.ts, core's parse5 allowlist for pasteElement (A2.7) | cs "setAttr, setSvgAttrs and pasteElement refuse on*, javascript: and srcdoc" |
+| deleteSvgParts reaches across scenes | the sidecar refuses keys in more than one scene (cross-scene) | same case |
+| Talk text closes or forges the [Context] block | `contextPreamble` drops format characters, turns controls into spaces, escapes `\`, `[` and `]`, caps each field and the block | cs "contextPreamble cannot be closed or forged by talk text"; claude-bridge.test.ts "contextPreamble" |
+| A huge file or turn exhausts memory in claude.turn or the write log | FILE_CAP and TURN_CAP (excluded tooLarge, no inverse); LOG_STEPS, LOG_BYTES and LOG_TOTAL trim the log | cs "claude.turn and the write log respect their byte caps" (FILE_CAP, TURN_CAP, LOG_BYTES, LOG_TOTAL); claude-turn.test.ts "keeps at most LOG_STEPS steps per file, dropping the oldest" |
+| A batch ties up the sidecar | talk_edit batches hold at most 50 ops and 20 recording ops, checked before any write; the wire cap of 200 stays (Batch cost above) | cs "talk_edit batch caps hold before any write" |
+| A bare allowedTools entry bypasses the person's review | the bridge sets no allowedTools, so every call reaches `canUseTool`; Bash asks the app | cs "canUseTool is never shadowed" |
+| A Bash write is reverted blindly | writes that never pass canUseTool are excluded as external and get no inverse | cs "Bash writes are excluded from the turn inverse" |
+| A revert rebased over a later edit clobbers it | `rebasePatches` returns null on any overlap, and talk.revert then refuses (EditConflict) | cs "rebase refuses a later edit that overlaps the inverse" pins the null; the talk.revert refusal is pinned by edit.test.ts "talk.revert rebases across logged Claude edits" |
+
+Finding for A11.1: the lexical `within` in `paths.ts` is still used by saved permission rules
+(`matches`); a rule is a folder the person approved, so a link inside it can reach outside. Left
+as is here (it needs the person's grant first) and filed against A11.1. Also filed against A11.1:
+a Glob or Grep that walks the talk recursively may follow a directory link inside it to files
+elsewhere, if Claude Code's search follows links; only a link named in the path or the pattern
+base is resolved here. Grep's `glob` is not checked, as it filters files under the search path
+and does not move it.

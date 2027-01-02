@@ -84,7 +84,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
  * canvas to follow). Keep it in step with app-core's EDITING_TOOLS and the Mac app's
  * ClaudeChat.editingTools: test/claude-tool-lists.test.ts.
  */
-export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_edit']);
+export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_edit', 'talk_compose']);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
 const SPINE_HEAD = new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`);
 /** The element tools' head ends with 'at beat <chapter.beat>' and an optional full stop (editReport). */

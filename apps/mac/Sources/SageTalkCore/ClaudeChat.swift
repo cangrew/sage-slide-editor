@@ -155,7 +155,7 @@ public final class ClaudeChat {
     }
 
     /// Tools whose finished row names a beat Claude changed: file edits and the app's spine tools.
-    public static let editingTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit", "talk_insert_beat", "talk_set_notes", "talk_edit"]
+    public static let editingTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit", "talk_insert_beat", "talk_set_notes", "talk_edit", "talk_compose"]
 
     private func notice(_ text: String, isError: Bool) {
         entries.append(.notice(id: take(), text: text, isError: isError))

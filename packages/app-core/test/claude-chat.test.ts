@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ClaudeChat, EDITING_TOOLS, MODEL_KEY, entryId, type ChatState, type ToolRow } from '../src/claude-chat.ts';
-import { ClaudeNotification, EFFORTS, type SendParams, type AskParams } from '../src/claude-protocol.ts';
+import { ClaudeNotification, EFFORTS, type SendContext, type SendParams, type AskParams } from '../src/claude-protocol.ts';
 import type { JSONValue } from '../src/json.ts';
 import { decodeMessage } from '../src/rpc.ts';
 import { memoryStore, type KeyValueStore } from '../src/platform.ts';
@@ -76,6 +76,85 @@ describe('ClaudeChat', () => {
     expect(s.lastCost ?? 1).toBeLessThan(s.sessionCost);
     expect(s.contextTokens ?? 0).toBeGreaterThan(1000);
     expect(new Set(s.entries.map(entryId)).size).toBe(s.entries.length);
+  });
+
+  const turnFixture = (): JSONValue | undefined =>
+    decodeMessage(fixtureText('claude.turn.notification.json', join(rpcDir, 'claude'))).params;
+
+  it('puts a claude.turn up for review and moves it through accept, revert and conflict', () => {
+    const chat = new ClaudeChat();
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    const t = chat.state.lastTurn;
+    expect(t?.status).toBe('review');
+    expect(t?.turn.turn).toBe(3);
+    expect(t).toMatchObject({ reverted: [], conflicts: [] });
+    expect(chat.reviewTurn).toBe(t);
+
+    chat.markConflict(3, ['beats/line.js']);
+    chat.markReverted(3, ['scenes/line.html']);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'review', reverted: ['scenes/line.html'], conflicts: ['beats/line.js'] });
+    expect(t?.reverted).toStrictEqual([]); // The old snapshot is untouched.
+
+    const before = chat.state;
+    chat.markReverted(3, ['not-in-turn.js']); // Foreign paths are dropped.
+    chat.markReverted(3, []);
+    chat.markConflict(3, ['scenes/line.html']); // Already reverted, so no conflict.
+    expect(chat.state).toBe(before);
+
+    chat.markReverted(3, ['beats/line.js']);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'reverted', reverted: ['scenes/line.html', 'beats/line.js'], conflicts: [] });
+    expect(chat.reviewTurn).toBeUndefined();
+    chat.accept(3); // A reverted turn stays reverted.
+    expect(chat.state.lastTurn?.status).toBe('reverted');
+  });
+
+  it('accepts a turn, and ignores marks and undecodable turns', () => {
+    const chat = new ClaudeChat();
+    chat.accept(3);
+    chat.markReverted(3, ['a']);
+    chat.apply(ClaudeNotification.turn, { turn: 'x' });
+    expect(chat.state.lastTurn).toBeUndefined();
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    chat.accept(2); // Another turn's accept is ignored.
+    expect(chat.state.lastTurn?.status).toBe('review');
+    chat.accept(3);
+    expect(chat.state.lastTurn?.status).toBe('accepted');
+    const accepted = chat.state;
+    chat.markReverted(3, ['scenes/line.html']);
+    chat.markConflict(3, ['beats/line.js']);
+    expect(chat.state).toBe(accepted);
+    chat.clear();
+    expect(chat.state.lastTurn).toBeUndefined();
+  });
+
+  it('replaces an unreviewed turn with a later one', () => {
+    const chat = new ClaudeChat();
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    chat.markConflict(3, ['beats/line.js']);
+    const later = { ...(turnFixture() as Record<string, JSONValue>), turn: 4, files: ['talk.json'] };
+    chat.apply(ClaudeNotification.turn, later);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'review', reverted: [], conflicts: [] });
+    expect(chat.state.lastTurn?.turn).toMatchObject({ turn: 4, files: ['talk.json'] });
+  });
+
+  it('ignores marks for a turn that a later one replaced', () => {
+    const chat = new ClaudeChat();
+    chat.apply(ClaudeNotification.turn, turnFixture());
+    chat.apply(ClaudeNotification.turn, { ...(turnFixture() as Record<string, JSONValue>), turn: 4, files: ['beats/line.js'] });
+    const later = chat.state;
+    chat.markReverted(3, ['beats/line.js']);
+    chat.markConflict(3, ['beats/line.js']);
+    chat.accept(3);
+    expect(chat.state).toBe(later);
+    expect(chat.reviewTurn?.turn.turn).toBe(4);
+  });
+
+  it('does not revert a turn with no files on a mark', () => {
+    const chat = new ClaudeChat();
+    chat.apply(ClaudeNotification.turn, { ...(turnFixture() as Record<string, JSONValue>), files: [] });
+    chat.markReverted(3, []);
+    chat.markReverted(3, ['anything']);
+    expect(chat.state.lastTurn).toMatchObject({ status: 'review', reverted: [] });
   });
 
   it('does not follow edits while the canvas is pinned', () => {
@@ -256,12 +335,13 @@ describe('ClaudeChat', () => {
       cost: 1, totalCost: 2, sessionId: 's', durationMs: 1, turns: 1,
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, contextTokens: 9 },
     });
+    chat.apply(ClaudeNotification.turn, turnFixture());
     const pending = chat.ask({ tool: 'Bash', title: 't', summary: 's', reason: 'r', scope: 'Bash: ls' });
     await chat.stop();
     await chat.newConversation();
     expect(calls).toStrictEqual(['interrupt', 'reset']);
     expect(await pending).toBe('deny');
-    expect(chat.state).toMatchObject({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, sessionCost: 2 });
+    expect(chat.state).toMatchObject({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, lastTurn: undefined, sessionCost: 2 });
 
     chat.toggleExpanded('t1');
     chat.toggleExpanded('t2');
@@ -294,5 +374,119 @@ describe('ClaudeChat', () => {
     off();
     chat.setDraft('b');
     expect(drafts).toStrictEqual(['a']);
+  });
+  describe('context', () => {
+    const box: SendContext = { selection: ['#box'], beat: 'intro.title' };
+    const other: SendContext = { selection: ['#eye'], beat: 'tools.rr', hold: 2 };
+
+    async function say(chat: ClaudeChat, text: string): Promise<void> {
+      chat.setDraft(text);
+      await chat.send();
+    }
+
+    it('starts without a context and sends none', async () => {
+      const { chat, sent } = recordingChat();
+      expect(chat.state).toMatchObject({ context: undefined, contextPinned: false, contextDismissed: false });
+      await say(chat, 'plain');
+      expect(sent[0]).not.toHaveProperty('context');
+      expect(chat.state.entries[0]).not.toHaveProperty('context');
+    });
+
+    it('follows the selection, and a dismissal lasts until the context changes', async () => {
+      const { chat, sent } = recordingChat();
+      chat.setContext(box);
+      expect(chat.state.context).toStrictEqual(box);
+      await say(chat, 'one');
+      expect(sent[0]?.context).toStrictEqual(box);
+      expect(chat.state.entries[0]).toMatchObject({ kind: 'user', text: 'one', context: box });
+
+      chat.removeContext();
+      expect(chat.state).toMatchObject({ context: box, contextDismissed: true });
+      await say(chat, 'two');
+      expect(sent[1]).not.toHaveProperty('context');
+      expect(chat.state.entries.at(-1)).not.toHaveProperty('context');
+
+      chat.setContext({ selection: ['#box'], beat: 'intro.title' }); // the same selection again
+      expect(chat.state.contextDismissed).toBe(true);
+      chat.setContext(other); // a new selection restores the chip
+      expect(chat.state).toMatchObject({ context: other, contextDismissed: false });
+      await say(chat, 'three');
+      expect(sent[2]?.context).toStrictEqual(other);
+
+      chat.removeContext();
+      chat.setContext(undefined);
+      expect(chat.state).toMatchObject({ context: undefined, contextDismissed: false });
+      await say(chat, 'four');
+      expect(sent[3]).not.toHaveProperty('context');
+    });
+
+    it('a pinned context overrides the selection until it is sent or removed', async () => {
+      const { chat, sent } = recordingChat();
+      chat.setContext(box);
+      chat.removeContext();
+      chat.pinContext(other);
+      expect(chat.state).toMatchObject({ context: other, contextPinned: true, contextDismissed: false });
+      chat.setContext(box);
+      chat.setContext(undefined);
+      expect(chat.state.context).toStrictEqual(other);
+      await say(chat, 'about this');
+      expect(sent[0]?.context).toStrictEqual(other);
+      expect(chat.state.contextPinned).toBe(false);
+      chat.setContext(box);
+      expect(chat.state.context).toStrictEqual(box);
+
+      chat.pinContext(other);
+      chat.removeContext();
+      expect(chat.state).toMatchObject({ contextPinned: false, contextDismissed: true });
+      await say(chat, 'none');
+      expect(sent[1]).not.toHaveProperty('context');
+      chat.setContext(box);
+      expect(chat.state).toMatchObject({ context: box, contextDismissed: false });
+    });
+
+    it('sending a pin restores the selection that changed under it', async () => {
+      const { chat, sent } = recordingChat();
+      const preset: SendContext = { selection: [], topic: 'preset' };
+      chat.setContext({ selection: ['#a'] });
+      chat.pinContext(preset);
+      chat.setContext({ selection: ['#b'] });
+      expect(chat.state.context).toStrictEqual(preset);
+      await say(chat, 'one');
+      expect(sent[0]?.context).toStrictEqual(preset);
+      expect(chat.state).toMatchObject({ context: { selection: ['#b'] }, contextPinned: false, contextDismissed: false });
+      await say(chat, 'two');
+      expect(sent[1]?.context).toStrictEqual({ selection: ['#b'] });
+    });
+
+    it('drops ids the sidecar refuses and caps the selection', async () => {
+      const { chat, sent } = recordingChat();
+      const many = Array.from({ length: 65 }, (_, i) => `#e${i}`);
+      chat.setContext({ selection: ['', 'a b', 'x>y', ...many] });
+      await say(chat, 'hi');
+      expect(sent[0]?.context?.selection).toStrictEqual(many.slice(0, 64));
+      chat.pinContext({ selection: ['', '#p'], topic: 'cue' });
+      await say(chat, 'pinned');
+      expect(sent[1]?.context).toStrictEqual({ selection: ['#p'], topic: 'cue' });
+    });
+
+    it('sends a copy, so later changes do not reach the sent params', async () => {
+      const { chat, sent } = recordingChat();
+      const selection = ['#a'];
+      chat.setContext({ selection });
+      selection.push('#b');
+      await say(chat, 'x');
+      expect(sent[0]?.context).toStrictEqual({ selection: ['#a'] });
+    });
+
+    it('a new conversation and clear drop the context', async () => {
+      const { chat } = recordingChat();
+      chat.pinContext(box);
+      await chat.newConversation();
+      expect(chat.state).toMatchObject({ context: undefined, contextPinned: false, contextDismissed: false });
+      chat.setContext(box);
+      chat.removeContext();
+      chat.clear();
+      expect(chat.state).toMatchObject({ context: undefined, contextPinned: false, contextDismissed: false });
+    });
   });
 });

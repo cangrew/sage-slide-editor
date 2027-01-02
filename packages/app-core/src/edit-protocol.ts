@@ -41,7 +41,7 @@ export const EDIT_OP_NAMES: readonly EditOpName[] = [
 export const MAX_BATCH_OPS = 200;
 /** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
 export const MAX_PASTE_HTML = 256 * 1024;
-const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
+export const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
 
 /** The most keys one deleteSvgParts takes: core's MAX_DELETE_KEYS (rpc-fixtures.test ties the two). */
 export const MAX_DELETE_KEYS = 200;
@@ -195,6 +195,15 @@ export const editResultSchema = z.object({
 
 export const emptyInverse = (): Inverse => ({ patches: [], digests: {} });
 export const isEmptyInverse = (inv: Inverse): boolean => inv.patches.length === 0;
+
+/** The part of `inverse` that restores only `files` (a per-file revert of Claude's turn). */
+export function inverseForFiles(inverse: Inverse, files: readonly string[]): Inverse {
+  const keep = new Set(files);
+  return {
+    patches: inverse.patches.filter((p) => keep.has(p.file)),
+    digests: Object.fromEntries(Object.entries(inverse.digests).filter(([file]) => keep.has(file))),
+  };
+}
 
 const LAYOUT_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'position'] as const;
 const TEXT_KEYS = ['color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration'] as const;

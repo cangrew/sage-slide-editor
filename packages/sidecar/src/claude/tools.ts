@@ -8,13 +8,15 @@
 import path from 'node:path';
 import { z } from 'zod';
 import type {
-  AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
+  AppGotoParams, AppGotoResult, AppStateResult, AssetsAddParams, AssetsAddResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
 } from '../protocol.ts';
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
+import { realWithin } from './paths.ts';
 import type { Themer } from '../themes/index.ts';
 import { RpcError } from '../protocol.ts';
 import { editReport, elementTools } from './element-tools.ts';
+import { composeTools } from './compose-tools.ts';
 import { editTools } from './edit-tools.ts';
 
 export interface ToolContext {
@@ -26,6 +28,8 @@ export interface ToolContext {
   spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[] }>;
   /** The sidecar's talk.edit, writing as Claude. Absent: the spine tools report an error. */
   edit?(p: EditParams): Promise<EditResult>;
+  /** The checked assets.add, writing as Claude (talk_compose copies an image in). */
+  addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts; absent: the theme tools report an error. */
   themer?: Themer;
   app: {
@@ -215,6 +219,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
     },
     ...elementTools(ctx),
     ...editTools(ctx),
+    ...composeTools(ctx),
     ...themeTools(ctx),
     {
       name: 'talk_materials',
@@ -281,10 +286,15 @@ function themeTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_theme_apply',
-      description: 'Applies a library theme to this talk (by id, name, or the absolute path of a .talktheme): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
-      shape: { theme: z.string().describe('Theme id, name, or absolute .talktheme path') },
+      description: 'Applies a library theme to this talk (by id or name, or the absolute path of a .talktheme inside the talk or one of its materials folders): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
+      shape: { theme: z.string().describe('Theme id or name, or an absolute .talktheme path inside the talk or its materials folders') },
       handler: run(async (t, args) => {
-        const e = t.find(String(args.theme ?? ''));
+        const key = String(args.theme ?? '').trim();
+        // A path is read only inside the talk or its materials; library themes go by id or name.
+        if (path.isAbsolute(key) && !realWithin(key, [ctx.talkRoot, ...ctx.materials().dirs])) {
+          throw new Error('A theme path must be inside the talk or its materials folders. Use a library theme id or name (talk_theme_list).');
+        }
+        const e = t.find(key);
         if (!e) throw new Error(`No theme "${String(args.theme)}". Call talk_theme_list for the library.`);
         const r = await t.apply({ path: e.path }, 'claude');
         return applyReport(`Applied the theme "${r.theme.name}" (${r.theme.id}).`, r);

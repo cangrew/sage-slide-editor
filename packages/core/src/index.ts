@@ -23,6 +23,7 @@ export { walk, numLit, fmtNum, beatParam, callSites, TIME_ARGS, type MotionSite,
 export { staticCues, talkCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATION, type CueKey, type CueLock, type StaticCue, type CueOptValue, type CueOptionSpec, type TalkCue, type TalkCuesOptions } from './cues.ts';
 export { literalSource, isSafeKey, methodAllowed, assertLiteralCall, type LiteralCallOptions } from './cuewrite.ts';
 export { deleteCue, insertCue, locateCue, setCue, type CueSet, type LocatedCue, type NewCue } from './cueedit.ts';
+export { rebasePatches } from './rebase.ts';
 export { sceneElements, type SceneElement } from './html.ts';
 export { imageSize, sniff, type ImageKind, type ImageSize } from './image-size.ts';
 export {

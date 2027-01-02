@@ -1,0 +1,94 @@
+{
+  "jsonrpc": "2.0",
+  "id": 74,
+  "result": {
+    "op": {
+      "op": "batch",
+      "args": {
+        "title": "Insert Connector",
+        "ops": [
+          {
+            "op": "insertSvgElement",
+            "args": {
+              "parent": "c4",
+              "tag": "svg",
+              "attrs": {
+                "id": "c4-x-wires",
+                "class": "x-wires",
+                "style": "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"
+              },
+              "index": 0
+            }
+          },
+          {
+            "op": "insertSvgElement",
+            "args": {
+              "parent": "c4-x-wires",
+              "tag": "path",
+              "attrs": {
+                "id": "c4-x-wire-3a7f",
+                "d": "M 100 100 L 400 100",
+                "fill": "none",
+                "stroke": "var(--ink)",
+                "stroke-width": 2,
+                "data-from": "c4-eye",
+                "data-to": "bugchip",
+                "data-from-anchor": "auto",
+                "data-to-anchor": "auto",
+                "data-route": "straight",
+                "data-made": "app"
+              }
+            }
+          },
+          {
+            "op": "insertSvgElement",
+            "args": {
+              "parent": "c4-x-wires",
+              "tag": "path",
+              "attrs": {
+                "id": "c4-x-wire-3a7f-head-to",
+                "d": "M400 100 L388 106 L388 94 Z",
+                "fill": "var(--ink)",
+                "data-head-of": "c4-x-wire-3a7f",
+                "data-head": "to",
+                "data-made": "app"
+              }
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "dfb.needs",
+              "builds": [
+                {
+                  "sel": "#c4-x-wire-3a7f, #c4-x-wire-3a7f-head-to",
+                  "preset": "fade",
+                  "t": 0,
+                  "dur": 0.6
+                }
+              ]
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "tools.rr",
+              "builds": [
+                {
+                  "sel": "#c4-x-wire-3a7f, #c4-x-wire-3a7f-head-to",
+                  "preset": "fade-out",
+                  "t": 0,
+                  "dur": 0.6
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "c4-x-wire-3a7f",
+      "c4-x-wire-3a7f-head-to"
+    ]
+  }
+}

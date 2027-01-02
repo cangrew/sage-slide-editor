@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import type * as W from '../../sidecar/src/protocol.ts';
 import { DecodeError, decode, type JSONValue } from './json.ts';
+import { inverseSchema } from './edit-protocol.ts';
 import { ErrorCode, schemas as core } from './sidecar-protocol.ts';
 import { SidecarError, rpcFault, type RequestHandler, type SidecarClient } from './sidecar-client.ts';
 
@@ -21,6 +22,7 @@ export const ClaudeNotification = {
   delta: 'claude.delta',
   tool: 'claude.tool',
   result: 'claude.result',
+  turn: 'claude.turn',
 } as const;
 
 /** Requests the sidecar sends to the app. */
@@ -31,6 +33,7 @@ export const AppRequest = {
 } as const;
 
 export type SendParams = W.ClaudeSendParams;
+export type SendContext = W.ClaudeSendContext;
 export type SendResult = W.ClaudeSendResult;
 export type InterruptResult = W.ClaudeInterruptResult;
 export type ClaudeState = W.ClaudeState;
@@ -41,16 +44,25 @@ export type ToolParams = W.ClaudeToolParams;
 export type Usage = W.ClaudeUsage;
 export type ErrorKind = W.ClaudeErrorKind;
 export type ResultParams = W.ClaudeResultParams;
+export type TurnElement = W.ClaudeTurnElement;
+export type TurnExcludedReason = W.ClaudeTurnExcludedReason;
+export type TurnParams = W.ClaudeTurnParams;
 export type AskParams = W.AskParams;
 export type AskDecision = W.AskDecision;
 export type AskResult = W.AskResult;
 export type StateResult = W.AppStateResult;
+export type SelectedObject = W.SelectedObject;
 export type GotoParams = W.AppGotoParams;
 export type GotoResult = W.AppGotoResult;
 
 /** Reasoning effort (the Agent SDK's `effort` option; the pane's footer control). */
 export type Effort = W.ClaudeEffort;
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The most element ids a claude.send context carries (the sidecar's checker refuses more). */
+export const MAX_CONTEXT_SELECTION = 64;
+/** An element id the sidecar accepts in a context selection: no whitespace and no `>`. */
+export const CONTEXT_ID_RE = /^[^\s>]+$/;
 const EFFORT_LABELS: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 export const effortLabel = (e: Effort): string => EFFORT_LABELS[e];
 
@@ -95,12 +107,45 @@ const resultParams = z.object({
   }).exactOptional(),
 }) satisfies z.ZodType<ResultParams>;
 
+/** Mirrors protocol.ts SELECTED_TEXT_MAX. */
+export const SELECTED_TEXT_MAX = 200;
+
+const selectedObject = z.object({
+  id: str,
+  tag: str,
+  scene: str,
+  root: str,
+  box: z.object({ x: num, y: num, w: num.nonnegative(), h: num.nonnegative() }),
+  text: str.max(SELECTED_TEXT_MAX).exactOptional(),
+  made: str.exactOptional(),
+  builds: z.array(z.object({ beat: str, index: int.nonnegative() })).exactOptional(),
+}) satisfies z.ZodType<SelectedObject>;
+
+const turnParams = z.object({
+  turn: int,
+  files: z.array(str),
+  beats: z.array(str),
+  elements: z.array(z.object({ id: str, beat: str.exactOptional(), made: str.exactOptional() })),
+  excluded: z.array(z.object({
+    file: str,
+    reason: z.enum(['mixed', 'created', 'tooLarge', 'binary', 'external', 'deleted']),
+  })).exactOptional(),
+  inverse: inverseSchema,
+}) satisfies z.ZodType<TurnParams>;
+
 export const schemas = {
   sendParams: z.object({
     text: str,
     attachments: z.array(str).exactOptional(),
     effort: effort.exactOptional(),
     model: str.exactOptional(),
+    context: z.object({
+      selection: z.array(str.regex(CONTEXT_ID_RE)).max(MAX_CONTEXT_SELECTION),
+      beat: str.exactOptional(),
+      hold: int.exactOptional(),
+      label: str.exactOptional(),
+      topic: str.exactOptional(),
+    }).exactOptional(),
   }) satisfies z.ZodType<SendParams>,
   sendResult: z.object({ turn: int }) satisfies z.ZodType<SendResult>,
   interruptResult: z.object({ interrupted: z.boolean() }) satisfies z.ZodType<InterruptResult>,
@@ -123,6 +168,7 @@ export const schemas = {
   }) satisfies z.ZodType<ToolParams>,
   usage,
   resultParams,
+  turnParams,
   askParams: z.object({
     tool: str,
     title: str,
@@ -139,6 +185,8 @@ export const schemas = {
     beat: str.exactOptional(),
     label: str.exactOptional(),
     selection: z.array(str),
+    selected: z.array(selectedObject).exactOptional(),
+    selectedHold: int.positive().exactOptional(),
     pinned: z.boolean(),
   }) satisfies z.ZodType<StateResult>,
   gotoParams: z.object({ t: num, beat: str.exactOptional() }) satisfies z.ZodType<GotoParams>,

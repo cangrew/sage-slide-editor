@@ -4,19 +4,21 @@
 // atomically: every touched file is announced to the watcher (so the change is labelled 'app')
 // and written to a temp file before any is renamed into place. The result carries the inverse
 // patches plus a digest of each touched file as the edit left it. talk.revert applies such an
-// inverse only if every file still has that digest, so an undo never clobbers an external or
-// Claude edit that landed in between (EditConflict).
+// inverse only if every file still has that digest, or if Claude's logged writes chain from it to
+// the file as it is now and the inverse rebases across them; otherwise an undo would clobber an
+// external or Claude edit that landed in between (EditConflict).
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, deleteSvgParts, insertSvgElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  EditError, applyPatches, assignId, deleteElement, deleteSvgParts, insertSvgElement, insertElement, isAddress, parseAddress, rebasePatches, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
   setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setSvgAttrs, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { guardMotionTargets } from './edit-guards.ts';
 import { ErrorCode, MAX_BATCH_OPS, MAX_DELETE_KEYS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
+import type { LogStep, WriteLog } from './claude/turn.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
@@ -144,19 +146,12 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
   return p.op === 'deleteElement' ? e : { ...e, assigned: r.id };
 }
 
-/**
- * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
- * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
- */
-function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
-  const scene = sceneFor(talk, a.root);
-  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
-  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
-  const ids = pasteIds(a.id, a.html).map(([, n]) => n);
-  const taken = takenIds(talk);
-  const hit = ids.find((id) => taken.has(id));
-  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
-  return pasteElement(scene, a);
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
 }
 
 /** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
@@ -167,18 +162,25 @@ function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertEle
   return insertElement(scene, args);
 }
 
+/**
+ * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
+ * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
+ */
+function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
+  const scene = sceneFor(talk, a.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
+  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
+  const ids = pasteIds(a.html, a.id);
+  const taken = takenIds(talk);
+  const hit = ids.find((id) => taken.has(id));
+  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
+  return pasteElement(scene, a);
+}
+
 /** A group or ungroup edit, once guardMotionTargets accepts it (for every author). */
 function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
   guardMotionTargets(talk, e, wrapper);
   return e;
-}
-
-/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
-function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
-  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
-  const id = a.attrs?.id;
-  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
-  return insertSvgElement(scene, a);
 }
 
 /** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
@@ -191,7 +193,6 @@ function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
   if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);
   return deleteSvgParts([...scenes.values()][0]!, a.keys);
 }
-
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -378,22 +379,51 @@ export function applyEdit(root: string, watcher: TalkWatcher | null, p: EditPara
   return { ...out, ...(e.stretch ? { stretch: e.stretch } : {}), ...(e.assigned ? { assigned: e.assigned } : {}) };
 }
 
-/** talk.revert: refuse when any touched file's digest changed, else apply the inverse. */
-export function applyInverse(root: string, watcher: TalkWatcher | null, inv: Inverse): Applied {
+/** The logged steps that take `from` to `to` in order, or null when the log holds no such chain. */
+function chainBetween(steps: readonly LogStep[], from: string, to: string): readonly LogStep[] | null {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i]!.from !== from) continue;
+    for (let j = i; j < steps.length && (j === i || steps[j]!.from === steps[j - 1]!.to); j++) {
+      if (steps[j]!.to === to) return steps.slice(i, j + 1);
+    }
+  }
+  return null;
+}
+
+/** `file`'s inverse patches rebased across Claude's logged writes since `inv` was made, or null. */
+function rebased(inv: Inverse, file: string, text: string, log: WriteLog): Patch[] | null {
+  const chain = chainBetween(log.get(file) ?? [], inv.digests[file]!, sha256(text));
+  if (!chain) return null;
+  try {
+    return rebasePatches(inv.patches.filter((p) => p.file === file), chain.map((s) => [s.patch]));
+  } catch (e) { return failed(e); }
+}
+
+/**
+ * talk.revert: apply the inverse. A file whose digest changed is rebased across `log` (Claude's
+ * writes); when no chain or rebase works for it, the revert is refused with EditConflict.
+ */
+export function applyInverse(root: string, watcher: TalkWatcher | null, inv: Inverse, log: WriteLog = new Map()): Applied {
   const files = new Set(inv.patches.map((p) => p.file));
   for (const f of files) if (!(f in inv.digests)) throw new RpcError(ErrorCode.InvalidParams, `params.digests: no digest for ${f}`);
   const current = new Map<string, string>();
+  const moved = new Map<string, Patch[]>();
   const conflicts: string[] = [];
   for (const f of Object.keys(inv.digests).sort()) {
     let text: string | null = null;
     try { text = fs.readFileSync(safePath(root, f), 'utf8'); } catch (e) { if (e instanceof RpcError) throw e; }
-    if (text === null || sha256(text) !== inv.digests[f]) conflicts.push(f);
-    else current.set(f, text);
+    const patches = text === null || sha256(text) === inv.digests[f] ? undefined : rebased(inv, f, text, log);
+    if (text === null || patches === null) conflicts.push(f);
+    else {
+      current.set(f, text);
+      if (patches) moved.set(f, patches);
+    }
   }
   if (conflicts.length) {
     throw new RpcError(ErrorCode.EditConflict, `${conflicts.join(', ')} changed since this edit; it can no longer be undone`, { files: conflicts });
   }
-  return commit(root, watcher, current, inv.patches);
+  const patches = inv.patches.filter((p) => !moved.has(p.file)).concat(...moved.values());
+  return commit(root, watcher, current, patches);
 }
 
 /**
