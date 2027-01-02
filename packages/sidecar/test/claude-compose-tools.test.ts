@@ -1,5 +1,6 @@
 // talk_compose (F5.11): Claude's insert, delete and duplicate intents run the GUI's compose in
 // process with made 'claude', then talk.edit as Claude; an image comes from assets/ or is copied in.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -90,6 +91,23 @@ describe('talk_compose', () => {
     }
     const bad = await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', src: '../elsewhere/secret.png' });
     expect(bad).toEqual({ isError: true, text: expect.stringContaining('an existing assets/ file') });
+  });
+
+  it('refuses a from that is not a regular file, and an assets/ folder linked out of the talk', async () => {
+    const root = talk(), mats = path.join(path.dirname(root), 'paper'), out = path.join(path.dirname(root), 'elsewhere');
+    fs.mkdirSync(path.join(root, 'figs')); fs.mkdirSync(out);
+    execFileSync('mkfifo', [path.join(root, 'p.png')]);
+    fs.writeFileSync(path.join(out, 'secret.png'), PNG);
+    const run = composeTool(root, [mats]);
+    for (const from of ['figs', 'p.png']) {
+      expect(await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', from }), from).toEqual({ isError: true, text: 'from: expected a regular image file' });
+    }
+    const gone = await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', from: path.join(out, 'secret.png') });
+    expect(gone).toEqual({ isError: true, text: expect.stringContaining('outside the talk and its materials') });
+    fs.rmSync(path.join(root, 'assets'), { recursive: true, force: true });
+    fs.symlinkSync(out, path.join(root, 'assets'));
+    const r = await run({ intent: 'insert', kind: 'image', beat: 'tools.d4c', src: 'assets/secret.png' });
+    expect(r).toEqual({ isError: true, text: expect.stringContaining('an existing assets/ file') });
   });
 
   it('a refused image insert with from copies nothing', async () => {

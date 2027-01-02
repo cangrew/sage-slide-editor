@@ -18,11 +18,13 @@ const MAX_REFS = 10;
 type Args = Record<string, unknown>;
 const point = z.object({ x: z.number(), y: z.number() });
 
-/** `path` resolved through every symlink, refused unless it lands inside one of `roots`. */
+/** `path` resolved through every symlink, refused unless it is a regular file inside one of the `roots` that still exist. */
 function realInside(p: string, roots: readonly string[], what: string): string {
   let real: string;
   try { real = fs.realpathSync(p); } catch { throw new Error(`${what}: no file ${p}`); }
-  if (!roots.some((r) => within(real, fs.realpathSync(r)))) throw new Error(`${what}: ${p} is outside the talk and its materials folders`);
+  const reals = roots.flatMap((r) => { try { return [fs.realpathSync(r)]; } catch { return []; } });
+  if (!reals.some((r) => within(real, r))) throw new Error(`${what}: ${p} is outside the talk and its materials folders`);
+  if (!fs.statSync(real).isFile()) throw new Error(`${what}: expected a regular image file`);
   return real;
 }
 
@@ -36,7 +38,7 @@ function withImage(ctx: ToolContext, args: Args): Prepared {
   if (typeof args.from !== 'string') {
     const src = typeof args.src === 'string' ? args.src : '';
     const abs = absFrom(ctx.talkRoot, src), assets = path.join(ctx.talkRoot, 'assets');
-    if (!within(abs, assets) || !fs.existsSync(abs) || !within(fs.realpathSync(abs), fs.realpathSync(assets)) || !fs.statSync(abs).isFile()) {
+    if (!within(abs, assets) || !fs.existsSync(abs) || !within(fs.realpathSync(abs), path.join(fs.realpathSync(ctx.talkRoot), 'assets')) || !fs.statSync(abs).isFile()) {
       throw new Error(`src: expected an existing assets/ file of the talk, or give from to copy one in`);
     }
     return { params: { ...args, src: path.relative(ctx.talkRoot, abs).split(path.sep).join('/') } };
