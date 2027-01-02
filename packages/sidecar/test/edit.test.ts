@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { applyEdit, applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, RpcError, editParamCheckers, editResultCheckers, paramCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
+import { buildToCueOp, cueToBuildOp, type CueRow } from '../../app-core/src/cues-model.ts';
 import { Session } from '../src/session.ts';
 import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
 
@@ -289,6 +290,27 @@ describe('foldEdits (batch over an overlay host)', () => {
     expect(after['beats/tools.js']).toContain(`Talk.beat('tools.oh', (B) => {\n  B.show(${INERT}, 0.5);\n});\n`);
     expect(JSON.parse(INERT)).toBe(HOSTILE); // the literal reads back as the value, and holds no raw '<' or U+2028
     expect(INERT).not.toMatch(/[<\u2028]/);
+  });
+
+  it('moves #c5-eye into the builds and back; its recording is identical and both inverses restore every byte', () => {
+    const eyeCalls = (texts: Record<string, string>) => {
+      const rec = recordTalk(loadTalkFrom(memoryHost(texts)));
+      // Element indices follow first use, so compare element keys.
+      const keyOf = (i: number) => rec.elements[i]!.key;
+      return [...rec.beats.values()].flatMap((b) => b.calls).filter((c) => c.targets.some((i) => keyOf(i) === '#c5-eye'))
+        .map(({ beat, method, kind, start, end, n, targets, keyframes, opacity }) => ({ beat, method, kind, start, end, n, targets: targets.map(keyOf), keyframes, opacity }))
+        .sort((a, b) => a.start - b.start || a.method.localeCompare(b.method));
+    };
+    const row: CueRow = { key: EYE, start: 0, lock: null, t: 0.4, dur: 0.8, opts: { dur: 0.8, y: 14 } };
+    const toBuild = computeEdit(loadTalk(t.root), cueToBuildOp('tools.rr', row, [row], []));
+    const built = roundTrip(toBuild);
+    expect(built['beats/tools.js']).not.toContain("B.in('#c5-eye'");
+    expect(eyeCalls(built)).toEqual(eyeCalls(before));
+    const toCue = computeEdit(loadTalkFrom(memoryHost(built)), buildToCueOp('tools.rr', [{ sel: '#c5-eye', effect: 'in', t: 0.4, start: 'beat', dur: 0.8, y: 14 }], 0));
+    const back = applyToTexts(built, toCue.patches);
+    expect(back['beats/tools.js']).toContain('  B.lib.tools.tool(B, 0, 1.2);\n  B.in("#c5-eye", 0.4, { dur: 0.8, y: 14 });\n');
+    expect(eyeCalls(back)).toEqual(eyeCalls(before));
+    expect(applyToTexts(applyToTexts(back, toCue.inverse), toBuild.inverse)).toEqual(before);
   });
 
   it('computeEdit runs a batch op as one fold', () => {
