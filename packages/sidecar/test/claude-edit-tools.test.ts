@@ -123,7 +123,7 @@ describe('talk_edit', () => {
     const stretch = await call('stretchBeat', { ref: 'line.title', factor: 2 });
     expect(stretch.isError).toBe(true);
     expect(stretch.text).toContain('beat tools');
-    for (const op of ['insertBeat', 'batch', 'setChapter', 'nope']) expect((await call(op, {})).isError).toBe(true);
+    for (const op of ['insertBeat', 'setChapter', 'nope']) expect((await call(op, {})).isError).toBe(true);
     const bad = await call('setHold', { ref: 'line.title', hold: -1 });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain('params.args.hold');
@@ -166,6 +166,57 @@ describe('talk_edit', () => {
     const r = await call('setText', { id: 't-g', html: 'a<br><svg viewBox="0 0 4 4"><path d="M0 0L4 4"/></svg>' });
     expect(r.isError, r.text).toBe(false);
     await session.revert(sent[sent.length - 1]!.r.inverse);
+  });
+
+  describe('batch', () => {
+    const style = (id: string, top: number) => ({ op: 'setStyle', args: { id, style: { top } } });
+    const batch = (ops: unknown[]) => call('batch', { title: 'Tidy', ops });
+
+    it('applies setStyle on two scenes plus setHold as one Claude edit that reverts byte-identically', async () => {
+      const before = SOURCES(t.root), n = sent.length;
+      const r = await batch([style('c1-bench', 870), style('c5', 40), { op: 'setHold', args: { ref: 'line.title', hold: 5.5 } }]);
+      expect(r.isError, r.text).toBe(false);
+      expect(sent.length).toBe(n + 1);
+      expect(sent[n]!.p).toMatchObject({ op: 'batch', args: { title: 'Tidy' } });
+      for (const f of ['scenes/line.html', 'scenes/tools.html', 'talk.json']) expect(r.text).toContain(f);
+      expect(read('talk.json')).toContain('"hold": 5.5');
+      await session.revert(sent[n]!.r.inverse);
+      expect(SOURCES(t.root)).toEqual(before);
+    });
+
+    it('enforces the caps before any write', async () => {
+      const before = SOURCES(t.root), n = sent.length;
+      const many = await batch(Array.from({ length: 51 }, () => style('c1-bench', 870)));
+      expect(many.isError).toBe(true);
+      expect(many.text).toContain('50');
+      const texts = await batch(Array.from({ length: 21 }, (_, i) => ({ op: 'setText', args: { id: 't-g', html: `v${i}` } })));
+      expect(texts.isError).toBe(true);
+      expect(texts.text).toContain('20');
+      for (const bad of [[], 'x', null]) expect((await call('batch', { title: 'Tidy', ops: bad })).isError).toBe(true);
+      expect((await call('batch', { ops: [style('c1-bench', 1)] })).isError).toBe(true);
+      expect(sent.length).toBe(n);
+      expect(SOURCES(t.root)).toEqual(before);
+    });
+
+    it('refuses the whole batch when a sub-op is outside the table or unsafe', async () => {
+      const before = SOURCES(t.root), n = sent.length;
+      const subs: [unknown, string][] = [
+        [{ op: 'setPreset', args: { id: 'fly', preset: null } }, 'talk_preset_save'],
+        [{ op: 'stretchBeat', args: { ref: 'line.title', factor: 2 } }, 'beat tools'],
+        [{ op: 'batch', args: { title: 'x', ops: [] } }, 'batch'],
+        [{ op: 'setAttr', args: { id: 'c1-eye', name: 'data-made', value: 'app' } }, 'unsafe-attr'],
+        [{ op: 'setHold', args: { ref: 'line.title', hold: -1 } }, 'ops[1].args.hold'],
+        ['setStyle', 'step 2'],
+      ];
+      for (const [sub, says] of subs) {
+        const r = await batch([style('c1-bench', 870), sub]);
+        expect(r.isError, JSON.stringify(sub)).toBe(true);
+        expect(r.text).toContain(says);
+        expect(r.text).toMatch(/step 2|ops\[1\]/);
+      }
+      expect(sent.length).toBe(n);
+      expect(SOURCES(t.root)).toEqual(before);
+    });
   });
 
   it('reports a non-Error rejection by its text', async () => {

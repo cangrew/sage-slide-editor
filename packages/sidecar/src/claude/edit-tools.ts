@@ -1,7 +1,8 @@
 // edit-tools.ts: talk_edit, one leaf op of talk.edit written as Claude (F5.9). The ops are the
 // GUI's own, through the same sidecar checks and core edits, so Claude's bytes match the app's.
 // The table is deny by default: presets go through talk_preset_save, beat timing and structure
-// through the beat tools, and anything else not listed here is refused before any write.
+// through the beat tools, and anything else not listed here is refused before any write. A batch
+// (F5.10) runs listed ops as one Claude edit, under caps checked before any write.
 import { checkFragment, sceneElements } from '@sage/core';
 import { z } from 'zod';
 import { editParamCheckers, RpcError, type EditParams, type LeafOpName } from '../protocol.ts';
@@ -64,21 +65,55 @@ function head(op: string, args: Record<string, unknown>): { head: string; beat?:
   return { head: typeof args.id === 'string' ? `Applied ${op} to #${args.id}.` : `Applied ${op}.` };
 }
 
+/** Batch caps: every step costs a compute, and setText and the cue ops each record the talk. */
+export const MAX_CLAUDE_BATCH = 50;
+export const MAX_CLAUDE_RECORDING_OPS = 20;
+const RECORDING_OPS: ReadonlySet<string> = new Set(['setText', 'setCue', 'deleteCue', 'insertCue']);
+
+const record = (v: unknown): Record<string, unknown> | null =>
+  (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+
+/** One leaf op made ready for the sidecar (made forced to Claude's), or why Claude may not send it. */
+function prepareLeaf(op: string, raw: unknown): { params: EditParams } | { error: string } {
+  if (!(CLAUDE_EDIT_OPS as ReadonlySet<string>).has(op)) return { error: refusal(op) };
+  const given = record(raw) ?? {};
+  const args = MADE_OPS.has(op) ? { ...given, made: 'claude' } : given;
+  const refused = claudeProblem(op, args);
+  return refused ? { error: `talk_edit refused ${op}: ${refused}` } : { params: { op, args } as EditParams };
+}
+
+/** A Claude batch {title, ops} made ready as one talk.edit batch, or why it is refused: caps first, then each step. */
+function prepareBatch(raw: unknown): { params: EditParams } | { error: string } {
+  const a = record(raw) ?? {};
+  const ops = a.ops;
+  if (typeof a.title !== 'string' || !a.title.trim()) return { error: 'A batch needs a non-empty title, the name of its one undo step.' };
+  if (!Array.isArray(ops) || ops.length < 1 || ops.length > MAX_CLAUDE_BATCH) {
+    return { error: `A batch holds 1 to ${MAX_CLAUDE_BATCH} ops, not ${Array.isArray(ops) ? ops.length : 'none'}.` };
+  }
+  const recording = ops.filter((o) => RECORDING_OPS.has(String(record(o)?.op))).length;
+  if (recording > MAX_CLAUDE_RECORDING_OPS) {
+    return { error: `A batch holds at most ${MAX_CLAUDE_RECORDING_OPS} setText and cue ops (each records the talk), not ${recording}. Split it.` };
+  }
+  const steps: EditParams[] = [];
+  for (const [i, o] of ops.entries()) {
+    const r = prepareLeaf(String(record(o)?.op ?? ''), record(o)?.args);
+    if ('error' in r) return { error: `step ${i + 1}: ${r.error}` };
+    steps.push(r.params);
+  }
+  return { params: { op: 'batch', args: { title: a.title, ops: steps } } as EditParams };
+}
+
 async function runEdit(ctx: ToolContext, raw: Record<string, unknown>): Promise<ToolResult> {
   if (!ctx.edit) return text('Edits are not available here.', true);
   const op = String(raw.op ?? '');
-  if (!(CLAUDE_EDIT_OPS as ReadonlySet<string>).has(op)) return text(refusal(op), true);
-  const given = raw.args !== null && typeof raw.args === 'object' && !Array.isArray(raw.args) ? raw.args as Record<string, unknown> : {};
-  const args = MADE_OPS.has(op) ? { ...given, made: 'claude' } : given;
-  const params = { op, args };
-  const problems = editParamCheckers['talk.edit'](params);
+  const ready = op === 'batch' ? prepareBatch(raw.args) : prepareLeaf(op, raw.args);
+  if ('error' in ready) return text(ready.error, true);
+  const problems = editParamCheckers['talk.edit'](ready.params);
   if (problems.length) return text(`The ${op} args are not valid:\n${problems.map((p) => `- ${p}`).join('\n')}`, true);
-  const refused = claudeProblem(op, args);
-  if (refused) return text(`talk_edit refused ${op}: ${refused}`, true);
   try {
-    const r = await ctx.edit(params as EditParams);
-    const h = head(op, args);
-    return text(editReport(h.head, r, h.beat));
+    const r = await ctx.edit(ready.params);
+    const h = op === 'batch' ? { head: `Applied batch "${String(record(raw.args)?.title)}".` } : head(op, record(raw.args) ?? {});
+    return text(editReport(h.head, r, 'beat' in h ? h.beat : undefined));
   } catch (e) {
     return text(failure(e), true);
   }
@@ -98,10 +133,11 @@ export function editTools(ctx: ToolContext): TalkTool[] {
         'setHold {ref, hold}, setBuilds {ref, builds: [{sel, t?, effect | preset, ...}] | null},',
         'setCue {ref, key: {method, sel, nth, text}, set: {t?, dur?, method?, opts?}}, deleteCue {ref, key}, insertCue {ref, cue: {method, sel, t, dur?, opts?}}.',
         'ref is a beat as chapter.beat; root is a .scene element id; cue keys come from talk_element. Elements you insert or paste are marked made by Claude.',
+        `batch {title, ops: [{op, args}, ...]} applies up to ${MAX_CLAUDE_BATCH} of these ops (at most ${MAX_CLAUDE_RECORDING_OPS} setText and cue ops) as one undo step; a refused step refuses the whole batch.`,
         'Presets go through talk_preset_save; beats and notes through talk_insert_beat and talk_set_notes.',
       ].join(' '),
       shape: {
-        op: z.string().describe('The edit op, such as setStyle'),
+        op: z.string().describe('The edit op, such as setStyle, or batch'),
         args: z.record(z.string(), z.unknown()).describe('The op\'s args, as listed above'),
       },
       handler: (args) => runEdit(ctx, args),
