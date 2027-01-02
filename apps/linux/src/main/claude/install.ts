@@ -19,6 +19,7 @@ export function installClaude(app: App): void {
     seek: (t) => app.canvas.seek(t),
     roots: app.opts.appRoots,
     revert: (inverse) => app.editing.edits.performRevert(inverse),
+    mark: (ids) => app.editing.mark(ids),
     shell: { reveal: (p) => shell.showItemInFolder(p), open: (p) => shell.openPath(p) },
   });
   controllers.set(app, claude);

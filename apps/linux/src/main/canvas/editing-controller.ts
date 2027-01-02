@@ -42,6 +42,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  /** The elements Claude changed in the turn under review, outlined again after every reload. */
+  private marks: readonly string[] = [];
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -128,6 +130,13 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id !== null && !this.suspended) this.patch({ selection: obj });
+    if (this.marks.length > 0) await bridge.mark(this.marks);
+  }
+
+  /** Outlines `ids` on the canvas now and after each reload ([] clears them). */
+  mark(ids: readonly string[]): void {
+    this.marks = ids;
+    void this.bridge?.mark(ids);
   }
 
   canvasMessage(raw: Record<string, unknown>): void {

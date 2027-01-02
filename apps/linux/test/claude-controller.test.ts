@@ -13,6 +13,8 @@ import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { FilmRoots } from '../src/main/films/film-roots.ts';
 import { ClaudeController } from '../src/main/claude/claude-controller.ts';
+import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
+import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import { canvasStateResult } from '../src/main/claude/chat-view.ts';
 import { listedPaths, looksLikeText, previewKind } from '../src/main/claude/materials-access.ts';
 
@@ -48,11 +50,13 @@ function setup({ canRevert = true } = {}) {
     reverts.push(inv);
     return { inverse: { patches: [], digests: {} }, changed: Object.keys(inv.digests), ok: true, diagnostics: [] };
   };
+  const marks: (readonly string[])[] = [];
   const ctl = new ClaudeController({
     store, settings, client: async () => client, roots: new FilmRoots(), shell, ...(canRevert ? { revert } : {}),
+    mark: (ids) => marks.push(ids),
     seek: (t) => { seeks.push(t); store.patch('playback', { t }); },
   });
-  return { base, talk, store, calls, seeks, shell, settings, ctl, reverts, changedSince };
+  return { base, talk, store, calls, seeks, shell, settings, ctl, reverts, changedSince, marks };
 }
 
 describe('chat', () => {
@@ -160,6 +164,53 @@ describe('last turn', () => {
     await expect(ctl.revertTurn(3)).rejects.toThrow(/not available/);
     expect(reverts).toEqual([]);
     expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: [], conflicts: [] });
+  });
+
+  test('the changed elements are marked on the canvas and the marks are cleared on accept', () => {
+    // Arrange
+    const { ctl, marks } = setup();
+
+    // Act
+    ctl.notification('claude.turn', turn);
+    const shown = [...marks];
+    ctl.acceptTurn(3);
+
+    // Assert
+    expect(shown).toEqual([['eye']]);
+    expect(marks).toEqual([['eye'], []]);
+  });
+
+  test('the marks are cleared once the whole turn is reverted, not after one file', async () => {
+    const { ctl, marks } = setup();
+    ctl.notification('claude.turn', turn);
+    await ctl.revertTurn(3, 'talk.json');
+    expect(marks.at(-1)).toEqual(['eye']);
+    await ctl.revertTurn(3);
+    expect(marks.at(-1)).toEqual([]);
+  });
+
+  test('the marks are re-sent to the canvas after a reload and not once cleared', async () => {
+    // Arrange
+    const store = new Store<AppState>({ ...initialState, editing: { ...initialState.editing, canEdit: true } });
+    const sent: (readonly string[])[] = [];
+    const bridge = { enable: async () => null, mark: async (ids: readonly string[]) => { sent.push(ids); } } as unknown as CanvasBridge;
+    const editing = new EditingController({
+      store, script: () => 'canvas.js', nativeUndo: () => {},
+      canvas: { overlay: bridge, reload: () => {} }, sidecar: {},
+    } as unknown as EditingOptions);
+
+    // Act
+    editing.mark(['eye']);
+    editing.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+    const afterReload = [...sent];
+    editing.mark([]);
+    editing.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Assert
+    expect(afterReload).toEqual([['eye'], ['eye']]);
+    expect(sent).toEqual([['eye'], ['eye'], []]);
   });
 
   test('opening another talk drops the turn under review', async () => {

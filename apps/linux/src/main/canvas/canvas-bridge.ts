@@ -41,6 +41,11 @@ export class CanvasBridge {
     await this.safe('return !!(window.SageCanvas && SageCanvas.adopt(key, id));', { key, id });
   }
 
+  /** Outlines the elements Claude changed (canvas.js mark); [] clears them. */
+  async mark(ids: readonly string[]): Promise<void> {
+    await this.safe('if (window.SageCanvas && SageCanvas.on) SageCanvas.mark(ids); return null;', { ids });
+  }
+
   /** Offers a key to the overlay; false when it did not handle it. */
   async key(name: string, shift = false): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.key(name, { shift }));', { name, shift })) === true;
