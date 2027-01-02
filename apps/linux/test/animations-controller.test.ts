@@ -157,18 +157,12 @@ describe('animations controller edits', () => {
     expect(editing.selectOnReload.mock.invocationCallOrder[0]).toBeLessThan(editing.apply.mock.invocationCallOrder[0]!);
   });
 
-  it('cancels the reselection when the edit fails', async () => {
+  it('cancels the reselection when the edit or its build fails', async () => {
     const { app, editing } = edit([fade]);
-    editing.apply.mockResolvedValueOnce(undefined as never);
+    editing.apply.mockResolvedValueOnce(undefined as never).mockResolvedValueOnce({ ok: false } as never);
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
-    expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined]]);
-  });
-
-  it('cancels the reselection when the build fails after the edit', async () => {
-    const { app, editing } = edit([fade]);
-    editing.apply.mockResolvedValueOnce({ ok: false } as never);
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
-    expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined]]);
+    expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined], ['box'], [undefined]]);
   });
 
   it('skips an anim.set that changes nothing', async () => {
@@ -193,12 +187,15 @@ describe('animations controller edits', () => {
     await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 1, to: 0 });
     await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 1, start: 'with', dur: 2 });
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
-    expect(applied(editing)).toEqual([
+    expect(editing.selectOnReload).toHaveBeenLastCalledWith('box');
+    const last = edit([fade]);
+    await last.app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect([...applied(editing), ...applied(last.editing)]).toEqual([
       batch('Reorder Animations', [pop, fade]),
       batch('Effect Options', [fade, { ...pop, start: 'with', dur: 2 }]),
       batch('Remove Animation', [pop]),
+      batch('Remove Animation', null), // the last step goes: no builds key
     ]);
-    expect(editing.selectOnReload).toHaveBeenLastCalledWith('box');
   });
 
   it('runs a second edit on the builds the first one wrote', async () => {
@@ -219,12 +216,6 @@ describe('animations controller edits', () => {
     expect(applied(editing)).toEqual([batch('Reorder Animations', [a, c, b]), batch('Reorder Animations', [c, a, b])]);
   });
 
-  it('writes null when the last step goes', async () => {
-    const { app, editing } = edit([fade]);
-    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
-    expect(applied(editing)).toEqual([batch('Remove Animation', null)]);
-  });
-
   it('refuses every edit while the film plays', async () => {
     const { app, editing } = edit([fade]);
     app.store.patch('playback', { playing: true });
@@ -232,6 +223,14 @@ describe('animations controller edits', () => {
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
     expect(editing.apply).not.toHaveBeenCalled();
     expect(app.store.state.animations.status).toBe('Pause the film to change animations.');
+  });
+
+  it('refuses an edit while an undo or another edit is queued', async () => {
+    const { app, editing } = edit([fade]);
+    app.store.patch('editing', { busy: true });
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('Wait for the last edit to finish.');
   });
 
   it('refuses edits while editing is suspended (presenting)', async () => {
@@ -261,19 +260,27 @@ describe('animations controller edits', () => {
     expect(ok({ type: 'anim.move', ref: 'c.b', from: -1, to: 0 })).toBe(false);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, dur: null, params: { from: 'left', n: null } })).toBe(true);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, start: 'soon' })).toBe(false);
+    const many = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`p${i}`, i]));
+    expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, params: many })).toBe(false);
+    expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, params: { from: [[1]] } })).toBe(false);
+    expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, params: { from: 'x'.repeat(513) } })).toBe(false);
   });
 });
 
 describe('editing controller reselection', () => {
-  it('selects the element an edit asked for when the reloaded canvas boots', async () => {
+  function controller(canEdit: boolean) {
     const store = new Store(initialState);
-    store.patch('editing', { canEdit: true, selection: { id: 'title' } as never });
+    store.patch('editing', { canEdit, selection: { id: 'title' } as never });
     const ctl = new EditingController({
       store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
       script: () => 'canvas.js', nativeUndo: () => {},
     });
-    const enable = vi.fn(async (_src: string, id: string | null) => ({ id }));
     ctl.selectOnReload('box');
+    return { store, ctl, enable: vi.fn(async (_src: string, id: string | null) => ({ id })) };
+  }
+
+  it('selects the element an edit asked for when the reloaded canvas boots', async () => {
+    const { store, ctl, enable } = controller(true);
     ctl.booted({ enable } as never);
     await settle();
     expect(enable).toHaveBeenCalledWith('canvas.js', 'box');
@@ -284,14 +291,7 @@ describe('editing controller reselection', () => {
   });
 
   it('drops the pending selection when a reload does not enable the overlay', async () => {
-    const store = new Store(initialState);
-    store.patch('editing', { canEdit: false, selection: { id: 'title' } as never });
-    const ctl = new EditingController({
-      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
-      script: () => 'canvas.js', nativeUndo: () => {},
-    });
-    const enable = vi.fn(async (_src: string, id: string | null) => ({ id }));
-    ctl.selectOnReload('box');
+    const { store, ctl, enable } = controller(false);
     ctl.booted({ enable } as never);
     await settle();
     expect(enable).not.toHaveBeenCalled();

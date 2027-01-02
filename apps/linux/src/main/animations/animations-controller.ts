@@ -1,6 +1,7 @@
 // The Animation pane's edits (Direct Building B6.2): anim.add, anim.remove, anim.move and anim.set
 // run the app-core edit transforms on the beat's builds, then apply one titled setBuilds edit
-// through app.editing, so each is one undo step. Refused while the film plays or presenting.
+// through app.editing, so each is one undo step. Refused while the film plays, presenting or
+// while another edit is still queued (its result is not in the spine yet).
 import {
   addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
@@ -61,6 +62,8 @@ function beatBuilds(app: App, ref: string): Builds {
 function checkEditable(app: App): void {
   if (app.store.state.playback.playing) throw new RefusedError('Pause the film to change animations.');
   if (!app.editing.editable) throw new RefusedError('Animations cannot be changed right now.');
+  // A queued undo or edit would change the builds this edit is computed from: it would undo it.
+  if (app.store.state.editing.busy) throw new RefusedError('Wait for the last edit to finish.');
 }
 
 /** The status line as this controller uses it: an accepted edit clears only its own refusal. */
