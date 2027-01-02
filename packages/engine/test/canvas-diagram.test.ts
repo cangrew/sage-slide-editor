@@ -705,7 +705,7 @@ describe('converting a free arrow by dropping an end (C5.17a)', () => {
     const p = await opened();
     const counts = await p.evaluate(() => {
       const o = document.querySelector('.sage-canvas-overlay')!, shown = (q: string) => Array.from(o.querySelectorAll<HTMLElement>(q)).filter((n) => n.style.display !== 'none').length;
-      return { ends: o.querySelectorAll('.sc-end').length, shownEnds: shown('.sc-end'), box: shown('.sc-h') };
+      return { ends: o.querySelectorAll('.sc-end[data-end]').length, shownEnds: shown('.sc-end'), box: shown('.sc-h') };
     });
     expect(counts).toEqual({ ends: 2, shownEnds: 2, box: 0 });
     await p.close();

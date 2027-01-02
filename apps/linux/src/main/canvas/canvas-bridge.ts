@@ -7,6 +7,7 @@ import {
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry, type CanvasToolKind,
 } from '@sage/app-core/inspector-canvas';
 import type { SelectionItem } from '../../shared/state.ts';
+import type { LoweredCall } from '@sage/app-core/preset-protocol';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
@@ -277,6 +278,17 @@ export class CanvasBridge {
   /** canvas.js planUngroup(id), unchecked like planGroup's. */
   async planUngroup(id: string): Promise<unknown> {
     return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planUngroup(id)) : null;', { id }));
+  }
+
+  /** Plays lowered anim calls on the element `key` names, without touching the film; true when started. */
+  async preview(key: string, calls: readonly LoweredCall[], loop = false): Promise<boolean> {
+    const body = 'return !!(window.SageCanvas && SageCanvas.on && SageCanvas.preview(key, calls, { loop }));';
+    return (await this.safe(body, { key, calls, loop })) === true;
+  }
+
+  /** Ends a running preview; true when one was running. */
+  async stopPreview(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.stopPreview && SageCanvas.stopPreview());')) === true;
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {

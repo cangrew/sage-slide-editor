@@ -50,7 +50,10 @@ const UNSAFE_CSS: readonly [RegExp, string][] = [
 ];
 
 function functionProblem(bare: string): string | null {
-  const names = [...bare.matchAll(/([A-Za-z_-][\w-]*)\s*\(/g)].map(m => m[1]!.toLowerCase());
+  // Each word is scanned once from its start (a match inside a word fails at the lookbehind), so a
+  // long word is linear, not quadratic; leading digits drop as the old [A-Za-z_-] start class did.
+  const names = [...bare.matchAll(/(?<![\w-])([\w-]+)\s*\(/g)]
+    .map(m => m[1]!.replace(/^\d+/, '').toLowerCase()).filter(n => n !== '');
   const bad = names.find(n => !CSS_FUNCTIONS.has(n));
   return bad === undefined ? null : `${bad}() is not allowed`;
 }
@@ -75,8 +78,9 @@ const SafeCss = z.string().max(MAX_EXPR).superRefine((s, ctx) => {
 const Seconds = z.number().finite().min(0).max(MAX_SECONDS);
 /** A number, or an expression string evaluated by the expander (B1.2). */
 const NumOrExpr = z.union([Seconds, SafeCss]);
-/** Descendant or child class steps only, so a call can never escape its target. */
-export const SUB_SELECTOR = /^(?:\s*>?\s*\.[a-z0-9-]+)+$/;
+/** Descendant or child class steps only, so a call can never escape its target. Each step matches one
+ * way only: the old `\s*>?\s*` split a run of spaces many ways and backtracked exponentially. */
+export const SUB_SELECTOR = /^(?:\s*(?:>\s*)?\.[a-z0-9-]+)+$/;
 export const MAX_SUB = 64;
 const SubSelector = z.string().max(MAX_SUB).regex(SUB_SELECTOR, 'sub is a descendant class suffix like " .w"');
 /** A preset or param id: a lowercase slug. Also the sidecar's guard against path traversal through an id. */

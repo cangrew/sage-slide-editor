@@ -365,8 +365,9 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`
   added or `talk_set_notes` changed (or the beat `talk_goto` and `talk_frame` moved to): the canvas
   follows edits unless the user pinned the canvas.
-- `talk_insert_beat` and `talk_set_notes` write through `talk.edit` labelled as Claude's, so
-  their `talk.changed` has `source: 'claude'`.
+- `talk_insert_beat`, `talk_set_notes` and `talk_preset_save` write through `talk.edit` labelled
+  as Claude's, so their `talk.changed` has `source: 'claude'`. A `talk_preset_save` row names no
+  beat.
 - `cost` is this request's spend; `totalCost` is the conversation's spend since the sidecar
   started. `contextTokens` is the context size of the request's last model call.
 - `error.kind: 'budget'` is the SDK's `error_max_budget_usd`: the request hit `maxBudgetUsd`

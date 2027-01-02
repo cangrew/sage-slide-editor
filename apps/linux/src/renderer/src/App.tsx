@@ -90,8 +90,10 @@ function useRightTabRequests(set: (t: RightTab) => void) {
 }
 
 function RightPane({ tab }: { tab: RightTab }) {
+  const shown = useAppState().animations.shown;
   if (tab === 'inspector') return <InspectorPane />;
-  return tab === 'animation' ? <AnimationPane /> : <ClaudePane />;
+  // Show Animations (the menu or the inspector's link) opens the pane afresh, in Beat mode.
+  return tab === 'animation' ? <AnimationPane key={shown} /> : <ClaudePane />;
 }
 
 /** Show Animations (animations.show bumps the counter) switches to the Animation tab. */

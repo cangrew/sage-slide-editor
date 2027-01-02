@@ -71,6 +71,12 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
     }
     case 'talk_theme_apply': return { summary: s(input.theme) };
     case 'talk_fonts_search': return { summary: `"${truncate(s(input.query), 40)}"${s(input.category) ? ` (${s(input.category)})` : ''}` };
+    case 'talk_preset_list': return { summary: s(input.scope) || 'all scopes' };
+    case 'talk_preset_get': return { summary: truncate(s(input.id), 40) + (s(input.scope) ? ` (${s(input.scope)})` : '') };
+    case 'talk_preset_save': {
+      const d = asObj(input.preset);
+      return { summary: `${truncate(s(d.id), 40)} "${truncate(s(d.name), 40)}"${input.replace === true ? ', replace' : ''}` };
+    }
     case 'talk_fonts_add': return { summary: s(input.id) + (Array.isArray(input.weights) ? ` ${input.weights.join(', ')}` : '') };
     default: {
       const first = Object.values(input).find((v) => typeof v === 'string') as string | undefined;
@@ -84,7 +90,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
  * canvas to follow). Keep it in step with app-core's EDITING_TOOLS and the Mac app's
  * ClaudeChat.editingTools: test/claude-tool-lists.test.ts.
  */
-export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_edit', 'talk_compose']);
+export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_edit', 'talk_compose', 'talk_preset_save']);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
 const SPINE_HEAD = new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`);
 /** The element tools' head ends with 'at beat <chapter.beat>' and an optional full stop (editReport). */

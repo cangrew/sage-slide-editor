@@ -261,7 +261,13 @@ export type CanvasMessage =
   /** A connector drawn with the tool: from and to (at least one) the ids its ends attach to, d its route in stage px. */
   | { type: 'connect' } & CanvasConnect
   /** The set was turned by its union rotate handle; every item has rotate. */
-  | { type: 'rotateMany'; items: CanvasItem[] };
+  | { type: 'rotateMany'; items: CanvasItem[] }
+  /** An animation preview started or ended (SageCanvas.preview). */
+  | { type: 'preview'; state: CanvasPreviewState };
+
+/** The preview states the overlay posts; anything else is dropped, as talk JS shares the page. */
+export const canvasPreviewStateSchema = z.enum(['playing', 'stopped']);
+export type CanvasPreviewState = z.infer<typeof canvasPreviewStateSchema>;
 
 export interface CanvasConnect {
   root: string;
@@ -543,6 +549,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'tool': {
       const t = toolKind.nullable().safeParse(body.tool);
       return t.success ? { type: 'tool', tool: t.data } : undefined;
+    }
+    case 'preview': {
+      const state = canvasPreviewStateSchema.safeParse(body.state);
+      return state.success ? { type: 'preview', state: state.data } : undefined;
     }
     default: return undefined;
   }

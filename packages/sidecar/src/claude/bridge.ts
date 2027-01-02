@@ -36,6 +36,7 @@ import { clearSession, loadSession, planResume, saveSession, type ResumePlan } f
 import { talkTools, type TalkTool, type ToolResult } from './tools.ts';
 import type { Themer } from '../themes/index.ts';
 import type { ExpectPhase } from '../watcher.ts';
+import type { PresetLibrary } from '../presets/library.ts';
 import { Translator, summarize, type InitInfo } from './translate.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -49,7 +50,7 @@ export const SYSTEM_APPEND = [
   'You are the assistant pane of SAGE, a Mac app for editing, presenting and publishing Kevin Moran\'s animation-first research talk films.',
   'The working directory is a sage-talk/1 talk: talk.json (the spine: chapters, beats, holds, notes), scenes/*.html, beats/*.js (motion), lib/*.js, theme.css. build/ is generated.',
   'The user is watching the canvas while you work: every file you save is rebuilt and reloaded, and the canvas follows the beat you last edited.',
-  'Use the academic-talk-film skill for the format, style and voice. Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json), talk_compose to insert, delete or duplicate scene elements as the GUI does. For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font.',
+  'Use the academic-talk-film skill for the format, style and voice. Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json), talk_compose to insert, delete or duplicate scene elements as the GUI does. For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font. For animation presets use talk_preset_list and talk_preset_get (built-in, this talk\'s and the user\'s library), and talk_preset_save to add one to this talk (never to the library).',
   'Do not start browsers, servers or headless Chrome yourself. Keep replies short; the user sees your tool calls.',
 ].join('\n');
 
@@ -64,7 +65,7 @@ export interface BridgeHost {
   /** Canonical talk folder. */
   root: string;
   /** talk.json, parsed (materials, chapters). */
-  spine(): Promise<{ materials?: Record<string, string>; chapters?: { id: string; scene?: string; motion?: string; beats?: { id: string }[] }[] }>;
+  spine(): Promise<{ materials?: Record<string, string>; chapters?: { id: string; scene?: string; motion?: string; beats?: { id: string }[] }[]; presets?: unknown }>;
   layout(): Promise<LayoutResult>;
   build(): Promise<BuildResult>;
   /** The sidecar's talk.edit, labelled as Claude's write (the spine tools). */
@@ -73,6 +74,8 @@ export interface BridgeHost {
   addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts (talk_theme_*, talk_fonts_*). */
   themer?: Themer;
+  /** Preset reads (talk_preset_list, talk_preset_get); talk_preset_save writes through edit. */
+  presets?: Pick<PresetLibrary, 'list' | 'get'>;
   /** phase defaults to 'pre' (canUseTool); PostToolUse passes 'post'. */
   expectWrite(rel: string, content: string | null, author: 'claude', phase?: ExpectPhase): void;
   /** A Claude turn starts (send). */
@@ -186,6 +189,7 @@ export class ClaudeBridge {
       ...(host.edit ? { edit: (p: EditParams) => host.edit!(p) } : {}),
       ...(host.addAsset ? { addAsset: (p: AssetsAddParams) => host.addAsset!(p) } : {}),
       ...(host.themer ? { themer: host.themer } : {}),
+      ...(host.presets ? { presets: host.presets } : {}),
       app: {
         state: () => this.appRequest<AppStateResult>('app.state', {}),
         goto: (p: AppGotoParams) => this.appRequest<AppGotoResult>('app.goto', p),
