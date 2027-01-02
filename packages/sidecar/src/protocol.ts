@@ -1407,7 +1407,8 @@ export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
 const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
 const base64 = (v: unknown) =>
   typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
-const elementId = (v: unknown) => typeof v === 'string' && ELEMENT_ID.test(v);
+/** The element id rule of talk.element (and of Claude's talk_element). */
+export const isElementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
 const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
 const posNum = (v: unknown) => isNum(v) && v > 0;
 const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
@@ -1417,7 +1418,7 @@ const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'ind
 ]);
 
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
-  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
+  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(isElementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
     ...want(base64(v.data), 'params.data: expected base64 of at most 20 MB'),

@@ -5,15 +5,16 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileTalk } from '../src/compile.ts';
+import { compileTalk, DEFAULT_ENGINE_DIR } from '../src/compile.ts';
 import { formatCplist } from '../src/layout.ts';
 import { loadTalk } from '../src/load.ts';
 import { recordTalk, type Recording } from '../src/record.ts';
-import { browserLayout, hasChrome, shoot } from './chrome.ts';
+import { browserLayout, dumpDom, hasChrome, shoot } from './chrome.ts';
 import { ISSTA, REPO } from './helpers.ts';
 
 const run = promisify(execFile);
@@ -72,4 +73,40 @@ describe.skipIf(!hasChrome)('browser equivalence (fixtures/issta26)', () => {
     console.log('[frames]', results.map((r) => `t=${r.t.toFixed(2)} ${r.same ? 'bytes-identical' : r.diff + 'px'}${r.retried ? ' (retried)' : ''}`).join(', '));
     for (const r of results) expect(r.same).toBe(true);
   }, 300_000);
+});
+
+// The engine alone: in() and show() with and without a target opacity (op).
+const OP_PAGE = `<!doctype html><html><body><div class="film"><div class="stage">
+<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div></div>
+<script src="${pathToFileURL(path.join(DEFAULT_ENGINE_DIR, 'talk.js')).href}"></script>
+<script>
+const T = new Talk({ duration: 3 });
+T.in('#a', 0, { op: 0.5 }); T.in('#b', 0); T.show('#c', 0, { op: 0.5 }); T.show('#d', 0);
+T.render(2);
+const out = {};
+for (const id of ['a', 'b', 'c', 'd']) {
+  const el = document.getElementById(id);
+  out[id] = { kf: el.getAnimations()[0].effect.getKeyframes().map(({ computedOffset, composite, easing, offset, ...k }) => k), end: getComputedStyle(el).opacity };
+}
+const pre = document.createElement('pre'); pre.id = 'op'; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
+</script></body></html>`;
+
+describe.skipIf(!hasChrome)('engine target opacity (op)', () => {
+  it('in() and show() with op 0.5 end at 0.5; without op the keyframes are the old ones', async () => {
+    const file = path.join(tmp, 'op.html');
+    fs.writeFileSync(file, OP_PAGE);
+    const m = /<pre id="op">([\s\S]*?)<\/pre>/.exec(await dumpDom(file));
+    const r = JSON.parse(m![1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) as Record<string, { kf: Record<string, string>[]; end: string }>;
+    expect(r.a!.end).toBe('0.5');
+    expect(r.a!.kf.map((k) => k.opacity)).toEqual(['0', '0.5']);
+    expect(r.c!.end).toBe('0.5');
+    expect(r.c!.kf.map((k) => k.opacity)).toEqual(['0', '0.5']);
+    expect(r.b!.end).toBe('1');
+    expect(r.b!.kf).toEqual([
+      { opacity: '0', transform: 'translate(0px, 40px) scale(1)', filter: 'blur(12px)' },
+      { opacity: '1', transform: 'translate(0px, 0px) scale(1)', filter: 'blur(0px)' },
+    ]);
+    expect(r.d!.end).toBe('1');
+    expect(r.d!.kf).toEqual([{ opacity: '0' }, { opacity: '1' }]);
+  }, 60_000);
 });

@@ -14,6 +14,7 @@ import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
 import type { Themer } from '../themes/index.ts';
 import { RpcError } from '../protocol.ts';
+import { editReport, elementTools } from './element-tools.ts';
 
 export interface ToolContext {
   talkRoot: string;
@@ -45,7 +46,7 @@ export interface TalkTool {
   handler: (args: Record<string, unknown>) => Promise<ToolResult>;
 }
 
-const text = (t: string, isError = false): ToolResult => (isError ? { content: [{ type: 'text', text: t }], isError } : { content: [{ type: 'text', text: t }] });
+export const text = (t: string, isError = false): ToolResult => (isError ? { content: [{ type: 'text', text: t }], isError } : { content: [{ type: 'text', text: t }] });
 
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -81,24 +82,13 @@ export function resolveTarget(lay: LayoutResult, args: { beat?: unknown; time?: 
   return null;
 }
 
-const fmtDiag = (d: Diagnostic) => `${d.severity} ${d.code}: ${d.message}${d.file ? ` [${d.file}]` : ''}${d.beat ? ` (${d.beat})` : ''}`;
+export const fmtDiag = (d: Diagnostic) => `${d.severity} ${d.code}: ${d.message}${d.file ? ` [${d.file}]` : ''}${d.beat ? ` (${d.beat})` : ''}`;
 
 export function formatLayout(lay: LayoutResult): string {
   const lines = [`${lay.holds.length} holds, duration ${r3(lay.duration)} s. Columns: hold, time (s), beat, label.`];
   for (const h of lay.holds) lines.push(`${h.index}\t${r3(h.at)}\t${h.beat}\t${h.label}${h.backup ? ' [backup]' : ''}${h.auto ? ' [auto hold]' : ''}`);
   lines.push('', lay.diagnostics.length ? `Diagnostics (${lay.diagnostics.length}):` : 'Diagnostics: none.');
   for (const d of lay.diagnostics) lines.push(fmtDiag(d));
-  return lines.join('\n');
-}
-
-/** What a spine edit did: changed files, the beat's new hold, and diagnostics worth reading. */
-function editReport(head: string, r: EditResult, beat?: string): string {
-  const lines = [head, `Changed: ${r.changed.join(', ') || 'nothing'}.`];
-  const h = beat ? r.holds?.find((x) => x.beat === beat) : undefined;
-  if (h) lines.push(`It is hold ${h.index} at t = ${r3(h.at)} s${h.auto ? ' (an auto hold: its motion end plus holdPad until you set one)' : ''}.`);
-  if (!r.ok) lines.push('The rebuild failed.');
-  const ds = r.diagnostics.filter((d) => d.severity !== 'info' && (!beat || !d.beat || d.beat === beat || d.severity === 'error'));
-  if (ds.length) lines.push(`Diagnostics (${ds.length}):`, ...ds.slice(0, 10).map(fmtDiag));
   return lines.join('\n');
 }
 
@@ -214,6 +204,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
         return text(editReport(`Set the notes of ${h.beat} ("${h.label}", hold ${h.index}).`, r));
       },
     },
+    ...elementTools(ctx),
     ...themeTools(ctx),
     {
       name: 'talk_materials',
