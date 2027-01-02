@@ -22,6 +22,11 @@
 //                                 axisAligned, textEditable, connector}; connector: a path with
 //                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
+//   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
+//                                                               settled (opts.diagram): setSvgAttrs
+//                                                               attrs in its user units ({x, y}, ...)
+//   {type: 'wire', id, end, attrs, heads}                       a connector end dropped (C5.5): attrs {d, data-<end>,
+//                                                               data-<end>-anchor} (null: detached); heads [{id, d}]
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -36,7 +41,8 @@
 //   {type: 'rebind'}                                            an in-place edit replaced parts the
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
-//   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'connector-attached': a body drag, both ends attached
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -83,7 +89,17 @@
   const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
   /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
   const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
+  /** The attribute pairs that place a part, by tag: a move shifts each pair (C2.3). */
+  const SVG_MOVE = { rect: [['x', 'y']], image: [['x', 'y']], use: [['x', 'y']], text: [['x', 'y']],
+    circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
+  /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
+  const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  /** A selected connector's end handles (C5.5), at its d's first and last points. */
+  const END_HANDLES = ['from', 'to'];
+  const ANCHOR_SNAP = 10; // screen px within which a dropped end takes a named anchor
+  const WIRE_ID = /^[A-Za-z_][\w-]*$/; // the ids core's setSvgAttrs takes for data-from and data-to
+  const WIRE_MAX_HEADS = 4; // app-core's bound on a wire message's heads
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
@@ -424,6 +440,7 @@
       this.suspended = playing;
       if (playing) {
         this.leaveText();
+        if (this.drag?.svg) this.applySvgAttrs(this.drag.el, {}, this.drag.svg);
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
@@ -558,10 +575,58 @@
      * in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement) return this.svgMovable(el);
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
     },
+    /**
+     * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
+     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
+     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
+     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
+     * attributes, so it is left to a transform.
+     */
+    svgMovable(el) {
+      const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
+      const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
+      const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
+      const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
+      const tspansPlaced = text && !!el.querySelector('[x],[y],[dx],[dy],textPath');
+      const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
+      const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+    },
+    /** A movable part's placing attributes as numbers (an absent one is 0). */
+    svgPos(el) {
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flat().map((n) => [n, parseFloat(el.getAttribute(n)) || 0]));
+    },
+    /**
+     * The setSvgAttrs attrs that move a part by (dx, dy) stage px from `from` (its svgPos; now by
+     * default), through the inverse of its screen matrix; null when it cannot move. An axis that does
+     * not move is left out, and a moved one keeps its source precision. The delta rounds to what
+     * resolves 0.01 stage px (2 to 6 decimals), so small user units still move. D's align uses it.
+     */
+    svgMoveAttrs(el, dx, dy, from = null) {
+      if (!this.svgMovable(el)) return null;
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
+      const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
+      const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
+      const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
+      const q = (u) => Number(u.toFixed(dp));
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
+    },
+    /**
+     * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
+     * axis left out of attrs goes back to `from`, in case an earlier step of the gesture moved it.
+     */
+    applySvgAttrs(el, attrs, from) {
+      for (const [n, v] of Object.entries(from)) {
+        if (n in attrs) el.setAttribute(n, String(attrs[n]));
+        else if (el.hasAttribute(n)) el.setAttribute(n, String(v));
+      }
+    },
+    /** True when a move changes any attribute (svgMoveAttrs leaves out the unmoved ones). */
+    svgMoved(attrs) { return Object.keys(attrs).length > 0; },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
     editable(el) {
@@ -742,7 +807,9 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), editable,
+        // a drawing part moves by its attributes, not by the hosts' left/top and width/height rows
+        movable: this.movable(el) && !(el instanceof SVGElement),
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
@@ -829,6 +896,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
+        END_HANDLES.map((h) => `<div class="sc-h sc-end" data-h="${h}"></div>`).join('') +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
@@ -844,6 +912,7 @@
         .sage-canvas-overlay .sc-h[data-h=ne], .sage-canvas-overlay .sc-h[data-h=sw] { cursor:nesw-resize; }
         .sage-canvas-overlay .sc-h[data-h=n], .sage-canvas-overlay .sc-h[data-h=s] { cursor:ns-resize; }
         .sage-canvas-overlay .sc-h[data-h=e], .sage-canvas-overlay .sc-h[data-h=w] { cursor:ew-resize; }
+        .sage-canvas-overlay .sc-end { cursor:move; }
         .sage-canvas-overlay .sc-gx, .sage-canvas-overlay .sc-gy { position:absolute; display:none; background:#ffb400; }
         .sage-canvas-overlay .sc-gx { top:0; height:${H}px; width:var(--sc-px); margin-left:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
@@ -872,13 +941,14 @@
       const k = this.geom().k;
       o.style.setProperty('--sc-px', `${1 / k}px`);
       const el = this.el(this.sel), box = o.querySelector('.sc-box');
-      const hs = o.querySelectorAll('.sc-h');
+      const hs = o.querySelectorAll('.sc-h:not(.sc-end)');
+      this.placeEnds(el);
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !this.editing;
+      const show = this.movable(el) && !(el instanceof SVGElement) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -982,12 +1052,12 @@
       this.flushNudge();
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
-      const p = this.toStage(e.clientX, e.clientY);
-      const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
-      const hit = this.pick(this.chainAt(p.x, p.y));
+      const p = this.toStage(e.clientX, e.clientY), locked = this.bodyLocked(e, p);
+      const left = !locked && this.scope && !this.pointInScope(p) ? this.exitScope() : null;
+      const hit = locked ? { el: this.connector(), deeper: null, was: true } : this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       if (key !== this.sel || left) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, hit);
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked });
     },
 
     /**
@@ -1043,10 +1113,11 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, locked = false } = {}) {
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
+        svg: this.svgMovable(el) ? this.svgPos(el) : null, end: END_HANDLES.includes(handle) && wires.model(el) ? handle : null,
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
@@ -1063,12 +1134,15 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
-      if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      if (d.locked) return this.refuseBody(d);
+      if (!d.canMove && !d.end) return;
       d.moved = true;
+      if (d.end) return this.dragEnd(d, e);
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -1079,9 +1153,104 @@
       this.update();
     },
 
+    // --- connector ends (C5.5) ------------------------------------------------------------
+
+    /** The selected element when it is a connector path, else null. */
+    connector() { const el = this.el(this.sel); return wires.model(el) ? el : null; },
+    /** A connector's ends in stage px: its d's first and last points (null when not rendered). */
+    endPoints(path) {
+      const len = path.getTotalLength();
+      return { from: fromUser(path, path.getPointAtLength(0)), to: fromUser(path, path.getPointAtLength(len)) };
+    },
+    /** Shows the end handles on a selected connector (not while editing text), else hides them. */
+    placeEnds(el) {
+      const pts = el && !this.editing && wires.model(el) ? this.endPoints(el) : null;
+      this.overlay.querySelectorAll('.sc-end').forEach((h) => {
+        const q = pts?.[h.dataset.h];
+        Object.assign(h.style, q ? { display: 'block', left: `${q.x}px`, top: `${q.y}px` } : { display: 'none' });
+      });
+    },
+    /**
+     * True when a press at stage point p lands on the selected connector's stroke while both its
+     * ends are attached and no object sits on top there (the wires layer is below the objects).
+     */
+    bodyLocked(e, p) {
+      const path = this.connector(), m = path && wires.model(path), ctm = path?.getScreenCTM();
+      if (!m?.from || !m.to || !ctm || this.chainAt(p.x, p.y).some((n) => n !== path)) return false;
+      return path.isPointInStroke(new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()));
+    },
+    /** A drag on a locked connector body: refused once it passes DRAG_START (a click still selects). */
+    refuseBody(d) {
+      this.drag = null;
+      this.post({ type: 'refused', id: this.keyOf(d.el), reason: 'connector-attached' });
+    },
+    /** What an end dropped at stage point p attaches to: the innermost object with a usable id there and its anchor, or null. */
+    endTarget(path, p) {
+      const el = this.chainAt(p.x, p.y).findLast((n) => n !== path && WIRE_ID.test(n.id));
+      return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
+    },
+    /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
+    anchorAt(el, p) {
+      const near = Object.keys(ANCHORS).map((name) => { const q = wires.anchorPoint(el, name); return { name, far: Math.hypot(q.x - p.x, q.y - p.y) }; })
+        .reduce((a, b) => (b.far < a.far ? b : a));
+      if (near.far <= ANCHOR_SNAP / this.geom().k) return near.name;
+      const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
+      const f = (v, len) => r2(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
+      return `${f(t.x, b.w)},${f(t.y, b.h)}`;
+    },
+    /**
+     * A connector end's drag: it attaches over an object or is free at the pointer; the d and the heads follow.
+     * The last attached end stays where it was over empty stage, so the path stays a connector.
+     */
+    dragEnd(d, e) {
+      const path = d.el, p = this.toStage(e.clientX, e.clientY), pts = this.endPoints(path);
+      const [a, b] = (d.end === 'from' ? [p, pts.to] : [pts.from, p]).map((q) => q && wires.toLayer(path, q));
+      if (!a || !b) return;
+      d.home ??= { target: path.getAttribute(`data-${d.end}`), anchor: path.getAttribute(`data-${d.end}-anchor`) };
+      const last = !path.hasAttribute(`data-${d.end === 'from' ? 'to' : 'from'}`);
+      const at = this.endTarget(path, p) ?? (last ? d.home : null), ends = { [`data-${d.end}`]: at?.target ?? null, [`data-${d.end}-anchor`]: at?.anchor ?? null };
+      for (const [n, v] of Object.entries(ends)) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); }
+      path.setAttribute('d', `M ${a.x} ${a.y} L ${b.x} ${b.y}`); // the free end where routeOf reads it
+      const route = wires.routeOf(path) ?? path.getAttribute('d');
+      path.setAttribute('d', route);
+      d.wire = { attrs: { d: route, ...ends }, heads: this.followHeads(path, route) };
+      this.hud(at ? `${at.target}  ${at.anchor ?? 'auto'}` : null, e.clientX, e.clientY);
+      this.update();
+    },
+    /** Redraws the heads (paths with a usable id and data-head-of the connector's id, at most WIRE_MAX_HEADS) on route; their {id, d}. */
+    followHeads(path, route) {
+      const heads = path.id ? [...document.querySelectorAll('path[data-head-of][id]')]
+        .filter((h) => h.getAttribute('data-head-of') === path.id && WIRE_ID.test(h.id)).slice(0, WIRE_MAX_HEADS) : [];
+      return heads.flatMap((h) => {
+        const hd = wires.headPath(route, h.getAttribute('data-head') === 'from' ? 'from' : 'to');
+        if (!hd) return [];
+        h.setAttribute('d', hd);
+        return [{ id: h.id, d: hd }];
+      });
+    },
+    /** Posts a dragged end's attach or detach: the connector's attrs and its heads' d. */
+    dropEnd(d) {
+      if (d.moved && d.wire) this.post({ type: 'wire', id: this.keyOf(d.el), end: d.end, ...d.wire });
+      this.update();
+    },
+
+    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
+    dragSvg(d, dx, dy, mods, e) {
+      const m = this.moveDelta(d, dx, dy, mods);
+      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
+      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
+      this.update();
+    },
+
     /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
-    moveTo(d, dx, dy, { snap = true, shift = false } = {}) {
-      const u = d.unit, R = d.rect;
+    moveTo(d, dx, dy, mods = {}) {
+      const m = this.moveDelta(d, dx, dy, mods), u = d.unit;
+      return { left: round(d.box.left + m.dx / u), top: round(d.box.top + m.dy / u), width: round(d.box.width), height: round(d.box.height) };
+    },
+    /** A move's (dx, dy) stage px after Shift (one axis) and the smart guides; shows the guides. */
+    moveDelta(d, dx, dy, { snap = true, shift = false } = {}) {
+      const R = d.rect;
       if (shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
       let gx = null, gy = null;
       if (snap) {
@@ -1092,7 +1261,7 @@
         if (sy) { dy += sy.d; gy = sy.line; }
       }
       this.guides(gx, gy);
-      return { left: round(d.box.left + dx / u), top: round(d.box.top + dy / u), width: round(d.box.width), height: round(d.box.height) };
+      return { dx, dy };
     },
 
     /**
@@ -1148,6 +1317,13 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
+      if (d.end) return this.dropEnd(d);
+      if (d.svg && d.moved && !d.handle) {
+        if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+        else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
+        this.update();
+        return;
+      }
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
@@ -1311,6 +1487,7 @@
     nudgeBy(dx, dy) {
       const el = this.el(this.sel);
       if (!el || !this.movable(el)) return;
+      if (this.svgMovable(el)) return this.nudgeSvg(el, dx, dy);
       const n = this.nudge && this.nudge.el === el ? this.nudge : { el, from: this.box(el), flow: this.inFlow(el) };
       n.left = (n.left ?? round(n.from.left)) + dx;
       n.top = (n.top ?? round(n.from.top)) + dy;
@@ -1323,11 +1500,27 @@
       this.update();
     },
 
+    /** nudgeBy for a drawing part: the stage px add up, and one svg message follows once they settle. */
+    nudgeSvg(el, dx, dy) {
+      const n = this.nudge && this.nudge.el === el ? this.nudge : { el, svg: this.svgPos(el), dx: 0, dy: 0 };
+      n.dx += dx; n.dy += dy;
+      n.attrs = this.svgMoveAttrs(el, n.dx, n.dy, n.svg);
+      if (n.attrs) this.applySvgAttrs(el, n.attrs, n.svg);
+      clearTimeout(n.timer);
+      n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
+      this.nudge = n;
+      this.update();
+    },
+
     flushNudge() {
       const n = this.nudge;
       if (!n) return;
       clearTimeout(n.timer);
       this.nudge = null;
+      if (n.svg) {
+        if (n.attrs && this.svgMoved(n.attrs)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
+        return;
+      }
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
         this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
       }

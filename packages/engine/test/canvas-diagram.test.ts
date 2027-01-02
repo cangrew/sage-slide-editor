@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
-import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { at, drag, handle, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
 // The synthetic pages are enough here, so the ISSTA talk is not compiled.
 useCanvasHarness({ build: false });
@@ -517,6 +517,205 @@ describe('connector routes, gap and heads (C5.14)', () => {
     const fails = (d: string, size?: unknown) => p.evaluate(([d, size]) => { try { (window as any).SageCanvas.wires.headPath(d, 'to', size); return null; } catch (e) { return String(e); } }, [d, size] as const);
     for (const size of [Number.NaN, -10, 0, '10']) expect(await fails('M 0 0 L 10 0', size)).toMatch(/size must be a positive number/);
     for (const d of ['M 0 0 H 100', 'M 0 0 l 10 0', 'M 0 0 A 5 5 0 0 1 10 0']) expect(await fails(d)).toMatch(/only absolute M, L and C/);
+    await p.close();
+  });
+});
+
+describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
+  const svgMsgs = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'svg');
+  /** Enters the drawing at a stage point (selecting the part there) and drops the select messages. */
+  const enter = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); await msgs(p); return c; };
+  const attr = (p: Page, q: string, name: string) => p.evaluate(([q, name]) => document.querySelector(q)!.getAttribute(name), [q, name] as const);
+
+  it('moves a rect by its x and y through the viewBox scale, with one svg message', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const c = await enter(p, 180, 140);
+    await drag(p, c, 40, 20, true); // the viewBox scales by 4: 10 and 5 user units
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 5 } }]);
+    expect([await attr(p, '#dia rect', 'x'), await attr(p, '#dia rect', 'y')]).toEqual(['10', '5']);
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), -40, 0))).toEqual({ x: 0 });
+    await p.close();
+  });
+
+  it('moves a rotated circle along the screen through its inverse CTM', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia circle')!.setAttribute('transform', 'rotate(90 70 10)'));
+    const c = await enter(p, 380, 140);
+    await drag(p, c, 40, 0, true); // screen right is the rotated circle's -y
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>circle', attrs: { cy: 0 } }]);
+    await p.close();
+  });
+
+  it('keeps a Shift drag to one axis, leaving the other out and the moved one at its precision', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { const r = document.querySelector('#dia rect')!; r.setAttribute('x', '0.123'); r.setAttribute('y', '5.125'); });
+    const c = await enter(p, 180, 140);
+    await p.keyboard.down('Shift');
+    await drag(p, c, 40, 8, true);
+    await p.keyboard.up('Shift');
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10.123 } }]);
+    expect(await attr(p, '#dia rect', 'y')).toBe('5.125');
+    await p.close();
+  });
+
+  it('nudges a line by both its ends, settling in one svg message', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<line x1="10" y1="30" x2="30" y2="30" stroke="#000" stroke-width="4"/>'));
+    await enter(p, 160, 220);
+    for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Shift+ArrowDown');
+    await p.waitForFunction(() => !(window as any).SageCanvas.nudge);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>line', attrs: { x1: 11, y1: 32.5, x2: 31, y2: 32.5 } }]);
+    await p.close();
+  });
+
+  it('does not move a path, a g or a part whose position has units', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.querySelector('#dia circle')!.setAttribute('cx', '70%');
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text id="placed" x="60" y="48">a<tspan x="70">b</tspan></text>' +
+        '<path id="pp" d="M0 0H50"/><text id="tp" x="0" y="0"><textPath href="#pp">c</textPath></text><rect id="css" x="5" y="5" width="9" height="9" style="x: 50px"/>');
+    });
+    const movable = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMovable(document.querySelector(q)), q);
+    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle'), await movable('#placed'), await movable('#tp'), await movable('#css')])
+      .toEqual([true, true, false, false, false, false, false, false]);
+    await p.close();
+  });
+
+  it('resolves a stage px in small user units, and a drag that can no longer move puts the part back', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const moveAttrs = (dx: number) => p.evaluate((dx) => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), dx, 0), dx);
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(100)'));
+    expect([await moveAttrs(1), await moveAttrs(3)]).toEqual([{ x: 0.0025 }, { x: 0.0075 }]);
+    await p.evaluate(() => document.querySelector('#dia rect')!.removeAttribute('transform'));
+    const c = await enter(p, 180, 140);
+    await p.mouse.move(c.x, c.y); await p.mouse.down(); await p.mouse.move(c.x + 20, c.y, { steps: 3 });
+    await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(0)'));
+    await p.mouse.move(c.x + 40, c.y, { steps: 3 }); await p.mouse.up();
+    expect([await attr(p, '#dia rect', 'x'), await svgMsgs(p)]).toEqual(['0', []]);
+    await p.close();
+  });
+});
+
+describe('connector end handles, attach and detach (C5.5)', () => {
+  /** The DIAGRAM page with w1 (from #dia to #rot) selected and a head on each end. */
+  const opened = async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+        '<path id="w1-h" data-head-of="w1" data-head="to" d="M 0 0 L 1 1 Z"/><path id="w1-t" data-head-of="w1" data-head="from" d="M 0 0 L 1 1 Z"/>');
+      (window as any).SageCanvas.select('w1');
+    });
+    await msgs(p);
+    return p;
+  };
+  /** Drags the connector's end handle to a stage point. */
+  const dragEnd = async (p: Page, end: string, x: number, y: number) => {
+    const h = await handle(p, end), c = await at(p, x, y);
+    await drag(p, h, c.x - h.x, c.y - h.y);
+  };
+  const attrOf = (p: Page, id: string, name: string) => p.evaluate(([id, name]) => document.getElementById(id)!.getAttribute(name), [id, name] as const);
+  const headOf = (p: Page, d: string, end: string) => p.evaluate(([d, end]) => (window as any).SageCanvas.wires.headPath(d, end), [d, end] as const);
+
+  it('B@e: a drop near an element\'s right edge attaches with the named anchor, heads and all', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1296, 203);
+    const d = 'M 500 200 L 1300 200';
+    expect(await msgs(p)).toEqual([{ type: 'wire', id: 'w1', end: 'to', attrs: { d, 'data-to': 'bare', 'data-to-anchor': 'right' },
+      heads: [{ id: 'w1-h', d: 'M 1300 200 L 1290 205 L 1290 195 Z' }, { id: 'w1-t', d: await headOf(p, d, 'from') }] }]);
+    expect([await attrOf(p, 'w1', 'd'), await attrOf(p, 'w1', 'data-to'), await attrOf(p, 'w1', 'data-to-anchor')]).toEqual([d, 'bare', 'right']);
+    await p.close();
+  });
+
+  it('fractional: a drop inside an element away from its named anchors attaches at the fraction of its box', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1225, 175);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 500 194.59 L 1225 175', 'data-to': 'bare', 'data-to-anchor': '0.25,0.25' } });
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.routeOf(document.getElementById('w1')))).toBe('M 500 194.59 L 1225 175');
+    await p.close();
+  });
+
+  it('detach: a drop on empty stage frees the end where it lands', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1500, 900);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 471.43 300 L 1500 900', 'data-to': null, 'data-to-anchor': null } });
+    expect(await attrOf(p, 'w1', 'data-to')).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.model(document.getElementById('w1')))).toMatchObject({ from: 'dia', to: null });
+    await p.close();
+  });
+
+  it('detach: the last attached end stays attached over empty stage, and an id core would refuse counts as empty', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1500, 900);
+    await msgs(p);
+    await dragEnd(p, 'from', 200, 900);
+    expect((await msgs(p))[0]).toMatchObject({ attrs: { 'data-from': 'dia', 'data-from-anchor': null } });
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.model(document.getElementById('w1')))).toMatchObject({ from: 'dia', to: null });
+    await p.evaluate(() => { document.getElementById('bare')!.id = 'a.b'; });
+    await dragEnd(p, 'to', 1296, 203);
+    expect((await msgs(p))[0]).toMatchObject({ attrs: { 'data-to': null } });
+    await p.close();
+  });
+
+  it('head follows: the heads track the dragged end live, and a from end moves its own head', async () => {
+    const p = await opened();
+    const h = await handle(p, 'from'), c = await at(p, 1500, 900);
+    await p.mouse.move(h.x, h.y); await p.mouse.down(); await p.mouse.move(c.x, c.y, { steps: 4 });
+    const live = await attrOf(p, 'w1', 'd');
+    expect(live).toMatch(/^M 1500 900 L /);
+    expect([await attrOf(p, 'w1-t', 'd'), await attrOf(p, 'w1-h', 'd')]).toEqual([await headOf(p, live!, 'from'), await headOf(p, live!, 'to')]);
+    const moved = await handle(p, 'from');
+    expect([Math.round(moved.x), Math.round(moved.y)]).toEqual([Math.round(c.x), Math.round(c.y)]);
+    await p.mouse.up();
+    expect((await msgs(p))[0]).toMatchObject({ type: 'wire', id: 'w1', end: 'from', attrs: { d: live, 'data-from': null, 'data-from-anchor': null } });
+    await p.close();
+  });
+
+  it('body refused: the body of a connector attached at both ends does not drag', async () => {
+    const p = await opened();
+    const c = await at(p, 550, 500); // on w1's drawn line
+    await drag(p, c, 100, 40);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'w1', reason: 'connector-attached' }]);
+    expect(await attrOf(p, 'w1', 'd')).toBe('M 300 300 L 800 700');
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('w1');
+    await dragEnd(p, 'to', 1500, 900); // one end free: a press on the body is an ordinary press again
+    await msgs(p);
+    const mid = await at(p, 985.71, 600);
+    await drag(p, mid, 20, 0);
+    expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
+    await p.close();
+  });
+
+  it('body refused: a click on the locked body is refused only once it drags, and an object over the stroke still takes the press', async () => {
+    const p = await opened();
+    await p.mouse.click((await at(p, 550, 500)).x, (await at(p, 550, 500)).y);
+    expect(await msgs(p)).toEqual([]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('w1');
+    expect(await hit(p, 780, 684)).toBe('rot'); // on w1's line, under #rot
+    await drag(p, await at(p, 780, 684), 40, 0);
+    expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('rot');
+    expect(await p.evaluate(() => document.getElementById('rot')!.style.left)).not.toBe('700px');
+    await p.close();
+  });
+
+  it('attaches to the innermost object with an id under the drop', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="card" style="position:absolute;left:1400px;top:400px;width:300px;height:300px;background:#ccc">'
+      + '<div id="chip" style="position:absolute;left:100px;top:100px;width:100px;height:100px;background:#c3c"></div></div>'));
+    await dragEnd(p, 'to', 1550, 550);
+    expect((await msgs(p))[0]).toMatchObject({ type: 'wire', attrs: { 'data-to': 'chip', 'data-to-anchor': 'center' } });
+    await p.close();
+  });
+
+  it('posts at most four heads with usable ids', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+      '<path id="a.b" data-head-of="w1" d="M 0 0 Z"/>' + [1, 2, 3, 4].map((i) => `<path id="w1-x${i}" data-head-of="w1" d="M 0 0 Z"/>`).join('')));
+    await dragEnd(p, 'to', 1296, 203);
+    expect(((await msgs(p))[0]?.heads as { id: string }[]).map((h) => h.id)).toEqual(['w1-h', 'w1-t', 'w1-x1', 'w1-x2']);
     await p.close();
   });
 });
