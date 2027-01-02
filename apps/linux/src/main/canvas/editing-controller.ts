@@ -262,9 +262,11 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'nodes':
         this.patch({ nodes: msg.active ? { id: msg.id, count: msg.count, selected: msg.selected } : null });
+        if (!msg.active && this.opts.store.state.status === EDIT_POINTS_STATUS) this.opts.store.set('status', null); // the hint ends with node mode
         return;
       case 'refused':
-        if (msg.reason in NODE_REFUSALS) { this.opts.store.set('status', NODE_REFUSALS[msg.reason]!); return; }
+        // An own key only: the reason is any string the page posts, and 'constructor' is in every object.
+        if (Object.hasOwn(NODE_REFUSALS, msg.reason)) { this.opts.store.set('status', NODE_REFUSALS[msg.reason]!); return; }
         this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
         return;
       default: {

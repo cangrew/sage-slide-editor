@@ -15,6 +15,8 @@ const { diagramMenu, DIAGRAM_MENU_LABELS } = await import('../src/main/diagram/m
 const { menuTemplate } = await import('../src/main/menu.ts');
 
 const { diagramMenuKey } = await import('../src/main/diagram/menu.ts');
+const { EDIT_POINTS_STATUS } = await import('../src/main/canvas/editing-controller.ts');
+const { editingHarness } = await import('./helpers/editing-harness.ts');
 
 const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} };
 const SELECTED = { id: 'dia', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false };
@@ -108,5 +110,29 @@ describe('diagram menu', () => {
     const labels = (edit?.submenu as MenuItemConstructorOptions[]).map((i) => i.label);
     // Assert
     expect(labels).toEqual(expect.arrayContaining([...DIAGRAM_MENU_LABELS]));
+  });
+});
+
+describe('node mode messages', () => {
+  const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
+
+  it('clears the Edit Points hint when node mode ends', () => {
+    // Arrange
+    const h = editingHarness();
+    h.store.set('status', EDIT_POINTS_STATUS);
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'nodes', id: 'p', active: true, count: 3, selected: null }));
+    h.ctl.canvasMessage(canvas({ type: 'nodes', id: 'p', active: false, count: 0, selected: null }));
+    // Assert
+    expect([h.store.state.editing.nodes, h.store.state.status]).toEqual([null, null]);
+  });
+
+  it.each(['constructor', '__proto__', 'toString'])('treats refusal reason %j as an ordinary refusal', (reason) => {
+    // Arrange
+    const h = editingHarness();
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'refused', id: 'dia', reason }));
+    // Assert
+    expect(h.store.state.status).toMatch(/holds other blocks/);
   });
 });
