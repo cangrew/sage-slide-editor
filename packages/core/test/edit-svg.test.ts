@@ -151,5 +151,29 @@ describe('insertSvgElement', () => {
     expect(code(() => insertSvgElement(need, { parent: 'need1', tag: 'rect' }))).toBe('not-svg');
     expect(code(() => insertSvgElement(need, { parent: 'nl1', tag: 'rect' }))).toBe('bad-parent');
     expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', text: 'x' }))).toBe('bad-element');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'text', text: 'x'.repeat(4097) }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'text', text: 5 as unknown as string }))).toBe('bad-value');
+    for (const attrs of [{ onclick: null }, { href: null }]) {
+      expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs }))).toBe('bad-attr');
+    }
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { x: null } }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { id: ['q'] as unknown as string } }))).toBe('bad-value');
+    const doc = { path: 'scenes/d.html', text: '<!doctype html><html><body id="bb"><svg id="s"></svg></body></html>' };
+    expect(code(() => insertSvgElement(doc, { parent: 's', tag: 'rect', attrs: { id: 'bb' } }))).toBe('duplicate-id');
+  });
+
+  it('refuses a tspan after an implicitly closed one and a g inside an svg desc or title', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const open = { path: 'scenes/o.html', text: '<svg id="s"><text id="t">a<tspan>b</text></svg>' };
+    expect(code(() => insertSvgElement(open, { parent: 't', tag: 'tspan', text: 'c' }))).toBe('no-end-tag');
+    for (const wrap of ['desc', 'title', 'DESC']) {
+      const s = { path: 'scenes/h.html', text: `<svg id="s"><${wrap}><g id="hg"><circle/></g></${wrap}></svg>` };
+      expect(code(() => insertSvgElement(s, { parent: 'hg', tag: 'rect', index: 0 }))).toBe('not-svg');
+    }
+  });
+
+  it('writes CR or CRLF in text with the line ending of the file', () => {
+    const lf = insertSvgElement(ind, { parent: 'layer', tag: 'text', text: 'a\r\nb\rc' });
+    expect(applyPatches(INDENTED, lf.patches)).toContain('<text>a\nb\nc</text>');
   });
 });

@@ -47,7 +47,7 @@ const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 
 /** True when the element is still open where its source range ends (an implied end tag, as in `<p>a</div>`). */
-function isImplicitlyClosed(text: string, el: SceneElement): boolean {
+export function isImplicitlyClosed(text: string, el: SceneElement): boolean {
   if (el.loc.endTag || VOID_TAGS.has(el.tag)) return false;
   const st = el.loc.startTag;
   return !st || !text.slice(st.startOffset, st.endOffset).endsWith('/>');
