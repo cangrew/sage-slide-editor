@@ -83,16 +83,16 @@ afterAll(async () => {
 });
 
 /** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-async function open(file: string, { width = 1920, height = 1080 } = {}): Promise<Page> {
+async function open(file: string, { width = 1920, height = 1080, build = false } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate(() => {
+  await page.evaluate((build) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50 });
-  });
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(build ? { build } : {}) });
+  }, build);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
@@ -809,6 +809,140 @@ describe('keyboard-only operation', () => {
     expect(await msgs(p)).toEqual([]);
     await p.evaluate(() => (window as any).SageCanvas.disable());
     expect(await p.evaluate(() => !!document.querySelector('.sage-canvas-overlay'))).toBe(false);
+    await p.close();
+  });
+});
+
+describe('building (opts.build)', () => {
+  const H = [1050, 730] as const; // a point on #h's "Hello"
+  it('posts delete for the selection on Delete and Backspace', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Backspace'); // the selection went with the delete
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Control+Backspace'); // Ctrl keys stay the app's
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select(null));
+    await msgs(p);
+    await p.keyboard.press('Delete'); // nothing selected
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('posts a pending nudge before the delete, never after it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Delete');
+    await p.waitForTimeout(120); // past nudgeDelay
+    const m = await msgs(p);
+    expect(m.map((x) => x.type)).toEqual(['move', 'delete', 'select']);
+    expect(m[1]).toEqual({ type: 'delete', id: 'b' });
+    await p.close();
+  });
+
+  it('ignores Delete while dragging and on key repeat', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    const r = await p.evaluate(() => { const b = document.getElementById('b')!.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    await p.mouse.move(r.x + 40, r.y, { steps: 3 });
+    await p.keyboard.press('Delete');
+    await p.mouse.up();
+    expect((await msgs(p)).map((x) => x.type)).not.toContain('delete');
+    await p.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, cancelable: true })));
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('deletes a character while editing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.mouse.click(...Object.values(await at(p, ...H)) as [number, number]);
+    await p.keyboard.type('X');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'text', id: 'h', html: 'Hello <b>bold</b> worl' });
+    await p.close();
+  });
+
+  it('posts nothing without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('build info (activeRoot, stack, paint)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('reports the visible scene as the active root on a 2-scene page', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="opacity:0"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('s2').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // both show: the one on top
+    await C(p, `document.getElementById('s1').style.opacity = '0'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.display = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBeNull();
+    await p.close();
+  });
+
+  it('stack reports the siblings with their inline z or auto', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('b').style.zIndex = '2'`);
+    const s = await C(p, `SageCanvas.stack('b')`) as { id: string; z: number | string; position: string }[];
+    expect(s.map((x) => x.id)).toEqual(['a', 'b', 'ghost', 'h', 'p', 'blk', 'card', 's1>div:5', 'wrap']);
+    expect(s[0]).toEqual({ id: 'a', z: 'auto', position: 'absolute' });
+    expect(s[1]).toEqual({ id: 'b', z: 2, position: 'absolute' });
+    expect(await C(p, `SageCanvas.stack('card>div.ttl')`)).toEqual([
+      { id: 'card>div.cap', z: 'auto', position: 'static' }, { id: 'card>div.ttl', z: 'auto', position: 'static' }, { id: 'card>div.dsc', z: 'auto', position: 'static' },
+    ]);
+    expect(await C(p, `SageCanvas.stack('nope')`)).toBeNull();
+    await p.close();
+  });
+
+  it('info reports cls, made, paint and root under opts.build only', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
+      Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
+    const a = await C(p, `SageCanvas.info('a')`) as Msg;
+    expect(a).toMatchObject({ cls: 'x-box hot', made: 'app', root: 's1',
+      paint: { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 } });
+    expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
+    expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
+    expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    const plain = await C(q, `SageCanvas.info('a')`) as Msg;
+    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    await q.close();
+  });
+
+  it('paint radius resolves percentages to px and is null for an elliptical corner', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const radius = async (css: string) => {
+      await C(p, `Object.assign(document.getElementById('b').style, ${css})`);
+      return ((await C(p, `SageCanvas.info('b')`)) as { paint: { radius: number | null } }).paint.radius;
+    };
+    expect(await radius(`{ width: '96px', height: '96px', borderRadius: '50%' }`)).toBe(48);
+    expect(await radius(`{ width: '200px', height: '100px', borderRadius: '50%' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
     await p.close();
   });
 });

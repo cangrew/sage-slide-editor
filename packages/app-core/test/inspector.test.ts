@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
-  InspectorFormat, parseCanvasMessage, SpineSnapshot,
+  InspectorFormat, parseCanvasMessage, parseCanvasStack, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
@@ -81,6 +81,54 @@ describe('SpineSnapshot', () => {
     const s = spine('{"chapters":[{"id":"a","scene":null},{"id":"b","label":"B","beats":[{"id":"z","label":"Z","notes":null,"hold":null}]}]}');
     expect(s.chapters[0]).toStrictEqual({ id: 'a', label: 'a', beats: [] });
     expect(s.chapters[1]!.beats[0]).toStrictEqual({ id: 'z', label: 'Z' });
+  });
+
+  it('parses beat builds and the top-level presets map', () => {
+    const fade = { sel: '#d4c', effect: 'in', t: 0, dur: 0.4, preset: 'fade' };
+    const s = spine(`{"presets":{"fade":{"keyframes":[]},"pop":3},"chapters":[{"id":"tools","beats":[
+      {"id":"d4c","label":"D","builds":${JSON.stringify([fade])}},{"id":"none","label":"N","builds":[]}]}]}`);
+    expect(s.locate('tools.d4c')?.beat.builds).toStrictEqual([fade]);
+    expect(s.locate('tools.none')?.beat.builds).toStrictEqual([]);
+    expect({ ...s.presets }).toStrictEqual({ fade: { keyframes: [] }, pop: 3 });
+  });
+
+  it('keeps every step loose and verbatim, at its talk.json index', () => {
+    const bad = { effect: 'spin', t: 'soon', extra: [1] };
+    const step = { sel: '#a', effect: 'in', t: 0 };
+    const s = spine(`{"presets":[1],"chapters":[{"id":"a","beats":[
+      {"id":"x","label":"X","builds":${JSON.stringify([bad, 7, null, ['no']])}},
+      {"id":"z","label":"Z","builds":${JSON.stringify(['todo: fade', step])}}]}]}`);
+    expect(s.locate('a.x')?.beat.builds).toStrictEqual([bad, 7, null, ['no']]);
+    expect(s.locate('a.z')?.beat.builds?.[1]).toStrictEqual(step);
+    expect({ ...s.presets }).toStrictEqual({});
+  });
+
+  it('keeps a builds member that is not an array apart, so writers do not clobber it', () => {
+    const s = spine(`{"chapters":[{"id":"a","beats":[
+      {"id":"y","label":"Y","builds":"nope"},{"id":"o","label":"O","builds":{"sel":"#a"}}]}]}`);
+    expect(s.locate('a.y')?.beat).toStrictEqual({ id: 'y', label: 'Y', malformedBuilds: 'nope' });
+    expect(s.locate('a.o')?.beat).toStrictEqual({ id: 'o', label: 'O', malformedBuilds: { sel: '#a' } });
+  });
+
+  it('does not read inherited keys as presets', () => {
+    const s = spine('{"presets":{"fade":{}},"chapters":[]}');
+    expect(Object.hasOwn(s.presets, 'fade')).toBe(true);
+    expect('constructor' in s.presets).toBe(false);
+    expect(s.presets['toString']).toBeUndefined();
+    expect('toString' in new SpineSnapshot([]).presets).toBe(false);
+  });
+
+  it('parses old snapshots without builds or presets', () => {
+    const s = spine();
+    expect({ ...s.presets }).toStrictEqual({});
+    expect(s.locate('line.title')?.beat).toStrictEqual({ id: 'title', label: 'Title', notes: 'Hi.', hold: 5 });
+    expect({ ...new SpineSnapshot(s.chapters).presets }).toStrictEqual({});
+  });
+
+  it('reports a beat whose builds changed', () => {
+    const before = spine('{"chapters":[{"id":"a","beats":[{"id":"x","label":"X","builds":[{"sel":"#p","effect":"in","t":0}]}]}]}');
+    const after = spine('{"chapters":[{"id":"a","beats":[{"id":"x","label":"X","builds":[{"sel":"#p","effect":"in","t":1}]}]}]}');
+    expect(SpineSnapshot.changedBeats(before, after)).toStrictEqual(new Set(['a.x']));
   });
 
   it('rejects malformed spines', () => {
@@ -169,6 +217,10 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
     expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
+    const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
+    expect(del).toStrictEqual({ type: 'delete', id: 'b' });
+    expect(canvasMessageEditOp(del)).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -177,6 +229,27 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage(null)).toBeUndefined();
     expect(parseCanvasMessage([1])).toBeUndefined();
     expect(canvasMessageNeedsReload(move)).toBe(false);
+  });
+
+  it('parses the build info and stack (opts.build)', () => {
+    const base = { type: 'select', id: 'a', tag: 'div', left: 1, top: 2, width: 3, height: 4, fontSize: 16, movable: true, editable: false };
+    const paint = { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 };
+    expect(parseCanvasMessage({ ...base, cls: 'x-box', made: 'app', paint, root: 's1' })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: 'x-box', made: 'app', paint, root: 's1' }),
+    });
+    // made and root null: left out
+    expect(parseCanvasMessage({ ...base, cls: '', made: null, paint, root: null })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
+    });
+    expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    const elliptical = { ...paint, radius: null };
+    expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
+    });
+    const stack = [{ id: 'a', z: 'auto', position: 'absolute' }, { id: 'b', z: 2, position: 'absolute' }, { id: null, z: 'auto', position: 'static' }];
+    expect(parseCanvasStack(stack)).toStrictEqual(stack);
+    expect(parseCanvasStack([{ id: 'a', z: 'top', position: 'static' }])).toBeUndefined();
+    expect(parseCanvasStack(null)).toBeUndefined();
   });
 
   it('parses the format-bar messages', () => {
