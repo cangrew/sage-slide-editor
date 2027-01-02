@@ -31,7 +31,8 @@ export function ObjectInspector() {
       </EmptyHint>
     );
   }
-  const ask = lockFor(o.id, s.motion).ask.opacity;
+  const lock = lockFor(o.id, s.motion);
+  const ask = lock.ask.opacity;
   const askMotion = ask ? () => send({ type: 'claude.askAbout', ...ask }) : undefined;
   return (
     <div className="insp-stack">
@@ -55,7 +56,7 @@ export function ObjectInspector() {
       {o.paint && o.tag !== 'x-arrow' && (
         <FillBorderSection ids={[o.id]} values={fillBorderFromPaint(o.paint)} computedBorderStyle={o.paint.borderStyle}
           activeToken={el ? inlineFillToken(el.html) : undefined}
-          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null} onAskMotion={askMotion}
+          opacityAllowed={el ? opacityAllowed({ id: o.id, html: el.html }, el.builds) : null} onAskMotion={askMotion} motionUnknown={lock.unknown}
           onCommit={(change) => commitFillBorder([o.id], change)} />
       )}
       <TextSection o={o} />

@@ -9,10 +9,12 @@ export interface MotionState {
   cues: readonly Cue[];
   /** sha256 of every file a row points into, by talk-relative path (tells a later edit the rows are stale). */
   files: Readonly<Record<string, string>>;
+  /** The rows are those of a fetch that succeeded (false before the first reply and after a close or failure). */
+  loaded: boolean;
   /** Bumped by every fetch and close; a reply for an older generation is dropped. */
   generation: number;
   /** Why the last fetch failed (its rows are not kept, so no stale row locks a control). */
   error: string | null;
 }
 
-export const initialMotion: MotionState = { cues: [], files: {}, generation: 0, error: null };
+export const initialMotion: MotionState = { cues: [], files: {}, loaded: false, generation: 0, error: null };

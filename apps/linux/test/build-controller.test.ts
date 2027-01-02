@@ -6,6 +6,10 @@ import { Store } from '../src/main/state/store.ts';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { BuildController, LOCKED_TIMING_STATUS, PLAYING_STATUS } from '../src/main/build/controller.ts';
+import { motionTimingLock } from '../src/main/build/install.ts';
+import { cuesResultSchema } from '@sage/app-core/cues-protocol';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 function spineWith(a: unknown, b: unknown = []): SpineSnapshot {
   const beats = [{ id: 'a', label: 'A', builds: a }, { id: 'b', label: 'B', builds: b }];
@@ -166,6 +170,26 @@ describe('BuildController.timing', () => {
     const ok = await ctl.timing({ id: 'x', appears: { t: 1 } });
     // Assert
     expect(ok).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.status).toBe(LOCKED_TIMING_STATUS);
+  });
+
+  it('refuses timing on #c5-eye, whose entrance the fixture talk\'s JS owns, with the installed lock', async () => {
+    // Arrange: the real talk.cues rows in the motion slice, and the lock installBuild passes.
+    const fixture = resolve(import.meta.dirname, '../../../tests/rpc/motion/talk.cues.response.json');
+    const { cues } = cuesResultSchema.parse((JSON.parse(readFileSync(fixture, 'utf8')) as { result: unknown }).result);
+    const store = new Store<AppState>(initialState);
+    const applied: EditOp[] = [];
+    const ctl = new BuildController({
+      store, editable: () => true, spine: () => spineWith([{ sel: '#c5-eye', effect: 'in', t: 0 }]), known: () => KNOWN,
+      timingLocked: motionTimingLock(store), apply: async (op) => { applied.push(op); return {} as never; },
+    });
+    const lock = motionTimingLock(store);
+    // Act and Assert: locked before the rows load, then by the JS entrance; a build-only id stays free.
+    expect(lock('c5-eye')).toBe(true);
+    store.set('motion', { ...store.state.motion, cues, loaded: true });
+    expect([lock('c5-eye'), lock('n1')]).toStrictEqual([true, false]);
+    expect(await ctl.timing({ id: 'c5-eye', leaves: 'never' })).toBe(false);
     expect(applied).toEqual([]);
     expect(store.state.status).toBe(LOCKED_TIMING_STATUS);
   });

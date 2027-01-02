@@ -432,7 +432,9 @@ describe('timingModel', () => {
 describe('lockFor', () => {
   const fixture = resolve(import.meta.dirname, '../../../tests/rpc/motion/talk.cues.response.json');
   const { cues } = cuesResultSchema.parse((JSON.parse(readFileSync(fixture, 'utf8')) as { result: unknown }).result);
-  const motion = { cues };
+  const rowsOf = (list: readonly Cue[]) => ({ cues: list, loaded: true, error: null });
+  const motion = rowsOf(cues);
+  const unlocked = { opacity: false, timing: false, unknown: false, ask: { timing: null, opacity: null } };
   const eye = cues.find((c) => c.sel === '#c5-eye')!;
   const buildCue = (sel: string): Cue => ({
     ...eye, origin: 'build', build: 0, key: undefined, file: undefined, range: undefined, loc: undefined, sel, targets: [sel],
@@ -444,12 +446,19 @@ describe('lockFor', () => {
     expect(lock.ask.timing).toMatchObject({ id: 'c5-eye', topic: 'motion', beat: eye.beat, cue: { beat: eye.beat, method: 'in', sel: '#c5-eye' } });
   });
 
-  it('leaves an app-made box unlocked', () => {
-    expect(lockFor('n1', motion)).toStrictEqual({ opacity: false, timing: false, ask: { timing: null, opacity: null } });
+  it('leaves an app-made box unlocked, even with a build entrance and a JS anim that does not fade it', () => {
+    const move = { ...eye, method: 'anim', opacity: false, lock: null, sel: '#n1', targets: ['#n1'] };
+    expect(lockFor('n1', rowsOf([...cues, buildCue('#n1'), move]))).toStrictEqual(unlocked);
+  });
+
+  it('locks both controls while the rows are unknown: never fetched, or the fetch failed', () => {
+    const locked = { opacity: true, timing: true, unknown: true, ask: { timing: null, opacity: null } };
+    expect(lockFor('n1', { cues: [], loaded: false, error: null })).toStrictEqual(locked);
+    expect(lockFor('n1', { cues: [], loaded: false, error: 'sidecar died' })).toStrictEqual(locked);
   });
 
   it('leaves a claude-made box with build steps only unlocked', () => {
-    expect(lockFor('n2', { cues: [...cues, buildCue('#n2')] })).toStrictEqual({ opacity: false, timing: false, ask: { timing: null, opacity: null } });
+    expect(lockFor('n2', rowsOf([...cues, buildCue('#n2')]))).toStrictEqual(unlocked);
   });
 
   it('still locks an element a helper row targets', () => {
@@ -466,13 +475,13 @@ describe('lockFor', () => {
 
   it('locks Timing for the absolute T. calls and words', () => {
     const rows = ['T.in', 'T.hide', 'words'].map((method) => ({ ...eye, method, opacity: false, sel: '#w', targets: ['#w'] }));
-    expect(rows.map((c) => lockFor('w', { cues: [c] }).timing)).toStrictEqual([true, true, true]);
+    expect(rows.map((c) => lockFor('w', rowsOf([c])).timing)).toStrictEqual([true, true, true]);
   });
 
   it('asks about the call that owns each lock', () => {
     const out = { ...eye, method: 'out', opacity: false, sel: '#x', targets: ['#x'] };
     const dim = { ...eye, method: 'anim', opacity: true, sel: '#x', targets: ['#x'] };
-    const lock = lockFor('x', { cues: [out, dim] });
+    const lock = lockFor('x', rowsOf([out, dim]));
     expect([lock.ask.timing?.cue?.method, lock.ask.opacity?.cue?.method]).toStrictEqual(['out', 'anim']);
   });
 
@@ -480,10 +489,10 @@ describe('lockFor', () => {
     const ids = Array.from({ length: 70 }, (_, i) => `#item-${i}`);
     const group = { ...eye, sel: ids.join(', '), targets: ids, method: 'B.lib.' + 'x'.repeat(600), lock: 'helper' as const };
     const schema = z.object(askAboutShape);
-    const asks = [lockFor('item-3', { cues: [group] }), ...cues.flatMap((c) => c.targets).map((t) => lockFor(t.slice(1), motion))]
+    const asks = [lockFor('item-3', rowsOf([group])), ...cues.flatMap((c) => c.targets).map((t) => lockFor(t.slice(1), motion))]
       .flatMap((l) => [l.ask.timing, l.ask.opacity]).filter((a) => a !== null);
     expect(asks.length).toBeGreaterThan(1);
     for (const a of asks) expect(schema.safeParse(a).success).toBe(true);
-    expect(lockFor('item-3', { cues: [group] }).ask.timing?.cue?.sel).toBe('#item-3');
+    expect(lockFor('item-3', rowsOf([group])).ask.timing?.cue?.sel).toBe('#item-3');
   });
 });

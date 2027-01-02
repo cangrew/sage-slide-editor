@@ -193,7 +193,7 @@ export interface TalkCue {
   opts: Record<string, CueOptValue>;
   t: number | null;
   dur: number | null;
-  /** Some joined call animates opacity, or sets it (a B.set whose keys include opacity). */
+  /** Some joined call animates opacity, or sets it (a B.set of style opacity; a top-level opacity is not read). */
   opacity: boolean;
 }
 export interface TalkCuesOptions { ref?: string | undefined; target?: string | undefined }
@@ -246,7 +246,7 @@ function joined(rec: Recording, calls: MotionCall[]) {
     end: first ? r6(Math.max(...calls.map((c) => c.end)) - base) : null,
     targets: [...new Set(calls.flatMap((c) => c.targets))].map((i) => rec.elements[i]!.key),
     loc: first?.loc, beatLoc: first?.beatLoc,
-    opacity: calls.some((c) => !!c.opacity || !!c.keys?.includes('opacity')),
+    opacity: calls.some((c) => !!c.opacity || !!c.keys?.includes('style:opacity')),
   };
 }
 

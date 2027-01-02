@@ -5,6 +5,9 @@ import { element } from '@sage/app-core/build-protocol';
 import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
 import { knownPresets } from '../../shared/state/animations.ts';
+import { lockFor } from '../../shared/motion-lock.ts';
+import type { AppState } from '../../shared/state.ts';
+import type { Store } from '../state/store.ts';
 
 const features = new WeakMap<App, BuildController>();
 
@@ -15,12 +18,16 @@ export function buildFeature(app: App): BuildController {
   return f;
 }
 
+/** The main half of the motion lock: build.timing is refused where the inspector shows Timing read-only. */
+export const motionTimingLock = (store: Store<AppState>) => (id: string): boolean => lockFor(id, store.state.motion).timing;
+
 export function installBuild(app: App): void {
   const build = new BuildController({
     store: app.store,
     editable: () => app.editing.editable,
     spine: () => app.editing.currentSpine,
     apply: (op) => app.editing.apply(op),
+    timingLocked: motionTimingLock(app.store),
     known: () => knownPresets(app.store.state.animations.catalog),
     element: (id) => {
       const client = app.sidecar.current?.client;

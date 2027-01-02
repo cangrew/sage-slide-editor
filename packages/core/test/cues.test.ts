@@ -214,8 +214,8 @@ describe('talkCues on small talks', () => {
   });
 
   it('flags a B.set that writes opacity as animating it, and one that does not as not', () => {
-    const t = oneChapter([['x', `  B.set('#h', 0, { style: { opacity: 0 } });\n  B.set('#n', 1, { text: 'x' });`]], SCENE);
-    expect(talkCues(t, recordTalk(t)).map((r) => [r.method, r.sel, r.opacity])).toEqual([['set', '#h', true], ['set', '#n', false]]);
+    const t = oneChapter([['x', `  B.set('#h', 0, { style: { opacity: 0 } });\n  B.set('#n', 1, { text: 'x' });\n  B.set('#o', 2, { opacity: 0 });`]], SCENE);
+    expect(talkCues(t, recordTalk(t)).map((r) => [r.method, r.sel, r.opacity])).toEqual([['set', '#h', true], ['set', '#n', false], ['set', '#o', false]]);
   });
 
   it('turns effect build steps into build rows with their step index', () => {

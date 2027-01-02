@@ -73,7 +73,7 @@ describe('MotionController', () => {
   it('fetches on opened and rebuilt', async () => {
     const t = await openWith('fadeIn');
     expect(t.calls).toEqual(['talk.cues']);
-    expect(t.motion()).toMatchObject({ files: { 'beats/intro.js': DIGEST }, error: null });
+    expect(t.motion()).toMatchObject({ files: { 'beats/intro.js': DIGEST }, loaded: true, error: null });
     t.built();
     t.pending[1]!.resolve(reply('slideIn'));
     await settle();
@@ -94,7 +94,7 @@ describe('MotionController', () => {
   it('clears on closed', async () => {
     const t = await openWith('fadeIn');
     await t.talk.close();
-    expect(t.motion()).toMatchObject({ cues: [], files: {}, error: null });
+    expect(t.motion()).toMatchObject({ cues: [], files: {}, loaded: false, error: null });
     expect(t.motion().generation).toBeGreaterThan(initialMotion.generation);
   });
 
@@ -119,7 +119,7 @@ describe('MotionController', () => {
     t.built();
     t.pending[1]!.reject(new Error('talk.cues failed'));
     await settle();
-    expect(t.motion()).toMatchObject({ cues: [], files: {}, error: 'talk.cues failed' });
+    expect(t.motion()).toMatchObject({ cues: [], files: {}, loaded: false, error: 'talk.cues failed' });
   });
 
   it('does not fetch while the talk cannot be edited', async () => {

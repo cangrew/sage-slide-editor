@@ -3,7 +3,7 @@
 // the same section serves one element now and a multi-selection later.
 import { useEffect, useRef, useState } from 'react';
 import { Hint, NumberField, Row, Section } from './inspector-controls.tsx';
-import { MotionLockHint } from './TimingSection.tsx';
+import { MotionLockHint, MotionUnknownHint } from './TimingSection.tsx';
 import {
   BORDER_STYLES, THEME_TOKENS, commitQueue, isBorderless, withVisibleBorder, type FillBorder, type ThemeToken,
 } from './inspector-model.ts';
@@ -22,6 +22,8 @@ export interface FillBorderSectionProps {
   opacityAllowed: boolean | null;
   /** Ask Claude about the JS that animates the opacity (inspector-model lockFor); absent when nothing locks it. */
   onAskMotion?: () => void;
+  /** The motion rows are not known (inspector-model lockFor), so the opacity is locked until they load. */
+  motionUnknown?: boolean;
   /** The token the inline fill names (inspector-model inlineFillToken); the canvas only reports computed colours. */
   activeToken?: ThemeToken;
   onCommit: (change: Partial<FillBorder>) => void;
@@ -46,23 +48,23 @@ function ColorInput({ label, value, id, queue, onCommit }: { label: string; valu
   );
 }
 
-function OpacitySlider({ value, allowed, onAsk, queue, onCommit }: { value: number; allowed: boolean | null; onAsk?: () => void; queue: Queue; onCommit: (v: number) => void }) {
+function OpacitySlider({ value, allowed, onAsk, unknown, queue, onCommit }: { value: number; allowed: boolean | null; onAsk?: () => void; unknown?: boolean; queue: Queue; onCommit: (v: number) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
     <>
-      <Row label="Opacity" disabled={allowed !== true || onAsk !== undefined}>
+      <Row label="Opacity" disabled={allowed !== true || onAsk !== undefined || unknown}>
         <input type="range" className="insp-slider" min={0} max={1} step={0.01} value={draft} aria-label="Opacity" data-id="inspector.opacity"
           onChange={(e) => { const v = Number(e.target.value); setDraft(v); queue.later(() => onCommit(v)); }}
           onPointerUp={queue.flush} onKeyUp={queue.flush} onBlur={queue.flush} />
         <span className="insp-unit">{Math.round(draft * 100)}%</span>
       </Row>
-      {onAsk ? <MotionLockHint ask={onAsk} what="its opacity" /> : allowed === false && <Hint>{OPACITY_REASON}</Hint>}
+      {unknown ? <MotionUnknownHint what="its opacity" /> : onAsk ? <MotionLockHint ask={onAsk} what="its opacity" /> : allowed === false && <Hint>{OPACITY_REASON}</Hint>}
     </>
   );
 }
 
-export function FillBorderSection({ ids, values, computedBorderStyle, opacityAllowed, onAskMotion, activeToken: token, onCommit }: FillBorderSectionProps) {
+export function FillBorderSection({ ids, values, computedBorderStyle, opacityAllowed, onAskMotion, motionUnknown, activeToken: token, onCommit }: FillBorderSectionProps) {
   const queue = useCommitQueue();
   // Immediate commits fire a waiting colour or opacity first, so the last choice lands last.
   const now = (change: Partial<FillBorder>) => queue.now(() => onCommit(change));
@@ -95,7 +97,7 @@ export function FillBorderSection({ ids, values, computedBorderStyle, opacityAll
       <Row label="Radius">
         <NumberField label="px" value={values.radius} id="radius" min={0} onCommit={(v) => now({ radius: v })} />
       </Row>
-      <OpacitySlider value={values.opacity ?? 1} allowed={opacityAllowed} onAsk={onAskMotion} queue={queue} onCommit={(v) => onCommit({ opacity: v })} />
+      <OpacitySlider value={values.opacity ?? 1} allowed={opacityAllowed} onAsk={onAskMotion} unknown={motionUnknown} queue={queue} onCommit={(v) => onCommit({ opacity: v })} />
     </Section>
   );
 }

@@ -32,7 +32,8 @@ export function TimingSection({ id }: { id: string }) {
         <button type="button" disabled={locked || !here || here === m.appears?.beat} title="Appear on the beat the canvas shows"
           onClick={() => here && appears({ beat: here })}>Appear here</button>
       </Row>
-      {motion.timing ? <MotionLockHint ask={() => ask && send({ type: 'claude.askAbout', ...ask })} />
+      {motion.unknown ? <MotionUnknownHint what="its timing" />
+        : motion.timing ? <MotionLockHint ask={() => ask && send({ type: 'claude.askAbout', ...ask })} />
         : locked ? <Hint>A step of this element uses a preset the catalog does not know, so its timing cannot be edited here.</Hint>
         : m.appears ? <SideRows side={m.appears} presets={presetChoices(catalog, 'entrance')} what="Appears" onChange={appears} />
         : <Hint>No entrance step yet: choose a beat to give it one.</Hint>}
@@ -60,6 +61,11 @@ export function MotionLockHint({ ask, what = 'when it appears and leaves' }: { a
       <button type="button" className="insp-link" onClick={ask}>Ask Claude</button>
     </Hint>
   );
+}
+
+/** Why a control is read-only while the talk.cues rows are not known (not loaded yet, or the fetch failed). */
+export function MotionUnknownHint({ what }: { what: string }) {
+  return <Hint>The talk's motion rows are not available, so {what} cannot be edited here until they load.</Hint>;
 }
 
 function BeatPicker({ label, m, value, onPick, never, disabled }: { label: string; m: TimingModel; value: string; onPick: (beat: string) => void; never?: boolean; disabled?: boolean }) {
