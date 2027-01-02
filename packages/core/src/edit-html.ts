@@ -138,6 +138,9 @@ const UNSAFE_CSS = /(?:url|src|image|image-set|image-rect|cross-fade|element|exp
 /** True when a style string would load a resource or run script. Shared with the sidecar's wire check. */
 export const isUnsafeStyle = (v: string) => UNSAFE_CSS.test(v);
 
+/** CSS whitespace (space, tab, LF, FF, CR) at either end; trim() would also strip U+00A0 and kin, which CSS keeps. */
+const CSS_PAD = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
+
 /**
  * opacity and zIndex: true when `v` is in range, as a number or a plain decimal string, or is a
  * var(--token). rotate: in range as a number or a plain deg string. Other keys are always in
@@ -147,7 +150,7 @@ export function styleInRange(key: string, v: number | string): boolean {
   const range = NUMBER_RANGES[key];
   if (!range) return true;
   if (typeof v === 'number') return range[1](v);
-  const t = v.trim();
+  const t = v.replace(CSS_PAD, '');
   return (range[3] && VAR_TOKEN.test(t)) || (range[0].test(t) && range[1](parseFloat(t)));
 }
 

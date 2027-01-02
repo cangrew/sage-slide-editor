@@ -198,7 +198,7 @@ describe('setStyle', () => {
   it('refuses rotate out of -360 to 360 and strings that are not a plain deg value', () => {
     const text = '<div id="T">a</div>';
     const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    for (const rotate of [361, -360.5, '720deg', '-361deg', '15', '0.5turn', '1rad', '15 deg', 'var(--r)', 'x 15deg', '1e1deg', 'calc(1deg)']) {
+    for (const rotate of [361, -360.5, '720deg', '-361deg', '15', '0.5turn', '1rad', '15 deg', 'var(--r)', 'x 15deg', '1e1deg', 'calc(1deg)', '\u3000 15deg', '\u00a015deg', '15deg\ufeff']) {
       expect(code(() => setStyle(file(text), 'T', { rotate }))).toBe('bad-style');
     }
     for (const rotate of [360, -360, 0, '-360deg', '.5deg', ' 12.25deg ']) {
@@ -207,14 +207,17 @@ describe('setStyle', () => {
     expect(styleInRange('rotate', 400)).toBe(false);
     expect(styleInRange('rotate', '15deg')).toBe(true);
   });
-  it('round trips rotate byte-identically (set then remove restores the bytes)', () => {
-    fc.assert(fc.property(fc.constantFrom('<div id="T" style="left:1px">a</div>', '<div id="T" style="left: 4px; top: 2px">a</div>', "<div id='T' style='opacity:.5'>a</div>"),
-      fc.integer({ min: -360, max: 360 }), (text, deg) => {
-        const once = applyPatches(text, setStyle(file(text), 'T', { rotate: deg }).patches);
-        expect(once).toContain(`rotate${once.includes('rotate: ') ? ': ' : ':'}${deg}deg`);
-        const back = applyPatches(once, setStyle(file(once), 'T', { rotate: null }).patches);
-        expect(back).toBe(text);
-      }));
+  it('round trips rotate byte-identically (the inverse restores the bytes; so does removing it)', () => {
+    const styled = ['<div id="T" style="left:1px">a</div>', '<div id="T" style="left: 4px; top: 2px">a</div>', "<div id='T' style='opacity:.5'>a</div>",
+      '<div id="T" style="left:1px;\r\n top:2px">a</div>'];
+    fc.assert(fc.property(fc.constantFrom(...styled, '<div id="T">a</div>', '<div id="T" style="font-family:&quot;A&quot;">a</div>'), fc.integer({ min: -360, max: 360 }), (text, deg) => {
+      const e = setStyle(file(text), 'T', { rotate: deg });
+      const once = applyPatches(text, e.patches);
+      expect(once).toContain(`rotate${once.includes('rotate: ') ? ': ' : ':'}${deg}deg`);
+      expect(applyPatches(once, e.inverse)).toBe(text);
+      if (!styled.includes(text)) return;
+      expect(applyPatches(once, setStyle(file(once), 'T', { rotate: null }).patches)).toBe(text);
+    }));
   });
   it('adds a style attribute when there is none', () => {
     const text = '<div id="T"\n  class="x">a</div>';
