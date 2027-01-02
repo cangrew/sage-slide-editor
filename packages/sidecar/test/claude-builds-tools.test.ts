@@ -65,6 +65,31 @@ describe('talk_builds', () => {
     expect(spineText()).toBe(before);
   });
 
+  it('refuses preset param problems, unknown step keys and bad selectors, writing nothing', async () => {
+    const before = spineText();
+    const r = await call({ beat: 'tools.d4c', action: 'add', steps: [
+      { sel: '#c5', preset: 'rise', t: 0, params: { speed: 3 } },
+      { sel: '#c5', preset: 'rise', t: 0, params: { distance: 'far' } },
+      { sel: '#c5', preset: 'rise', t: 0, dur: 0 },
+      { sel: '#c5-eye', effect: 'in', t: 1, duration: 3 },
+      { sel: '#c5[', effect: 'in', t: 0 },
+    ] });
+    expect(r.isError).toBe(true);
+    const lines = r.text.split('\n');
+    expect(lines[0]).toBe('No build steps were written:');
+    expect(lines.slice(1).map((l) => l.slice(0, 11))).toEqual(['- step 0: p', '- step 1: p', '- step 2: p', '- step 3: u', '- step 4: s']);
+    expect(r.text).toContain('- step 0: preset "rise": params.speed: unknown param');
+    expect(r.text).toMatch(/- step 1: preset "rise": params\.distance: is not a number/);
+    expect(r.text).toContain('- step 3: unknown step key "duration"');
+    expect(r.text).toMatch(/- step 4: sel "#c5\[" is not a valid CSS selector/);
+    expect(spineText()).toBe(before);
+  });
+
+  it('refuses a remove without sel, and empty steps for set and add', async () => {
+    expect(await call({ beat: 'tools.d4c', action: 'remove' })).toEqual({ isError: true, text: 'remove needs sel (the selector of the steps to drop).' });
+    expect((await call({ beat: 'tools.d4c', action: 'add', steps: [] })).isError).toBe(true);
+  });
+
   it('remove by sel drops every step with that selector', async () => {
     const r = await call({ beat: 'tools.d4c', action: 'remove', sel: '#c5' });
     expect(r.isError, r.text).toBe(false);
@@ -81,6 +106,20 @@ describe('talk_builds', () => {
     expect((await call({ beat: 'tools.d4c', action: 'get' })).text).toMatch(/^Builds of tools\.d4c \(hold \d+, "[^"]+"\): none\.$/);
   });
 
+  it('set null or [] on a beat with no builds writes nothing and says so', async () => {
+    const before = spineText();
+    expect(await call({ beat: 'tools.d4c', action: 'set', steps: null })).toEqual({ isError: true, text: 'Beat tools.d4c has no builds to remove.' });
+    expect(await call({ beat: 'tools.d4c', action: 'set', steps: [] })).toEqual({ isError: true, text: 'Beat tools.d4c has no builds to remove.' });
+    expect(spineText()).toBe(before);
+  });
+
+  it('set [] removes the builds key, like the last remove', async () => {
+    await call({ beat: 'tools.d4c', action: 'add', steps: [{ sel: '#c5', effect: 'in', t: 0 }] });
+    const r = await call({ beat: 'tools.d4c', action: 'set', steps: [] });
+    expect(r.text.split('\n')[0]).toBe('Removed the builds at beat tools.d4c.');
+    expect(builds()).toBeUndefined();
+  });
+
   it('the inverse of a set is exact', async () => {
     const before = spineText();
     const r = await call({ beat: 'tools.d4c', action: 'set', steps: [{ sel: '#c5', effect: 'show', t: 0 }, { sel: '#c5-eye', effect: 'in', start: 'after' }] });
@@ -89,6 +128,22 @@ describe('talk_builds', () => {
     expect(spineText()).not.toBe(before);
     await session.revert(last!.inverse);
     expect(spineText()).toBe(before);
+  });
+
+  it('get caps a long list of steps', async () => {
+    const file = path.join(t.root, 'talk.json');
+    const spine = JSON.parse(spineText());
+    const beat = spine.chapters.find((c: { id: string }) => c.id === 'tools').beats.find((b: { id: string }) => b.id === 'd4c');
+    const many = Array.from({ length: 60 }, (_, i) => ({ sel: `#m${i}${' .x'.repeat(200)}`, effect: 'in', t: 0 }));
+    fs.writeFileSync(file, JSON.stringify({ ...spine, chapters: spine.chapters.map((c: { id: string; beats: unknown[] }) => c.id !== 'tools' ? c
+      : { ...c, beats: c.beats.map((b) => b === beat ? { ...beat, builds: many } : b) }) }, null, 2));
+    const g = await call({ beat: 'tools.d4c', action: 'get' });
+    const rows = g.text.split('\n');
+    expect(rows[1]).toMatch(/^0\t\{"sel":"#m0 \.x/);
+    expect(rows.length).toBeLessThan(55);
+    expect(rows.every((l) => l.length <= 400)).toBe(true);
+    expect(rows.at(-1)).toMatch(/^\(\d+ more steps left out\)$/);
+    await call({ beat: 'tools.d4c', action: 'set', steps: null });
   });
 
   it('an unknown beat or action', async () => {

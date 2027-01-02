@@ -120,6 +120,11 @@ function frames(stack: string | undefined, files: Set<string>): CallLoc[] {
 type AnyObj = Record<string, unknown>;
 type Opts = { dur?: number; stagger?: number } & AnyObj;
 
+/** Why sel is not a selector the recorder's DOM can query (talk.js would throw on it too), or undefined. */
+export function selectorProblem(sel: string): string | undefined {
+  try { parseHTML('<div></div>').document.querySelectorAll(sel); return undefined; } catch (e) { return (e as Error).message; }
+}
+
 /**
  * Build the headless page: `.film > .stage` holding layers then every chapter's scene (private
  * ones too: lib scripts may generate DOM into them), plus the public scene for a public cut.

@@ -2,7 +2,7 @@
 // core functions as the GUI in process: talk_element wraps talk.element's elementInfo and adds the
 // talkCues rows that animate the element. editReport is the shared report of an element or spine edit.
 import {
-  BUILTIN_PRESETS, checkBuildStep, loadTalk, lowerPresetStep, presetCatalog, recordTalk, sceneElements, talkCues,
+  BUILTIN_PRESETS, checkBuildStep, loadTalk, lowerPresetStep, presetCatalog, recordTalk, sceneElements, selectorProblem, talkCues,
   type LoadedTalk, type PresetCatalog, type TalkCue,
 } from '@sage/core';
 import { z } from 'zod';
@@ -15,6 +15,9 @@ import { findHold, fmtDiag, r3, text, type TalkTool, type ToolContext } from './
 const MAX_DIAGNOSTICS = 10;
 /** Characters of an element's outerHTML (and of its id list) that one talk_element call returns. */
 const MAX_HTML = 4000;
+/** Steps, and characters of each, that one talk_builds get lists. */
+const MAX_LISTED_STEPS = 50;
+const MAX_STEP_CHARS = 400;
 const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
 
 /**
@@ -105,52 +108,76 @@ const plural = (n: number) => `${n} build step${n === 1 ? '' : 's'}`;
 type RawBeat = { id?: unknown; builds?: unknown };
 type RawTalk = { chapters?: { id?: unknown; beats?: RawBeat[] }[]; public?: { id?: unknown; beats?: RawBeat[] }; presets?: unknown } | null;
 
-/** The beat's current steps, as written in talk.json (the parsed spine reorders keys), and the talk's preset catalog. */
-function beatBuilds(root: string, ref: string): { steps: Step[]; catalog: PresetCatalog } {
+/**
+ * The beat's current entries, as written in talk.json (the parsed spine reorders keys; malformed
+ * entries are kept so a write never drops them), null when it has no builds key, and the preset catalog.
+ */
+function beatBuilds(root: string, ref: string): { steps: unknown[] | null; catalog: PresetCatalog } {
   const raw = loadTalk(root).raw as RawTalk;
   const pub = raw?.public;
   const chapters = [...(raw?.chapters ?? []), ...(pub ? [{ ...pub, id: pub.id ?? 'public' }] : [])];
   const dot = ref.indexOf('.');
   const beat = chapters.find((c) => c.id === ref.slice(0, dot))?.beats?.find((b) => b.id === ref.slice(dot + 1));
-  const steps = Array.isArray(beat?.builds) ? beat.builds.filter(isStep) : [];
+  const steps = beat?.builds === undefined ? null : Array.isArray(beat.builds) ? beat.builds : [];
   return { steps, catalog: presetCatalog(raw?.presets, BUILTIN_PRESETS).catalog };
 }
 
-/** What is wrong with one step: checkBuildStep's errors, then an unknown preset or preset params that fail. */
+function selProblems(sel: unknown): string[] {
+  if (typeof sel !== 'string' || !sel.trim()) return ['sel must be a non-empty string'];
+  const bad = selectorProblem(sel);
+  return bad ? [`sel ${JSON.stringify(sel)} is not a valid CSS selector: ${bad}`] : [];
+}
+
+/**
+ * What is wrong with one step: checkBuildStep's errors and unknown keys, then an unknown preset or
+ * any preset problem (unknown, mistyped or clamped params, a bad dur), then a missing or invalid sel.
+ */
 function stepProblems(step: unknown, catalog: PresetCatalog): string[] {
   if (!isStep(step)) return ['a step must be an object'];
-  const sel = typeof step.sel === 'string' && step.sel.trim() ? [] : ['sel must be a non-empty string'];
-  const { errors } = checkBuildStep(step);
-  if (errors.length || typeof step.preset !== 'string') return [...errors, ...sel];
-  if (!catalog.has(step.preset)) return [`"${step.preset}" is not a known preset`, ...sel];
-  const { calls, problems } = lowerPresetStep({ ...step, sel: String(step.sel ?? ''), preset: step.preset }, catalog);
-  return [...(calls ? [] : problems.map((m) => `preset "${step.preset}": ${m}`)), ...sel];
+  const sel = selProblems(step.sel);
+  const { errors, warnings } = checkBuildStep(step);
+  if (errors.length || typeof step.preset !== 'string') return [...errors, ...warnings, ...sel];
+  if (!catalog.has(step.preset)) return [`"${step.preset}" is not a known preset`, ...warnings, ...sel];
+  const { problems } = lowerPresetStep({ ...step, sel: String(step.sel ?? ''), preset: step.preset }, catalog);
+  return [...problems.map((m) => `preset "${step.preset}": ${m}`), ...warnings, ...sel];
 }
 
 /** Each problem of `steps` as one line, or [] when every step may be written. */
 function stepsProblems(steps: unknown, catalog: PresetCatalog): string[] {
   if (!Array.isArray(steps)) return ['- steps must be an array of step objects'];
+  if (!steps.length) return ['- steps is empty: give at least one step'];
   return steps.flatMap((s, i) => stepProblems(s, catalog).map((m) => `- step ${i}: ${m}`));
 }
 
 type BuildsPlan = { next: Step[] | null; head: string } | { error: string };
 
 /** The new builds an action asks for, with the head of its report, or why it cannot run. */
-function planBuilds(args: Record<string, unknown>, ref: string, steps: Step[], catalog: PresetCatalog): BuildsPlan {
+function planBuilds(args: Record<string, unknown>, ref: string, current: unknown[] | null, catalog: PresetCatalog): BuildsPlan {
   const at = `at beat ${ref}.`;
+  const steps = current ?? [];
   if (args.action === 'remove') {
-    const sel = String(args.sel ?? '');
-    const kept = steps.filter((s) => s.sel !== sel);
+    const sel = typeof args.sel === 'string' ? args.sel : '';
+    if (!sel.trim()) return { error: 'remove needs sel (the selector of the steps to drop).' };
+    const kept = steps.filter((s) => !(isStep(s) && s.sel === sel));
     if (kept.length === steps.length) return { error: `No build step of ${ref} has sel ${sel}.` };
-    return { next: kept.length ? kept : null, head: `Removed ${plural(steps.length - kept.length)} of ${sel} ${at}` };
+    return { next: kept.length ? kept as Step[] : null, head: `Removed ${plural(steps.length - kept.length)} of ${sel} ${at}` };
   }
-  if (args.action === 'set' && args.steps === null) return { next: null, head: `Removed the builds ${at}` };
+  const isClear = args.action === 'set' && (args.steps === null || (Array.isArray(args.steps) && !args.steps.length));
+  if (isClear) return current ? { next: null, head: `Removed the builds ${at}` } : { error: `Beat ${ref} has no builds to remove.` };
   const problems = stepsProblems(args.steps, catalog);
   if (problems.length) return { error: ['No build steps were written:', ...problems].join('\n') };
   const given = args.steps as Step[];
   return args.action === 'add'
-    ? { next: [...steps, ...given], head: `Added ${plural(given.length)} ${at}` }
+    ? { next: [...steps as Step[], ...given], head: `Added ${plural(given.length)} ${at}` }
     : { next: given, head: `Set ${plural(given.length)} ${at}` };
+}
+
+/** The get report: one row per entry, capped at MAX_LISTED_STEPS rows of MAX_STEP_CHARS characters. */
+function listBuilds(h: { beat: string; index: number; label: string }, steps: unknown[]): string {
+  const head = `Builds of ${h.beat} (hold ${h.index}, "${h.label}"): ${steps.length ? `${plural(steps.length)}. Columns: index, step.` : 'none.'}`;
+  const rows = steps.slice(0, MAX_LISTED_STEPS).map((s, i) => truncate(`${i}\t${JSON.stringify(s)}`, MAX_STEP_CHARS));
+  const left = steps.length - rows.length;
+  return [head, ...rows, ...(left > 0 ? [`(${left} more steps left out)`] : [])].join('\n');
 }
 
 function buildsTool(ctx: ToolContext): TalkTool {
@@ -169,10 +196,7 @@ function buildsTool(ctx: ToolContext): TalkTool {
       const h = findHold((await ctx.layout()).holds, String(args.beat ?? ''));
       if (!h) return text(`no beat matches "${String(args.beat)}". Call talk_layout for the list.`, true);
       const { steps, catalog } = beatBuilds(ctx.talkRoot, h.beat);
-      if (args.action === 'get') {
-        const head = `Builds of ${h.beat} (hold ${h.index}, "${h.label}"): ${steps.length ? `${plural(steps.length)}. Columns: index, step.` : 'none.'}`;
-        return text([head, ...steps.map((s, i) => `${i}\t${JSON.stringify(s)}`)].join('\n'));
-      }
+      if (args.action === 'get') return text(listBuilds(h, steps ?? []));
       if (!ctx.edit) return text('Spine edits are not available here.', true);
       const plan = planBuilds(args, h.beat, steps, catalog);
       if ('error' in plan) return text(plan.error, true);

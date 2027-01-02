@@ -11,7 +11,7 @@ export { loadTalk, loadTalkFrom, diskHost, memoryHost, motionPath, talkFiles, SP
 export type { LoadedTalk, SourceFile, FileHost, ChapterSources } from './load.ts';
 export { layout, layoutChapters, beatHold, formatCplist, r6 } from './layout.ts';
 export type { Layout, BeatLayout, ChapterLayout, Checkpoint, LastEnds, LayoutOptions } from './layout.ts';
-export { recordTalk, lastEnds, elementKey } from './record.ts';
+export { recordTalk, lastEnds, elementKey, selectorProblem } from './record.ts';
 export type { LibUsage, Recording, BeatRecording, MotionCall, CallLoc, CallKind, RecordedElement } from './record.ts';
 export { validateTalk, sortDiagnostics, type ValidateOptions } from './validate.ts';
 export { compileTalk, renderIndex, checkScript, ENGINE_FILES, DEFAULT_ENGINE_DIR, defaultEngineDir, type CompileOptions, type CompileResult } from './compile.ts';
