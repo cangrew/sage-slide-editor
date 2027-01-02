@@ -1,10 +1,11 @@
-// edit-html.ts — scene edits on source text: setText, setStyle, setAttr. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, insertElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
-import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
+import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit } from './patch.ts';
+import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+import { template, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
 
-function byId(scene: SourceFile, id: string): SceneElement {
+export function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
   if (!found.length) throw new EditError('no-element', `no element #${id} in ${scene.path}`);
   if (found.length > 1) throw new EditError('duplicate-element', `#${id} occurs ${found.length} times in ${scene.path}`);
@@ -34,6 +35,92 @@ function hasDuplicateAttr(text: string, el: SceneElement, name: string): boolean
   return (tag.match(new RegExp(`\\s${esc}(?=[\\s=/>])`, "gi"))?.length ?? 0) > 1;
 }
 
+/** The whitespace that starts the line before `offset`, or null when other text precedes it there. */
+function lineIndent(text: string, offset: number): string | null {
+  const lead = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset);
+  return /^[ \t]*$/.test(lead) ? lead : null;
+}
+
+/** One indentation unit, a tab when the parent is tab-indented, else two spaces. */
+const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
+
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+
+/** True when the element is still open where its source range ends (an implied end tag, as in `<p>a</div>`). */
+export function isImplicitlyClosed(text: string, el: SceneElement): boolean {
+  if (el.loc.endTag || VOID_TAGS.has(el.tag)) return false;
+  const st = el.loc.startTag;
+  return !st || !text.slice(st.startOffset, st.endOffset).endsWith('/>');
+}
+
+/**
+ * A patch that inserts `html` as the index-th element child of `parent` (default: last). It
+ * goes on its own line at the previous sibling's indentation (the next sibling's when it is
+ * first), inline when that sibling shares its line, and an empty parent gets the parent's
+ * indentation plus one unit.
+ */
+export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: string, index?: number): Patch {
+  const text = scene.text, st = parent.loc.startTag, et = parent.loc.endTag;
+  if (!st || !et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
+  const els = sceneElements(text);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset && e.loc.endOffset === parent.loc.endOffset && e.tag === parent.tag);
+  if (me === -1) throw new EditError('stale-path', `the parent <${parent.tag}> is not in ${scene.path}`);
+  const kids = els.filter((e) => e.parent === me);
+  const at = index ?? kids.length;
+  if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const patch = (offset: number, newText: string): Patch => ({ file: scene.path, range: [offset, offset], newText });
+  const prev = kids[at - 1];
+  if (prev) {
+    if (isImplicitlyClosed(text, prev)) throw new EditError('no-end-tag', `the <${prev.tag}> before index ${at} has no explicit end tag`);
+    const ind = lineIndent(text, prev.loc.startOffset);
+    return patch(prev.loc.endOffset, ind === null ? html : eol + ind + html);
+  }
+  const next = kids[0];
+  if (next) {
+    const ind = lineIndent(text, next.loc.startOffset);
+    return patch(next.loc.startOffset, ind === null ? html : html + eol + ind);
+  }
+  const own = lineIndent(text, st.startOffset) ?? '';
+  const closeOnOwnLine = text.slice(st.endOffset, et.startOffset).includes('\n');
+  return patch(st.endOffset, eol + own + indentUnit(own) + html + (closeOnOwnLine ? '' : eol + own));
+}
+
+export interface InsertElementArgs {
+  kind: PrimitiveKind;
+  /** The id of the .scene element the new element goes in. */
+  root: string;
+  id: string;
+  box: PrimitiveBox;
+  text?: string;
+  src?: string;
+  alt?: string;
+  made?: MadeBy;
+  /** Position among the root's element children (default: last). */
+  index?: number;
+}
+
+/** Insert a primitive (template()) into the .scene element #root of this file. */
+export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
+  const { kind, root, index, ...opts } = args;
+  const els = sceneElements(scene.text);
+  const roots = els.filter((e) => e.id === root && (e.attrs.get('class') ?? '').split(/\s+/).includes('scene'));
+  if (roots.length !== 1) throw new EditError('no-root', `no single .scene element #${root} in ${scene.path}`);
+  if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
+  if (els.some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
+  // URL parsing drops leading controls and spaces and any tab or newline, so ' java\tscript:' is still a script URL
+  if (kind === 'image' && opts.src && !isLocalRef(opts.src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, ''))) {
+    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
+  }
+  let html: string;
+  try {
+    html = template(kind, opts);
+  } catch (e) {
+    throw new EditError('bad-element', (e as Error).message);
+  }
+  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, roots[0]!, html, index)]);
+}
+
 /** Where a new attribute goes: just before `>` or `/>` of the start tag. */
 function insertPoint(text: string, el: SceneElement): number {
   const st = el.loc.startTag!;
@@ -48,9 +135,14 @@ function insertPoint(text: string, el: SceneElement): number {
  * An existing value is replaced inside its quotes; quoting style is kept.
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
+  return attrEdit(scene, byId(scene, id), name, value);
+}
+
+/** setAttr on an element already found (by id, or by address for setSvgAttrs). */
+export function attrEdit(scene: SourceFile, el: SceneElement, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
-  const el = byId(scene, id), text = scene.text;
-  if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
+  const text = scene.text;
+  if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${el.id ?? el.tag} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
   if (loc) {
     if (value === null) {
@@ -185,16 +277,21 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     checkStyleValue(k, v);
     if (k === 'position' && v != null && !POSITIONS.has(v as string)) throw new EditError('bad-style', `position: ${JSON.stringify(v)} is not relative, absolute or static`);
   }
-  const el = byId(scene, id), text = scene.text;
+  return styleEdit(scene, byId(scene, id), props as Record<string, number | string | null | undefined>);
+}
+
+/** Patches an element's inline style (see patchStyle); the props are not checked here. */
+export function styleEdit(scene: SourceFile, el: SceneElement, props: Readonly<Record<string, number | string | null | undefined>>): Edit {
+  const text = scene.text;
   const loc = el.loc.attrs?.style;
   const vr = loc ? attrValueRange(text, loc) : null;
   if (loc && vr) {
-    const next = patchStyle(text.slice(vr.start, vr.end), props as Record<string, number | string | null | undefined>);
+    const next = patchStyle(text.slice(vr.start, vr.end), props);
     if (!vr.quote) return edit(scene, [vr.start, vr.end], `"${next.split('"').join('&quot;')}"`);
     // `next` is raw attribute text (entities kept as written): escape only the quote.
     return edit(scene, [vr.start, vr.end], next.split(vr.quote).join(vr.quote === "'" ? "&#39;" : "&quot;"));
   }
-  const next = patchStyle('', props as Record<string, number | string | null | undefined>);
+  const next = patchStyle('', props);
   if (!next) return makeEdit({ [scene.path]: text }, []);
   if (loc) return edit(scene, [loc.startOffset, loc.endOffset], `style="${escAttr(next, '"')}"`);
   const at = insertPoint(text, el);
@@ -209,6 +306,9 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
 // the first class when it is a plain name (letters, digits, `_`, `-`), and `:n` when it is the
 // n-th (0-based, n > 0) sibling with that tag and class. `>` cannot appear in the ids the app
 // writes, so an id containing it is an address. canvas.js computes the same addresses.
+// Steps are always lowercase; a step matches a tag case-insensitively, so `foreignobject` and
+// `lineargradient` name the camelCase SVG elements parse5 reports as foreignObject and
+// linearGradient (and the browser as the same, before canvas.js lowercases them).
 
 export interface AddressStep { tag: string; cls: string; n: number }
 
@@ -250,7 +350,7 @@ export function resolveAddress(scene: SourceFile, address: string): { el: SceneE
   const key = ['#' + a.base];
   for (const s of a.steps) {
     const kids = els.flatMap((e, i) => (e.parent === cur ? [i] : []));
-    const same = kids.filter((i) => els[i]!.tag === s.tag && stepClass(els[i]!.attrs.get('class')) === s.cls);
+    const same = kids.filter((i) => els[i]!.tag.toLowerCase() === s.tag && stepClass(els[i]!.attrs.get('class')) === s.cls);
     const next = same[s.n];
     if (next === undefined) {
       throw new EditError('stale-path', `${address} is not in ${scene.path} (the film may have generated it, or the source changed); give it an id in the scene to edit it`);
