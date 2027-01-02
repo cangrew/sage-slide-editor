@@ -99,6 +99,7 @@
   const END_HANDLES = ['from', 'to'];
   const ANCHOR_SNAP = 10; // screen px within which a dropped end takes a named anchor
   const WIRE_ID = /^[A-Za-z_][\w-]*$/; // the ids core's setSvgAttrs takes for data-from and data-to
+  const WIRE_MAX_HEADS = 4; // app-core's bound on a wire message's heads
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
@@ -1051,13 +1052,12 @@
       this.flushNudge();
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
-      if (this.bodyLocked(e)) return this.post({ type: 'refused', id: this.sel, reason: 'connector-attached' });
-      const p = this.toStage(e.clientX, e.clientY);
-      const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
-      const hit = this.pick(this.chainAt(p.x, p.y));
+      const p = this.toStage(e.clientX, e.clientY), locked = this.bodyLocked(e, p);
+      const left = !locked && this.scope && !this.pointInScope(p) ? this.exitScope() : null;
+      const hit = locked ? { el: this.connector(), deeper: null, was: true } : this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       if (key !== this.sel || left) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, hit);
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked });
     },
 
     /**
@@ -1113,9 +1113,9 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, locked = false } = {}) {
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
         svg: this.svgMovable(el) ? this.svgPos(el) : null, end: END_HANDLES.includes(handle) && wires.model(el) ? handle : null,
       };
@@ -1134,8 +1134,9 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
-      if (!d.canMove && !d.end) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      if (d.locked) return this.refuseBody(d);
+      if (!d.canMove && !d.end) return;
       d.moved = true;
       if (d.end) return this.dragEnd(d, e);
       const k = this.geom().k;
@@ -1169,15 +1170,23 @@
         Object.assign(h.style, q ? { display: 'block', left: `${q.x}px`, top: `${q.y}px` } : { display: 'none' });
       });
     },
-    /** True when a press lands on the selected connector's stroke while both its ends are attached. */
-    bodyLocked(e) {
+    /**
+     * True when a press at stage point p lands on the selected connector's stroke while both its
+     * ends are attached and no object sits on top there (the wires layer is below the objects).
+     */
+    bodyLocked(e, p) {
       const path = this.connector(), m = path && wires.model(path), ctm = path?.getScreenCTM();
-      if (!m?.from || !m.to || !ctm) return false;
+      if (!m?.from || !m.to || !ctm || this.chainAt(p.x, p.y).some((n) => n !== path)) return false;
       return path.isPointInStroke(new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()));
     },
-    /** What an end dropped at stage point p attaches to: the outermost object with a usable id there and its anchor, or null. */
+    /** A drag on a locked connector body: refused once it passes DRAG_START (a click still selects). */
+    refuseBody(d) {
+      this.drag = null;
+      this.post({ type: 'refused', id: this.keyOf(d.el), reason: 'connector-attached' });
+    },
+    /** What an end dropped at stage point p attaches to: the innermost object with a usable id there and its anchor, or null. */
     endTarget(path, p) {
-      const el = this.chainAt(p.x, p.y).find((n) => n !== path && WIRE_ID.test(n.id));
+      const el = this.chainAt(p.x, p.y).findLast((n) => n !== path && WIRE_ID.test(n.id));
       return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
     },
     /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
@@ -1208,9 +1217,10 @@
       this.hud(at ? `${at.target}  ${at.anchor ?? 'auto'}` : null, e.clientX, e.clientY);
       this.update();
     },
-    /** Redraws the heads (paths with an id and data-head-of the connector's id) on route; their {id, d}. */
+    /** Redraws the heads (paths with a usable id and data-head-of the connector's id, at most WIRE_MAX_HEADS) on route; their {id, d}. */
     followHeads(path, route) {
-      const heads = path.id ? [...document.querySelectorAll('path[data-head-of][id]')].filter((h) => h.getAttribute('data-head-of') === path.id) : [];
+      const heads = path.id ? [...document.querySelectorAll('path[data-head-of][id]')]
+        .filter((h) => h.getAttribute('data-head-of') === path.id && WIRE_ID.test(h.id)).slice(0, WIRE_MAX_HEADS) : [];
       return heads.flatMap((h) => {
         const hd = wires.headPath(route, h.getAttribute('data-head') === 'from' ? 'from' : 'to');
         if (!hd) return [];

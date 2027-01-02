@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs, type SvgAttrValue } from './edit-protocol.ts';
+import { editOpTitle, styleArgsPx, styleArgsSchema, type EditOp, type LeafEditOp, type StyleArgs, type SvgAttrValue } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -177,7 +177,7 @@ const svgMessageSchema = z.object({
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))
     .refine((a) => Object.keys(a).length > 0, 'attrs is empty'),
 });
-// A wire message: the svg message's bounds, an end, and a few heads with short ids and bounded d.
+// A wire message: the svg message's bounds, an end, and a few heads with short ids and bounded d (canvas.js posts at most WIRE_MAX_HEADS).
 const WIRE_MAX_HEADS = 4;
 const wireMessageSchema = svgMessageSchema.extend({
   end: z.enum(['from', 'to']),
@@ -273,6 +273,14 @@ export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
 
 const positionOf = (m: { position?: string }): { position?: string } => (m.position === undefined ? {} : { position: m.position });
 
+/** A dropped end's connector edit, with each head's new d in one batch so one undo takes them all back. */
+function wireEditOp(m: Extract<CanvasMessage, { type: 'wire' }>): EditOp {
+  const target: LeafEditOp = { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
+  if (m.heads.length === 0) return target;
+  const heads = m.heads.map((h): LeafEditOp => ({ op: 'setSvgAttrs', args: { id: h.id, attrs: { d: h.d } } }));
+  return { op: 'batch', args: { title: editOpTitle(target), ops: [target, ...heads] } };
+}
+
 /** The source edit a canvas change asks for. */
 export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
   switch (m.type) {
@@ -280,8 +288,7 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'resize':
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'svg': return { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
-    // the heads' d joins this in one batch once the batch op (A1.2) is on this branch
-    case 'wire': return { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
+    case 'wire': return wireEditOp(m);
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     default: return undefined;

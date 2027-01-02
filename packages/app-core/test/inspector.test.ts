@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { styleArgsPx } from '../src/edit-protocol.ts';
+import { editOpTitle, styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, canvasRefusalStatus, describeCanvasObject,
   InspectorFormat, parseCanvasMessage, SpineSnapshot,
@@ -239,10 +239,13 @@ describe('canvas messages', () => {
     }
   });
 
-  it('maps a wire message to the connector\'s setSvgAttrs, and drops a malformed one', () => {
+  it('maps a wire message to the connector\'s setSvgAttrs and its heads\' d in one batch, and drops a malformed one', () => {
     const msg = { type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 0 0 L 9 0', 'data-to': 'b', 'data-to-anchor': null }, heads: [{ id: 'w1-h', d: 'M 9 0 Z' }] };
+    const target = { op: 'setSvgAttrs', args: { id: 'w1', attrs: msg.attrs } } as const;
     expect(parseCanvasMessage(msg)).toStrictEqual(msg);
-    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'w1', attrs: msg.attrs } });
+    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toStrictEqual({ op: 'batch', args: { title: editOpTitle(target),
+      ops: [target, { op: 'setSvgAttrs', args: { id: 'w1-h', attrs: { d: 'M 9 0 Z' } } }] } });
+    expect(canvasMessageEditOp(parseCanvasMessage({ ...msg, heads: [] })!)).toStrictEqual(target);
     for (const bad of [{ end: 'mid' }, { heads: undefined }, { heads: Array(5).fill(msg.heads[0]) }, { heads: [{ id: '', d: '' }] }, { attrs: {} }]) {
       expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
     }

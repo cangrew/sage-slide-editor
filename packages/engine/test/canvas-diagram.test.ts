@@ -687,4 +687,35 @@ describe('connector end handles, attach and detach (C5.5)', () => {
     expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
     await p.close();
   });
+
+  it('body refused: a click on the locked body is refused only once it drags, and an object over the stroke still takes the press', async () => {
+    const p = await opened();
+    await p.mouse.click((await at(p, 550, 500)).x, (await at(p, 550, 500)).y);
+    expect(await msgs(p)).toEqual([]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('w1');
+    expect(await hit(p, 780, 684)).toBe('rot'); // on w1's line, under #rot
+    await drag(p, await at(p, 780, 684), 40, 0);
+    expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('rot');
+    expect(await p.evaluate(() => document.getElementById('rot')!.style.left)).not.toBe('700px');
+    await p.close();
+  });
+
+  it('attaches to the innermost object with an id under the drop', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="card" style="position:absolute;left:1400px;top:400px;width:300px;height:300px;background:#ccc">'
+      + '<div id="chip" style="position:absolute;left:100px;top:100px;width:100px;height:100px;background:#c3c"></div></div>'));
+    await dragEnd(p, 'to', 1550, 550);
+    expect((await msgs(p))[0]).toMatchObject({ type: 'wire', attrs: { 'data-to': 'chip', 'data-to-anchor': 'center' } });
+    await p.close();
+  });
+
+  it('posts at most four heads with usable ids', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+      '<path id="a.b" data-head-of="w1" d="M 0 0 Z"/>' + [1, 2, 3, 4].map((i) => `<path id="w1-x${i}" data-head-of="w1" d="M 0 0 Z"/>`).join('')));
+    await dragEnd(p, 'to', 1296, 203);
+    expect(((await msgs(p))[0]?.heads as { id: string }[]).map((h) => h.id)).toEqual(['w1-h', 'w1-t', 'w1-x1', 'w1-x2']);
+    await p.close();
+  });
 });
