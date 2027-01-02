@@ -6,7 +6,7 @@ import type { Hold } from '@sage/app-core/talk-folder';
 import { commandSchema } from '../src/shared/commands.ts';
 import type { PresetCardView } from '../src/shared/state/animations.ts';
 import {
-  animTarget, askClaude, beatRowCount, knownPresets, lockReason, paneBars, paneRows, rowActions, rowView,
+  animTarget, askClaude, beatRowCount, isCatalogReady, knownPresets, lockReason, paneBars, paneRows, rowActions, rowView,
 } from '../src/renderer/src/animations/animations-view.ts';
 
 const { chapters } = SpineSnapshot.parse(JSON.stringify({
@@ -32,10 +32,10 @@ const catalog: PresetCardView[] = [
 
 describe('animations view', () => {
   it('labels each row and picks its icon by kind', () => {
-    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog });
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, catalogReady: true });
     expect(rows.map(rowView).map(({ label, icon, detail }) => ({ label, icon, detail }))).toStrictEqual([
       { label: 'Appear', icon: 'entrance', detail: '#box' },
-      { label: 'fly-in', icon: 'entrance', detail: '#box' },
+      { label: 'Fly In', icon: 'entrance', detail: '#box' },
       { label: 'gone', icon: 'unknown', detail: '#dot, missing preset' },
       { label: 'Disappear', icon: 'exit', detail: '#box' },
       { label: 'Invalid step', icon: 'invalid', detail: 'no target' },
@@ -43,19 +43,46 @@ describe('animations view', () => {
   });
 
   it('gives each icon a glyph and each row a stable key', () => {
-    const [row] = paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog });
+    const [row] = paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog, catalogReady: true });
     expect(rowView(row!)).toMatchObject({ key: 'build:line.end:0', icon: 'emphasis', glyph: '✦', locked: false });
   });
 
   it('lists an element across beats in element mode', () => {
-    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog });
-    expect(rows.map((r) => `${r.beat}:${r.label}`)).toStrictEqual(['line.title:Appear', 'line.title:fly-in', 'line.title:Disappear', 'line.end:pulse']);
+    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog, catalogReady: true });
+    expect(rows.map((r) => `${r.beat}:${r.label}`)).toStrictEqual(['line.title:Appear', 'line.title:Fly In', 'line.title:Disappear', 'line.end:Pulse']);
   });
 
   it('has no rows without a beat, an element or a spine', () => {
-    expect(paneRows({ mode: 'beat', chapters, ref: null, elementId: 'box', catalog })).toStrictEqual([]);
-    expect(paneRows({ mode: 'element', chapters, ref: 'line.title', elementId: null, catalog })).toStrictEqual([]);
-    expect(paneRows({ mode: 'beat', chapters: null, ref: 'line.title', elementId: null, catalog })).toStrictEqual([]);
+    expect(paneRows({ mode: 'beat', chapters, ref: null, elementId: 'box', catalog, catalogReady: true })).toStrictEqual([]);
+    expect(paneRows({ mode: 'element', chapters, ref: 'line.title', elementId: null, catalog, catalogReady: true })).toStrictEqual([]);
+    expect(paneRows({ mode: 'beat', chapters: null, ref: 'line.title', elementId: null, catalog, catalogReady: true })).toStrictEqual([]);
+  });
+
+  it('does not flag presets as missing until the catalog is ready', () => {
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog: [], catalogReady: false });
+    expect(rows.map(rowView).slice(1, 3).map(({ icon, detail }) => ({ icon, detail }))).toStrictEqual([
+      { icon: 'preset', detail: '#box' }, { icon: 'preset', detail: '#dot' },
+    ]);
+  });
+
+  it('flags no preset after a failed catalog load, only after a successful one', () => {
+    const state = { catalog: [], loading: false, status: 'The sidecar is not running.' };
+    expect(isCatalogReady(state, true)).toBe(false);
+    expect(isCatalogReady({ catalog, loading: false, status: null }, true)).toBe(true);
+    expect(isCatalogReady({ catalog, loading: true, status: null }, true)).toBe(false);
+    expect(isCatalogReady({ catalog, loading: false, status: null }, false)).toBe(false);
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog: [], catalogReady: isCatalogReady(state, true) });
+    expect(rowView(rows[1]!)).toMatchObject({ label: 'fly-in', icon: 'preset', detail: '#box' });
+  });
+
+  it('keys JS rows of one call site apart by their cue key', () => {
+    const js = (sel: string): JsRow => ({
+      origin: 'js', beat: 'line.title', sel, method: 'fadeIn', start: 0, label: 'fadeIn', lock: null, editable: false,
+      cue: { origin: 'js', beat: 'line.title', file: 'talk.js', range: [10, 20], key: { method: 'fadeIn', sel, nth: 0, text: '' } } as JsRow['cue'],
+    });
+    const keys = [js('#a'), js('#b')].map((r) => rowView(r).key);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys[0]).toBe('js:line.title:talk.js:10:fadeIn:#a:0');
   });
 
   it('counts a beat for the inspector link', () => {
@@ -84,7 +111,7 @@ const holds: Hold[] = [
   { index: 1, at: 2, label: 'Title', backup: false, beat: 'line.title' },
   { index: 2, at: 5, label: 'End', backup: false, beat: 'line.end' },
 ];
-const endRows = (cues: Cue[]) => paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog, cues });
+const endRows = (cues: Cue[]) => paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog, catalogReady: true, cues });
 const jsRowOf = (cue: Cue): JsRow => {
   const row = endRows([cue]).find((r) => r.origin === 'js');
   if (!row || row.origin !== 'js') throw new Error('no JS row');
@@ -102,7 +129,7 @@ describe('row timeline bars', () => {
   });
 
   it('gives no bar to a step core drops, and a short one a visible minimum width', () => {
-    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, cues: [] });
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, catalogReady: true, cues: [] });
     const bars = paneBars(rows, { chapters, catalog });
     expect(bars.get('build:line.title:0')).toStrictEqual({ left: 0, width: 100 / 2.6, start: 0, exact: false });
     expect([bars.get('build:line.title:2'), bars.get('build:line.title:4')]).toStrictEqual([undefined, undefined]);
@@ -111,7 +138,7 @@ describe('row timeline bars', () => {
   });
 
   it('spans one beat per timeline in element mode', () => {
-    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog, cues: [] });
+    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog, catalogReady: true, cues: [] });
     expect(paneBars(rows, { chapters, catalog }).get('build:line.end:0')).toMatchObject({ left: 50, width: 50 });
   });
 
@@ -119,7 +146,7 @@ describe('row timeline bars', () => {
     const { chapters: mixed } = SpineSnapshot.parse(JSON.stringify({
       chapters: [{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds: [{ sel: '#a', effect: 'in', t: 0 }, { sel: '#box', effect: 'in', start: 'after' }] }] }],
     }));
-    const input = { chapters: mixed, catalog, ref: 'c.b', elementId: 'box' };
+    const input = { chapters: mixed, catalog, catalogReady: true, ref: 'c.b', elementId: 'box' };
     const beat = paneRows({ ...input, mode: 'beat' });
     const element = paneRows({ ...input, mode: 'element' });
     expect(element.map((r) => rowView(r).key)).toStrictEqual(['build:c.b:1']);
@@ -132,7 +159,7 @@ describe('row timeline bars', () => {
 
 describe('row actions', () => {
   it('moves, removes and plays a build step from its start', () => {
-    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, cues: [] });
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, catalogReady: true, cues: [] });
     const first = rowActions(rows[0]!, { chapters, holds, start: 0 });
     expect(first).toStrictEqual({
       up: null,

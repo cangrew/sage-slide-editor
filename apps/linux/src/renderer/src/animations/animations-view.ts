@@ -8,10 +8,10 @@ import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
 import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { Command, CommandOf } from '../../../shared/commands.ts';
-import type { PresetCardView } from '../../../shared/state/animations.ts';
+import type { AnimationsState, PresetCardView } from '../../../shared/state/animations.ts';
 
 export type PaneMode = 'beat' | 'element';
-export type RowIcon = PresetCategory | 'js' | 'unknown' | 'invalid';
+export type RowIcon = PresetCategory | 'preset' | 'js' | 'unknown' | 'invalid';
 
 export interface RowView {
   key: string;
@@ -34,10 +34,13 @@ export interface PaneInput {
   catalog: readonly PresetCardView[];
   /** The talk's motion rows (AppState['motion'].cues). */
   cues?: readonly Cue[];
+  /** The catalog loaded (isCatalogReady). Until then a preset missing from it is not flagged, since
+   *  the catalog is empty rather than incomplete. */
+  catalogReady: boolean;
 }
 
 const GLYPHS: Readonly<Record<RowIcon, string>> = {
-  entrance: '↗', emphasis: '✦', exit: '↘', path: '⤳', js: '{}', unknown: '?', invalid: '!',
+  entrance: '↗', emphasis: '✦', preset: '•', exit: '↘', path: '⤳', js: '{}', unknown: '?', invalid: '!',
 };
 const CATEGORIES: readonly string[] = ['entrance', 'emphasis', 'exit', 'path'] satisfies PresetCategory[];
 const ENTRANCE_EFFECTS: readonly unknown[] = ['in', 'show'];
@@ -55,6 +58,7 @@ function rowIcon(row: AnimationRow): RowIcon {
   if (row.invalid) return 'invalid';
   if (row.unknownPreset) return 'unknown';
   if (row.category) return row.category;
+  if (row.preset !== undefined) return 'preset';
   const { effect } = row.step as { effect?: unknown };
   return ENTRANCE_EFFECTS.includes(effect) ? 'entrance' : 'exit';
 }
@@ -63,12 +67,31 @@ export function rowView(row: AnimationRow): RowView {
   const icon = rowIcon(row);
   const target = row.sel ?? 'no target';
   const detail = icon === 'unknown' ? `${target}, missing preset` : target;
-  const key = row.origin === 'build' ? `build:${row.beat}:${row.index}` : `js:${row.beat}:${row.cue.file ?? ''}:${row.cue.range?.[0] ?? row.cue.key?.nth ?? 0}`;
-  return { key, label: row.label, icon, glyph: GLYPHS[icon], detail, locked: row.origin === 'js' };
+  return { key: rowKey(row), label: row.label, icon, glyph: GLYPHS[icon], detail, locked: row.origin === 'js' };
 }
 
+/** One call site can record several cues (a helper run with two selectors), so a JS key carries the cue key too. */
+function rowKey(row: AnimationRow): string {
+  if (row.origin === 'build') return `build:${row.beat}:${row.index}`;
+  const { file, range, key } = row.cue;
+  return `js:${row.beat}:${file ?? ''}:${range?.[0] ?? ''}:${key?.method ?? ''}:${key?.sel ?? ''}:${key?.nth ?? 0}`;
+}
+
+/** A successful presets.list always carries the built-ins, so an empty catalog means a failed or no load. */
+export const isCatalogReady = (a: Pick<AnimationsState, 'catalog' | 'loading' | 'status'>, canEdit: boolean): boolean =>
+  canEdit && !a.loading && a.catalog.length > 0;
+
 /** The rows the pane lists: the beat's in beat mode, the element's (every beat) in element mode. */
-export function paneRows({ mode, chapters, ref, elementId, catalog, cues = [] }: PaneInput): AnimationRow[] {
+export function paneRows(input: PaneInput): AnimationRow[] {
+  const names = new Map(input.catalog.map((p) => [p.id, p.name]));
+  return modeRows(input).map((r) => {
+    if (r.origin !== 'build') return r;
+    const label = (r.preset !== undefined && names.get(r.preset)) || r.label;
+    return { ...r, label, unknownPreset: input.catalogReady && r.unknownPreset };
+  });
+}
+
+function modeRows({ mode, chapters, ref, elementId, catalog, cues = [] }: PaneInput): AnimationRow[] {
   if (!chapters) return [];
   const spine = new SpineSnapshot(chapters);
   const known = knownPresets(catalog);
@@ -183,4 +206,4 @@ export function animTarget(selection: { id: string } | null | undefined): string
 }
 
 export const beatRowCount = (chapters: readonly SpineChapter[] | null, ref: string, catalog: readonly PresetCardView[]): number =>
-  paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog }).length;
+  paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog, catalogReady: false }).length;
