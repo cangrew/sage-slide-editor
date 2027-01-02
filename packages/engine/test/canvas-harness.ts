@@ -75,7 +75,7 @@ const DIAGRAM = `<!doctype html><html><head><meta charset="utf-8"><link rel="sty
 <style>body{font-size:16px}</style></head><body>
 <div class="film"><div class="stage">
   <div class="scene" id="s1">
-    <svg id="s1-x-wires" class="x-wires" viewBox="0 0 1920 1080" style="position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none">
+    <svg id="s1-x-wires" class="x-wires" viewBox="0 0 1920 1080" style="position:absolute;inset:0;width:1920px;height:1080px;pointer-events:none">
       <path id="w1" d="M 300 300 L 800 700" data-from="dia" data-to="rot" fill="none" stroke="#000" stroke-width="3"/></svg>
     <div id="dia" style="position:absolute;left:100px;top:100px;width:400px;height:200px"><svg viewBox="0 0 100 50" style="width:100%;height:100%">
       <g><rect x="0" y="0" width="40" height="20" fill="#c33"/><circle cx="70" cy="10" r="10" fill="#33c"/></g>
@@ -91,14 +91,18 @@ const DIAGRAM = `<!doctype html><html><head><meta charset="utf-8"><link rel="sty
   fit(); addEventListener('resize', fit);
 </script></body></html>`;
 
-/** Registers the browser launch and the fixture build (synthetic, flow, diagram and the compiled ISSTA talk) for the calling test file. */
-export function useCanvasHarness(): void {
+/**
+ * Registers the browser launch and the fixture build (synthetic, flow, diagram and, unless build
+ * is false, the compiled ISSTA talk) for the calling test file. Fixtures go under os.tmpdir(),
+ * so TMPDIR moves them off a RAM-backed /tmp.
+ */
+export function useCanvasHarness({ build = true } = {}): void {
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-canvas-'));
     fs.writeFileSync(path.join(tmp, 'synthetic.html'), SYNTHETIC);
     fs.writeFileSync(path.join(tmp, 'flow.html'), FLOW);
     fs.writeFileSync(path.join(tmp, 'diagram.html'), DIAGRAM);
-    await run(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'build')]);
+    if (build) await run(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'build')]);
     browser = await (ENGINE === 'chromium' ? chromium : webkit).launch();
   });
   afterAll(async () => {
