@@ -2,7 +2,7 @@
 // validates the copy; Fly In on #d4c-out at tools.d4c, set to start after the beat's motion, grows
 // the beat's lastEnd by its 0.6 s and leaves the element at opacity 1 by the hold; a Pulse
 // preview ends with the element's own style back; Spin on #tc-d4c, rotated 15deg inline, starts
-// at 15deg in the film (A3.9); a built-in saved to the (user's) library is applied, which copies it
+// at 15deg in the film (A3.9); a built-in saved to the preset library (a temp dir under selftest.sh) is applied, which copies it
 // into talk.json; the copy still validates; undoing every edit restores the sources' hash.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -34,26 +34,26 @@ export const animationsSteps: FeatureSteps = {
     if (!source || app.store.state.document.talk?.kind !== 'beatFormat') return;
     const { copy, remove } = tempCopy(source, 'animations');
     const log: string[] = [];
-    let saved: string | undefined;
+    const saved: string[] = [];
     try {
-      saved = await run(app, ctx, copy, log);
+      await run(app, ctx, copy, log, saved);
     } finally {
-      if (saved && relative(app.dirs.presetLibrary, saved).split('/')[0] !== '..') rmSync(saved, { force: true });
+      for (const path of saved) if (relative(app.dirs.presetLibrary, path).split('/')[0] !== '..') rmSync(path, { force: true });
       ctx.write('animations.txt', log.join('\n') + '\n');
       remove();
     }
   }]],
 };
 
-/** The steps; returns the library file it saved, for removal. */
-async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]): Promise<string | undefined> {
+/** The steps; pushes each library file it saves onto saved as soon as it exists, for removal. */
+async function run(app: App, ctx: SelfTestContext, copy: string, log: string[], saved: string[]): Promise<void> {
   await app.openPath(copy);
   const opened = await waitFor(60, () => booted(app) && app.store.state.document.talk?.root.endsWith('/talk') === true && !!app.editing.currentSpine);
-  if (!ctx.check(opened, 'animations: temp copy opened')) return undefined;
+  if (!ctx.check(opened, 'animations: temp copy opened')) return;
   const start = hash(copy);
   ctx.check(await validates(app, copy, log), 'animations: talkc validate passes on the copy before the edits');
   const before = await layout(app);
-  if (!ctx.check(!!before, `animations: the film lays out ${REF}`)) return undefined;
+  if (!ctx.check(!!before, `animations: the film lays out ${REF}`)) return;
 
   // Fly In on #d4c-out, after the beat's own motion.
   const added = await edit(app, { type: 'anim.add', ref: REF, sel: '#d4c-out', preset: 'fly-in' })
@@ -81,7 +81,7 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]):
   await goToHold(app, holdIndex(app));
   await shot(app, ctx, 'animations-canvas.png');
 
-  const saved = await libraryStep(app, ctx, log);
+  await libraryStep(app, ctx, log, saved);
   ctx.check(await validates(app, copy, log), 'animations: talkc validate passes on the copy after the edits');
 
   const total = app.editing.edits.undoStack.length;
@@ -93,7 +93,6 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]):
   const end = hash(copy);
   log.push(`hash ${start} -> ${end}, ${total} undos`);
   ctx.check(total === EDITS && end === start, `animations: undoing all ${total} edits restored the sources' hash (${end === start ? 'equal' : 'differs'})`);
-  return saved;
 }
 
 /** A Pulse preview at the hold plays and then leaves #d4c-out with its own style. */
@@ -111,21 +110,21 @@ async function pulsePreview(app: App, ctx: SelfTestContext): Promise<void> {
 }
 
 /** Saves the built-in Pulse to the library, then applies the library copy, which talk.json gains. */
-async function libraryStep(app: App, ctx: SelfTestContext, log: string[]): Promise<string | undefined> {
+async function libraryStep(app: App, ctx: SelfTestContext, log: string[], saved: string[]): Promise<void> {
   const client = app.sidecar.current?.client;
-  if (!ctx.check(!!client, 'animations: the sidecar runs')) return undefined;
+  if (!ctx.check(!!client, 'animations: the sidecar runs')) return;
   const library = async () => (await presetService(client!).listPresets()).presets.filter((p) => p.scope === 'library');
   const known = new Set((await library()).map((p) => p.id));
   await app.dispatch({ type: 'preset.saveToLibrary', id: 'pulse', scope: 'builtin' });
   const entry = (await library()).find((p) => !known.has(p.id));
+  if (entry?.path) saved.push(entry.path);
   log.push(`library: ${entry?.id ?? '-'} at ${entry?.path ?? '-'} (${status(app)})`);
-  if (!ctx.check(!!entry?.path, `animations: Pulse saved to the library (${status(app)})`)) return undefined;
+  if (!ctx.check(!!entry?.path, `animations: Pulse saved to the library (${status(app)})`)) return;
   const applied = await edit(app, { type: 'anim.add', ref: REF, sel: '#tc-d4c', preset: entry!.id, scope: 'library' });
   const spine = app.editing.currentSpine;
   const step = spine?.locate(REF)?.beat.builds?.at(-1) as { preset?: unknown } | undefined;
   ctx.check(applied && step?.preset !== undefined && Object.hasOwn(spine!.presets, String(step.preset)),
     `animations: applying library ${entry!.id} copied it into talk.json as ${String(step?.preset)} (${status(app)})`);
-  return entry!.path;
 }
 
 /** Dispatches a command (or applies an op) and waits for its edit and the canvas reload. */

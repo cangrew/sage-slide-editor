@@ -16,7 +16,9 @@ RUN=(node_modules/.bin/electron . $(sh packaging/launcher.sh --print-ozone-flag)
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
   RUN=(xvfb-run -a -s "-screen 0 1920x1080x24" "${RUN[@]}")
 fi
-SAGE_OPEN="$TALK" SAGE_SELFTEST="$OUT" "${RUN[@]}" || true
+# Presets the self-test saves go to a scratch library, never the user's.
+LIB="$(mktemp -d)"; trap 'rm -rf "$LIB"' EXIT
+SAGE_OPEN="$TALK" SAGE_SELFTEST="$OUT" SAGE_PRESET_LIBRARY="$LIB" "${RUN[@]}" || true
 ls "$OUT"
 cat "$OUT/result.txt"
 ! grep -q '^FAIL' "$OUT/result.txt"
