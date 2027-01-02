@@ -38,7 +38,7 @@ function chapters(ast: JsonNode): ChapterRef[] {
   return out;
 }
 
-const beatIdOf = (n: JsonNode) => { const v = member(n, 'id')?.value; return v?.kind === 'literal' ? String(v.value) : null; };
+export const beatIdOf = (n: JsonNode) => { const v = member(n, 'id')?.value; return v?.kind === 'literal' ? String(v.value) : null; };
 
 function splitRef(ref: string): [string, string] {
   const i = ref.indexOf('.');
