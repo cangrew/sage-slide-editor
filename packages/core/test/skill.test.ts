@@ -112,8 +112,10 @@ describe('skill v2 files', () => {
 
   it('teaches the connector convention: engine-api.md, gotchas.md, the SKILL.md index and rpc.md', () => {
     const api = read('references/engine-api.md'), gotchas = read('references/gotchas.md'), skill = read('SKILL.md');
-    const start = api.indexOf('## Connectors');
-    expect(start).toBeGreaterThan(-1);
+    // A unique heading: other connector sections (the x-wires layer) share the '## Connectors' prefix.
+    const heading = '\n## Connector markup, anchors and reroute\n';
+    expect(api.split(heading)).toHaveLength(2);
+    const start = api.indexOf(heading) + 1;
     const section = api.slice(start, api.indexOf('\n## ', start + 1));
     for (const term of ['`data-from`', '`data-to`', '`data-from-anchor`', '`data-route`', '`elbow`', '`curve`', '`data-gap`', '`data-head-of`', '`data-head`', 'x-wires', '`data-made`', '`talkc reroute talk/`', "intent: 'arrowToConnector'", "intent: 'connect'"]) {
       expect(section, term).toContain(term);
@@ -128,7 +130,7 @@ describe('skill v2 files', () => {
     for (const term of ['connector-stale', 'connector-id-missing', 'talkc reroute', 'rest box']) expect(gotchas, term).toContain(term);
     expect(skill).toMatch(/`references\/engine-api\.md`[^\n]*connectors/);
     expect(skill).toMatch(/`references\/gotchas\.md`[^\n]*connectors/);
-    expect(fs.readFileSync(path.join(REPO, 'docs/rpc.md'), 'utf8')).toContain('skill/academic-talk-film/references/engine-api.md#connectors');
+    expect(fs.readFileSync(path.join(REPO, 'docs/rpc.md'), 'utf8')).toContain('skill/academic-talk-film/references/engine-api.md#connector-markup-anchors-and-reroute');
   });
 
   it('keeps v1 available under legacy/', () => {

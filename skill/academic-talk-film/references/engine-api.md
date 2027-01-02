@@ -181,7 +181,7 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
-## Connectors
+## Connector markup, anchors and reroute
 
 A connector is a line whose ends follow elements: a `<path>` in the scene's wire layer, an
 `<svg id="<root>-x-wires" class="x-wires">` that is the first child of the `.scene` root

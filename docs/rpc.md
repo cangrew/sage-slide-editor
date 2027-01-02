@@ -622,7 +622,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
   call the same compose in process with `'claude'`.
   The connector markup these intents write (the wire layer, anchors, routes, gap, heads,
   `data-made`) and `talkc reroute` are taught to Claude in
-  [the skill's engine reference](../skill/academic-talk-film/references/engine-api.md#connectors),
+  [the skill's engine reference](../skill/academic-talk-film/references/engine-api.md#connector-markup-anchors-and-reroute),
   with the pitfalls in its
   [gotchas](../skill/academic-talk-film/references/gotchas.md#connectors).
 
