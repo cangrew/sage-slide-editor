@@ -4,7 +4,9 @@
 // is the text's own; bold a range from the format bar; drill into #c1-bench and retype its
 // second line (which gives it an id); set a hold from the inspector's code path; check that
 // playing hides the overlay; then undo all five edits and check every source file is
-// byte-identical to the start. The canvas's own edits must not reload the canvas.
+// byte-identical to the start. The canvas's own edits must not reload the canvas. Edit Points
+// (editPointsStep): drag, add and remove a vertex of need1's check path, then undo each exactly.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InspectorFormat } from '@sage/app-core/inspector';
@@ -236,4 +238,61 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   ctx.check(title === 'How Far are We?' && eyeLeft === `${num(left0)}px` && authors === true && near(e.s.document.holds[0]?.at ?? 0, h1.at),
     `edit: the canvas shows the original (headline '${String(title)}', #c1-eye left ${String(eyeLeft)}, authors unbolded ${String(authors)}, hold 1 at ${e.s.document.holds[0]?.at ?? 0})`);
   await shot(app, ctx, 'edit-undone.png');
+}
+
+const CHECK_PATH = 'need1>svg>path';
+const NODE = (n: number) => `.sage-canvas-overlay .sc-node[data-n="${n}"]`;
+/** A double-click halfway between the node handles `a` and `b`, where a segment runs. */
+const DBL_BETWEEN_JS = `
+const ra = document.querySelector(a).getBoundingClientRect(), rb = document.querySelector(b).getBoundingClientRect();
+const x = (ra.left + ra.right + rb.left + rb.right) / 4, y = (ra.top + ra.bottom + rb.top + rb.bottom) / 4;
+(document.elementFromPoint(x, y) || document.body).dispatchEvent(new MouseEvent('dblclick', { clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true }));
+return true;`;
+
+export async function editPointsStep(app: App, ctx: SelfTestContext, source: string): Promise<void> {
+  const { copy, remove } = tempCopy(source, 'points');
+  const log: string[] = [];
+  try {
+    await editPoints(new Editing(app), ctx, copy, log);
+  } finally {
+    ctx.write('points.txt', log.join('\n') + '\n');
+    remove();
+  }
+}
+
+async function editPoints(e: Editing, ctx: SelfTestContext, copy: string, log: string[]): Promise<void> {
+  const { app } = e;
+  await app.openPath(copy);
+  const opened = await waitFor(60, () => booted(app) && e.s.document.holds.length >= 2 && !!app.editing.currentSpine);
+  const hold = opened ? await e.firstHoldShowing('need1') : undefined;
+  if (!ctx.check(!!hold && (await goToHold(app, hold.index)) && (await waitFor(10, () => e.overlayOn())), 'points: temp copy open at a hold showing #need1')) return;
+  const scene = join(copy, 'scenes/dfb.html');
+  const hash = () => createHash('sha256').update(readFileSync(scene)).digest('hex');
+  const d = () => /<path(?: id="[^"]*")? d="([^"]*)" fill="none" stroke="#fff" stroke-width="5"/.exec(readFileSync(scene, 'utf8'))?.[1] ?? '';
+  await app.editing.selectObject(CHECK_PATH);
+  await app.dispatch({ type: 'diagram.editPoints' });
+  const on = await waitFor(5, () => e.s.editing.nodes?.count === 3);
+  if (!ctx.check(on, `points: Edit Points on ${e.sel?.id ?? 'nothing'} reports ${e.s.editing.nodes?.count ?? 'no'} vertices (want 3), status '${e.s.status}'`)) return;
+  const hashes = [hash()], base = e.edits.state.applied;
+  const ready = e.film.readyCount;
+  const step = async (n: number, label: string, act: () => Promise<unknown>) => {
+    await act();
+    const ok = await e.waitForEdit(base + n, ready, false);
+    hashes.push(hash());
+    log.push(`${label}: ${d()} (${e.edits.undoTitle})`);
+    return ok;
+  };
+  const dragged = await step(1, 'drag', () => e.press(NODE(1), -40, 40, true));
+  ctx.check(dragged && /^M 113 80 L (?!121 88 )[-\d.]+ [-\d.]+ L 136 72$/.test(d()), `points: dragging vertex 2 rewrote only its numbers (d ${d()})`);
+  const added = await step(2, 'add', () => e.call(DBL_BETWEEN_JS, { a: NODE(1), b: NODE(2) }));
+  ctx.check(added && e.s.editing.nodes?.count === 4 && d().split(' L ').length === 4, `points: a double-click added a vertex (d ${d()}, ${e.s.editing.nodes?.count ?? 0} vertices)`);
+  const removed = await step(3, 'remove', async () => { await e.press(NODE(2)); await e.key('Delete'); });
+  ctx.check(removed && e.s.editing.nodes?.count === 3 && hashes[3] === hashes[1], `points: Delete removed the added vertex, back to the dragged bytes (d ${d()})`);
+  ctx.check(JSON.stringify(e.edits.undoStack.map((u) => u.title)) === JSON.stringify(['Edit Shape', 'Edit Shape', 'Edit Shape']), `points: three undo steps ${JSON.stringify(e.edits.undoStack.map((u) => u.title))}`);
+  for (let i = 2; i >= 0; i--) {
+    const r = await e.edits.undo();
+    await waitFor(30, () => !e.edits.state.busy);
+    ctx.check(!!r && hash() === hashes[i], `points: undo ${3 - i} restored the bytes before that edit (d ${d()})`);
+  }
+  await shot(app, ctx, 'points-undone.png');
 }
