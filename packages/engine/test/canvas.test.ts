@@ -1205,6 +1205,24 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('a width-only union drag under a fractional scaled ancestor leaves top and height alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const cam = document.createElement('div'); // 0.75 stage px per CSS px, at a fractional top
+      cam.style.cssText = 'position:absolute;left:0;top:0.4px;width:1920px;height:1080px;transform:scale(0.75);transform-origin:0 0';
+      cam.append(document.getElementById('a')!, document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(cam);
+    });
+    await C(p, 'selectMany', ['a', 'b']); // union 75,75.4 600 x 375
+    await msgs(p);
+    await resizeSet(p, 'e', 60, 40); // x 1.1 only
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 220, height: 100 },
+      { id: 'b', left: 650, top: 400, width: 330, height: 200 },
+    ] }]);
+    await p.close();
+  });
+
   it('Alt scales the set about the centre of the union box', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, 'selectMany', ['a', 'b']);

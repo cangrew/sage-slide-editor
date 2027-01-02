@@ -980,11 +980,13 @@
      */
     resizeSet(d, dx, dy, mods) {
       const R = d.rect, els = new Set(d.members.map((m) => m.el));
-      const u = this.resizeTo({ ...d, el: els, box: { left: R.x, top: R.y, width: R.w, height: R.h }, unit: 1 }, dx, dy, mods);
-      const fx = u.width / R.w, fy = u.height / R.h;
+      // the rounded union box: resizeTo rounds its result, so an untouched axis maps onto itself
+      const B = { left: round(R.x), top: round(R.y), width: Math.max(1, round(R.x + R.w) - round(R.x)), height: Math.max(1, round(R.y + R.h) - round(R.y)) };
+      const u = this.resizeTo({ ...d, el: els, box: B, unit: 1 }, dx, dy, mods);
+      const fx = u.width / B.width, fy = u.height / B.height;
       const scaled = (b, left, top) => ({ left: round(left), top: round(top), width: Math.max(1, round(b.width * fx)), height: Math.max(1, round(b.height * fy)) });
       const sized = d.members.flatMap((m) => {
-        const x = u.left + (m.rect.x - R.x) * fx, y = u.top + (m.rect.y - R.y) * fy;
+        const x = u.left + (m.rect.x - B.left) * fx, y = u.top + (m.rect.y - B.top) * fy;
         const own = { el: m.el, flow: m.flow, ...scaled(m.box, m.box.left + (x - m.rect.x) / m.unit, m.box.top + (y - m.rect.y) / m.unit) };
         return [own, ...m.kids.map((c) => ({ el: c.el, flow: c.flow, ...scaled(c.box, c.box.left * fx, c.box.top * fy) }))];
       });
