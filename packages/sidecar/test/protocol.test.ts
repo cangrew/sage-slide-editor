@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  EDIT_OPS, ErrorCode, METHOD_NAMES, NOTIFICATION_NAMES, classify, checkErrorObject, notificationCheckers, paramCheckers, resultCheckers,
+  EDIT_OPS, ErrorCode, MAX_DELETE_KEYS, METHOD_NAMES, NOTIFICATION_NAMES, classify, checkErrorObject, notificationCheckers, paramCheckers, resultCheckers,
   type MethodName, type NotificationName,
 } from '../src/protocol.ts';
 import { RPC_FIXTURES } from './helpers.ts';
@@ -75,8 +75,22 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setStyle', args: { id: 'x', style: { position: 'fixed' } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: 5 } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: '#fff', textAlign: 'center', fontWeight: 700, fontStyle: null } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { background: 'var(--a1)', borderWidth: '2px', borderStyle: 'solid', borderRadius: 4, opacity: 0.5, zIndex: 3 } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: 2 } } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { borderStyle: 'groove' } } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { zIndex: -1 } } })).toHaveLength(1);
+    for (const style of [{ opacity: '2' }, { opacity: 'auto' }, { zIndex: '-5' }, { zIndex: 'auto' }, { zIndex: '0x10' }, { zIndex: 1e21 }, { background: 'url(javascript:alert(1))' }, { background: 'expression(alert(1))' }, { left: 'url(x)' }]) {
+      expect(check({ op: 'setStyle', args: { id: 'x', style } })).toHaveLength(1);
+    }
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: '0.25', zIndex: 'var(--z)' } } })).toEqual([]);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: 1, stroke: '#000', fill: null } } })).toEqual([]);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: Infinity } } })).toHaveLength(1);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: {} } })).toHaveLength(1);
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
+    expect(check({ op: 'reorderElement', args: { id: 'x', to: 'top' } })).toEqual(['params.args.to: expected front, back, forward, backward or {index}']);
+    expect(check({ op: 'reorderElement', args: { id: 'x', to: { index: 2 } } })).toEqual([]);
+    expect(check({ op: 'deleteElement', args: { id: 'x', scene: 'scenes/a.html' } })).toEqual([]);
     const group = { ids: ['a', 'b'], id: 'g', box: { left: 0, top: 0, width: 10, height: 10 }, children: { a: { left: 0, top: 0 }, b: { left: 5, top: 5 } } };
     expect(check({ op: 'groupElements', args: { ...group, made: 'claude', scene: 'scenes/x.html' } })).toEqual([]);
     expect(check({ op: 'groupElements', args: { ...group, made: 'user' } })).toEqual(['params.args.made: expected app or claude']);
@@ -92,9 +106,10 @@ describe('editing fixtures', () => {
       expect(check({ op: 'groupElements', args: { ...group, children } })).toHaveLength(1);
       expect(check({ op: 'ungroupElement', args: { id: 'g', children } })).toHaveLength(1);
     }
-    expect(check({ op: 'reorderElement', args: { id: 'x', to: 'top' } })).toEqual(['params.args.to: expected front, back, forward, backward or {index}']);
-    expect(check({ op: 'reorderElement', args: { id: 'x', to: { index: 2 } } })).toEqual([]);
-    expect(check({ op: 'deleteElement', args: { id: 'x', scene: 'scenes/a.html' } })).toEqual([]);
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    expect(check({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } })).toEqual([]);
+    expect(check({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } })).toEqual([`params.args.keys: expected an array of 1 to ${MAX_DELETE_KEYS} strings`]);
+    expect(check({ op: 'deleteSvgParts', args: { keys: [] } })).toHaveLength(1);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });
@@ -104,6 +119,43 @@ describe('editing fixtures', () => {
     expect(check(paste('<div></div>'))).toEqual([]);
     expect(check(paste('x'.repeat(256 * 1024 + 1)))).toEqual(['params.args.html: expected a string of at most 256 KB']);
     expect(check({ ...paste('<b></b>'), args: { ...paste('<b></b>').args, made: 'robot' } })).toEqual(["params.args.made: expected 'app' or 'claude'"]);
+  });
+  it('check setCue keys and set values', () => {
+    const check = paramCheckers['talk.edit'];
+    const key = { method: 'in', sel: '#a', nth: 0, text: "B.in('#a', 0)" };
+    const cue = (set: unknown, k: unknown = key) => ({ op: 'setCue', args: { ref: 'a.b', key: k, set } });
+    const SET = 'params.args.set: expected {t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys';
+    expect(check(cue({ t: 1, dur: 0.5, method: 'out', opts: { ease: 'inOut', y: null, fade: false, x: -3 } }))).toEqual([]);
+    expect(check(cue({ opts: { ease: { in: 1 } } }))).toEqual([SET]);
+    expect(check(cue({ opts: { 'not-ident': 1 } }))).toEqual([SET]);
+    expect(check(cue({ opts: { y: [1] } }))).toEqual([SET]);
+    for (const k of ['__proto__', 'constructor', 'prototype']) expect(check(cue({ opts: JSON.parse(`{"${k}":1}`) }))).toEqual([SET]);
+    expect(check(cue({ t: null }))).toEqual([SET]);
+    expect(check(cue({ nope: 1 }))).toEqual([SET]);
+    expect(check(cue({}, { ...key, sel: null }))).toEqual([]);
+    expect(check(cue({}, { ...key, nth: -1 }))).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
+    expect(check(cue({ t: 1 }, { method: 'in', nth: 0, text: 'x' }))).toHaveLength(1);
+  });
+  it('check deleteCue keys', () => {
+    const check = paramCheckers['talk.edit'];
+    const key = { method: 'in', sel: null, nth: 0, text: "B.in(d, 0)" };
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key } })).toEqual([]);
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key: { ...key, nth: 1.5 } } })).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key, set: {} } })).toHaveLength(1);
+    expect(check({ op: 'batch', args: { title: 'Remove', ops: [{ op: 'deleteCue', args: { ref: 'a.b', key } }] } })).toEqual([]);
+  });
+  it('check insertCue methods and option values', () => {
+    const check = paramCheckers['talk.edit'];
+    const ins = (cue: unknown) => ({ op: 'insertCue', args: { ref: 'a.b', cue } });
+    const CUE = 'params.args.cue: expected {method, sel, t, dur?, opts?}: method a CUE_OPTIONS method, opts values number, string or boolean under identifier keys';
+    const ok = { method: 'in', sel: '#a', t: 1, dur: 0.5, opts: { ease: 'inOut', fade: false } };
+    expect(check(ins(ok))).toEqual([]);
+    expect(check(ins({ method: 'show', sel: null, t: 0 }))).toEqual([]);
+    for (const method of ['nope', 'lib', 'toString', '__proto__', 1]) expect(check(ins({ ...ok, method }))).toEqual([CUE]);
+    for (const opts of [{ ease: { a: 1 } }, { y: [1] }, { y: null }, { 'a-b': 1 }, JSON.parse('{"__proto__":1}')]) expect(check(ins({ ...ok, opts }))).toEqual([CUE]);
+    for (const bad of [{ t: '1' }, { t: Infinity }, { dur: null }, { sel: 3 }, { extra: 1 }]) expect(check(ins({ ...ok, ...bad }))).toEqual([CUE]);
+    expect(check(ins({ method: 'in', t: 1 }))).toEqual([CUE]);
+    expect(check({ op: 'batch', args: { title: 'Add', ops: [ins(ok)] } })).toEqual([]);
   });
   it('check each batch step and refuse nesting and empty ops', () => {
     const check = paramCheckers['talk.edit'];

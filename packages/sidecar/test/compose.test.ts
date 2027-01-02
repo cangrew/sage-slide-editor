@@ -178,6 +178,7 @@ describe('compose connect', () => {
     const bad = expect.objectContaining({ code: 'bad-intent' });
     for (const heads of [['__proto__'], ['to', 'to'], undefined]) expect(() => compose(talk, { ...eyeToChip, heads } as never)).toThrow(bad);
     for (const anchors of [{ to: 'bogus' }, { to: '2,2' }, { to: 5 }, undefined]) expect(() => compose(talk, { ...eyeToChip, anchors } as never)).toThrow(bad);
+    for (const route of ['bogus', 'constructor', 5]) expect(() => compose(talk, { ...eyeToChip, route } as never)).toThrow(bad);
   });
 
   it('refuses a self loop and targets that are the root, the layer, a wire or a head', () => {

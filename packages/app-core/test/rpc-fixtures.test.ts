@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { MAX_DELETE_KEYS as CORE_MAX_DELETE_KEYS } from '../../core/src/edit-svg.ts';
+import { EDIT_OP_NAMES, MAX_DELETE_KEYS, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -118,6 +119,20 @@ describe('RPC fixtures', () => {
     const after = { sel: '#b', preset: 'fly-in', start: 'after' };
     expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } });
     expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
+    const removal = editOpSchema.parse((fixtureJSON('talk.edit.request.setPreset-remove.json') as { params: unknown }).params);
+    expect(JSON.stringify(removal)).toContain('"preset":null');
+    expect(editOpTitle(removal)).toBe('Animation Preset');
+    expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in', preset: [] } })).toThrow();
+    const proto = JSON.parse('{"op":"setPreset","args":{"id":"a","preset":{"__proto__":{"x":1},"id":"a"}}}');
+    expect(() => editOpSchema.parse(proto)).toThrow();
+    const kept = { op: 'setPreset', args: { id: 'a', preset: { id: 'a', calls: [{ fn: 'anim' }] } } };
+    expect(editOpSchema.parse(kept)).toStrictEqual(kept);
+    // app-core cannot import core at runtime, so tie its bound to core's here
+    expect(MAX_DELETE_KEYS).toBe(CORE_MAX_DELETE_KEYS);
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } }).success).toBe(false);
   });
 
   it('groupElements refuses what the sidecar checker refuses', () => {
@@ -146,6 +161,7 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
     expect(editOpTitle({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect' } })).toBe('Insert Shape');
+    expect(editOpTitle({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'nl1'] } })).toBe('Delete Shapes');
   });
 
   it('batch ops carry their title and refuse nesting', () => {
@@ -157,6 +173,33 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
     expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
+  });
+
+  it('element ops decode, carry their titles and refuse an unknown direction', () => {
+    const reorder = editOpSchema.parse((fixtureJSON('talk.edit.request.reorderElement.json') as { params: unknown }).params);
+    expect(reorder).toStrictEqual({ op: 'reorderElement', args: { id: 'tc-rr', to: { index: 0 }, scene: 'scenes/tools.html' } });
+    expect(editOpTitle(reorder)).toBe('Arrange');
+    expect(editOpTitle({ op: 'deleteElement', args: { id: 'c5-eye' } })).toBe('Delete');
+    expect(() => editOpSchema.parse({ op: 'reorderElement', args: { id: 'a', to: 'top' } })).toThrow();
+  });
+
+  it('fill, border, radius, opacity and zIndex round-trip the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-fill.json') as { params: unknown }).params);
+    const style = { background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'solid', borderRadius: 8, opacity: 0.5, zIndex: 3 };
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'c5-eye', style } });
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { background: 'red' } } })).toBe('Fill');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderWidth: 1 } } })).toBe('Border');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderRadius: 1 } } })).toBe('Corner Radius');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { opacity: 1 } } })).toBe('Opacity');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { zIndex: 1 } } })).toBe('Arrange');
+  });
+
+  it('pasteElement is titled Paste, names its new id, and caps its html', () => {
+    const paste = { op: 'pasteElement', args: { id: 'pz', root: 'c5', html: '<div></div>', dx: 20, dy: 20, made: 'claude' } } as const;
+    expect(editOpTitle(editOpSchema.parse(paste))).toBe('Paste');
+    expect(editOpElementId(paste)).toBe('pz');
+    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, html: 'x'.repeat(256 * 1024 + 1) } })).toThrow();
+    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, made: 'robot' } })).toThrow();
   });
 
   it('insertElement is titled Insert and refuses an unknown maker', () => {
@@ -172,22 +215,6 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...noBox, kind: 'arrow' } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, arrow } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'insertElement', args: noBox })).toThrow();
-  });
-
-  it('element ops decode, carry their titles and refuse an unknown direction', () => {
-    const reorder = editOpSchema.parse((fixtureJSON('talk.edit.request.reorderElement.json') as { params: unknown }).params);
-    expect(reorder).toStrictEqual({ op: 'reorderElement', args: { id: 'tc-rr', to: { index: 0 }, scene: 'scenes/tools.html' } });
-    expect(editOpTitle(reorder)).toBe('Arrange');
-    expect(editOpTitle({ op: 'deleteElement', args: { id: 'c5-eye' } })).toBe('Delete');
-    expect(() => editOpSchema.parse({ op: 'reorderElement', args: { id: 'a', to: 'top' } })).toThrow();
-  });
-
-  it('pasteElement is titled Paste, names its new id, and caps its html', () => {
-    const paste = { op: 'pasteElement', args: { id: 'pz', root: 'c5', html: '<div></div>', dx: 20, dy: 20, made: 'claude' } } as const;
-    expect(editOpTitle(editOpSchema.parse(paste))).toBe('Paste');
-    expect(editOpElementId(paste)).toBe('pz');
-    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, html: 'x'.repeat(256 * 1024 + 1) } })).toThrow();
-    expect(() => editOpSchema.parse({ ...paste, args: { ...paste.args, made: 'robot' } })).toThrow();
   });
 
   it('parse error keeps a null id', () => {

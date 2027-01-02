@@ -92,6 +92,9 @@ const headId = (wire: string, end: End) => `${wire}-head-${end}`;
 const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
 const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${FRACTION}\\s*,\\s*${FRACTION})$`);
 
+/** The routes canvas.js redraws a connector along. */
+export const CONNECT_ROUTES: readonly unknown[] = ['straight', 'elbow', 'curve'];
+
 /** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
 type WireSpec = Omit<ComposeConnectIntent, 'intent' | 'beat' | 'root'>;
 function checkConnect(i: WireSpec): void {
@@ -101,6 +104,7 @@ function checkConnect(i: WireSpec): void {
   if (typeof anchors !== 'object' || anchors === null) bad('anchors must be an object');
   const badAnchor = (['from', 'to'] as const).find((e) => anchors[e] !== undefined && (typeof anchors[e] !== 'string' || !ANCHOR.test(anchors[e])));
   if (badAnchor) bad(`the ${badAnchor} anchor must be auto, a named anchor or an x,y fraction pair`);
+  if (i.route !== undefined && !CONNECT_ROUTES.includes(i.route)) bad('route must be straight, elbow or curve');
   if (i.from === undefined && i.to === undefined) bad('a connector needs at least one attached end; place a free arrow instead');
   if (i.from === i.to) bad('a connector cannot join an element to itself');
 }
@@ -360,11 +364,11 @@ export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app',
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
-/** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
-export function composeAt(root: string, intent: ComposeIntent): ComposeResult | ComposeDeleteResult {
+/** talk.compose against the talk on disk, with made 'app' over RPC ('claude' from Claude's tools); refusals are EditFailed. */
+export function composeAt(root: string, intent: ComposeIntent, o: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return intent.intent === 'delete' ? compose(talk, intent) : compose(talk, intent); } catch (e) {
+  try { return intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }

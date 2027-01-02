@@ -1,0 +1,68 @@
+{
+  "jsonrpc": "2.0",
+  "id": 36,
+  "result": {
+    "id": "fly-in-2",
+    "scope": "library",
+    "doc": {
+      "format": "sage-preset/1",
+      "id": "fly-in-2",
+      "name": "Fly In",
+      "category": "entrance",
+      "description": "Flies in from one side.",
+      "dur": 0.6,
+      "params": {
+        "direction": {
+          "type": "enum",
+          "label": "From",
+          "default": "left",
+          "values": {
+            "left": {
+              "x": -1,
+              "y": 0
+            },
+            "right": {
+              "x": 1,
+              "y": 0
+            },
+            "up": {
+              "x": 0,
+              "y": -1
+            },
+            "down": {
+              "x": 0,
+              "y": 1
+            }
+          }
+        },
+        "distance": {
+          "type": "number",
+          "label": "Distance (px)",
+          "default": 200,
+          "min": 0,
+          "max": 2000,
+          "step": 10
+        }
+      },
+      "calls": [
+        {
+          "fn": "anim",
+          "at": 0,
+          "dur": "dur",
+          "ease": "out",
+          "kf": [
+            {
+              "opacity": 0,
+              "translate": "{direction.x * distance}px {direction.y * distance}px"
+            },
+            {
+              "opacity": 1,
+              "translate": "0px 0px"
+            }
+          ]
+        }
+      ]
+    },
+    "path": "/home/user/.local/share/sage-talk/presets/fly-in-2.sagepreset"
+  }
+}

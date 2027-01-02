@@ -48,7 +48,6 @@ const DATA_IMAGE_URL = /^data:image\/(png|jpeg|gif|webp)[;,]/i;
 const STYLE_DANGERS = ['url(javascript:', 'expression(', '@import', 'image-set('];
 // A CSS url(...) target, quoted or not; an unclosed url( at the end of the value still loads.
 const CSS_URL = /url\(\s*(['"]?)([\s\S]*?)\1\s*(?:\)|$)/gi;
-const CSS_COMMENT = /\/\*[\s\S]*?\*\//g;
 // svg-file mode allows only a leading XML declaration; any other <?...?> is a processing instruction.
 const XML_DECL = /^\uFEFF?<\?xml\s[^>]*\?>/;
 
@@ -65,25 +64,28 @@ export function isSafeUrl(url: string): boolean {
   return ASSET_URL.test(url) && !url.split('/').includes('..');
 }
 
-/** The first dangerous construct in an inline style, or null. CSS escapes are refused outright. */
+/** The first dangerous construct in an inline style, or null. CSS escapes and comments are refused
+ * outright: a comment marker inside a quoted string can hide a url() from a scan that strips comments. */
 export function styleDanger(css: string): string | null {
   if (css.includes('\\')) return 'a CSS escape';
-  const flat = css.toLowerCase().replace(CSS_COMMENT, '').replace(/[\s'"]/g, '');
+  if (css.includes('/*')) return 'a CSS comment';
+  const flat = css.toLowerCase().replace(/[\s'"]/g, '');
   return STYLE_DANGERS.find((d) => flat.includes(d)) ?? null;
 }
 
 /** The first url(...) target in a CSS value that is not a safe URL, or null. */
 export function unsafeCssUrl(css: string): string | null {
-  const targets = [...css.replace(CSS_COMMENT, '').matchAll(CSS_URL)].map((m) => (m[2] ?? '').trim());
+  const targets = [...css.matchAll(CSS_URL)].map((m) => (m[2] ?? '').trim());
   return targets.find((t) => !isSafeUrl(t)) ?? null;
 }
 
 function checkAttr(tag: string, name: string, value: string, names: Set<string>): SafeHtmlResult {
   if (!isSafeAttrName(name, names)) return refuse(`attribute ${name} on <${tag}>`);
   if (URL_ATTRS.has(name) && !isSafeUrl(value)) return refuse(`${name}="${value}" on <${tag}>`);
-  const danger = name === 'style' ? styleDanger(value) : null;
-  if (danger) return refuse(`style with ${danger} on <${tag}>`);
-  const badUrl = name === 'style' || PAINT_URL_ATTRS.has(name) ? unsafeCssUrl(value) : null;
+  const isCss = name === 'style' || PAINT_URL_ATTRS.has(name);
+  const danger = isCss ? styleDanger(value) : null;
+  if (danger) return refuse(`${name} with ${danger} on <${tag}>`);
+  const badUrl = isCss ? unsafeCssUrl(value) : null;
   return badUrl === null ? { ok: true } : refuse(`${name} with url(${badUrl}) on <${tag}>`);
 }
 
