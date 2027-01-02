@@ -23,6 +23,9 @@
 //                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
+//    [, reroute, stale]           reroute: [{id, d}], the new d of each connector with an id attached
+//                                 to the object or inside it, and of its heads (rerouted live);
+//                                 stale: the keys of those left in place (no id, or an id-less object)
 //                                                               position 'relative': the object
 //                                                               was in the page flow
 //   {type: 'text', id, html[, rebind]}                          in-place text committed (changed); rebind:
@@ -268,6 +271,16 @@
       const g = C.geom(), m = node.getScreenCTM?.();
       const q = m && new DOMPoint(g.x + p.x * g.k, g.y + p.y * g.k).matrixTransform(m.inverse());
       return q ? { x: r2(q.x), y: r2(q.y) } : null;
+    },
+    /** Connector paths by the id an end names: a Map from id to paths in document order. */
+    index(root = document) {
+      const byTarget = new Map();
+      for (const path of root.querySelectorAll('path[data-from], path[data-to]')) {
+        for (const id of new Set([path.getAttribute('data-from'), path.getAttribute('data-to')])) {
+          if (id) byTarget.set(id, [...(byTarget.get(id) ?? []), path]);
+        }
+      }
+      return byTarget;
     },
     /** The connector model of a path with data-from or data-to, or null. */
     model(el) {
@@ -1075,6 +1088,8 @@
       if (d.flow) s.position = 'relative';
       s.left = `${r.left}px`; s.top = `${r.top}px`;
       if (d.handle) { s.width = `${r.width}px`; s.height = `${r.height}px`; }
+      d.wires ??= this.attachedWires(d.el);
+      this.rerouteWires(d.wires);
       this.hud(d.handle ? `W ${r.width}   H ${r.height}` : `X ${r.left}   Y ${r.top}`, e.clientX, e.clientY);
       this.update();
     },
@@ -1158,10 +1173,48 @@
         this.update();
         return;
       }
-      const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
+      const r = d.result, id = this.keyOf(d.el), pos = { ...(d.flow ? { position: 'relative' } : {}), ...this.wireFields(d.wires) };
       if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
+      else this.restoreWires(d.wires);
       this.update();
+    },
+
+    /**
+     * The connectors a move of el reroutes: those with ids whose ends name el or an element inside
+     * it, with their id'd heads (path[data-head-of]), each with its d before; the rest, and all of
+     * them when el has no id (an address cannot enter a batch), by key as stale.
+     */
+    attachedWires(el) {
+      const byTarget = wires.index(), ids = [el, ...el.querySelectorAll('[id]')].map((n) => n.id).filter(Boolean);
+      const bodies = [...new Set(ids.flatMap((id) => byTarget.get(id) ?? []))];
+      const headsOf = (w) => (w.id ? [...document.querySelectorAll(`path[data-head-of="${CSS.escape(w.id)}"]`)] : []);
+      const entry = (path, body) => ({ path, d0: path.getAttribute('d'), d: null, body,
+        end: path.getAttribute('data-head') === 'from' ? 'from' : 'to' });
+      const live = !el.id ? [] : bodies.filter((w) => w.id).flatMap((w) => {
+        const b = entry(w);
+        return [b, ...headsOf(w).filter((h) => h.id).map((h) => entry(h, b))];
+      });
+      const moved = new Set(live.map((w) => w.path));
+      const stale = bodies.flatMap((w) => [w, ...headsOf(w)]).filter((w) => !moved.has(w)).map((w) => this.keyOf(w)).filter(Boolean);
+      return { live, stale };
+    },
+    /** Gives each live connector the d of its route now, and each head its body's new tip (one that cannot be routed keeps its d). */
+    rerouteWires(ws) {
+      for (const w of ws.live) {
+        const d = w.body ? w.body.routed && wires.headPath(w.body.routed, w.end) : (w.routed = wires.routeOf(w.path));
+        w.d = d ?? w.d;
+        if (w.d) w.path.setAttribute('d', w.d);
+      }
+    },
+    /** Puts back each live connector's d from before the move. */
+    restoreWires(ws) {
+      for (const w of ws?.live ?? []) if (w.d0 === null) w.path.removeAttribute('d'); else w.path.setAttribute('d', w.d0);
+    },
+    /** A move or resize message's reroute and stale fields, each only when not empty. */
+    wireFields(ws) {
+      const reroute = (ws?.live ?? []).filter((w) => w.d).map((w) => ({ id: w.path.id, d: w.d }));
+      return { ...(reroute.length ? { reroute } : {}), ...(ws?.stale.length ? { stale: ws.stale } : {}) };
     },
 
     onClick(e) {
@@ -1317,6 +1370,8 @@
       if (n.flow) el.style.position = 'relative';
       el.style.left = `${n.left}px`;
       el.style.top = `${n.top}px`;
+      n.wires ??= this.attachedWires(el);
+      this.rerouteWires(n.wires);
       clearTimeout(n.timer);
       n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
       this.nudge = n;
@@ -1329,8 +1384,8 @@
       clearTimeout(n.timer);
       this.nudge = null;
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
-        this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
-      }
+        this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}), ...this.wireFields(n.wires) });
+      } else this.restoreWires(n.wires);
     },
 
     // --- text -------------------------------------------------------------------------------

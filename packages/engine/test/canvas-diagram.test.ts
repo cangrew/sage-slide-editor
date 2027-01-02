@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
-import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { at, drag, handle, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
 // The synthetic pages are enough here, so the ISSTA talk is not compiled.
 useCanvasHarness({ build: false });
@@ -517,6 +517,98 @@ describe('connector routes, gap and heads (C5.14)', () => {
     const fails = (d: string, size?: unknown) => p.evaluate(([d, size]) => { try { (window as any).SageCanvas.wires.headPath(d, 'to', size); return null; } catch (e) { return String(e); } }, [d, size] as const);
     for (const size of [Number.NaN, -10, 0, '10']) expect(await fails('M 0 0 L 10 0', size)).toMatch(/size must be a positive number/);
     for (const d of ['M 0 0 H 100', 'M 0 0 l 10 0', 'M 0 0 A 5 5 0 0 1 10 0']) expect(await fails(d)).toMatch(/only absolute M, L and C/);
+    await p.close();
+  });
+});
+
+describe('reroute while dragging (C5.3)', () => {
+  /** A page with #hi (left 900, top 500, 100 x 100), two connectors with ids on it and one without. */
+  const page = async () => {
+    const p = await open(path.join(tmp, 'diagram.html'));
+    await p.evaluate(() => {
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="hi" style="position:absolute;left:900px;top:500px;width:100px;height:100px;background:#39c"></div>');
+      document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend', '<path id="ka" data-from="dia" data-from-anchor="right" data-to="hi" data-to-anchor="left" d="M 500 200 L 900 550"/>' +
+        '<path id="kb" data-from="hi" data-from-anchor="bottom" data-to="rot" data-to-anchor="top" data-route="elbow" d="M 950 600 L 800 700"/>' +
+        '<path data-from="hi" data-to="bare" d="M 1 1 L 2 2"/>');
+    });
+    return p;
+  };
+  const d = (p: Page, sel: string) => p.evaluate((sel) => document.querySelector(sel)!.getAttribute('d'), sel);
+  const idless = 's1-x-wires path:not([id])';
+
+  it('moves both attached connectors live and lists them in the move, the id-less one as stale', async () => {
+    const p = await page();
+    await p.evaluate(() => (window as any).SageCanvas.select('hi'));
+    const from = await at(p, 950, 550);
+    await p.keyboard.down('Meta');
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 1050, 450);
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    expect(await d(p, '#ka')).toBe('M 500 200 L 1000 450'); // live, while the pointer is down
+    await p.mouse.up();
+    await p.keyboard.up('Meta');
+    const address = await p.evaluate((q) => (window as any).SageCanvas.keyOf(document.querySelector(q)), '#' + idless);
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'hi', left: 1000, top: 400,
+      reroute: [{ id: 'ka', d: 'M 500 200 L 1000 450' }, { id: 'kb', d: await d(p, '#kb') }], stale: [address] });
+    expect(await d(p, '#kb')).not.toBe('M 950 600 L 800 700');
+    expect(await d(p, '#' + idless)).toBe('M 1 1 L 2 2'); // left in place
+    await p.close();
+  });
+
+  it('reroutes on a resize, and a drag that changes nothing restores every d', async () => {
+    const p = await page();
+    await p.evaluate(() => (window as any).SageCanvas.select('hi'));
+    const se = await handle(p, 'se');
+    await drag(p, se, 100, 0, true);
+    const m = (await msgs(p)).at(-1)!;
+    expect(m).toMatchObject({ type: 'resize', id: 'hi', width: 200, height: 100, reroute: [{ id: 'ka' }, { id: 'kb' }] });
+    expect((m.reroute as { d: string }[])[0]!.d).toBe(await d(p, '#ka'));
+    const q = await page();
+    await q.evaluate(() => (window as any).SageCanvas.select('hi'));
+    const from = await at(q, 950, 550);
+    await q.mouse.move(from.x, from.y);
+    await q.mouse.down();
+    await q.mouse.move(from.x + 40, from.y, { steps: 3 });
+    await q.mouse.move(from.x, from.y, { steps: 3 });
+    await q.mouse.up();
+    expect((await msgs(q)).some((x) => x.type === 'move')).toBe(false);
+    expect([await d(q, '#ka'), await d(q, '#kb')]).toEqual(['M 500 200 L 900 550', 'M 950 600 L 800 700']);
+    await p.close();
+    await q.close();
+  });
+
+  it('indexes connectors by target id, and a nudge reroutes', async () => {
+    const p = await page();
+    const index = await p.evaluate(() => Object.fromEntries([...(window as any).SageCanvas.wires.index()].map(([k, v]: [string, Element[]]) => [k, v.map((e) => e.id || '?')])));
+    expect(index).toEqual({ dia: ['w1', 'ka'], rot: ['w1', 'kb'], hi: ['ka', 'kb', '?'], bare: ['?'] });
+    // a nudge reroutes too, once the keys settle
+    await p.evaluate(() => (window as any).SageCanvas.select('hi'));
+    await p.keyboard.press('Shift+ArrowUp');
+    await p.waitForTimeout(150);
+    expect((await msgs(p)).at(-1)).toMatchObject({ type: 'move', id: 'hi', left: 900, top: 490, reroute: [{ id: 'ka', d: 'M 500 200 L 900 540' }, { id: 'kb' }] });
+    await p.close();
+  });
+
+  it('moves an id\'d head with its connector, and an id-less object reports the connectors inside it as stale', async () => {
+    const p = await page();
+    await p.evaluate(() => {
+      document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend', '<path id="kah" data-head-of="ka" data-head="to" d="M 0 0 L 1 1 Z"/>' +
+        '<path id="kc" data-to="chip" d="M 500 200 L 1200 100"/>');
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div style="position:absolute;left:1200px;top:100px;width:100px;height:100px;background:#c39"><div id="chip" style="width:50px;height:50px"></div></div>');
+      (window as any).SageCanvas.select('hi');
+    });
+    await p.keyboard.press('Shift+ArrowUp');
+    await p.waitForTimeout(150);
+    const head = await p.evaluate(() => (window as any).SageCanvas.wires.headPath('M 500 200 L 900 540', 'to'));
+    expect((await msgs(p)).at(-1)).toMatchObject({ reroute: [{ id: 'ka', d: 'M 500 200 L 900 540' }, { id: 'kah', d: head }, { id: 'kb' }] });
+    expect(await d(p, '#kah')).toBe(head);
+    const address = await p.evaluate(() => (window as any).SageCanvas.keyOf(document.getElementById('chip')!.parentElement));
+    await p.evaluate((a) => (window as any).SageCanvas.select(a), address);
+    await p.keyboard.press('Shift+ArrowUp');
+    await p.waitForTimeout(150);
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: address, left: 1200, top: 90, stale: ['kc'] });
+    expect(await d(p, '#kc')).toBe('M 500 200 L 1200 100');
     await p.close();
   });
 });
