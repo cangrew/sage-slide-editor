@@ -8,9 +8,13 @@ import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
 import { removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
 
 const sent = vi.hoisted(() => [] as unknown[]);
-vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => ({}) }));
+const appState = vi.hoisted(() => ({ current: {} as unknown }));
+vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => appState.current }));
 const { CueRow } = await import('../src/renderer/src/thumbs/CueRow.tsx');
 const { readNumberEdit } = await import('../src/renderer/src/thumbs/inspector-controls.tsx');
+const { MotionLockHint, TimingSection } = await import('../src/renderer/src/thumbs/TimingSection.tsx');
+const { jsTiming } = await import('../src/renderer/src/thumbs/inspector-model.ts');
+const { initialAnimations } = await import('../src/shared/state/animations.ts');
 
 const fixture = resolve(__dirname, '../../../tests/rpc/motion/talk.cues.response.json');
 const cues = (JSON.parse(readFileSync(fixture, 'utf8')) as { result: CuesResult }).result.cues;
@@ -114,5 +118,42 @@ describe('readNumberEdit', () => {
     expect(readNumberEdit('0.2', 0.125)).toBe(0.2);
     expect(readNumberEdit('abc', 0.125)).toBe('invalid');
     expect(readNumberEdit('0.40', 0.4)).toBe('unchanged');
+  });
+});
+
+describe('TimingSection JS rows', () => {
+  const motion = { cues, files: {}, loaded: true, generation: 1, error: null };
+  const section = (id: string) => {
+    appState.current = {
+      animations: initialAnimations, thumbs: { spine: null }, document: { holds: [] }, playback: { selectedHold: null }, motion,
+    };
+    return elements(TimingSection({ id }));
+  };
+
+  it('#c5-eye has an editable entrance', () => {
+    // Act
+    const js = jsTiming('c5-eye', motion);
+    const rows = section('c5-eye').filter((e) => e.type === CueRow);
+    // Assert
+    expect(js).toStrictEqual({ appears: eye, leaves: null, locked: false });
+    expect(rows.map((e) => e.props.cue)).toStrictEqual([eye]);
+    expect(section('c5-eye').some((e) => e.type === MotionLockHint)).toBe(false);
+  });
+
+  it('a B.lib.tools.tool element stays locked', () => {
+    // Act
+    const js = jsTiming('tc-rr', motion);
+    const tree = section('tc-rr');
+    // Assert
+    expect(js).toStrictEqual({ appears: null, leaves: null, locked: true });
+    expect(tree.some((e) => e.type === CueRow)).toBe(false);
+    expect(tree.some((e) => e.type === MotionLockHint)).toBe(true);
+  });
+
+  it('edits a literal JS exit in place of the build exit', () => {
+    // Act
+    const rows = section('c4-eye').filter((e) => e.type === CueRow);
+    // Assert
+    expect(rows.map((e) => e.props.cue)).toStrictEqual([out]);
   });
 });

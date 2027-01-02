@@ -1,12 +1,14 @@
 // The Object tab's Timing section (Direct Building A9.4): when and how the selected element appears
 // and leaves, with the entrance and exit presets of the loaded catalog. Each change is one
-// build.timing command, so it is one undo even when the step moves between beats.
+// build.timing command, so it is one undo even when the step moves between beats. A literal JS
+// entrance or exit shows as an editable CueRow instead.
 import type { CommandOf } from '../../../shared/commands.ts';
 import { knownPresets, presetChoices, type PresetCardView } from '../../../shared/state/animations.ts';
 import { useState } from 'react';
 import { send, useAppState } from '../store.ts';
+import { CueRow } from './CueRow.tsx';
 import { Hint, NumberField, Row, Section } from './inspector-controls.tsx';
-import { currentBeat, delayToCommit, lockFor, timingLockHint, timingModel, type TimingModel, type TimingSideView } from './inspector-model.ts';
+import { currentBeat, delayToCommit, jsTiming, lockFor, timingLockHint, timingModel, type TimingModel, type TimingSideView } from './inspector-model.ts';
 
 type TimingChange = Omit<CommandOf<'build.timing'>, 'type' | 'id'>;
 type SideChange = Exclude<NonNullable<TimingChange['leaves']>, 'never'>;
@@ -23,9 +25,10 @@ export function TimingSection({ id }: { id: string }) {
   const leaves = (change: SideChange) => timing({ leaves: change });
   const motion = lockFor(id, s.motion);
   const ask = motion.ask.timing;
-  // A JS entrance or exit owns the element's timing (and unknown motion rows fail closed), so Claude
-  // changes it instead; build.timing cannot create a side's step, or remove the exit, while a step of
-  // unknown kind exists.
+  const js = jsTiming(id, s.motion);
+  // A JS entrance or exit owns the element's timing (and unknown motion rows fail closed): a literal
+  // one is edited inline as a cue row (E5.6), any other stays locked for Claude. build.timing cannot
+  // create a side's step, or remove the exit, while a step of unknown kind exists.
   const appearsLocked = motion.timing || m.appearsLocked;
   const leavesLocked = motion.timing || m.leavesLocked;
   const lockHint = (m.appearsLocked || m.leavesLocked) && <LockHint animations={s.animations} />;
@@ -37,7 +40,10 @@ export function TimingSection({ id }: { id: string }) {
           onClick={() => here && appears({ beat: here })}>Appear here</button>
       </Row>
       {motion.unknown ? <MotionUnknownHint what="its timing" />
-        : motion.timing ? <MotionLockHint ask={() => ask && send({ type: 'claude.askAbout', ...ask })} />
+        : motion.timing ? <>
+          {js.appears && <CueRow cue={js.appears} />}
+          {js.locked && <MotionLockHint ask={() => ask && send({ type: 'claude.askAbout', ...ask })} />}
+        </>
         : m.appears ? <SideRows side={m.appears} presets={presetChoices(catalog, 'entrance')} what="Appears" onChange={appears} />
         : m.appearsLocked ? lockHint : <Hint>No entrance step yet: choose a beat to give it one.</Hint>}
       <Row label="Leaves">
@@ -46,7 +52,8 @@ export function TimingSection({ id }: { id: string }) {
         <button type="button" disabled={leavesLocked || !here || here === m.leaves?.beat} title="Leave on the beat the canvas shows"
           onClick={() => here && leaves({ beat: here })}>Leave here</button>
       </Row>
-      {!motion.timing && (m.leaves ? <SideRows side={m.leaves} presets={presetChoices(catalog, 'exit')} what="Leaves" onChange={leaves} /> : !m.appearsLocked && lockHint)}
+      {motion.timing ? js.leaves && <CueRow cue={js.leaves} />
+        : (m.leaves ? <SideRows side={m.leaves} presets={presetChoices(catalog, 'exit')} what="Leaves" onChange={leaves} /> : !m.appearsLocked && lockHint)}
       <Row label="">
         {/* TODO(B6.4): open the pane in Element mode on this element, e.g. { type: 'animations.show', element: id },
             and count the element's JS rows too once the motion lock reads cues here (count uses no cues yet). */}

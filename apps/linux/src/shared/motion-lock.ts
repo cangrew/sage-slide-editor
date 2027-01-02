@@ -29,7 +29,7 @@ const ASK_TEXT_MAX = 512;
  * opacity. Only the method name tells: a plain anim that fades the element in locks its Opacity
  * alone, as a dim does, since a row does not say whether an anim brings its element in.
  */
-const isJsEntranceExit = (c: Cue): boolean =>
+export const isJsEntranceExit = (c: Cue): boolean =>
   JS_ENTRANCE_EXIT.has(c.method.replace(/^T\./, '')) || (c.lock === 'helper' && c.opacity);
 
 /** The ask names the element itself: a row's selector may list a whole group, past the schema's cap. */
@@ -38,6 +38,12 @@ function askAboutCue(id: string, c: Cue): MotionAsk {
   const reason = c.lock ? { reason: c.lock } : {};
   const cue = { beat: c.beat, method: c.method.slice(0, ASK_TEXT_MAX), sel: `#${id}`, ...reason, ...at };
   return { id, topic: 'motion', beat: c.beat, cue };
+}
+
+/** The JS rows of element `id`, matched like rowsForElement (sel '#id' or a recorded target). */
+export function jsRowsFor(id: string, cues: readonly Cue[]): Cue[] {
+  const sel = `#${id}`;
+  return cues.filter((c) => c.origin === 'js' && (c.sel === sel || c.targets.includes(sel)));
 }
 
 const UNKNOWN: MotionLock = { opacity: true, timing: true, unknown: true, ask: { timing: null, opacity: null } };
@@ -49,8 +55,7 @@ const UNKNOWN: MotionLock = { opacity: true, timing: true, unknown: true, ask: {
  */
 export function lockFor(id: string, motion: Pick<MotionState, 'cues' | 'loaded' | 'error'>): MotionLock {
   if (!motion.loaded || motion.error !== null) return UNKNOWN;
-  const sel = `#${id}`;
-  const rows = motion.cues.filter((c) => c.origin === 'js' && (c.sel === sel || c.targets.includes(sel)));
+  const rows = jsRowsFor(id, motion.cues);
   const inOut = rows.find(isJsEntranceExit);
   const fades = rows.find((c) => c.opacity);
   const ask = (c: Cue | undefined) => (c ? askAboutCue(id, c) : null);
