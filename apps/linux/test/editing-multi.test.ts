@@ -127,3 +127,40 @@ describe('moveMany and resizeMany', () => {
     expect(h.store.state.editing.selection?.left).toBe(110);
   });
 });
+
+describe('rotate', () => {
+  const rotate = (id: string) => canvas({ type: 'rotate', id, rotate: 45 });
+
+  it('applies a rotate of the one selected, rotatable object as one step titled Rotate', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need3', { rotatable: true })], primary: 'need3' });
+    h.store.patch('editing', { selection: item('need3', { rotatable: true }) });
+    // Act
+    h.ctl.canvasMessage(rotate('need3'));
+    await settle();
+    // Assert
+    expect(h.ops).toEqual([{ op: 'setStyle', args: { id: 'need3', style: { rotate: 45 } } }]);
+    expect(h.store.state.editing.undoTitle).toBe('Undo Rotate');
+    expect(h.calls).not.toContainEqual(['reload']);
+  });
+
+  it('drops a rotate for an object that is not rotatable, not selected or in a set', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need1' });
+    // Act: not rotatable
+    h.store.patch('editing', { selection: item('need1', { rotatable: false }) });
+    h.ctl.canvasMessage(rotate('need1'));
+    // Act: rotatable unknown (no opts.build info)
+    h.store.patch('editing', { selection: item('need1') });
+    h.ctl.canvasMessage(rotate('need1'));
+    // Act: another id than the selection
+    h.store.patch('editing', { selection: item('need1', { rotatable: true }) });
+    h.ctl.canvasMessage(rotate('need2'));
+    // Act: the selection is a set
+    h.store.patch('editing', { selection: item('need1', { rotatable: true }), multi: [item('need1'), item('need2')] });
+    h.ctl.canvasMessage(rotate('need1'));
+    await settle();
+    // Assert
+    expect(h.ops).toEqual([]);
+  });
+});
