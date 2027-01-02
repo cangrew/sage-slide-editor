@@ -1,5 +1,7 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
+import { z } from 'zod';
+import type { ArrangeItem } from '@sage/app-core/arrange';
 import {
   canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
@@ -32,6 +34,16 @@ const itemsFrom = (json: unknown): SelectionItem[] | null => {
 
 /** Every selected member's info, as a JSON string (the page's items() only has boxes). */
 const ITEMS_JS = 'JSON.stringify(SageCanvas.items().map((i) => SageCanvas.info(i.id)))';
+
+// What arrange needs of each selected member: its CSS box, stage box, unit and whether it is in
+// the page flow (a move makes it position:relative), as canvas.js drag does. NaN arrives as null and fails.
+const ARRANGE_JS = `JSON.stringify(SageCanvas.items().map((i) => { const el = SageCanvas.el(i.id);
+  return { ...i, rect: SageCanvas.rectOf(el), unit: SageCanvas.unit(el), ...(SageCanvas.inFlow(el) ? { position: 'relative' } : {}) }; }))`;
+const num = z.number();
+const arrangeSchema = z.array(z.object({
+  id: z.string(), left: num, top: num, width: num, height: num, unit: num, movable: z.boolean(),
+  rect: z.object({ x: num, y: num, w: num, h: num }), position: z.literal('relative').optional(),
+})).max(MAX_CANVAS_ITEMS);
 
 /** What selectMany left selected: the primary's object and every member's. */
 export interface CanvasSelection {
@@ -75,6 +87,12 @@ export class CanvasBridge {
   /** The selected objects (the set, else the one selection); empty when the overlay is off or the page's answer is bad. */
   async items(): Promise<SelectionItem[]> {
     return itemsFrom(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ITEMS_JS} : null;`)) ?? [];
+  }
+
+  /** The selected members' boxes for arrange; empty when the overlay is off or the page's answer is bad. */
+  async arrangeItems(): Promise<ArrangeItem[]> {
+    const r = arrangeSchema.safeParse(parsed(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ARRANGE_JS} : null;`)));
+    return r.success ? r.data : [];
   }
 
   /** Selects every object the canvas shows (it posts the selection); false when it did not, as before the page has selectAll (D1.3). */

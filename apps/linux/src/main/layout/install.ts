@@ -1,8 +1,17 @@
-// Layout tools: wires the feature into the app. Inert for now: the layout.* commands have no
-// handlers yet, so dispatching one reports it is not available. The arrange controller and its
-// handlers arrive with D3.2b; the menu is layout/menu.ts.
+// Layout tools: wires the feature into the app (the layout.* command handlers and the arrange
+// controller). The menu is layout/menu.ts.
 import type { App } from '../app.ts';
+import { ArrangeController } from './arrange-controller.ts';
 
-export function installLayout(_app: App): void {
-  // Nothing to wire yet.
+export function installLayout(app: App): void {
+  const arrange = new ArrangeController({
+    store: app.store,
+    editable: () => app.editing.editable,
+    items: async () => (await app.canvas.overlay?.arrangeItems()) ?? [],
+    apply: (op) => app.editing.apply(op),
+  });
+  app.commands
+    .on('layout.align', async (m) => { await arrange.run({ kind: 'align', edge: m.edge, to: m.to }); })
+    .on('layout.distribute', async (m) => { await arrange.run({ kind: 'distribute', axis: m.axis }); })
+    .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); });
 }
