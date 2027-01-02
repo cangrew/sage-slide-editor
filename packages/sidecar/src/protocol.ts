@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import { MAX_DELETE_KEYS, parseTheme, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -318,6 +318,14 @@ export interface EditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  /**
+   * One SVG part (rect, circle, ellipse, line, polyline, polygon, path, g, text, tspan) inside the
+   * svg or g `parent` (an id or an address). attrs: allowlisted SVG attributes plus id and class;
+   * an id must be unused in every scene of the talk. index: among the parent's element children.
+   */
+  insertSvgElement: { parent: string; tag: string; attrs?: Record<string, number | string | null>; text?: string; index?: number; scene?: string };
+  /** Removes SVG parts or x-wires layers (ids or addresses, 1 to 200) of one scene in one edit. */
+  deleteSvgParts: { keys: string[]; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -329,7 +337,9 @@ export interface EditOps {
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
 }
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+/** The most keys one deleteSvgParts takes: core's own bound, so the wire check never drifts from it. */
+export { MAX_DELETE_KEYS };
+export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertSvgElement', 'deleteSvgParts', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -388,6 +398,12 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  insertSvgElement: {
+    parent: [true, isStr, 'a string'], tag: [true, isStr, 'a string'], text: [false, isStr, 'a string'], scene: [false, isStr, 'a string'],
+    attrs: [false, (v) => isObj(v) && Object.values(v).every((x) => x === null || isNum(x) || isStr(x)), 'an object of numbers, strings or null'],
+    index: [false, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
+  },
+  deleteSvgParts: { keys: [true, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_DELETE_KEYS && v.every(isStr), `an array of 1 to ${MAX_DELETE_KEYS} strings`], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],
