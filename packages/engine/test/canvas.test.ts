@@ -1270,7 +1270,7 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
-  it('a lone x-group without an id, or rotated, resizes alone with a plain resize', async () => {
+  it('a lone x-group without an id resizes alone with a plain resize; a rotated one shows no handles', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     const key = await p.evaluate(() => {
       const g = document.createElement('div'), r = document.createElement('div');
@@ -1287,10 +1287,10 @@ describe('multi-selection (opts.build)', () => {
     await msgs(p);
     await resizeSet(p, 'se', 40, 20);
     expect(await msgs(p)).toEqual([{ type: 'resize', id: key, left: 1000, top: 100, width: 440, height: 220 }]);
+    // a rotated one shows no resize handles while D8.3 hides them on a turned object (D8.8 adds rotated resize)
     await C(p, 'select', 'rg');
     await msgs(p);
-    await resizeSet(p, 'e', 40, 0);
-    expect((await msgs(p)).map((m) => [m.type, m.width])).toEqual([['resize', 440]]);
+    expect(await p.evaluate(() => getComputedStyle(document.querySelector('.sage-canvas-overlay .sc-h[data-h="e"]')!).display)).toBe('none');
     await p.close();
   });
 
