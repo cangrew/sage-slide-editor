@@ -118,6 +118,22 @@ describe('the drawing scope in the editing state', () => {
     expect(store.state.editing.scope).toBe('dia>svg');
   });
 
+  it('a reload outside any drawing passes a null scope and takes the pick\'s object', async () => {
+    // Arrange: enable answers with a CanvasPick ({ object, scope }), never a bare object
+    const a = { ...part, id: 'a', tag: 'div' };
+    const calls: unknown[][] = [];
+    const bridge = { enable: async (...args: unknown[]) => { calls.push(args); return { object: a, scope: null }; } };
+    const { store, ctl } = editing(bridge);
+    store.patch('editing', { canEdit: true, selection: a });
+    // Act
+    ctl.booted(bridge as never);
+    await settle();
+    // Assert
+    expect(calls).toEqual([['canvas.js', 'a', null]]);
+    expect(store.state.editing.selection).toEqual(a);
+    expect(store.state.editing.scope).toBeNull();
+  });
+
   it('a host select the canvas cannot resolve keeps the scope the canvas stays in', async () => {
     // Arrange
     const { store, ctl } = inDrawing({ pick: async () => ({ object: null, scope: 'dia>svg' }) });
