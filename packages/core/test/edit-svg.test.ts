@@ -1,9 +1,16 @@
 // setSvgAttrs: allowlisted, value-checked attribute writes on SVG parts, addressed by id or by
 // element address, with paint precedence (hex as an attribute, a var() token as inline style).
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
-import { setSvgAttrs, type SvgAttrValue } from '../src/edit.ts';
+import { describe, expect, it, vi } from 'vitest';
+import * as html from '../src/html.ts';
+import { deleteSvgParts, insertSvgElement, setSvgAttrs, type SvgAttrValue } from '../src/edit.ts';
+import { sceneElements } from '../src/html.ts';
 import { applyPatches, type Edit } from '../src/patch.ts';
+
+vi.mock('../src/html.ts', async (load) => {
+  const real = await load<typeof import('../src/html.ts')>();
+  return { ...real, sceneElements: vi.fn(real.sceneElements) };
+});
 
 const NEED = `<div class="needg" id="need1" data-a style="left:420px"><svg viewBox="0 0 160 110"><rect x="34" y="22" width="78"/><rect x="24" y="14"/><rect x="14" y="6" width="78" height="64" rx="8" fill="#fff"/></svg><b>x</b></div>
 <svg id="lines"><g fill="none"><path id="nl1" d="M 905 500 L 650 420"/><path id="nl2" style="stroke: #000; opacity:1" d="M0 0"/></g></svg>`;
@@ -92,5 +99,220 @@ describe('setSvgAttrs round trip', () => {
       reverts(e);
       for (const p of e.patches) expect(NEED.slice(p.range[0], p.range[1])).not.toMatch(/[<>]/);
     }), { numRuns: 300 });
+  });
+});
+
+const WIRES = `<div class="scene" id="c4">
+  <svg class="x-wires" id="c4-x-wires">
+    <path id="w1" d="M0 0L10 10"/>
+    <path data-head-of="w1" d="M0 0"/><path data-head-of="w1" d="M1 1"/>
+    <path id="w2" d="M5 5"/>
+  </svg>
+  <div id="box"><svg id="plain"><rect/><foreignObject><p id="fo">x</p></foreignObject></svg></div>
+</div>`;
+const wires = { path: 'scenes/c4.html', text: WIRES };
+const del = (keys: string[]) => deleteSvgParts(wires, keys);
+const delReverts = (e: Edit) => expect(applyPatches(applyPatches(WIRES, e.patches), e.inverse)).toBe(WIRES);
+
+describe('deleteSvgParts', () => {
+  it('removes two id-less rects of #need1 in one edit, both resolved against the pre-edit text', () => {
+    const e = deleteSvgParts({ path: 'scenes/c4.html', text: NEED }, ['need1>svg>rect:0', 'need1>svg>rect:2']);
+    expect(apply(e)).toBe(NEED.replace('<rect x="34" y="22" width="78"/>', '').replace('<rect x="14" y="6" width="78" height="64" rx="8" fill="#fff"/>', ''));
+    reverts(e);
+  });
+
+  it('removes a connector with its id-less heads, taking both lines', () => {
+    const e = del(['w1', 'c4-x-wires>path:1', 'c4-x-wires>path:2']);
+    expect(applyPatches(WIRES, e.patches)).toBe(WIRES.replace('    <path id="w1" d="M0 0L10 10"/>\n', '')
+      .replace('    <path data-head-of="w1" d="M0 0"/><path data-head-of="w1" d="M1 1"/>\n', ''));
+    delReverts(e);
+    const one = del(['c4-x-wires>path:1']);
+    expect(applyPatches(WIRES, one.patches)).toBe(WIRES.replace('<path data-head-of="w1" d="M0 0"/>', ''));
+  });
+
+  it('parses the scene once however many keys it gets', () => {
+    const parse = vi.mocked(html.sceneElements);
+    parse.mockClear();
+    del(['w1', 'w2', 'c4-x-wires>path:1', 'c4-x-wires>path:2', 'plain>rect:0']);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops keys nested in another key and repeats of one element', () => {
+    const e = del(['w2', 'c4-x-wires', 'c4-x-wires>path:1', 'w1']);
+    expect(applyPatches(WIRES, e.patches)).toBe(WIRES.replace(/ {2}<svg class="x-wires"[^]*?<\/svg>\n/, ''));
+    delReverts(e);
+    expect(applyPatches(WIRES, del(['w1', 'w1']).patches)).toBe(WIRES.replace('    <path id="w1" d="M0 0L10 10"/>\n', ''));
+  });
+
+  it('the inverse is exact for any set of parts (property)', () => {
+    const all = ['w1', 'w2', 'c4-x-wires>path:1', 'c4-x-wires>path:2', 'c4-x-wires', 'plain>rect:0'];
+    fc.assert(fc.property(fc.subarray(all, { minLength: 1 }), (keys) => { delReverts(del(keys)); }));
+  });
+
+  it('refuses an empty list, over 200 keys, the scene root, HTML, a plain svg, foreignObject content and a missing id', () => {
+    const code = (keys: string[]) => { try { del(keys); return 'ok'; } catch (e) { return (e as { code?: string }).code; } };
+    expect(code([])).toBe('no-keys');
+    expect(code(Array.from({ length: 201 }, () => 'w1'))).toBe('too-many-keys');
+    expect(code(['w1', 'c4'])).toBe('scene-root');
+    expect(code(['box'])).toBe('not-svg');
+    expect(code(['plain'])).toBe('not-svg');
+    expect(code(['fo'])).toBe('not-svg');
+    expect(code(['w1', 'nope'])).toBe('no-element');
+    expect(code(Array.from({ length: 200 }, () => 'w1'))).toBe('ok');
+  });
+
+  it('refuses a part that wraps a scene root through foreignObject', () => {
+    const code = (text: string, key: string) => {
+      try { deleteSvgParts({ path: 'scenes/s.html', text }, [key]); return 'ok'; } catch (e) { return (e as { code?: string }).code; }
+    };
+    const wrap = '<div class="scene" id="s"><svg id="v"><g><foreignObject><div class="scene" id="s2"></div></foreignObject></g></svg></div>';
+    expect(code(wrap, 'v>g:0')).toBe('scene-root');
+    expect(code(wrap, 'v>g:0>foreignobject:0')).toBe('scene-root');
+  });
+
+  it('refuses HTML content under an svg title or desc, which parse as HTML like foreignObject', () => {
+    const text = '<div class="scene" id="s"><div id="h"><svg id="v"><title id="t"><b id="bb">x</b></title><desc><i id="ii">y</i></desc></svg></div></div>';
+    const code = (key: string) => { try { deleteSvgParts({ path: 'scenes/s.html', text }, [key]); return 'ok'; } catch (e) { return (e as { code?: string }).code; } };
+    expect(code('bb')).toBe('not-svg');
+    expect(code('ii')).toBe('not-svg');
+    expect(code('t')).toBe('ok');
+  });
+});
+
+describe('insertSvgElement', () => {
+  const need = { path: 'scenes/c4.html', text: NEED };
+  const INDENTED = '<svg id="w" viewBox="0 0 10 10">\n  <g id="layer">\n    <path id="p1" d="M0 0"/>\n  </g>\n</svg>\n';
+  const ind = { path: 'scenes/w.html', text: INDENTED };
+
+  it('appends a self-closing rect inline to an addressed svg and round trips', () => {
+    const e = insertSvgElement(need, { parent: 'need1>svg', tag: 'rect', attrs: { id: 'nr', x: 1, y: 2, width: 30, fill: '#fff' } });
+    const out = apply(e);
+    expect(out).toContain('fill="#fff"/><rect id="nr" x="1" y="2" width="30" fill="#fff"/></svg><b>');
+    const nr = sceneElements(out).find((x) => x.id === 'nr')!;
+    expect([...nr.attrs.entries()]).toEqual([['id', 'nr'], ['x', '1'], ['y', '2'], ['width', '30'], ['fill', '#fff']]);
+    reverts(e);
+  });
+
+  it('puts a wire layer at index 0 of an indented svg on its own line, and a path into the g', () => {
+    const layer = insertSvgElement(ind, { parent: 'w', tag: 'g', attrs: { id: 'wires', class: 'wire-layer', stroke: 'var(--ink)' }, index: 0 });
+    const out = applyPatches(INDENTED, layer.patches);
+    expect(out).toBe(INDENTED.replace('  <g id="layer">', '  <g id="wires" class="wire-layer" style="stroke:var(--ink)"></g>\n  <g id="layer">'));
+    expect(applyPatches(out, layer.inverse)).toBe(INDENTED);
+    const path = insertSvgElement(ind, { parent: 'layer', tag: 'path', attrs: { d: 'M1 1L2 2' } });
+    expect(applyPatches(INDENTED, path.patches)).toContain('<path id="p1" d="M0 0"/>\n    <path d="M1 1L2 2"/>\n  </g>');
+    const txt = insertSvgElement(ind, { parent: 'layer', tag: 'text', attrs: { x: 1 }, text: 'a<b&c' });
+    expect(applyPatches(INDENTED, txt.patches)).toContain('<text x="1">a&lt;b&amp;c</text>');
+  });
+
+  it('puts a tspan into a text as is, appended after character data or before the indexed tspan', () => {
+    const t = { path: 'scenes/t.html', text: '<svg id="s">\n  <text id="t" x="1">Hi<tspan>a</tspan>!</text>\n</svg>\n' };
+    const last = insertSvgElement(t, { parent: 't', tag: 'tspan', text: 'yo' });
+    expect(applyPatches(t.text, last.patches)).toContain('<text id="t" x="1">Hi<tspan>a</tspan>!<tspan>yo</tspan></text>');
+    expect(applyPatches(applyPatches(t.text, last.patches), last.inverse)).toBe(t.text);
+    const first = insertSvgElement(t, { parent: 't', tag: 'tspan', text: 'yo', index: 0 });
+    expect(applyPatches(t.text, first.patches)).toContain('>Hi<tspan>yo</tspan><tspan>a</tspan>!</text>');
+    const bare = { path: 'scenes/b.html', text: '<svg id="s"><text id="t">Hi</text></svg>' };
+    const e = insertSvgElement(bare, { parent: 't', tag: 'tspan', text: 'yo' });
+    expect(applyPatches(bare.text, e.patches)).toBe('<svg id="s"><text id="t">Hi<tspan>yo</tspan></text></svg>');
+    expect(applyPatches(applyPatches(bare.text, e.patches), e.inverse)).toBe(bare.text);
+    expect(() => insertSvgElement(t, { parent: 't', tag: 'tspan', index: 2 })).toThrow(/outside 0..1/);
+  });
+
+  it('refuses forbidden tags, a nested svg, on* attributes, bad values, duplicate ids and non-svg parents', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const tag of ['script', 'foreignObject', 'a', 'use', 'image', 'animate', 'set', 'style', 'iframe', 'div']) {
+      expect(code(() => insertSvgElement(need, { parent: 'lines', tag }))).toBe('bad-tag');
+    }
+    for (const name of ['onclick', 'onload', 'OnMouseOver']) {
+      expect(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { [name]: 'x()' } })).toThrow(/event handler/);
+    }
+    expect(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { href: '#a' } })).toThrow(/not allowed/);
+    expect(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { fill: 'url(#g)' } })).toThrow(/url\(/);
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { id: 'nl1' } }))).toBe('duplicate-id');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { id: 'a b' } }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { class: 'a"b' } }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'need1', tag: 'rect' }))).toBe('not-svg');
+    expect(code(() => insertSvgElement(need, { parent: 'nl1', tag: 'rect' }))).toBe('bad-parent');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', text: 'x' }))).toBe('bad-element');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'text', text: 'x'.repeat(4097) }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'text', text: 5 as unknown as string }))).toBe('bad-value');
+    for (const attrs of [{ onclick: null }, { href: null }]) {
+      expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs }))).toBe('bad-attr');
+    }
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { x: null } }))).toBe('bad-value');
+    expect(code(() => insertSvgElement(need, { parent: 'lines', tag: 'rect', attrs: { id: ['q'] as unknown as string } }))).toBe('bad-value');
+    const doc = { path: 'scenes/d.html', text: '<!doctype html><html><body id="bb"><svg id="s"></svg></body></html>' };
+    expect(code(() => insertSvgElement(doc, { parent: 's', tag: 'rect', attrs: { id: 'bb' } }))).toBe('duplicate-id');
+  });
+
+  it('refuses a tspan after an implicitly closed one and a g inside an svg desc or title', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const open = { path: 'scenes/o.html', text: '<svg id="s"><text id="t">a<tspan>b</text></svg>' };
+    expect(code(() => insertSvgElement(open, { parent: 't', tag: 'tspan', text: 'c' }))).toBe('no-end-tag');
+    for (const wrap of ['desc', 'title', 'DESC']) {
+      const s = { path: 'scenes/h.html', text: `<svg id="s"><${wrap}><g id="hg"><circle/></g></${wrap}></svg>` };
+      expect(code(() => insertSvgElement(s, { parent: 'hg', tag: 'rect', index: 0 }))).toBe('not-svg');
+    }
+  });
+
+  it('writes CR or CRLF in text with the line ending of the file', () => {
+    const lf = insertSvgElement(ind, { parent: 'layer', tag: 'text', text: 'a\r\nb\rc' });
+    expect(applyPatches(INDENTED, lf.patches)).toContain('<text>a\nb\nc</text>');
+    const src = '<div id="d">\r\n  <svg id="s">\r\n    <g id="g"></g>\r\n  </svg>\r\n</div>';
+    const crlf = insertSvgElement({ path: 'scenes/c4.html', text: src }, { parent: 'g', tag: 'text', text: 'a\nb\rc' });
+    expect(applyPatches(src, crlf.patches)).toContain('<text>a\r\nb\r\nc</text>');
+  });
+});
+
+describe('insertSvgElement wire layer', () => {
+  const C4 = '<div class="scene" id="c4">\n  <div class="n" id="g1">PDF</div>\n  <p>two</p>\n</div>\n';
+  const c4 = { path: 'scenes/c4.html', text: C4 };
+  const STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+  const layer = (attrs: Record<string, SvgAttrValue>, parent = 'c4') => insertSvgElement(c4, { parent, tag: 'svg', attrs });
+  const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+
+  it('puts an x-wires svg at index 0 of #c4 with an end tag, takes a path, and round trips', () => {
+    const e = insertSvgElement(c4, { parent: 'c4', tag: 'svg', attrs: { id: 'c4-x-wires', class: 'x-wires', style: STYLE }, index: 0 });
+    const out = applyPatches(C4, e.patches);
+    expect(out).toBe(C4.replace('  <div class="n"', `  <svg id="c4-x-wires" class="x-wires" style="${STYLE}"></svg>\n  <div class="n"`));
+    expect(applyPatches(out, e.inverse)).toBe(C4);
+    const path = insertSvgElement({ path: c4.path, text: out }, { parent: 'c4-x-wires', tag: 'path', attrs: { d: 'M0 0L1 1' } });
+    expect(applyPatches(out, path.patches)).toContain(`style="${STYLE}">\n    <path d="M0 0L1 1"/>\n  </svg>`);
+    expect(applyPatches(C4, layer({ id: 'w2', class: 'a x-wires' }).patches)).toContain('<p>two</p>\n  <svg id="w2" class="a x-wires"></svg>\n</div>');
+  });
+
+  it('refuses a nested svg', () => {
+    const need = { path: 'scenes/c4.html', text: NEED };
+    for (const parent of ['lines', 'nl1', 'need1>svg']) {
+      expect(code(() => insertSvgElement(need, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+    const raw = { path: 'scenes/c4.html', text: '<div id="c4">\n  <script id="sc">var a=1;</script>\n  <template id="tp"><p>x</p></template>\n</div>\n' };
+    for (const parent of ['sc', 'tp']) {
+      expect(code(() => insertSvgElement(raw, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+  });
+
+  it('refuses parents where the parser moves, drops, renames or hides the layer', () => {
+    const text = '<div id="c4">\n  <table id="t"><tr id="tr"><td id="td">a</td></tr></table>\n  <select id="s"><option>a</option></select>\n'
+      + '  <math id="m"><mi id="mi">x</mi></math>\n  <canvas id="cv"></canvas>\n  <video id="vd"></video>\n</div>\n';
+    const odd = { path: 'scenes/c4.html', text };
+    for (const parent of ['t', 'tr', 's', 'm', 'mi', 'cv', 'vd']) {
+      expect(code(() => insertSvgElement(odd, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+    expect(applyPatches(text, insertSvgElement(odd, { parent: 'td', tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }).patches)).toMatch(/<td id="td">[^<]*<svg id="w9" class="x-wires"><\/svg>[^<]*<\/td>/);
+  });
+
+  it('refuses a missing id or x-wires class, other attributes, text and a wider style', () => {
+    expect(code(() => layer({ class: 'x-wires' }))).toBe('bad-value');
+    expect(code(() => layer({ id: 'w', class: 'wires' }))).toBe('bad-value');
+    expect(code(() => layer({ id: 'w' }))).toBe('bad-value');
+    expect(code(() => layer({ id: 'g1', class: 'x-wires' }))).toBe('duplicate-id');
+    for (const attrs of [{ viewBox: '0 0 1 1' }, { onload: 'x()' }, { fill: '#fff' }]) {
+      expect(code(() => layer({ id: 'w', class: 'x-wires', ...attrs }))).toBe('bad-attr');
+    }
+    expect(code(() => insertSvgElement(c4, { parent: 'c4', tag: 'svg', attrs: { id: 'w', class: 'x-wires' }, text: 'x' }))).toBe('bad-element');
+    for (const style of ['fill:red', 'position:absolute;background:url(x)', 'inset:expression(1)', 'z-index:1.5', 'position', 5]) {
+      expect(code(() => layer({ id: 'w', class: 'x-wires', style: style as string }))).toBe('bad-style');
+    }
   });
 });

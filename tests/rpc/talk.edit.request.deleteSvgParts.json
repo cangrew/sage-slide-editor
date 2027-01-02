@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 63,
+  "method": "talk.edit",
+  "params": {
+    "op": "deleteSvgParts",
+    "args": {
+      "keys": ["need1>svg>rect:0", "need1>svg>rect:2"]
+    }
+  }
+}

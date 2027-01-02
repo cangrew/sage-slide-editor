@@ -111,18 +111,18 @@ export function useCanvasHarness({ build = true } = {}): void {
   });
 }
 
-/** Opens a page with canvas.js enabled (diagram: opts.diagram; build: opts.build; enable false: loaded only); messages are collected in window.__msgs. */
-export async function open(file: string, { width = 1920, height = 1080, diagram = false, build = false, enable = true } = {}): Promise<Page> {
+/** Opens a page with canvas.js enabled (diagram, build, menu, drop: those opts; enable false: loaded only); messages are collected in window.__msgs. */
+export async function open(file: string, { width = 1920, height = 1080, diagram = false, build = false, menu = false, drop = false, enable = true } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
   if (!enable) return page;
-  await page.evaluate(([diagram, build]) => {
+  await page.evaluate(([diagram, build, menu, drop]) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(diagram ? { diagram } : {}), ...(build ? { build } : {}) });
-  }, [diagram, build] as const);
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(diagram ? { diagram } : {}), ...(build ? { build } : {}), ...(menu ? { menu } : {}), ...(drop ? { drop } : {}) });
+  }, [diagram, build, menu, drop] as const);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */

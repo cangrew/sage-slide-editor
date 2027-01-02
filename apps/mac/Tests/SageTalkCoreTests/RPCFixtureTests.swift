@@ -130,6 +130,14 @@ enum RPCFixtures {
         #expect(full == .batch(title: "G", ops: Array(repeating: .setHold(ref: "a.b", hold: 1), count: EditOp.maxBatchOps)))
     }
 
+    @Test func pasteDecodeRefusesAnUnknownMaker() throws {
+        let paste = { (made: String) in
+            Data(#"{"op":"pasteElement","args":{"id":"pz","root":"c5","html":"<div></div>","dx":0,"dy":0,"made":"\#(made)"}}"#.utf8)
+        }
+        #expect(try JSONDecoder().decode(EditOp.self, from: paste("claude")) == .pasteElement(id: "pz", root: "c5", html: "<div></div>", dx: 0, dy: 0, made: .claude))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: paste("robot")) }
+    }
+
     @Test func editOpsKeepExplicitNulls() throws {
         let op = EditOp.setStyle(id: "a", style: StyleArgs(left: .set(.px(10)), fontSize: .remove))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
@@ -137,6 +145,11 @@ enum RPCFixtures {
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(json.utf8)) == op)
         let hold = String(decoding: try JSONEncoder().encode(EditOp.setHold(ref: "a.b", hold: nil)), as: UTF8.self)
         #expect(hold.contains(#""hold":null"#))
+        let clear = EditOp.setBuilds(ref: "a.b", builds: nil)
+        let builds = String(decoding: try JSONEncoder().encode(clear), as: UTF8.self)
+        #expect(builds.contains(#""builds":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
+        #expect(clear.title == "Timing")
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
@@ -152,6 +165,31 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(color: .set(.css("red")))).title == "Text Color")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(textAlign: .set(.css("left")))).title == "Alignment")
         #expect(EditOp.setStyle(id: "a", style: .px(left: 1, top: 2)).title == "Move")
+        #expect(EditOp.setArrow(id: "a", from: ArrowPoint(x: 0, y: 0), to: ArrowPoint(x: 9, y: 9)).title == "Edit Arrow")
+    }
+
+    @Test func insertElementArrowDecodesTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.insertElement-arrow.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let arrow = InsertElementArgs.Arrow(from: ArrowPoint(x: 200, y: 300), to: ArrowPoint(x: 600, y: 300), head: "both", width: 4)
+        #expect(op == .insertElement(InsertElementArgs(kind: .arrow, root: "c5", id: "c5-arrow", arrow: arrow, made: .claude)))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""arrow":"#) && !json.contains(#""box""#))
+    }
+
+    @Test func fillBorderStyleKeysRoundTripTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-fill.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let style = StyleArgs(background: .set(.css("var(--a1)")), borderColor: .set(.css("#000")), borderWidth: .set(.px(2)),
+                              borderStyle: .set(.css("solid")), borderRadius: .set(.px(8)), opacity: .set(.px(0.5)), zIndex: .set(.px(3)))
+        #expect(op == .setStyle(id: "c5-eye", style: style))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""zIndex":3"#) && json.contains(#""opacity":0.5"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(background: .set(.css("red")))).title == "Fill")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderWidth: .set(.px(1)))).title == "Border")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderRadius: .set(.px(1)))).title == "Corner Radius")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(opacity: .set(.px(1)))).title == "Opacity")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
     }
 
     @Test func parseErrorKeepsNullId() throws {
