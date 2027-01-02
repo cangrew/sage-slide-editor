@@ -30,11 +30,26 @@ describe('shapeTemplate', () => {
   });
 
   it('falls back to currentColor and drops paint the allowlist would refuse', () => {
-    const odd = { fill: 'url(#g)', stroke: 'rgb(1, 2, 3)', strokeWidth: '10%' };
+    const odd = { fill: 'url(#g)', stroke: 'hsl(0 0% 0%)', strokeWidth: '10%' };
     expect(shapeTemplate('rect', { id: 'r', box, paint: odd }).attrs).toMatchObject({ fill: 'none', stroke: 'currentColor', 'stroke-width': 2 });
     expect(shapeTemplate('line', { id: 'l', box, paint: { fill: '#123456', stroke: 'none' } }).attrs.stroke).toBe('#123456');
     expect(shapeTemplate('text', { id: 't', box, paint: { fill: 'none', stroke: '#abcdef' } }).attrs.fill).toBe('#abcdef');
     expect(shapeTemplate('text', { id: 't', box }).attrs.fill).toBe('currentColor');
+    expect(shapeTemplate('rect', { id: 'r', box, paint: { fill: 'rgb(1, 2, 300)' } }).attrs.fill).toBe('none');
+  });
+
+  it('never makes a closed shape with neither fill nor stroke', () => {
+    for (const fill of ['url(#g)', 'none']) {
+      expect(shapeTemplate('ellipse', { id: 'e', box, paint: { fill, stroke: 'none' } }).attrs).toMatchObject({ fill: 'none', stroke: 'currentColor' });
+    }
+    expect(shapeTemplate('rect', { id: 'r', box, paint: { fill: '#fff', stroke: 'none' } }).attrs.stroke).toBe('none');
+  });
+
+  it('reads computed paint: widths as strings and rgb() colours', () => {
+    const computed = { fill: 'rgb(255, 238, 221)', stroke: 'rgba(0, 0, 16, 1)', strokeWidth: '3px' };
+    expect(shapeTemplate('rect', { id: 'r', box, paint: computed }).attrs).toMatchObject({ fill: '#ffeedd', stroke: '#000010', 'stroke-width': 3 });
+    expect(shapeTemplate('line', { id: 'l', box, paint: { strokeWidth: '1.5' } }).attrs['stroke-width']).toBe(1.5);
+    expect(shapeTemplate('line', { id: 'l', box, paint: { stroke: 'rgba(0, 0, 0, 0.5)' } }).attrs.stroke).toBe('currentColor');
   });
 
   it('points the arrow head at the end of the drag, whichever way it went', () => {

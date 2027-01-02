@@ -54,10 +54,24 @@ const BASELINE_SHARE = 0.35;
 const HEAD_PER_STROKE = 5;
 
 const round = (n: number): number => Math.round(n * 100) / 100 || 0;
-const paintOf = (v: string | undefined): string | undefined => (v !== undefined && PAINT.test(v) ? v : undefined);
+/** An opaque rgb() or rgba() colour, the way getComputedStyle reports one. */
+const RGB = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*1(?:\.0*)?\s*)?\)$/;
+const WIDTH = /^\d+(?:\.\d+)?(?:px)?$/;
+/** rgb(r, g, b) as #rrggbb, so it passes the hex-only allowlist; anything else unchanged. */
+function hexOf(v: string): string {
+  const channels = RGB.exec(v)?.slice(1).map(Number);
+  if (channels === undefined || channels.some((c) => c > 255)) return v;
+  return `#${channels.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+}
+const paintOf = (v: string | undefined): string | undefined => {
+  const c = v === undefined ? undefined : hexOf(v.trim());
+  return c !== undefined && PAINT.test(c) ? c : undefined;
+};
 const visible = (v: string | undefined): string | undefined => (paintOf(v) === 'none' ? undefined : paintOf(v));
-const widthOf = (p: ShapePaint): number =>
-  typeof p.strokeWidth === 'number' && Number.isFinite(p.strokeWidth) && p.strokeWidth > 0 ? round(p.strokeWidth) : DEFAULT_STROKE_WIDTH;
+function widthOf(p: ShapePaint): number {
+  const w = typeof p.strokeWidth === 'string' && WIDTH.test(p.strokeWidth.trim()) ? parseFloat(p.strokeWidth) : p.strokeWidth;
+  return typeof w === 'number' && Number.isFinite(w) && w > 0 ? round(w) : DEFAULT_STROKE_WIDTH;
+}
 
 /** The geometry attrs of `kind` for `box`; closed shapes normalise a box dragged up or left. */
 export function boxAttrs(kind: ShapeKind, box: ShapeBox): ShapeAttrs {
@@ -111,6 +125,9 @@ export function shapeTemplate(kind: ShapeKind, opts: ShapeOptions): ShapeTemplat
     const attrs = { id, ...geometry, fill: 'none', stroke: ink, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', ...join };
     return { tag: kind === 'line' ? 'line' : 'path', attrs: { ...attrs, 'data-made': made } };
   }
-  const paint = { fill: paintOf(p.fill) ?? 'none', stroke: paintOf(p.stroke) ?? 'currentColor', 'stroke-width': strokeWidth };
+  const fill = paintOf(p.fill) ?? 'none', stroke = paintOf(p.stroke);
+  // A closed shape with neither fill nor stroke would be invisible, so it takes the default stroke.
+  const edge = stroke === undefined || (stroke === 'none' && fill === 'none') ? 'currentColor' : stroke;
+  const paint = { fill, stroke: edge, 'stroke-width': strokeWidth };
   return { tag: kind === 'ellipse' ? 'ellipse' : 'rect', attrs: { id, ...boxAttrs(kind, opts.box), ...paint, 'data-made': made } };
 }
