@@ -1,7 +1,8 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
+import type { EditOp } from '@sage/app-core/edit-protocol';
 import {
-  canvasCommand, canvasCommandValue, parseCanvasMessage, parseCanvasStack,
+  canvasCommand, canvasCommandValue, canvasMessageEditOp, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
 } from '@sage/app-core/inspector-canvas';
 import type { FilmHost } from '../films/film-host.ts';
@@ -74,6 +75,32 @@ export class CanvasBridge {
     const r = await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.stack(id)) : null;', { id });
     if (typeof r !== 'string') return null;
     try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
+  }
+
+  /**
+   * The edit that writes `attrs` (null removes) on connector `id` with its d, and its heads' d,
+   * redrawn for them (one batch, so one undo); null when it cannot be routed. The page is put
+   * back as it was: the rebuild redraws it.
+   */
+  async route(id: string, attrs: Record<string, string | number | null>): Promise<EditOp | null> {
+    const body = `
+      const C = window.SageCanvas, path = C && C.on ? C.el(id) : null;
+      if (!path || !C.wires.model(path)) return null;
+      const put = (el, a) => { for (const [n, v] of Object.entries(a)) v === null ? el.removeAttribute(n) : el.setAttribute(n, String(v)); };
+      const old = Object.fromEntries(Object.keys(attrs).map((n) => [n, path.getAttribute(n)]));
+      const heads = [...document.querySelectorAll('path[data-head-of]')].map((h) => [h, { d: h.getAttribute('d') }]);
+      put(path, attrs);
+      const d = C.wires.routeOf(path), moved = d ? C.followHeads(path, d) : [];
+      put(path, old); heads.forEach(([h, a]) => put(h, a));
+      return d ? JSON.stringify({ d, heads: moved }) : null;`;
+    const r = await this.safe(body, { id, attrs });
+    if (typeof r !== 'string') return null;
+    try {
+      // checked as a wire message, since the page runs talk JS (end only names a dragged end; the edit does not use it)
+      const { d, heads } = JSON.parse(r) as { d: unknown; heads: unknown };
+      const m = parseCanvasMessage({ kind: 'canvas', type: 'wire', id, end: 'to', attrs: { ...attrs, d }, heads });
+      return (m && canvasMessageEditOp(m)) ?? null;
+    } catch { return null; }
   }
 
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */

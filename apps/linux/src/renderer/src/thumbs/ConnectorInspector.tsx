@@ -1,0 +1,50 @@
+// The Shape inspector's Connector section (C5.6): each end's element and anchor (From, To) with
+// Detach, the Route and Gap, and Reroute. Each change is one diagram.connector command and one undo.
+import { useReducer } from 'react';
+import type { CanvasObject } from '@sage/app-core/inspector-canvas';
+import { send } from '../store.ts';
+import { Hint, NumberField, Row, Section } from './inspector-controls.tsx';
+import {
+  anchorChange, anchorChoices, CONNECTOR_ENDS, detachChange, gapChange, REROUTE, routeChange, routeChoices,
+  type ConnectorChange, type ConnectorEnd, type ConnectorView,
+} from './connector-model.ts';
+
+const LABEL: Record<ConnectorEnd, string> = { from: 'From', to: 'To' };
+
+export function ConnectorInspector({ o, c }: { o: CanvasObject; c: ConnectorView }) {
+  const change = (ch: ConnectorChange) => send({ type: 'diagram.connector', id: o.id, ...ch });
+  // Bumped when a typed gap is refused, so the field remounts showing the connector's value.
+  const [rev, reset] = useReducer((n: number) => n + 1, 0);
+  return (
+    <Section title="Connector">
+      {CONNECTOR_ENDS.map((end) => {
+        const target = c[end], anchor = end === 'from' ? c.fromAnchor : c.toAnchor;
+        return (
+          <Row key={end} label={LABEL[end]}>
+            <span className="insp-unit" title={target ?? 'free'}>{target ? `#${target}` : 'free'}</span>
+            <select aria-label={`${LABEL[end]} anchor`} value={anchor} disabled={!target}
+              onChange={(e) => { if (e.target.value !== anchor) change(anchorChange(end, e.target.value)); }}>
+              {anchorChoices(anchor).map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <button type="button" disabled={!target} onClick={() => change(detachChange(end))}>Detach</button>
+          </Row>
+        );
+      })}
+      <Row label="Route">
+        <select aria-label="Route" value={c.route} onChange={(e) => { if (e.target.value !== c.route) change(routeChange(e.target.value)); }}>
+          {routeChoices(c.route).map((r) => <option key={r} value={r}>{r[0]!.toUpperCase() + r.slice(1)}</option>)}
+        </select>
+      </Row>
+      <Row label="Gap">
+        <NumberField key={rev} label="units" value={c.gap} id="gap" onCommit={(gap) => {
+          const ch = gap === c.gap ? undefined : gapChange(gap);
+          if (ch) change(ch); else reset();
+        }} />
+      </Row>
+      <Row label="">
+        <button type="button" onClick={() => change(REROUTE)}>Reroute</button>
+      </Row>
+      <Hint>Reroute redraws the line from its ends, for one moved by hand or by Claude.</Hint>
+    </Section>
+  );
+}

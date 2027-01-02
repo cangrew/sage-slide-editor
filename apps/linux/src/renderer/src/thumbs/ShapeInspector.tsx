@@ -1,8 +1,11 @@
 // The inspector's Object tab for a selected SVG part (C2b): its paint (Fill, Stroke, width,
-// dash and cap), each change one setSvgAttrs edit and one undo.
+// dash and cap), each change one setSvgAttrs edit and one undo; a connector also gets its
+// Connector section.
 import { useReducer } from 'react';
 import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
+import { ConnectorInspector } from './ConnectorInspector.tsx';
+import { connectorView } from './connector-model.ts';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
 import { dashChange, LINE_CAPS, shapePaint, shapePaintOp, wellPick, type ShapePaint } from './shape-model.ts';
@@ -11,7 +14,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const CUSTOM = 'custom';
 
 export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
-  const p = shapePaint(svg);
+  const p = shapePaint(svg), c = connectorView(svg);
   const set = (change: Partial<ShapePaint>) => applyEdit(shapePaintOp(o.id, change));
   // Bumped when a typed width or dash is refused, so the field remounts showing the part's value.
   const [rev, reset] = useReducer((n: number) => n + 1, 0);
@@ -43,6 +46,7 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         </Row>
         <Hint>A colour is written as the attribute; a theme token as inline style, so it follows the theme and dark passages.</Hint>
       </Section>
+      {c && <ConnectorInspector o={o} c={c} />}
     </div>
   );
 }
