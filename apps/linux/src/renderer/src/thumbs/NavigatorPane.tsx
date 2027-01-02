@@ -7,6 +7,7 @@ import { navigatorSections, sectionContaining, visibleHolds, type NavigatorSecti
 import { send, useAppState } from '../store.ts';
 import { ChevronIcon, MoonIcon, TrayIcon } from './icons.tsx';
 import { HoldRow, holdRowId } from './HoldRow.tsx';
+import { beatChange, claudeBeats } from './inspector-model.ts';
 import './thumbs.css';
 
 export function NavigatorPane() {
@@ -16,6 +17,7 @@ export function NavigatorPane() {
   const collapsed = useMemo(() => new Set(s.thumbs.collapsed), [s.thumbs.collapsed]);
   const selected = s.playback.selectedHold;
   const changed = useMemo(() => new Set(s.editing.changedBeats), [s.editing.changedBeats]);
+  const claude = useMemo(() => claudeBeats(s.claude.lastTurn, s.thumbs.spine), [s.claude.lastTurn, s.thumbs.spine]);
   const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export function NavigatorPane() {
           <SectionHeader section={sec} open={!collapsed.has(sec.id)} />
           {!collapsed.has(sec.id) && sec.holds.map((h) => (
             <HoldRow key={h.index} hold={h} dark={sec.dark} selected={h.index === selected}
-              changed={h.beat !== undefined && changed.has(h.beat)} />
+              changed={beatChange(h.beat, claude, changed)} />
           ))}
         </section>
       ))}

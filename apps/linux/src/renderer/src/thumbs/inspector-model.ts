@@ -1,7 +1,8 @@
 // The current beat and hold the inspector edits (TalkWindowModel+Editing.swift): the hold the
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
-import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
+import { InspectorFormat, SpineSnapshot, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
+import type { LastTurnView } from '../../../shared/state/claude.ts';
 
 export interface CurrentBeat {
   ref: string;
@@ -49,4 +50,25 @@ export function primaryFamily(css: string): string {
   const first = css.split(',')[0] ?? css;
   const name = first.replace(/^[\s"']+|[\s"']+$/g, '');
   return name === '' ? 'Font' : name;
+}
+
+/** Who last changed a beat, for the navigator's dot: Claude's turn under review, else a change outside the app. */
+export type BeatChange = 'claude' | 'other';
+
+/** The beats Claude's turn under review still changes: a per-file revert drops the beats only
+ *  reverted files touched, unless talk.json (which can touch any beat) is still unreverted. */
+export function claudeBeats(lastTurn: LastTurnView | null, spine: readonly SpineChapter[] | null): ReadonlySet<string> {
+  if (lastTurn?.status !== 'review') return new Set();
+  const left = lastTurn.files.filter((f) => !lastTurn.reverted.includes(f));
+  if (!spine || lastTurn.reverted.length === 0 || left.includes('talk.json')) return new Set(lastTurn.beats);
+  const snapshot = new SpineSnapshot(spine);
+  const undone = snapshot.beatsTouching(lastTurn.reverted), kept = snapshot.beatsTouching(left);
+  return new Set(lastTurn.beats.filter((b) => kept.has(b) || !undone.has(b)));
+}
+
+/** Claude's mark wins over the outside one; an accepted or reverted turn marks nothing. */
+export function beatChange(beat: string | undefined, claude: ReadonlySet<string>, other: ReadonlySet<string>): BeatChange | undefined {
+  if (beat === undefined) return undefined;
+  if (claude.has(beat)) return 'claude';
+  return other.has(beat) ? 'other' : undefined;
 }

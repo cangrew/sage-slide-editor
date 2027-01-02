@@ -94,10 +94,11 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.reloadSpine();
   }
 
-  /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge. */
+  /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge.
+   *  Claude's writes are its turn's to mark (lastTurn), so they never badge as outside changes. */
   changedExternally(c: ChangedParams): void {
     this.edits.externalChange();
-    if (!this.spine) return;
+    if (!this.spine || c.source === 'claude') return;
     this.addChanged(this.spine.beatsTouching(c.paths));
     if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
   }
