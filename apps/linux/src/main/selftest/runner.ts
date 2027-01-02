@@ -18,7 +18,7 @@ export type SelfTestStep = (ctx: SelfTestContext) => Promise<void>;
  * A feature's self-test steps. `app` is the running App; `source` is the talk the self-test was
  * started on (steps that edit work on a temp copy of it). afterBoot steps run after the boot and
  * canvas snapshots (thumbnails, presenter, onboarding, Claude, materials, in that order), afterEdit
- * steps after the external-edit and edit round trips (publish, themes).
+ * steps after the external-edit and edit round trips (publish, motion, themes).
  */
 export interface FeatureSteps {
   afterBoot?: [string, (app: import('../app.ts').App, ctx: SelfTestContext, source: string) => Promise<void>][];

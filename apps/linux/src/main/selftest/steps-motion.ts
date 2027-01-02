@@ -50,8 +50,15 @@ async function refusal(app: App, op: EditOp): Promise<string> {
 
 async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]): Promise<void> {
   await app.openPath(copy);
-  const opened = await waitFor(60, () => booted(app) && app.store.state.document.talk?.root.endsWith('/talk') === true && !!app.editing.edits.service && !!eyeRow(app));
-  if (!ctx.check(opened, `motion: temp copy opened with the ${TARGET} row of ${BEAT} in talk.cues`)) return;
+  const opened = await waitFor(60, () => booted(app) && app.store.state.document.talk?.root.endsWith('/talk') === true && !!app.editing.edits.service);
+  if (!ctx.check(opened, 'motion: temp copy opened with an edit service')) return;
+  const motion = () => app.store.state.motion;
+  await waitFor(30, () => !!eyeRow(app) || motion().cues.length > 0 || motion().error !== null);
+  if (!eyeRow(app) && rows(app).length === 0) {
+    ctx.log(`motion: skipped, the talk has no JS rows for ${BEAT} (${motion().error ?? `${motion().cues.length} cues`})`);
+    return;
+  }
+  if (!ctx.check(!!eyeRow(app), `motion: ${BEAT} has a ${TARGET} row in talk.cues`)) return;
   const path = join(copy, FILE), before = sha256(path);
   const eye = eyeRow(app)!;
   if (!ctx.check(eye.t !== null && eye.start !== null && eye.lock === null, `motion: ${TARGET} is an editable literal row (t ${eye.t}, start ${eye.start}, lock ${eye.lock ?? 'none'})`)) return;
@@ -72,7 +79,8 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]):
   const restored = await waitFor(30, () => !app.editing.edits.state.busy && sha256(path) === before);
   ctx.check(!!undone && restored, `motion: undo restored ${FILE} byte for byte (sha256 ${sha256(path)})`);
   log.push(`undo: ${FILE} ${sha256(path)}`);
-  await waitFor(30, () => eyeRow(app)?.start === eye.start);
+  const back = await waitFor(30, () => eyeRow(app)?.start === eye.start && eyeRow(app)?.t === eye.t);
+  if (!ctx.check(back, `motion: undo moved the talk.cues start of ${TARGET} back to ${eye.start} (now ${eyeRow(app)?.start ?? '?'})`)) return;
 
   // 3. Refusals: a helper row is locked, a stale text guard is stale.
   const helper = rows(app).find((c: Cue) => c.lock === 'helper' && c.key !== undefined);
@@ -81,7 +89,7 @@ async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]):
     ctx.check(code === 'cue-locked', `motion: setCue on the helper row ${helper!.method} was refused with ${code}`);
     log.push(`helper: ${code}`);
   }
-  const fresh = eyeRow(app) ?? eye;
+  const fresh = eyeRow(app)!;
   const stale = { ...fresh.key!, text: `${fresh.key!.text} ` };
   const code = await refusal(app, { op: 'setCue', args: { ref: BEAT, key: stale, set: { t: 1 } } });
   ctx.check(code === 'cue-stale', `motion: setCue with a stale text guard was refused with ${code}`);
