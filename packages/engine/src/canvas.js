@@ -87,7 +87,7 @@
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
 // (the id of the enclosing .scene, or null) and rotate (its own computed rotate in degrees, 0
-// when none, about another axis or without effect). activeRoot() and stack(id) answer the host's queries.
+// when none, about another axis or without effect). activeRoot(), stack(id) and rerouteFor(changes) answer the host's queries.
 // Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
@@ -127,6 +127,8 @@
   /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
   const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  /** The style keys rerouteFor applies, with the unit a number takes. */
+  const GEOMETRY_UNITS = { left: 'px', top: 'px', width: 'px', height: 'px', rotate: 'deg', position: '' };
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
@@ -1790,6 +1792,32 @@
     /** Puts back each live connector's d from before the move. */
     restoreWires(ws) {
       for (const w of ws?.live ?? []) if (w.d0 === null) w.path.removeAttribute('d'); else w.path.setAttribute('d', w.d0);
+    },
+    /**
+     * The new d of each id'd connector (and id'd head) attached to the changes' elements
+     * ([{id, style}], ids only), as if each took its style's left, top, width, height, rotate and
+     * position (numbers as px or degrees, null removes): [{id, d}], each connector once. The page
+     * shows the new d's; the elements' inline styles are put back.
+     */
+    rerouteFor(changes) {
+      const els = (Array.isArray(changes) ? changes : []).flatMap((c) => {
+        const el = typeof c?.id === 'string' ? document.getElementById(c.id) : null;
+        return el && c.style && typeof c.style === 'object' ? [{ el, style: c.style, before: el.getAttribute('style') }] : [];
+      });
+      for (const { el, style } of els) {
+        for (const [k, unit] of Object.entries(GEOMETRY_UNITS)) {
+          const v = style[k];
+          if (v !== undefined) el.style[k] = v === null ? '' : typeof v === 'number' ? `${v}${unit}` : String(v);
+        }
+      }
+      const out = new Map();
+      for (const { el } of els) {
+        const ws = this.attachedWires(el);
+        this.rerouteWires(ws);
+        for (const w of this.wireFields(ws).reroute ?? []) if (!out.has(w.id)) out.set(w.id, w);
+      }
+      for (const { el, before } of els) if (before === null) el.removeAttribute('style'); else el.setAttribute('style', before);
+      return [...out.values()];
     },
     /** A move or resize message's reroute and stale fields, each only when not empty. */
     wireFields(ws) {

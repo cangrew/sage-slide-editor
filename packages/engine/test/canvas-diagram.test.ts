@@ -578,6 +578,19 @@ describe('reroute while dragging (C5.3)', () => {
     await q.close();
   });
 
+  it('rerouteFor answers the d of each id\'d connector for a style change, turns included, and puts the style back (C5.4)', async () => {
+    const p = await page();
+    const style = () => p.evaluate(() => document.getElementById('hi')!.getAttribute('style'));
+    const before = await style();
+    const moved = await p.evaluate(() => (window as any).SageCanvas.rerouteFor([{ id: 'hi', style: { left: 1000, top: 400 } }, { id: 'nope', style: { left: 1 } }]));
+    expect(moved).toEqual([{ id: 'ka', d: 'M 500 200 L 1000 450' }, { id: 'kb', d: await d(p, '#kb') }]);
+    expect(await style()).toBe(before);
+    const turned = await p.evaluate(() => (window as any).SageCanvas.rerouteFor([{ id: 'hi', style: { rotate: 90 } }]));
+    expect(turned[0]).toEqual({ id: 'ka', d: 'M 500 200 L 950 500' });
+    expect(await p.evaluate(() => (window as any).SageCanvas.rerouteFor(['x', null, { id: 'hi' }, { id: 'nope', style: {} }]))).toEqual([]);
+    await p.close();
+  });
+
   it('indexes connectors by target id, and a nudge reroutes', async () => {
     const p = await page();
     const index = await p.evaluate(() => Object.fromEntries([...(window as any).SageCanvas.wires.index()].map(([k, v]: [string, Element[]]) => [k, v.map((e) => e.id || '?')])));

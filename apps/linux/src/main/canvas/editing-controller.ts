@@ -4,7 +4,7 @@
 // while presenting. Every edit goes to the sidecar at once (talk.edit), which rebuilds; an edit
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
-import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
+import { MAX_BATCH_OPS, editOpElementId, editOpTitle, type EditOp, type EditResult, type LeafEditOp } from '@sage/app-core/edit-protocol';
 import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
@@ -14,7 +14,7 @@ import { emptyEditing, selectedIds, type AppState, type EditingState, type Selec
 import type { Store } from '../state/store.ts';
 import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
-import type { CanvasBridge } from './canvas-bridge.ts';
+import type { CanvasBridge, RerouteChange } from './canvas-bridge.ts';
 import type { CanvasController, CanvasListener } from './canvas-controller.ts';
 
 export interface EditingOptions {
@@ -30,6 +30,21 @@ export interface EditingOptions {
 }
 
 const COLOR_DEBOUNCE_MS = 250;
+/** The style keys that move, size or turn an element, so its connectors follow. */
+const GEOMETRY_KEYS = ['left', 'top', 'width', 'height', 'rotate'] as const;
+
+const stepsOf = (op: EditOp): LeafEditOp[] => (op.op === 'batch' ? op.args.ops : [op]);
+
+/**
+ * The id'd setStyle steps of op that change geometry (an address cannot enter a batch). None for an
+ * edit that already carries setSvgAttrs: a canvas move or resize rerouted its connectors itself.
+ */
+function geometryChanges(op: EditOp): RerouteChange[] {
+  const steps = stepsOf(op);
+  if (steps.some((s) => s.op === 'setSvgAttrs')) return [];
+  return steps.flatMap((s) => (s.op === 'setStyle' && !s.args.id.includes('>') && GEOMETRY_KEYS.some((k) => k in s.args.style)
+    ? [{ id: s.args.id, style: s.args.style }] : []));
+}
 
 /** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
@@ -246,7 +261,21 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** `fromCanvas`: the canvas already shows this change, so its rebuild does not reload it. */
   async applyNow(op: EditOp, fromCanvas: boolean): Promise<EditResult | undefined> {
     await this.saveCanvasText();
-    return this.perform(op, fromCanvas);
+    return this.perform(await this.withReroute(op), fromCanvas);
+  }
+
+  /**
+   * A geometry edit with each attached connector's new d, as one batch so one undo takes them all
+   * back; the edit itself when nothing reroutes, or when the batch would pass MAX_BATCH_OPS.
+   */
+  private async withReroute(op: EditOp): Promise<EditOp> {
+    const changes = geometryChanges(op);
+    if (!changes.length || !this.bridge) return op;
+    const wires = await this.bridge.rerouteFor(changes);
+    const steps = stepsOf(op);
+    if (!wires.length || steps.length + wires.length > MAX_BATCH_OPS) return op;
+    const reroutes = wires.map((w): LeafEditOp => ({ op: 'setSvgAttrs', args: { id: w.id, attrs: { d: w.d } } }));
+    return { op: 'batch', args: { title: editOpTitle(op), ops: [...steps, ...reroutes] } };
   }
 
   private async perform(op: EditOp, fromCanvas: boolean): Promise<EditResult | undefined> {

@@ -2,8 +2,9 @@
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
 import {
   canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
-  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
+  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry, type CanvasWires,
 } from '@sage/app-core/inspector-canvas';
+import type { StyleArgs } from '@sage/app-core/edit-protocol';
 import type { SelectionItem } from '../../shared/state.ts';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
@@ -46,6 +47,17 @@ const SELECTION_JS = `const id = SageCanvas.selection();
 const selectionFrom = (r: unknown): CanvasSelection | null => {
   const items = Array.isArray(r) ? itemsFrom(r[1]) : null;
   return items && Array.isArray(r) ? { object: objectFrom(r[0]), items } : null;
+};
+
+/** An element's geometry change that its connectors follow: an id (never an address) and its new style. */
+export interface RerouteChange { id: string; style: StyleArgs }
+/** A connector's (or head's) id and its new d. */
+export type RerouteWire = NonNullable<CanvasWires['reroute']>[number];
+
+/** The page's rerouteFor answer, checked by the move message's own reroute schema; anything bad is []. */
+const rerouteFrom = (json: unknown): RerouteWire[] => {
+  const m = parseCanvasMessage({ kind: 'canvas', type: 'move', id: 'reroute', left: 0, top: 0, reroute: parsed(json) });
+  return m?.type === 'move' ? (m.reroute ?? []) : [];
 };
 
 export class CanvasBridge {
@@ -126,6 +138,11 @@ export class CanvasBridge {
     const r = await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.stack(id)) : null;', { id });
     if (typeof r !== 'string') return null;
     try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
+  }
+
+  /** The new d of each id'd connector attached to the changed elements, as if each took its style; [] when the overlay is off. */
+  async rerouteFor(changes: readonly RerouteChange[]): Promise<RerouteWire[]> {
+    return rerouteFrom(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.rerouteFor(changes)) : null;', { changes }));
   }
 
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */

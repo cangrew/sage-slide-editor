@@ -42,6 +42,7 @@ export function fakeBridge(page: FakePage, calls: BridgeCall[]): CanvasBridge {
     takeText: async () => undefined,
     adopt: async () => {},
     beginText: async () => true,
+    rerouteFor: async () => [], // no connectors (unlogged); editing-reroute.test.ts replaces it
   };
   return fake as unknown as CanvasBridge;
 }
