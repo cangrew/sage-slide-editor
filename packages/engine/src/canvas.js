@@ -17,6 +17,9 @@
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
 //    rect, text[, scope]}         text: {bold, italic, underline, color, align, family} (computed);
 //                                 scope (opts.diagram only): the entered drawing's key, or null
+//    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
+//                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
+//                                 axisAligned, textEditable, connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -67,6 +70,14 @@
 
   const W = 1920, H = 1080;
   const INLINE = new Set(['SPAN', 'B', 'I', 'EM', 'STRONG', 'SMALL', 'CODE', 'BR', 'U', 'SUB', 'SUP', 'A', 'MARK', 'S']);
+  const SVG_KINDS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'use', 'image']);
+  /** Rotation or skew below this share of the scale counts as none (rounding in the matrix). */
+  const AXIS_EPS = 1e-4;
+  // The svg block's bounds, the same as app-core's select schema: an attribute past them (a long
+  // path d, say) is left out and a paint string past them reads "other", so the rest still arrives.
+  const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
+  /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
+  const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -75,6 +86,10 @@
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
+  /** A computed paint string within the select schema's bound ("other" past it). */
+  const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
+  /** A computed stroke-width in px, or its CSS value when it keeps another unit (a percentage). */
+  const strokeWidthOf = (v) => (/px$/.test(v) ? r2(parseFloat(v) || 0) : paintText(v || '0'));
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
   const toHex = (c) => {
     const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/.exec(String(c || '').trim());
@@ -505,8 +520,45 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
-        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(),
+        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
+    },
+    /** The select message's svg field: a drawing part's info, only under opts.diagram. */
+    svgField(el) { return this.opts?.diagram && el instanceof SVGElement ? { svg: this.svgInfo(el) } : {}; },
+    /**
+     * A drawing part for the Shape inspector: its kind, its own attributes, its computed
+     * (inherited) paint, whether it maps to the stage without rotation or skew (so geometry rows
+     * apply), and whether its text can be retyped in place (a text with no tspan parts).
+     */
+    svgInfo(el) {
+      const tag = el.tagName.toLowerCase(), cs = getComputedStyle(el);
+      return {
+        kind: SVG_KINDS.has(tag) ? tag : 'other',
+        ...this.svgAttrs(el),
+        paint: {
+          fill: paintText(toHex(cs.fill)), stroke: paintText(toHex(cs.stroke)), strokeWidth: strokeWidthOf(cs.strokeWidth),
+          dash: paintText(cs.strokeDasharray || 'none'), cap: paintText(cs.strokeLinecap || 'butt'),
+        },
+        axisAligned: this.axisAligned(el),
+        textEditable: tag === 'text' && el.children.length === 0,
+        connector: null,
+      };
+    },
+    /**
+     * The part's own attributes within the select schema's bounds: oversized and prototype-named
+     * ones are omitted, geometry and paint rank first under the count cap, and `truncated` says so.
+     */
+    svgAttrs(el) {
+      const all = [...el.attributes];
+      const fits = all.filter((a) => a.name !== '__proto__' && a.name.length <= SVG_MAX_NAME && a.value.length <= SVG_MAX_VALUE);
+      const kept = [...fits.filter((a) => SVG_KEY_ATTR.test(a.name)), ...fits.filter((a) => !SVG_KEY_ATTR.test(a.name))].slice(0, SVG_MAX_ATTRS);
+      return { attrs: Object.fromEntries(kept.map((a) => [a.name, a.value])), truncated: kept.length < all.length };
+    },
+    /** True when the element's screen matrix (CSS transforms of its ancestors included) has no rotation or skew. */
+    axisAligned(el) {
+      const m = el.getScreenCTM?.();
+      if (!m) return false;
+      return Math.abs(m.b) + Math.abs(m.c) <= AXIS_EPS * (Math.abs(m.a) + Math.abs(m.d));
     },
     /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
     scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
