@@ -276,6 +276,11 @@ export class ClaudeChat {
     if (fresh.length > 0) this.update({ lastTurn: { ...t, conflicts: [...t.conflicts, ...fresh] } });
   }
 
+  /** Forgets the turn under review (its talk closed, or a new conversation began). */
+  dropTurn(): void {
+    if (this.current.lastTurn) this.update({ lastTurn: undefined });
+  }
+
   // Permissions (app.ask)
 
   /** Shows a permission card and waits for the user's answer. */
@@ -354,7 +359,7 @@ export class ClaudeChat {
     } catch {
       // The sidecar is gone: the transcript is cleared anyway, and the next send starts fresh.
     }
-    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined });
+    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, lastTurn: undefined });
   }
 
   /** Empties the transcript and the status (self-test, previews). */

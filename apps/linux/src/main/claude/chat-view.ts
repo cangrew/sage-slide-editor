@@ -1,10 +1,10 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
-import type { ChatState } from '@sage/app-core/claude-chat';
+import type { ChatState, LastTurn } from '@sage/app-core/claude-chat';
 import type { StateResult } from '@sage/app-core/claude-protocol';
 import { HoldTimeline } from '@sage/app-core/transport';
 import type { AppState, Hold } from '../../shared/state.ts';
-import type { ClaudeState } from '../../shared/state/claude.ts';
+import type { ClaudeState, LastTurnView } from '../../shared/state/claude.ts';
 
 /** The chat part of the slice (materials and the preview are kept by the controller). */
 export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview'> {
@@ -26,7 +26,14 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
     chosenModel: c.chosenModel,
     attachments: c.attachments,
     expanded: [...c.expanded],
+    lastTurn: c.lastTurn ? lastTurnView(c.lastTurn) : null,
   };
+}
+
+/** The turn under review as plain data; the inverse stays in the main process. */
+export function lastTurnView(t: LastTurn): LastTurnView {
+  const { turn, files, beats, elements, excluded } = t.turn;
+  return { turn, status: t.status, files, beats, elements, excluded: excluded ?? [], reverted: t.reverted, conflicts: t.conflicts };
 }
 
 /** What talk_state reports: where the canvas is and what is selected. */
