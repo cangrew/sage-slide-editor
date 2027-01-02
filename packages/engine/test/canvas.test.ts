@@ -1074,6 +1074,10 @@ describe('group and ungroup plans (a live-DOM trial)', () => {
     expect(await C(q, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
     expect(await C(q, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
     await q.close();
+    const r = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(r, '#s1 > #b { opacity: 0.6 }'); // a unitless number gets no px tolerance
+    expect(await C(r, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await r.close();
   });
 
   it('refuses members that are not siblings, and unknown ids', async () => {

@@ -88,9 +88,9 @@
   /** Computed style a group or ungroup trial changes by design (the members' placement). */
   const PLACE_KEYS = /^(left|top|right|bottom|inset)/;
   const refusal = (reason, message) => ({ ok: false, reason, message });
-  /** True when the two values differ only in numbers, each by at most TRIAL_PX. */
+  /** True when the two values differ only in px lengths, each by at most TRIAL_PX (other numbers exact). */
   const near = (a, b) => {
-    const num = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi, na = a.match(num) || [], nb = b.match(num) || [];
+    const num = /-?\d*\.?\d+(?:e[-+]?\d+)?(?=px)/gi, na = a.match(num) || [], nb = b.match(num) || [];
     return a.replace(num, '#') === b.replace(num, '#') && na.length === nb.length && na.every((n, i) => Math.abs(+n - +nb[i]) <= TRIAL_PX);
   };
   /** The name of the first rect or style value that changed between two looks, or null. */
@@ -722,7 +722,7 @@
       const cs = getComputedStyle(el), style = {};
       for (const name of cs) if (!PLACE_KEYS.test(name)) style[name] = cs.getPropertyValue(name);
       const r = this.rectOf(el);
-      return { rect: `${r.x} ${r.y} ${r.w} ${r.h}`, style };
+      return { rect: `${r.x}px ${r.y}px ${r.w}px ${r.h}px`, style };
     },
 
     // --- overlay -------------------------------------------------------------------------
