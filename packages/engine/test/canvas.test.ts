@@ -744,6 +744,15 @@ describe('attribution marks (C.mark: what Claude changed in its last turn)', () 
     await p.close();
   });
 
+  it('draws no outline for what does not show now, nor for a scene or the backdrop', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    expect(await mark(p, ['a', 'ghost'])).toBe(1); // #ghost is at opacity 0
+    await p.evaluate(() => { document.getElementById('b')!.style.display = 'none'; document.getElementById('p')!.style.width = '0'; });
+    expect(await mark(p, ['b', 'p', 's1', 'black', 'a'])).toBe(1); // hidden, no width, a scene, a full-stage backdrop
+    expect((await marks(p)).map((m) => m.id)).toEqual(['a']);
+    await p.close();
+  });
+
   it('mark([]) clears every outline; anything but an array is refused', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await mark(p, ['a', 'b']);
@@ -760,8 +769,14 @@ describe('attribution marks (C.mark: what Claude changed in its last turn)', () 
     expect((await marks(p)).map((m) => m.shown)).toEqual([true]);
     await p.evaluate(() => (window as any).T.play());
     expect((await marks(p)).map((m) => m.shown)).toEqual([false]);
+    const before = (await marks(p))[0]!.box;
+    await p.evaluate(() => { document.getElementById('c1-eye')!.style.translate = '100px 50px'; }); // it moves while playing
     await p.evaluate(() => (window as any).T.pause());
-    expect((await marks(p)).map((m) => m.shown)).toEqual([true]);
+    const now = await p.evaluate(() => { const r = (window as any).SageCanvas.rectOf(document.getElementById('c1-eye')); return [r.x, r.y, r.w, r.h].map(Math.round); });
+    const after = await marks(p);
+    expect(after.map((m) => m.shown)).toEqual([true]);
+    expect(after[0]!.box).toEqual(now);
+    expect(after[0]!.box).not.toEqual(before);
     await p.close();
   });
 });

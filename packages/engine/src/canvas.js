@@ -571,8 +571,10 @@
     /**
      * Outlines the objects Claude changed in its last turn (the host passes them after a turn;
      * mark([]) clears them). Each outline is the element's bounding rect, so a rotated element
-     * is covered; ids with no element are skipped. The outlines take no pointer and hide with
-     * the overlay while the film plays. Returns how many are drawn.
+     * is covered. Only objects the canvas would let you select that show now are outlined: ids
+     * with no element, a scene, the backdrop, or an object hidden, faded out or of no size at
+     * this time (a later beat) are skipped. The outlines take no pointer and hide with the
+     * overlay while the film plays. Returns how many are drawn.
      */
     mark(ids) {
       if (!Array.isArray(ids)) throw new TypeError('mark() takes an array of ids');
@@ -581,11 +583,19 @@
       return this.overlay ? this.overlay.querySelectorAll('.sc-mark').length : 0;
     },
 
-    /** Redraws the mark outlines over the marked elements that exist now. */
+    /** True when a marked element gets an outline now: an object that shows, with a size. */
+    markable(el) {
+      if (!this.candidate(el)) return false;
+      const r = this.rectOf(el);
+      // an SVG line can be flat (no height); anything else with no width or height shows nothing
+      return el instanceof SVGElement ? r.w > 0 || r.h > 0 : r.w > 0 && r.h > 0;
+    },
+
+    /** Redraws the mark outlines over the marked elements that show now. */
     drawMarks() {
       const layer = this.overlay?.querySelector('.sc-marks');
       if (!layer) return;
-      const found = this.marks.map((id) => [id, this.el(id)]).filter(([, el]) => el && this.stage.contains(el));
+      const found = this.marks.map((id) => [id, this.el(id)]).filter(([, el]) => this.markable(el));
       while (layer.children.length > found.length) layer.lastChild.remove();
       while (layer.children.length < found.length) layer.appendChild(Object.assign(document.createElement('div'), { className: 'sc-mark' }));
       found.forEach(([id, el], i) => { const n = layer.children[i]; n.dataset.id = id; this.place(n, el); });
