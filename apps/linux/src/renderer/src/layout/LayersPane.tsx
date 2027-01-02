@@ -4,8 +4,8 @@
 // Names come from the talk's files, so they only ever render as text. Double-click or F2 renames
 // a row (data-name); the arrow keys, Home and End move the selection through the tree. The padlock
 // locks a row on the canvas. The eye hides a row on the canvas for this session only (D6.8); Show
-// All brings them back.
-import { memo, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react';
+// All brings them back. Right-clicking a row opens its context menu (main's layer-menu.ts).
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react';
 import { selectedIds } from '../../../shared/state.ts';
 import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
@@ -19,7 +19,7 @@ const ROW_PAD_PX = 6;
 /** onAnimations opens the Animation pane in Element mode for a row (after selecting it). */
 export function LayersPane({ onAnimations }: { onAnimations: (id: string) => void }) {
   const s = useAppState();
-  const { chapter, rows, hidden } = s.layers;
+  const { chapter, rows, hidden, renameRequest } = s.layers;
   const counts = useMemo(() => animationCounts(s.thumbs.spine), [s.thumbs.spine]);
   const now = currentLayerHold(s.document.holds, chapter, s.playback.selectedHold, s.playback.t);
   const selected = new Set(selectedIds(s.editing));
@@ -34,7 +34,8 @@ export function LayersPane({ onAnimations }: { onAnimations: (id: string) => voi
       <ul className="layers" role="tree" aria-label="Layers" onKeyDown={navigate}>
         {rows.map((r) => (
           <LayerRow key={r.id} row={r} count={counts.get(r.id) ?? 0} selected={selected.has(r.id)}
-            dimmed={isDimmed(r.visible, now)} hidden={off.has(r.id)} onAnimations={onAnimations} dragged={dragged} />
+            dimmed={isDimmed(r.visible, now)} hidden={off.has(r.id)} onAnimations={onAnimations} dragged={dragged}
+            renameAsk={renameRequest?.id === r.id ? renameRequest.n : 0} />
         ))}
       </ul>
     </>
@@ -62,6 +63,8 @@ interface RowProps {
   row: LayerRowView; count: number; selected: boolean; dimmed: boolean; hidden: boolean; onAnimations: (id: string) => void;
   /** The row being dragged (shared by the rows; a ref, so a drag re-renders nothing). */
   dragged: MutableRefObject<LayerRowView | null>;
+  /** Changes (above 0) each time the row's context menu asks for Rename…. */
+  renameAsk: number;
 }
 
 /** A row can be dropped on another row of the same parent (restacking is among siblings). */
@@ -69,7 +72,7 @@ const canDrop = (from: LayerRowView | null, to: LayerRowView): from is LayerRowV
   from !== null && from.id !== to.id && from.parent === to.parent;
 
 // Memoized: the pane re-renders on every playhead move, a row only when its own props change.
-const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, hidden, onAnimations, dragged }: RowProps) {
+const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, hidden, onAnimations, dragged, renameAsk }: RowProps) {
   const start = (e: DragEvent) => { dragged.current = row; e.dataTransfer.effectAllowed = 'move'; };
   const over = (e: DragEvent) => { if (canDrop(dragged.current, row)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
   const drop = (e: DragEvent) => {
@@ -81,6 +84,8 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, hidden, 
     send({ type: 'layers.restack', id: from.id, over: row.id, above: e.clientY < box.top + box.height / 2 });
   };
   const [renaming, setRenaming] = useState(false);
+  const asked = useRef(renameAsk); // a request from before the row mounted (another tab) is stale
+  useEffect(() => { if (renameAsk !== asked.current && renameAsk > 0) setRenaming(true); asked.current = renameAsk; }, [renameAsk]);
   const refocus = useRef(false); // Enter or Escape closed the field: focus comes back to the row
   const done = (keyboard: boolean) => { refocus.current = keyboard; setRenaming(false); };
   const focusBack = (b: HTMLButtonElement | null) => { if (b && refocus.current) { refocus.current = false; b.focus(); } };
@@ -90,6 +95,7 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, hidden, 
   return (
     <li className={classes} role="treeitem" aria-level={row.depth + 1} aria-selected={selected} data-layer={row.id}
       draggable onDragStart={start} onDragOver={over} onDrop={drop} onDragEnd={() => { dragged.current = null; }}
+      onContextMenu={(e) => { e.preventDefault(); send({ type: 'layers.menu', id: row.id }); }}
       style={{ paddingLeft: ROW_PAD_PX + row.depth * INDENT_PX }}>
       {renaming ? <RenameField row={row} done={done} /> : (
       <button type="button" className="layer-name" ref={focusBack} onClick={select} onDoubleClick={() => setRenaming(true)} onKeyDown={onKey}

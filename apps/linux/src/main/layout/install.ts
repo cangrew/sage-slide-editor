@@ -1,11 +1,14 @@
 // Layout tools: wires the feature into the app (the layout.* command handlers, the arrange and
-// group controllers and the Layers panel's controller). The menu is layout/menu.ts.
+// group controllers and the Layers panel's controller). The menu is layout/menu.ts, a Layers
+// row's context menu layout/layer-menu.ts.
+import { Menu } from 'electron';
 import { compose } from '@sage/app-core/build-protocol';
 import { renameOp } from '@sage/app-core/edit-protocol';
 import type { App } from '../app.ts';
 import { objectsHaveFocus } from '../build/clipboard.ts';
 import { ArrangeController } from './arrange-controller.ts';
 import { GroupController } from './group-controller.ts';
+import { layerMenu } from './layer-menu.ts';
 import { LayersController } from './layers-controller.ts';
 
 export function installLayout(app: App): void {
@@ -61,5 +64,15 @@ export function installLayout(app: App): void {
     // Ctrl+L is a plain accelerator, so a text field keeps it; a Layers padlock names its ids.
     .on('layout.lock', async (m) => { if (m.ids || await objectsHaveFocus()) await arrange.lock(m.locked, m.ids); })
     .on('layers.toggleHidden', (m) => layers.toggleHidden(m.id))
-    .on('layers.showAll', () => layers.showAll());
+    .on('layers.showAll', () => layers.showAll())
+    .on('layers.menu', async (m) => {
+      // Right-clicking a row outside the selection selects it, so the selection items act on it.
+      if (!app.editing.selectedIds().includes(m.id)) await layers.select(m.id);
+      const items = layerMenu(app, app.store.state, m.id);
+      if (items.length && app.window) Menu.buildFromTemplate(items).popup({ window: app.window });
+    })
+    .on('layers.beginRename', (m) => {
+      const n = (app.store.state.layers.renameRequest?.n ?? 0) + 1;
+      app.store.patch('layers', { renameRequest: { id: m.id, n } });
+    });
 }

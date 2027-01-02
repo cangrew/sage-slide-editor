@@ -82,7 +82,7 @@ describe('canvas.selectMany', () => {
 
 describe('the layers slice', () => {
   it('starts empty: no chapter, no rows, nothing hidden', () => {
-    expect(initialLayers).toEqual({ chapter: null, rows: [], hidden: [] });
+    expect(initialLayers).toEqual({ chapter: null, rows: [], hidden: [], renameRequest: null });
     expect(initialState.layers).toBe(initialLayers);
   });
 });

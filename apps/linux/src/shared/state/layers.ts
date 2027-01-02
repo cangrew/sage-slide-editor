@@ -32,9 +32,11 @@ export interface LayersState {
   readonly rows: readonly LayerRowView[];
   /** Ids hidden on the canvas from the panel (view only, never written to the talk). */
   readonly hidden: readonly string[];
+  /** The last Rename… from a row's menu: the pane opens #id's name field when n changes. */
+  readonly renameRequest: { readonly id: string; readonly n: number } | null;
 }
 
-export const initialLayers: LayersState = { chapter: null, rows: [], hidden: [] };
+export const initialLayers: LayersState = { chapter: null, rows: [], hidden: [], renameRequest: null };
 
 /**
  * The index among a chapter's holds (`own`, in order) of the one the canvas shows: the selected

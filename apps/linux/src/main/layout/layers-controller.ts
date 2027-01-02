@@ -222,7 +222,7 @@ export class LayersController {
     const { hidden, chapter: was } = this.opts.store.state.layers;
     // Another chapter shows all again; within one, an id that left the rows is forgotten.
     const kept = was === chapter ? hidden.filter((h) => rows.has(h)) : [];
-    this.opts.store.update((s) => ({ ...s, layers: { chapter, rows: views, hidden: kept } }));
+    this.opts.store.update((s) => ({ ...s, layers: { ...s.layers, chapter, rows: views, hidden: kept } }));
     if (kept.length !== hidden.length) void this.pushHidden(kept);
   }
 }

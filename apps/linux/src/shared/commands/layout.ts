@@ -43,4 +43,7 @@ export const layoutCommands = [
   // The typed name only: main writes it as data-name (renameOp), so no other attribute is reachable.
   cmd('layers.rename', { id: layerId, name: z.string().max(MAX_RENAME_INPUT) }),
   cmd('layers.showAll'),
+  // A row's context menu (main pops it up); Rename… asks the pane to open the row's name field.
+  cmd('layers.menu', { id: layerId }),
+  cmd('layers.beginRename', { id: layerId }),
 ] as const;
