@@ -29,8 +29,8 @@ export type AttrValue = W.EditOps['setAttr']['value'];
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'batch',
+  'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -39,6 +39,9 @@ const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
 const styleValue = z.union([z.number(), z.string()]);
+const arrowPoint = z.object({ x: z.number(), y: z.number() });
+const arrowHead = z.enum(['end', 'both', 'none']);
+const arrowWidth = z.number().min(1).max(24);
 
 export const styleArgsSchema = z.object({
   left: settable(styleValue), top: settable(styleValue), width: settable(styleValue), height: settable(styleValue),
@@ -64,6 +67,9 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
+  op('setArrow', z.object({
+    id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
+  })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -73,6 +79,8 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('moveBeat', z.object({ ref: str, chapter: str, index: z.number().int() })),
   op('setHold', z.object({ ref: str, hold: z.number().nullable() })),
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
+  // Steps keep every key; the sidecar checks their shape (checkBuildStep).
+  op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({
@@ -88,6 +96,13 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     }),
   })),
   op('deleteCue', z.object({ ref: str, key: cueKey })),
+  op('insertElement', z.object({
+    kind: z.enum(['text', 'box', 'ellipse', 'image', 'arrow']), root: str, id: str.regex(/^[^\s>]+$/),
+    box: opt(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })),
+    arrow: opt(z.object({ from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth) })),
+    text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
+  }).refine((a) => (a.kind === 'arrow' ? a.arrow !== undefined && a.box === undefined : a.box !== undefined && a.arrow === undefined),
+    'an arrow takes arrow {from, to} and no box; every other kind a box and no arrow')),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -157,16 +172,16 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr) edits: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setArrow, insertElement) edits or creates: an id or an address. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'insertElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
-  duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
-  deleteCue: 'Delete Animation',
+  deleteCue: 'Delete Animation', insertElement: 'Insert',
 };
 
 /** A setCue that changes only t or dur (at least one of them). */
