@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, styleTitle, type EditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -312,9 +312,15 @@ function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
   return { op: 'setStyle', args: { id, style: { ...styleArgsPx(box), ...(rotate === undefined ? {} : { rotate }) } } };
 }
 
-/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
+/**
+ * One member gives a plain setStyle, wrapped in a batch only when its style title would not be
+ * `verb` (a rotate with left/top reads 'Move'); more give one batch (capped at MAX_BATCH_OPS).
+ */
 function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
-  if (items.length === 1) return itemSetStyle(items[0]!);
+  if (items.length === 1) {
+    const op = itemSetStyle(items[0]!);
+    return styleTitle(op.args.style) === verb ? op : { op: 'batch', args: { title: verb, ops: [op] } };
+  }
   return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
 }
 

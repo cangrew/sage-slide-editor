@@ -384,6 +384,13 @@ describe('canvas messages', () => {
     expect(editOpTitle(op!)).toBe('Rotate 2 Objects');
   });
 
+  it('titles a one member rotateMany Rotate, not Move', () => {
+    const op = canvasMessageEditOp(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 1, top: 2, rotate: 30 }] })!);
+    expect(op).toStrictEqual({ op: 'batch', args: { title: 'Rotate', ops: [{ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, rotate: 30 } } }] } });
+    expect(editOpTitle(op!)).toBe('Rotate');
+    expect(canvasMessageEditOp(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: 1, top: 2 }] })!)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2 } } });
+  });
+
   it('titles plural edits', () => {
     expect(pluralTitle('Move', 2)).toBe('Move 2 Objects');
     expect(pluralTitle('Resize', 12)).toBe('Resize 12 Objects');
