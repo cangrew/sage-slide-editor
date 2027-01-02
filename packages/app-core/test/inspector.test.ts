@@ -178,6 +178,13 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(arrow)).toBeUndefined(); // hosts ignore it until A8.10
     expect(parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200 }, to: { x: 1, y: 2 } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'arrow', from: { x: 1, y: 2 }, to: { x: 3, y: 4 } })).toBeUndefined();
+    const convert = parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' })!;
+    expect(convert).toStrictEqual({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' });
+    expect(canvasMessageEditOp(convert)).toBeUndefined(); // the host's convertArrow wiring is another sub-issue
+    expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'tail', target: 'need1', anchor: '0.25,0.5' })).toMatchObject({ end: 'tail' });
+    for (const bad of [{ end: 'to' }, { target: '' }, { target: 'x'.repeat(1025) }, { anchor: 'a'.repeat(65) }, { anchor: 3 }, { id: undefined }]) {
+      expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left', ...bad })).toBeUndefined();
+    }
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();

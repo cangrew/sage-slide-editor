@@ -719,3 +719,53 @@ describe('connector end handles, attach and detach (C5.5)', () => {
     await p.close();
   });
 });
+
+describe('converting a free arrow by dropping an end (C5.17a)', () => {
+  const ARROW = '<svg class="x-arrow" id="arr" data-made="app" data-head="end" viewBox="0 0 424 24" style="position:absolute;left:188px;top:488px;width:424px;height:24px;overflow:visible;color:#333"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="currentColor" stroke-width="2"/><path class="head" d="M412 12 L402 17 L402 7 Z" fill="currentColor"/></svg>';
+  const CHIP = '<div id="bugchip" style="position:absolute;left:885px;top:470px;width:150px;height:150px;background:#222"></div>';
+  /** The DIAGRAM page with a free arrow (200,500 to 600,500) and #bugchip, the arrow selected. */
+  const opened = async (diagram = true) => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram, build: true });
+    await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, ARROW + CHIP);
+    await msgs(p);
+    return p;
+  };
+  /** Drags an end handle to a stage point with smart guides off. */
+  const dropEnd = async (p: Page, end: string, x: number, y: number) => {
+    const h = await handle(p, end), c = await at(p, x, y);
+    await drag(p, h, c.x - h.x, c.y - h.y, true);
+  };
+
+  it('a release over #bugchip posts convert with the anchor there', async () => {
+    const p = await opened();
+    await dropEnd(p, 'to', 885, 545);
+    expect(await msgs(p)).toEqual([{ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' }]);
+    await dropEnd(p, 'from', 922.5, 507.5);
+    expect(await msgs(p)).toEqual([{ type: 'convert', id: 'arr', end: 'tail', target: 'bugchip', anchor: '0.25,0.25' }]);
+    await p.close();
+  });
+
+  it('a release on empty stage still posts arrow', async () => {
+    const p = await opened();
+    await dropEnd(p, 'to', 700, 950);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 500 }, to: { x: 700, y: 950 } }]);
+    await p.close();
+  });
+
+  it('no extra handles are drawn on x-arrow', async () => {
+    const p = await opened();
+    const counts = await p.evaluate(() => {
+      const o = document.querySelector('.sage-canvas-overlay')!, shown = (q: string) => Array.from(o.querySelectorAll<HTMLElement>(q)).filter((n) => n.style.display !== 'none').length;
+      return { ends: o.querySelectorAll('.sc-end').length, shownEnds: shown('.sc-end'), box: shown('.sc-h') };
+    });
+    expect(counts).toEqual({ ends: 2, shownEnds: 2, box: 0 });
+    await p.close();
+  });
+
+  it('without opts.diagram only arrow is posted', async () => {
+    const p = await opened(false);
+    await dropEnd(p, 'to', 885, 545);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 500 }, to: { x: 885, y: 545 } }]);
+    await p.close();
+  });
+});

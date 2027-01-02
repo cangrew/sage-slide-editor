@@ -152,6 +152,8 @@ export type CanvasMessage =
   | { type: 'delete'; id: string }
   /** Building: an arrow endpoint drag ended; from and to are stage px. Hosts ignore it until A8.10. */
   | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
+  /** Building (opts.diagram): a free arrow's tail or head was dropped on #target at anchor, to become a connector. */
+  | { type: 'convert'; id: string; end: 'tail' | 'head'; target: string; anchor: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -193,6 +195,12 @@ const WIRE_MAX_HEADS = 4;
 const wireMessageSchema = svgMessageSchema.extend({
   end: z.enum(['from', 'to']),
   heads: z.array(z.object({ id: z.string().min(1).max(SVG_MAX_ID), d: z.string().max(SVG_MAX_VALUE) })).max(WIRE_MAX_HEADS),
+});
+// A convert message: the arrow's and the target's ids, an end, and an anchor name or "fx,fy" fraction.
+const CONVERT_MAX_ANCHOR = 64;
+const convertMessageSchema = z.object({
+  id: z.string().min(1).max(SVG_MAX_ID), end: z.enum(['tail', 'head']),
+  target: z.string().min(1).max(SVG_MAX_ID), anchor: z.string().min(1).max(CONVERT_MAX_ANCHOR),
 });
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
@@ -276,6 +284,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'arrow': {
       const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
       return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
+    }
+    case 'convert': {
+      const convert = convertMessageSchema.safeParse(body);
+      return convert.success ? { type: 'convert', ...convert.data } : undefined;
     }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;

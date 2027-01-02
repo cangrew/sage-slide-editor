@@ -48,6 +48,8 @@
 //                                                               (once per press; then selects nothing)
 //   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
 //                                                               from and to are {x, y} in the CSS px of its left and top
+//   {type: 'convert', id, end, target, anchor}                  (opts.build and opts.diagram) an x-arrow end ('tail' or
+//                                                               'head') was dropped on #target at anchor: make it a connector
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -1237,15 +1239,16 @@
       return { ...d.ends, [d.end]: p };
     },
     /**
-     * An endpoint drag ended: posts the arrow's new ends in the CSS px of its left and top (stage px
-     * when nothing above it is scaled).
-     * One function, so connectors (C5.17a) can make a release over an element a convert instead.
+     * An endpoint drag ended: with opts.diagram, an end dropped over an element (the attach hit test
+     * and anchor of C5.5) posts convert; else the arrow's new ends in the CSS px of its left and top
+     * (stage px when nothing above it is scaled).
      */
     releaseEnd(d) {
-      const { from, to, origin } = d.result;
-      const at = (p) => ({ x: r2(origin.x + (p.x - origin.sx) / origin.u), y: r2(origin.y + (p.y - origin.sy) / origin.u) });
+      const { from, to, origin } = d.result, at = this.opts.diagram && this.endTarget(d.el, d.result[d.end]);
+      if (at) return this.post({ type: 'convert', id: this.keyOf(d.el), end: d.end === 'from' ? 'tail' : 'head', ...at });
+      const css = (p) => ({ x: r2(origin.x + (p.x - origin.sx) / origin.u), y: r2(origin.y + (p.y - origin.sy) / origin.u) });
       if (r2(from.x) === r2(to.x) && r2(from.y) === r2(to.y)) return; // a zero-length arrow is refused
-      this.post({ type: 'arrow', id: this.keyOf(d.el), from: at(from), to: at(to) });
+      this.post({ type: 'arrow', id: this.keyOf(d.el), from: css(from), to: css(to) });
     },
 
     // --- connector ends (C5.5) ------------------------------------------------------------
