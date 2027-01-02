@@ -1,11 +1,13 @@
-// The inspector's Object tab for a selected SVG part (C2b): its paint (Fill, Stroke, width,
-// dash and cap), each change one setSvgAttrs edit and one undo.
+// The inspector's Object tab for a selected SVG part (C2b): its geometry rows and its paint
+// (Fill, Stroke, width, dash and cap), each change one setSvgAttrs edit and one undo.
 import { useReducer } from 'react';
 import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
-import { dashChange, LINE_CAPS, shapePaint, shapePaintOp, wellPick, type ShapePaint } from './shape-model.ts';
+import {
+  dashChange, geometryOp, geometryRows, LINE_CAPS, shapePaint, shapePaintOp, wellPick, type ShapePaint,
+} from './shape-model.ts';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const CUSTOM = 'custom';
@@ -21,6 +23,7 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         <span className="insp-object-id" title={o.id}>{describeCanvasObject(o.id)}</span>
         <span className="insp-tag">{svg.kind}</span>
       </div>
+      <GeometrySection o={o} svg={svg} />
       <Section title="Paint">
         <PaintRow label="Fill" id="fill" value={p.fill} onChange={(fill) => set({ fill })} />
         <PaintRow label="Stroke" id="stroke" value={p.stroke} onChange={(stroke) => set({ stroke })} />
@@ -44,6 +47,26 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         <Hint>A colour is written as the attribute; a theme token as inline style, so it follows the theme and dark passages.</Hint>
       </Section>
     </div>
+  );
+}
+
+/** Position and size rows for the part's kind; a path or group moves by its leading translate. */
+function GeometrySection({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
+  const g = geometryRows(svg);
+  const [rev, reset] = useReducer((n: number) => n + 1, 0);
+  if (g.rows.length === 0) return null;
+  const commit = (attr: string, v: number) => { const op = geometryOp(o.id, svg, attr, v); if (op) applyEdit(op); else reset(); };
+  return (
+    <Section title="Geometry">
+      {g.rows.map((r) => (
+        <Row key={r.attr} label={r.label} disabled={g.disabled}>
+          {typeof r.value === 'number'
+            ? <NumberField key={rev} label="px" value={r.value} id={`geometry.${r.attr}`} onCommit={(v) => commit(r.attr, v)} />
+            : <span className="insp-unit">{r.value}</span>}
+        </Row>
+      ))}
+      {g.hint && <Hint>{g.hint}</Hint>}
+    </Section>
   );
 }
 
