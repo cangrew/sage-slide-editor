@@ -5,7 +5,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
-import { removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
+import { removeCue, retime, setDur, setOpt, swapEffect } from '@sage/app-core/cues-model';
 
 const sent = vi.hoisted(() => [] as unknown[]);
 vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => ({}) }));
@@ -19,6 +19,8 @@ const helper = cues.find((c) => c.method === 'B.lib.tools.tool')!;
 const out = cues.find((c) => c.method === 'out' && c.origin === 'js')!;
 const eyeT = 'cue-t.tools.rr.in.#c5-eye.0';
 const eyeDur = 'cue-dur.tools.rr.in.#c5-eye.0';
+const eyeOpt = (name: string) => `cue-opt-${name}.tools.rr.in.#c5-eye.0`;
+const as = (cue: Cue, method: string, editable: string[]): Cue => ({ ...cue, method, key: { ...cue.key!, method }, editable, opts: {} });
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
@@ -99,6 +101,55 @@ describe('CueRow', () => {
     const html = renderToStaticMarkup(CueRow({ cue: build }));
     // Assert
     expect(html).not.toMatch(/<input|<select|aria-label="Delete"/);
+  });
+});
+
+describe('CueRow options popover', () => {
+  type Commit = (text: string) => boolean;
+  const commitOf = (cue: Cue, id: string) => withProp(cue, 'id', id).props.onCommit as Commit;
+
+  it('lists the option fields with their values and the defaults as placeholders', () => {
+    // Act
+    const y = withProp(eye, 'id', eyeOpt('y')).props;
+    const x = withProp(eye, 'id', eyeOpt('x')).props;
+    // Assert
+    expect(tree(eye).filter((e) => typeof e.props.id === 'string' && e.props.id.startsWith('cue-opt-')).map((e) => e.props.name))
+      .toStrictEqual(['y', 'x', 'scale', 'blur', 'stagger', 'ease', 'op']);
+    expect([y.value, y.placeholder, y.disabled]).toStrictEqual([14, 40, false]);
+    expect([x.value, x.placeholder]).toStrictEqual([undefined, 0]);
+  });
+
+  it('sets y and clears it to null through setOpt', () => {
+    // Act
+    const accepted = [commitOf(eye, eyeOpt('y'))('20'), commitOf(eye, eyeOpt('y'))('')];
+    // Assert
+    expect(accepted).toStrictEqual([true, true]);
+    expect(sent).toStrictEqual([setOpt(eye, 'y', 20), setOpt(eye, 'y', null)].map((op) => ({ type: 'edit.apply', op })));
+  });
+
+  it('adds an absent key, keeps ease as text and rejects text that is not a number', () => {
+    // Act
+    const accepted = [commitOf(eye, eyeOpt('x'))('-5'), commitOf(eye, eyeOpt('ease'))('in'), commitOf(eye, eyeOpt('blur'))('abc')];
+    // Assert
+    expect(accepted).toStrictEqual([true, true, false]);
+    expect(sent).toStrictEqual([setOpt(eye, 'x', -5), setOpt(eye, 'ease', 'in')].map((op) => ({ type: 'edit.apply', op })));
+  });
+
+  it('disables a key the row cannot edit', () => {
+    // Arrange: count's format default is not a literal, so the sidecar never lists it as editable.
+    const count = as(eye, 'count', ['t', 'dur', 'from']);
+    // Act
+    const field = (name: string) => withProp(count, 'id', `cue-opt-${name}.tools.rr.count.#c5-eye.0`).props;
+    // Assert
+    expect([field('from').disabled, field('format').disabled]).toStrictEqual([false, true]);
+  });
+
+  it('gives hide no popover and show one with op', () => {
+    // Act
+    const hasPopover = (cue: Cue) => tree(cue).some((e) => e.props.className === 'cue-opts');
+    // Assert: show has an options slot (op) since E1.3, so hide is the method with none.
+    expect(hasPopover(as(eye, 'hide', ['t', 'method']))).toBe(false);
+    expect(hasPopover(as(eye, 'show', ['t', 'method', 'op']))).toBe(true);
   });
 });
 
