@@ -1,0 +1,95 @@
+// The diagram feature: its commands register, and its menu items are enabled by the selection
+// and the entered drawing (the scope).
+import { describe, expect, it, vi } from 'vitest';
+import type { MenuItemConstructorOptions } from 'electron';
+
+vi.mock('electron', () => ({ Menu: {} }));
+
+const { commandSchema } = await import('../src/shared/commands.ts');
+const { initialState } = await import('../src/shared/state.ts');
+type AppState = typeof initialState;
+const { CommandRegistry } = await import('../src/main/commands.ts');
+const { installDiagram } = await import('../src/main/diagram/install.ts');
+const { diagramMenu, DIAGRAM_MENU_LABELS } = await import('../src/main/diagram/menu.ts');
+const { menuTemplate } = await import('../src/main/menu.ts');
+
+const { diagramMenuKey } = await import('../src/main/diagram/menu.ts');
+
+const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} };
+const SELECTED = { id: 'dia', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false };
+const withEditing = (p: Partial<AppState['editing']>): AppState => ({ ...initialState, editing: { ...initialState.editing, canEdit: true, ...p } });
+const enabled = (s: AppState) => (diagramMenu(host, s).edit ?? []).slice(0, 2).map((i) => i.enabled); // Enter, Leave
+
+describe('diagram commands', () => {
+  it.each([{ type: 'diagram.enterDrawing' }, { type: 'diagram.leaveDrawing' }])('accepts $type', (cmd) => {
+    // Act
+    const parsed = commandSchema.safeParse(cmd);
+    // Assert
+    expect(parsed.success).toBe(true);
+  });
+
+  it('registers a handler for each command, which asks the editing controller', async () => {
+    // Arrange
+    const commands = new CommandRegistry();
+    const asked: string[] = [];
+    const editing = { enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); } };
+    // Act
+    installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
+    // Assert
+    expect(commands.has('diagram.enterDrawing')).toBe(true);
+    expect(commands.has('diagram.leaveDrawing')).toBe(true);
+    await expect(commands.dispatch({ type: 'diagram.enterDrawing' })).resolves.toBeUndefined();
+    await expect(commands.dispatch({ type: 'diagram.leaveDrawing' })).resolves.toBeUndefined();
+    expect(asked).toEqual(['enter', 'leave']);
+  });
+});
+
+describe('diagram menu', () => {
+  it('adds Enter Drawing and Leave Drawing to Edit, disabled, with no bare accelerator', () => {
+    // Act
+    const items = diagramMenu(host, initialState).edit ?? [];
+    // Assert
+    expect(items.map((i) => i.label)).toEqual([...DIAGRAM_MENU_LABELS]);
+    for (const i of items) {
+      expect(i.enabled).toBe(false);
+      expect(i.accelerator).toBeUndefined();
+    }
+  });
+
+  it('enables Enter Drawing for a selection outside any drawing', () => {
+    // Act
+    const state = withEditing({ selection: SELECTED });
+    // Assert
+    expect(enabled(state)).toEqual([true, false]);
+  });
+
+  it('enables Leave Drawing, not Enter Drawing, inside a drawing', () => {
+    // Act
+    const state = withEditing({ selection: { ...SELECTED, id: 'dia>svg>rect' }, scope: 'dia>svg' });
+    // Assert
+    expect(enabled(state)).toEqual([false, true]);
+  });
+
+  it('disables both without editing, without a selection, or while text is edited', () => {
+    // Assert
+    expect(enabled({ ...initialState, editing: { ...initialState.editing, selection: SELECTED, scope: 'dia>svg' } })).toEqual([false, false]);
+    expect(enabled(withEditing({}))).toEqual([false, false]);
+    expect(enabled(withEditing({ selection: SELECTED, textEditing: 'dia' }))).toEqual([false, false]);
+  });
+
+  it('rebuilds the menu when the scope or the selection changes', () => {
+    // Act
+    const none = diagramMenuKey(withEditing({}));
+    // Assert
+    expect(diagramMenuKey(withEditing({ selection: SELECTED }))).not.toEqual(none);
+    expect(diagramMenuKey(withEditing({ selection: SELECTED, scope: 'dia>svg' }))).not.toEqual(diagramMenuKey(withEditing({ selection: SELECTED })));
+  });
+
+  it('merges the items into the application Edit menu', () => {
+    // Act
+    const edit = menuTemplate(host, initialState).find((m) => m.label === '&Edit');
+    const labels = (edit?.submenu as MenuItemConstructorOptions[]).map((i) => i.label);
+    // Assert
+    expect(labels).toEqual(expect.arrayContaining([...DIAGRAM_MENU_LABELS]));
+  });
+});

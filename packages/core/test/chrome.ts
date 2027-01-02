@@ -51,6 +51,11 @@ export async function browserLayout(indexHtml: string): Promise<{ cplist: string
   return { cplist: pre('cplist'), layout: JSON.parse(pre('layout')) };
 }
 
+/** The DOM of a page after its scripts ran, as serialized by `--dump-dom`. */
+export async function dumpDom(indexHtml: string): Promise<string> {
+  return (await chrome(['--dump-dom', pathToFileURL(indexHtml).href])).stdout;
+}
+
 /** One 1920x1080 frame at time t. */
 export async function shoot(indexHtml: string, t: number, out: string): Promise<Buffer> {
   await chrome([`--screenshot=${out}`, '--window-size=1920,1080', '--hide-scrollbars', pathToFileURL(indexHtml).href + `?t=${t}&capture`]);
