@@ -51,6 +51,8 @@ describe('talk.edit on a temp copy', () => {
     { name: 'setAttr (an SVG element without an id)', p: { op: 'setAttr', args: { id: 'need1>svg>rect:2', name: 'fill', value: '#ffd60a' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="14" y="6" width="78" height="64" rx="8" fill="#ffd60a" stroke="#1d1d1f" stroke-width="3"/>'),
       assigned: 'need1-rect' },
+    { name: 'insertSvgElement', p: { op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'need1-box', x: 10, y: 12, width: 40, height: 30, fill: '#ffd60a' }, index: 0 } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<svg viewBox="0 0 160 110"><rect id="need1-box" x="10" y="12" width="40" height="30" fill="#ffd60a"/><rect x="34"') },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },
@@ -123,6 +125,9 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    // #wsvg lives in layers.html, not in the scene of #need1: the new id must be unique across the talk
+    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'wsvg' } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'duplicate-id' } });
+    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'script' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-tag' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {

@@ -10,11 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
+  EditError, applyPatches, assignId, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -117,6 +117,14 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
 }
 
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?: Applied['stretch']; assigned?: string } {
   try {
@@ -130,6 +138,7 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       }
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
+      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);
