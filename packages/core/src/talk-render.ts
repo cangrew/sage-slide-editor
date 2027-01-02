@@ -7,10 +7,13 @@
 //                           rule overrides `[data-a] { opacity: 0 }`.
 //   connector-stale (warning) a connector path's d no longer meets its elements: it differs
 //                           from the route SageCanvas.wires.routeOf draws for it now (an element
-//                           was moved or resized by hand). Checked per chapter, at the first of its
-//                           holds where no animation drives a transform on the path or an ancestor
-//                           (routeOf measures elements at rest, the path's layer as drawn), with
-//                           canvas.js from the engine folder; skipped when it is missing.
+//                           was moved or resized by hand). d is compared token by token, so it must
+//                           use absolute M, L and C commands, as routeOf writes it. Each connector is
+//                           judged once, at the first hold of the chapter whose scene holds it (the
+//                           layers file's with the first chapter), with every transform animation
+//                           under the stage cancelled so all of it is at rest. Uses canvas.js from
+//                           the engine folder; skipped when it is missing.
+//   connector-check-skipped (warning) canvas.js threw, or the page took window.SageCanvas first.
 //
 // At each hold the page is seeked (@sage/render), every `[data-a]` element under the stage
 // whose effective opacity (own times every ancestor's) exceeds 0.05, that is displayed and
@@ -23,7 +26,7 @@ import path from 'node:path';
 import { compileTalk, defaultEngineDir } from './compile.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { sceneElements } from './html.ts';
-import type { LoadedTalk } from './load.ts';
+import type { LoadedTalk, SourceFile } from './load.ts';
 import { publishTalk } from './publish.ts';
 import { recordTalk, type Recording } from './record.ts';
 
@@ -116,12 +119,22 @@ export const STALE_TOLERANCE = 0.5;
 
 export interface StaleWire { key: string; id: string | null; d: string; route: string; isStale: boolean }
 
+/** The longest d or route a connector-stale message quotes. */
+export const WIRE_TEXT_MAX = 120;
+
+/** d or a route for a one-line message: whitespace collapsed, cut to WIRE_TEXT_MAX with an ellipsis. */
+export function wireText(s: string): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > WIRE_TEXT_MAX ? `${t.slice(0, WIRE_TEXT_MAX - 1)}\u2026` : t;
+}
+
 /**
- * Runs in the page (with SageCanvas loaded): rendered connectors under the stage that can be measured now
- * (no animation with a transform keyframe on the path or an ancestor below the stage, as canvas.js's
- * drivesTransform), each with its d, its route and whether they differ.
+ * Runs in the page (with SageCanvas loaded): cancels every animation under the stage with a transform
+ * keyframe (the next seek revives it), so the connectors and their elements are at rest, then returns the
+ * rendered connectors inside one of the root ids (all of them for null), each with its d, its route and
+ * whether they differ.
  */
-function staleWires(tolerance: number): StaleWire[] {
+function staleWires({ tolerance, roots }: { tolerance: number; roots: string[] | null }): StaleWire[] {
   const stage = document.querySelector('.stage');
   const wires = (window as unknown as { SageCanvas?: { wires: { routeOf(p: SVGPathElement): string | null } } }).SageCanvas?.wires;
   if (!stage || !wires) return [];
@@ -139,14 +152,15 @@ function staleWires(tolerance: number): StaleWire[] {
     }
     return ['', ...parts].join('/');
   };
-  const drivesTransform = (n: Element) => n.getAnimations().some((a) => (a.effect as KeyframeEffect | null)?.getKeyframes().some((k) => 'transform' in k));
-  const animated = (el: Element) => {
-    for (let e: Element | null = el; e && e !== stage; e = e.parentElement) if (drivesTransform(e)) return true;
+  for (const a of stage.getAnimations({ subtree: true })) if ((a.effect as KeyframeEffect | null)?.getKeyframes().some((k) => 'transform' in k)) a.cancel();
+  const inRoots = (el: Element) => {
+    if (roots === null) return true;
+    for (let e: Element | null = el; e && e !== stage; e = e.parentElement) if (roots.includes(e.id)) return true;
     return false;
   };
   const out: StaleWire[] = [];
   for (const p of stage.querySelectorAll<SVGPathElement>('path[data-from], path[data-to]')) {
-    if (animated(p)) continue;
+    if (!inRoots(p)) continue;
     const route = wires.routeOf(p), d = p.getAttribute('d') ?? '';
     if (route !== null) out.push({ key: key(p), id: p.id || null, d, route, isStale: !same(d, route) });
   }
@@ -159,22 +173,45 @@ export function canvasSource(engineDir: string = defaultEngineDir()): string | n
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
 }
 
+/** Loads canvas.js into the film; why the connector check cannot run, or null when SageCanvas.wires is ready. */
+async function loadCanvas(film: FrameProbe, canvas: string): Promise<string | null> {
+  try {
+    const ok = await film.evaluate((src) => {
+      (0, eval)(src);
+      return typeof (window as unknown as { SageCanvas?: { wires?: { routeOf?: unknown } } }).SageCanvas?.wires?.routeOf === 'function';
+    }, canvas);
+    return ok ? null : 'the page already defines window.SageCanvas (an element id or a lib), so canvas.js did not load';
+  } catch (e) {
+    return `canvas.js threw in the browser: ${String(e instanceof Error ? e.message : e).split('\n')[0]}`;
+  }
+}
+
+/** The ids of a scene file's top-level elements. */
+const rootIds = (f: SourceFile | null): string[] => (f ? sceneElements(f.text).flatMap((e) => (e.parent === -1 && e.id ? [e.id] : [])) : []);
+
 /**
- * The connector-stale check: loads canvas.js into the film, then walks each chapter's holds and judges every
- * connector at the first of them where it can be measured. One warning per connector.
+ * The connector-stale check: loads canvas.js into the film, then judges each chapter's connectors at its
+ * first hold (the layers file's with the first chapter's), and any left over (under a root without an id)
+ * at the first hold. One warning per connector.
  */
 export async function connectorStale(talk: LoadedTalk, film: FrameProbe, canvas: string): Promise<Diagnostic[]> {
-  await film.evaluate((src) => { if (!('SageCanvas' in window)) (0, eval)(src); }, canvas);
+  const skipped = await loadCanvas(film, canvas);
+  if (skipped !== null) return [diag('connector-check-skipped', 'warning', `connectors were not checked: ${skipped}`)];
   const where = idLocations(talk), seen = new Set<string>(), D: Diagnostic[] = [];
   const holds = film.holds();
-  for (const c of talk.spine?.chapters ?? []) for (const h of holds.filter((x) => x.id?.startsWith(`${c.id}.`))) {
-    await film.seek(h.at);
-    for (const w of await film.evaluate(staleWires, STALE_TOLERANCE)) {
+  const passes = [
+    ...talk.chapters.map((c, i) => ({ hold: holds.find((x) => x.id?.startsWith(`${c.id}.`)), roots: [...(i === 0 ? rootIds(talk.layers) : []), ...rootIds(c.scene)] })),
+    { hold: holds[0], roots: null },
+  ];
+  for (const { hold, roots } of passes) {
+    if (!hold) continue;
+    await film.seek(hold.at);
+    for (const w of await film.evaluate(staleWires, { tolerance: STALE_TOLERANCE, roots })) {
       if (seen.has(w.key)) continue;
       seen.add(w.key);
       if (!w.isStale) continue;
       const name = w.id ? `#${w.id}` : `the connector at ${w.key || '(stage)'}`;
-      D.push(diag('connector-stale', 'warning', `${name} no longer meets its elements: d is "${w.d}", its route is "${w.route}"`, { ...(w.id ? where.get(w.id) ?? {} : {}), beat: h.id }));
+      D.push(diag('connector-stale', 'warning', `${name} no longer meets its elements: d is "${wireText(w.d)}", its route is "${wireText(w.route)}"`, { ...(w.id ? where.get(w.id) ?? {} : {}), ...(roots && hold.id ? { beat: hold.id } : {}) }));
     }
   }
   return D;
