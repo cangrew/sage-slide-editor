@@ -317,8 +317,8 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 - `claude.turn` reports what one turn wrote in the talk: the talk-relative `files` the
   `inverse` restores (apply it with `talk.revert`), the `beats` (`chapter.beat`) and `elements`
   it changed (`made` is the element's `data-made`), and the files left out of the inverse with
-  a reason. Not sent yet: the sidecar starts emitting it with turn recording, and the chat
-  ignores it until the review card handles it.
+  a reason. The chat keeps the turn for review, and the Linux review card shows it with
+  Accept, Revert and per-file Revert.
 - `claude.tool` is sent when a call starts (`running`) and again when it ends, with the same
   `id`. `name` drops the app server prefix (`talk_frame`). `path` is talk-relative, for file
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`

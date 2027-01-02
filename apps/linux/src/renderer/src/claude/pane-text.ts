@@ -94,6 +94,7 @@ const counted = (n: number, word: string): string => `${n} ${word}${n === 1 ? ''
 export function turnSummary(t: LastTurnView): string {
   const parts = [[t.beats.length, 'beat'], [t.elements.length, 'element']] as const;
   const detail = parts.filter(([n]) => n > 0).map(([n, w]) => counted(n, w));
+  if (t.files.length === 0) return `Nothing Claude changed can be reverted${detail.length > 0 ? ` (${detail.join(', ')})` : ''}.`;
   return `Claude changed ${counted(t.files.length, 'file')}${detail.length > 0 ? `: ${detail.join(', ')}` : ''}.`;
 }
 
@@ -121,3 +122,19 @@ export function turnFileNote(state: TurnFileState): string | undefined {
     case 'changed': return undefined;
   }
 }
+
+/** The button of a file row: Revert, Retry after a conflict, none once reverted. */
+export function turnFileAction(state: TurnFileState): 'Revert' | 'Retry' | undefined {
+  switch (state) {
+    case 'changed': return 'Revert';
+    case 'conflict': return 'Retry';
+    case 'reverted': return undefined;
+  }
+}
+
+/** Whether the card's Revert has a file left to restore. */
+export const canRevertTurn = (t: LastTurnView): boolean => t.files.some((f) => !t.reverted.includes(f));
+
+/** An element row's label: its id (`made` is its data-made, 'app' or 'claude', not a name). */
+export const turnElementLabel = (e: LastTurnView['elements'][number]): string =>
+  (e.made === 'claude' ? `${e.id} (made by Claude)` : e.id);

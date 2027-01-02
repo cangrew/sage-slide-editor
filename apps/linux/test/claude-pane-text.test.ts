@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   capitalized, EXCLUDED_REASON_TEXT, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
-  turnFileNote, turnFileState, turnSummary,
+  canRevertTurn, turnElementLabel, turnFileAction, turnFileNote, turnFileState, turnSummary,
 } from '../src/renderer/src/claude/pane-text.ts';
 import { allFiles, materialRows } from '../src/renderer/src/claude/material-tree.ts';
 import { entryKey } from '../src/renderer/src/claude/drag.ts';
@@ -160,5 +160,32 @@ describe('turn review', () => {
     // Assert
     expect(states).toEqual(['reverted', 'conflict', 'changed']);
     expect(states.map(turnFileNote)).toEqual(['Reverted', 'Changed since the turn, so it was not reverted', undefined]);
+  });
+
+  test('a conflict file can be retried, a changed one reverted and a reverted one has no button', () => {
+    expect((['changed', 'conflict', 'reverted'] as const).map(turnFileAction)).toEqual(['Revert', 'Retry', undefined]);
+  });
+
+  test('elements are labelled by id, with a note when Claude made them', () => {
+    // Arrange
+    const elements = [{ id: 'c5-eye', beat: 'tools.rr', made: 'claude' }, { id: 'tin', made: 'app' }, { id: 'x' }];
+
+    // Act
+    const labels = elements.map(turnElementLabel);
+
+    // Assert
+    expect(labels).toEqual(['c5-eye (made by Claude)', 'tin', 'x']);
+  });
+
+  test('the card offers Revert only while a file is left to revert', () => {
+    expect(canRevertTurn(turn())).toBe(true);
+    expect(canRevertTurn(turn({ reverted: ['talk.json'], conflicts: ['scenes/a.html'] }))).toBe(true);
+    expect(canRevertTurn(turn({ reverted: ['talk.json', 'scenes/a.html'] }))).toBe(false);
+    expect(canRevertTurn(turn({ files: [], excluded: [{ file: 'new.html', reason: 'created' }] }))).toBe(false);
+  });
+
+  test('a turn with no revertable files says so', () => {
+    expect(turnSummary(turn({ files: [] }))).toBe('Nothing Claude changed can be reverted (1 beat, 3 elements).');
+    expect(turnSummary(turn({ files: [], beats: [], elements: [] }))).toBe('Nothing Claude changed can be reverted.');
   });
 });

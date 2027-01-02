@@ -30,7 +30,7 @@ export function ClaudePane() {
       onDrop={onDrop}>
       <Header c={c} />
       <TranscriptView c={c} />
-      {review && <TurnReview t={review} holds={doc.holds} />}
+      {review && <TurnReview t={review} holds={doc.holds} busy={c.phase === 'running' || c.phase === 'starting'} />}
       <ClaudeFooter c={c} />
       {c.attachments.length > 0 && <Chips attachments={c.attachments} />}
       <Prompt c={c} />
