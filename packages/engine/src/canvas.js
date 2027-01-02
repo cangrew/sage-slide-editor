@@ -14,8 +14,10 @@
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
-//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
-//    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
+//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, locked, editable, html,
+//    src, rect, text}             text: {bold, italic, underline, color, align, family} (computed)
+//                                 locked: it or an ancestor has data-locked (clicks, the marquee
+//                                 and selectAll pass over it; it does not move; the host selects it)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -332,11 +334,11 @@
         !el.closest('#slideno') && !this.isBackground(el) && this.visible(el));
     },
     /**
-     * Any object outside an SVG drawing moves, except inline markup inside a line of text. One
-     * in the page flow moves by a relative offset.
+     * Any object outside an SVG drawing moves, except inline markup inside a line of text and
+     * anything locked. One in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement || this.locked(el)) return false;
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
     },
@@ -459,11 +461,17 @@
 
     el(id) { return this.resolve(id); },
 
+    /** True when `el` or an ancestor below the stage carries data-locked (the Layers panel's lock). */
+    locked(el) {
+      const l = el?.closest?.('[data-locked]');
+      return !!l && l !== this.stage && this.stage.contains(l);
+    },
+
     /**
      * True when clicks, the marquee and selectAll pass over the element (the host can still
-     * select it). Nothing is blocked yet: locking (D6.6) and hiding (D6.8) fill this in.
+     * select it): it is locked. Hiding (D6.8) adds to this.
      */
-    hitBlocked(el) { return false; },
+    hitBlocked(el) { return this.locked(el); },
 
     /** True when `el` or any ancestor below the stage is hit-blocked (a locked group blocks its children). */
     blockedAt(el) {
@@ -503,7 +511,7 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), locked: this.locked(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
       };

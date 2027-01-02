@@ -260,7 +260,7 @@ describe('selection, move and resize', () => {
     await p.mouse.click(pt.x, pt.y);
     const [m, ...rest] = await msgs(p);
     expect(rest).toEqual([]);
-    expect(sel(m)).toEqual({ type: 'select', id: 'a', tag: 'div', left: 100, top: 100, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null });
+    expect(sel(m)).toEqual({ type: 'select', id: 'a', tag: 'div', left: 100, top: 100, width: 200, height: 100, fontSize: 16, movable: true, locked: false, editable: false, html: null, src: null });
     expect(m!.rect).toEqual({ x: pt.x - 50, y: pt.y - 50, w: 200, h: 100 }); // client px (scale 1)
     expect(await p.evaluate(() => (window as any).__clicks)).toBe(0);
     const empty = await at(p, 50, 1000);
@@ -425,7 +425,7 @@ describe('selection, move and resize', () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await drag(p, await at(p, 1410, 305), 50, 50);
     const m = await msgs(p);
-    expect(m.map(sel)).toEqual([{ type: 'select', id: 'inner', tag: 'span', left: 0, top: 0, width: expect.any(Number), height: expect.any(Number), fontSize: 16, movable: false, editable: true, html: 'static child', src: null }]);
+    expect(m.map(sel)).toEqual([{ type: 'select', id: 'inner', tag: 'span', left: 0, top: 0, width: expect.any(Number), height: expect.any(Number), fontSize: 16, movable: false, locked: false, editable: true, html: 'static child', src: null }]);
     expect(m[0]!.text).toEqual({ bold: false, italic: false, underline: false, color: expect.stringMatching(/^#[0-9a-f]{6}$/), align: expect.any(String), family: expect.any(String) });
     const pt = await at(p, 150, 150);
     await p.mouse.click(pt.x, pt.y);
@@ -1154,4 +1154,78 @@ describe('marquee and selectAll (opts.build)', () => {
     expect(await C(p, 'selectAll')).toBeNull();
     await p.close();
   });
+});
+
+describe('locked objects (data-locked)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const ids = (m: Msg | undefined) => m && { type: m.type, id: m.id, ids: m.ids };
+  const lock = (p: Page, id: string) => p.evaluate((id) => document.getElementById(id)!.setAttribute('data-locked', ''), id);
+
+  it('a click falls through a locked object to the one beneath it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const top = document.createElement('div');
+      top.id = 'lid';
+      top.setAttribute('data-locked', '');
+      top.style.cssText = 'position:absolute;left:100px;top:100px;width:200px;height:100px;background:#999';
+      document.getElementById('s1')!.appendChild(top);
+    });
+    expect(await hit(p, 150, 150)).toBe('a');
+    const c = await at(p, 150, 150);
+    await p.mouse.click(c.x, c.y);
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'a', ids: ['a'] }]);
+    await p.close();
+  });
+
+  it('the host can still select a locked object, and info reports it locked and not movable', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await lock(p, 'a');
+    const m = await C(p, 'select', 'a');
+    expect(m).toMatchObject({ type: 'select', id: 'a', locked: true, movable: false });
+    expect(await C(p, 'info', 'b')).toMatchObject({ id: 'b', locked: false, movable: true });
+    await p.close();
+  });
+
+  it('a locked object does not drag or nudge, and shows no handles', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await lock(p, 'a');
+    await C(p, 'select', 'a');
+    await msgs(p);
+    await drag(p, await at(p, 150, 150), 100, 50);
+    await p.keyboard.press('ArrowRight');
+    await p.waitForTimeout(120);
+    expect((await msgs(p)).filter((m) => m.type === 'move' || m.type === 'resize')).toEqual([]);
+    expect(await style(p, 'a')).toMatchObject({ left: '100px', top: '100px' });
+    await p.close();
+  });
+
+  it('the marquee and selectAll skip a locked object and everything inside a locked group', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
+    await lock(p, 'a');
+    await lock(p, 'card');
+    await marquee(p, 50, 50, 950, 650);
+    expect((await msgs(p)).map(ids).at(-1)).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    const all = (await C(p, 'selectAll')).ids;
+    for (const id of ['a', 'card', 'ttl']) expect(all).not.toContain(id);
+    await p.close();
+  });
+
+  it('gates hitBlocked on data-locked, on the element or an ancestor', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
+    await lock(p, 'card');
+    const gate = await p.evaluate(() => {
+      const S = (window as any).SageCanvas, el = (id: string) => document.getElementById(id);
+      return [S.hitBlocked(el('card')), S.locked(el('ttl')), S.hitBlocked(el('b')), S.locked(el('b'))];
+    });
+    expect(gate).toEqual([true, true, false, false]);
+    expect(await C(p, 'info', 'ttl')).toMatchObject({ locked: true, movable: false });
+    await p.close();
+  });
+
+  async function marquee(p: Page, x0: number, y0: number, x1: number, y1: number) {
+    const a = await at(p, x0, y0), b = await at(p, x1, y1);
+    await drag(p, a, b.x - a.x, b.y - a.y);
+  }
 });

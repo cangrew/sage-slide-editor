@@ -137,6 +137,10 @@ describe('canvas messages', () => {
     const select = { kind: 'canvas', type: 'select', id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null };
     expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100 }) });
     expect(parseCanvasMessage({ type: 'select', id: null })).toStrictEqual({ type: 'select' });
+    expect(parseCanvasMessage({ ...select, movable: false, locked: true })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, movable: false, locked: true }),
+    });
+    expect(parseCanvasMessage({ ...select, locked: 'yes' })).toBeUndefined();
     expect(parseCanvasMessage({ ...select, tag: undefined })).toBeUndefined();
     const withSrc = parseCanvasMessage({ ...select, html: 'Hi', src: 'a.png' });
     expect(withSrc).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, html: 'Hi', src: 'a.png' }) });
