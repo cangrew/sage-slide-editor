@@ -13,6 +13,8 @@ export interface MotionState {
   generation: number;
   /** Why the last fetch failed (its rows are not kept, so no stale row locks a control). */
   error: string | null;
+  /** An edit was applied after these rows were fetched: they may miss its changes until the refetch lands. */
+  stale: boolean;
 }
 
-export const initialMotion: MotionState = { cues: [], files: {}, generation: 0, error: null };
+export const initialMotion: MotionState = { cues: [], files: {}, generation: 0, error: null, stale: false };

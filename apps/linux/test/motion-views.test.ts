@@ -94,6 +94,19 @@ describe('CueRow', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('disables Move to Builds with the blocker as its title, and enables it with none', () => {
+    // Arrange
+    const reason = "a later out on #c5-eye in this beat would run before the build (B.out('#c5-eye', 3))";
+    const button = (html: string) => html.match(/<button[^>]*class="small cue-to-build"[^>]*>/)![0];
+    // Act
+    const blocked = button(renderToStaticMarkup(CueRow({ cue: eye, moveBlocker: reason })));
+    const open = button(renderToStaticMarkup(CueRow({ cue: eye, moveBlocker: null })));
+    // Assert
+    expect(blocked).toContain('disabled=""');
+    expect(blocked).toContain(`title="${reason.replace(/'/g, '&#x27;')}"`);
+    expect(open).not.toContain('disabled');
+  });
+
   it('shows a build row read only, with no delete', () => {
     // Arrange
     const build: Cue = { ...eye, origin: 'build', build: 0, key: undefined, file: undefined, range: undefined, editable: [] };
@@ -126,6 +139,13 @@ describe('AnimationPane JS rows', () => {
     expect(html).not.toMatch(/cue-locked/);
     expect(html).toContain('data-id="animations.build:tools.rr:0"');
     expect(html.match(/<ol class="anim-rows">/g)).toHaveLength(1);
+  });
+
+  it('passes the pane\'s move blocker to each literal row', () => {
+    // Act
+    const html = pane('beat');
+    // Assert: tools.rr's recorded rows have later helper calls with computed targets, so none can move.
+    expect(html).toMatch(/<button[^>]*class="small cue-to-build"[^>]*disabled=""[^>]*title="a later B\.lib\.tools\.tool with a computed target/);
   });
 
   it('renders the selected element\'s literal row as CueRow in Element mode', () => {

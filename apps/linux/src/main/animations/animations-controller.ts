@@ -17,7 +17,7 @@ interface BuildsEdit { title: string; builds: unknown[]; sel: unknown }
 class RefusedError extends Error {}
 
 export function installAnimationEdits(app: App): void {
-  const run = serialized();
+  const run = editChain(app);
   const status = refusalStatus(app);
   const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
   // The sidecar rejects a setBuilds with an invalid step in it: only removing one still works.
@@ -30,6 +30,16 @@ export function installAnimationEdits(app: App): void {
     .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
     .on('anim.move', (m) => edit(m.ref, valid((b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) }))))
     .on('anim.set', (m) => edit(m.ref, valid((b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) }))));
+}
+
+type Runner = (task: () => Promise<void>) => Promise<void>;
+const chains = new WeakMap<App, Runner>();
+
+/** The app's one chain of builds edits, shared by anim.* and motion.toBuild/toScript (E6.2). */
+export function editChain(app: App): Runner {
+  const chain = chains.get(app) ?? serialized();
+  chains.set(app, chain);
+  return chain;
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
@@ -77,10 +87,10 @@ export function checkEditable(app: App): void {
   if (app.store.state.editing.busy) throw new RefusedError('Wait for the last edit to finish.');
 }
 
-/** The status line as this controller uses it: an accepted edit clears only its own refusal. */
+/** The status line as one controller uses it: an accepted edit clears only its own refusal. */
 interface RefusalStatus { refuse(message: string): void; accepted(): void }
 
-function refusalStatus(app: App): RefusalStatus {
+export function refusalStatus(app: App): RefusalStatus {
   let last: string | null = null;
   return {
     refuse: (message) => { last = message; app.store.patch('animations', { status: message }); },

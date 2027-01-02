@@ -9,7 +9,7 @@ import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { Command, CommandOf } from '../../../shared/commands.ts';
 import type { AnimationsState, PresetCardView } from '../../../shared/state/animations.ts';
-import { toBuildBlocker } from '../../../shared/commands/motion.ts';
+import { ROWS_STALE, toBuildBlocker } from '../../../shared/commands/motion.ts';
 
 export type PaneMode = 'beat' | 'element';
 export type RowIcon = PresetCategory | 'preset' | 'js' | 'unknown' | 'invalid';
@@ -168,11 +168,12 @@ export function rowActions(row: AnimationRow, { chapters, holds, start }: Action
 }
 
 /** Why a literal JS row's Move to Builds is disabled, or null (E6.2). */
-export function moveBlocker(cue: Cue, cues: readonly Cue[], chapters: readonly SpineChapter[] | null): string | null {
+export function moveBlocker(cue: Cue, motion: { cues: readonly Cue[]; stale?: boolean }, chapters: readonly SpineChapter[] | null): string | null {
+  if (motion.stale) return ROWS_STALE;
   const beat = chapters ? new SpineSnapshot(chapters).locate(cue.beat)?.beat : undefined;
   if (!beat) return `There is no beat ${cue.beat}.`;
   if (beat.malformedBuilds !== undefined) return `The builds of ${cue.beat} are not a list; fix talk.json first.`;
-  return toBuildBlocker(cue, cues, beat.builds ?? []);
+  return toBuildBlocker(cue, motion.cues, beat.builds ?? []);
 }
 
 const LOCK_REASONS: Readonly<Record<CueLock, string>> = {

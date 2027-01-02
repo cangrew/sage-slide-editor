@@ -17,6 +17,8 @@ export const motionCommands = [
 ] as const;
 
 export const INVALID_STEP = 'Remove the invalid build step first.';
+/** Move to Builds judges the later-site rule from the rows, so it waits while they predate an edit. */
+export const ROWS_STALE = 'Wait for the rows to reload.';
 
 /** A motion row as E6.1's conversion reads it. A row with no key or range counts as a later site. */
 function asRow(cue: Cue): CueRow {

@@ -43,7 +43,7 @@ export function AnimationPane({ renderJsCue = renderCueRow, initialMode = 'beat'
         : (
           <ol className="anim-rows">
             {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (isInlineCue(r)
-              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r, moveBlocker(r.cue, cues, chapters))}</li>
+              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r, moveBlocker(r.cue, s.motion, chapters))}</li>
               : <AnimationRow key={key} row={r} bar={bars.get(key)} canEdit={s.editing.canEdit}
                 actions={rowActions(r, { chapters, holds: s.document.holds, start: bars.get(key)?.start ?? r.start ?? 0 })} />))}
           </ol>

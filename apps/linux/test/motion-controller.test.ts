@@ -14,7 +14,8 @@ import { MotionController, installMotion } from '../src/main/motion/install.ts';
 import { CommandRegistry } from '../src/main/commands.ts';
 import type { App } from '../src/main/app.ts';
 import type { Cue } from '../src/shared/state/motion.ts';
-import { toBuildBlocker } from '../src/shared/commands/motion.ts';
+import { ROWS_STALE, toBuildBlocker } from '../src/shared/commands/motion.ts';
+import { moveBlocker } from '../src/renderer/src/animations/animations-view.ts';
 
 const TALK = resolve(import.meta.dirname, '../../../fixtures/issta26');
 const DIGEST = 'a'.repeat(64);
@@ -145,20 +146,27 @@ const LATER: Cue = {
 const STEP = { sel: '#c5-eye', effect: 'in', t: 1.2, start: 'beat', y: 20 };
 const LATER_REASON = "a later out on #c5-eye in this beat would run before the build (B.out('#c5-eye', 3))";
 
-/** An app with the motion feature installed over the given rows and tools.rr builds. */
-function convertApp(cues: readonly Cue[], builds: unknown[] = []) {
+/** An app with the motion feature installed over the given rows and tools.rr builds; talk.cues stays pending. */
+function convertApp(cues: readonly Cue[], builds: unknown[] = [], apply = vi.fn(async (_op: unknown) => ({ ok: true }))) {
   const store = new Store<AppState>(initialState);
   store.set('motion', { ...initialMotion, cues });
-  const apply = vi.fn(async (_op: unknown) => ({ ok: true }));
+  store.patch('editing', { canEdit: true });
+  let editsListener: (s: { applied: number }) => void = () => {};
+  const edits = { state: { applied: 0 }, subscribe: (l: typeof editsListener) => { editsListener = l; return () => {}; } };
+  const spine = { builds };
   const editing = {
-    editable: true, spineStale: false, apply,
-    currentSpine: { locate: (ref: string) => (ref === 'tools.rr' ? { beat: { builds } } : undefined) },
+    editable: true, spineStale: false, apply, edits,
+    currentSpine: { locate: (ref: string) => (ref === 'tools.rr' ? { beat: spine } : undefined) },
   };
+  const pending: Pending[] = [];
+  const client = { call: () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); }) };
   const app = {
-    store, commands: new CommandRegistry(), editing, talk: { addHooks: () => {} }, sidecar: { current: undefined },
+    store, commands: new CommandRegistry(), editing, talk: { addHooks: () => {} }, sidecar: { current: { client } },
   } as unknown as App;
   installMotion(app);
-  return { app, apply };
+  /** An edit, undo or redo was applied: its spine is the new builds, as EditingController reloads it. */
+  const applyEdit = (next: unknown[]) => { editsListener({ applied: ++edits.state.applied }); spine.builds = next; };
+  return { app, apply, pending, applyEdit };
 }
 
 describe('motion conversion commands', () => {
@@ -209,5 +217,52 @@ describe('motion conversion commands', () => {
     await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
     expect(app.store.state.animations.status).toBe('The builds of tools.rr are not a list; fix talk.json first.');
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('refuses Move to Builds after an applied edit until the rows reload', async () => {
+    // Arrange: Move into Beat Script appended B.in('#c5-eye') after the out; talk.cues has not answered.
+    const { app, apply, pending, applyEdit } = convertApp([LATER], [STEP]);
+    applyEdit([]);
+    // Act
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: LATER.key! });
+    // Assert
+    expect(apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe(ROWS_STALE);
+    const chapters = [{ id: 'tools', label: 'Tools', beats: [{ id: 'rr', label: 'RR', builds: [] }] }];
+    expect(moveBlocker(LATER, app.store.state.motion, chapters as never)).toBe(ROWS_STALE);
+    pending[0]!.resolve({ cues: [LATER, { ...EYE, range: [90, 120] }], digests: {} });
+    await settle();
+    expect(app.store.state.motion.stale).toBe(false);
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: LATER.key! });
+    expect(app.store.state.animations.status).toMatch(/a later in on #c5-eye/);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('runs conversions one after another, each on the builds the previous one wrote', async () => {
+    // Arrange: the first edit stays in flight (as while canvas text is being saved).
+    const B: Cue = { ...EYE, sel: '#b', targets: ['b'], key: { method: 'in', sel: '#b', nth: 0, text: "B.in('#b', 2)" }, range: [50, 55], opts: {}, t: 2 };
+    let finish: () => void = () => {};
+    const apply = vi.fn((_op: unknown) => new Promise<{ ok: boolean }>((r) => { finish = () => { applyEdit([STEP]); r({ ok: true }); }; }));
+    const { app, applyEdit } = convertApp([EYE, B], [], apply);
+    // Act
+    const first = app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    const second = app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: B.key! });
+    await settle();
+    // Assert
+    expect(apply).toHaveBeenCalledOnce();
+    finish();
+    await first;
+    await second;
+    // The second read the first's builds and rows: those rows are stale until talk.cues answers.
+    expect(apply).toHaveBeenCalledOnce();
+    expect(app.store.state.animations.status).toBe(ROWS_STALE);
+  });
+
+  it('keeps a status line message it did not set when a conversion is accepted', async () => {
+    const { app, apply } = convertApp([EYE]);
+    app.store.patch('animations', { status: 'Remove the invalid step first.' });
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    expect(apply).toHaveBeenCalledOnce();
+    expect(app.store.state.animations.status).toBe('Remove the invalid step first.');
   });
 });
