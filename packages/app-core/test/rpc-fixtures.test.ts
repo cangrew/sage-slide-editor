@@ -112,6 +112,19 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b' } })).toThrow();
   });
 
+  it('groupElements refuses what the sidecar checker refuses', () => {
+    const args = { ids: ['a'], id: 'g', box: { left: -5, top: -5, width: 10, height: 10 }, children: { a: { left: 0, top: 0 } } };
+    expect(editOpSchema.safeParse({ op: 'groupElements', args }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, ids: [] } }).success).toBe(false);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, width: -1 } } }).success).toBe(false);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, height: -1 } } }).success).toBe(false);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const children = JSON.parse(`{"${key}": {"left": 1, "top": 2}, "a": {"left": 0, "top": 0}}`);
+      expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, children } }).success).toBe(false);
+      expect(editOpSchema.safeParse({ op: 'ungroupElement', args: { id: 'g', children } }).success).toBe(false);
+    }
+  });
+
   it('text style keys round-trip the fixture', () => {
     const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-text.json') as { params: unknown }).params);
     const style = { color: '#ff2d78', textAlign: 'center', fontWeight: 700, fontStyle: 'italic', fontFamily: '"Inter Tight", sans-serif', textDecoration: null };

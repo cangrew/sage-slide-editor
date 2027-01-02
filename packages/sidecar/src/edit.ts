@@ -10,8 +10,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
-  setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
+  setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
@@ -39,6 +39,13 @@ function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   if (talk.layers) files.set(talk.layers.path, talk.layers);
   for (const c of [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])]) if (c.scene) files.set(c.scene.path, c.scene);
   return files;
+}
+
+/** Every element id across the talk's scene files, so a new id never collides with one in another scene. */
+export function takenIds(talk: LoadedTalk): Set<string> {
+  const taken = new Set<string>();
+  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
+  return taken;
 }
 
 /** The scene file that holds #id. */
@@ -96,9 +103,7 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
-  const taken = new Set<string>();
-  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
-  const r = assignId(scene, p.args.id, taken);
+  const r = assignId(scene, p.args.id, takenIds(talk));
   let op: Edit;
   switch (p.op) {
     case 'setText':
@@ -137,6 +142,8 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'groupElements': return groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk));
+      case 'ungroupElement': return ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args);
     }
   } catch (e) { return failed(e); }
 }
