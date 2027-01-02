@@ -1,9 +1,90 @@
 // Diagram editing: wires the feature into the app (its command handlers). The canvas enters and
-// leaves drawings itself; the editing controller asks it to for the Edit menu items.
+// leaves drawings itself; the editing controller asks it to for the Edit menu items. Insert Shape
+// in Drawing reads the entered drawing's insert context, takes a fresh id from talk.compose and
+// applies the shape template as one insertSvgElement (one undo step), then selects the new part.
+import { compose, type ComposeParams } from '@sage/app-core/build-protocol';
+import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import { shapeTemplate, type ShapeKind } from '@sage/app-core/svg-shapes';
+import type { AppState } from '../../shared/state.ts';
 import type { App } from '../app.ts';
+import { NOT_EDITABLE_STATUS, PLAYING_STATUS } from '../build/controller.ts';
+import type { DiagramInfo } from '../canvas/canvas-bridge.ts';
+import type { Store } from '../state/store.ts';
 
-export function installDiagram(app: Pick<App, 'commands' | 'editing'>): void {
+type ComposeKind = Extract<ComposeParams, { intent: 'id' }>['kind'];
+
+export const NO_SCOPE_STATUS = 'Enter a drawing (Edit > Enter Drawing) to insert a shape into it.';
+
+/** The id kind talk.compose names each shape by. */
+const COMPOSE_KINDS: Readonly<Record<ShapeKind, ComposeKind>> = {
+  rect: 'box', roundRect: 'box', ellipse: 'ellipse', line: 'arrow', arrow: 'arrow', text: 'text',
+};
+/** A new shape's size in stage px, and a new text's font size, converted to the drawing's units. */
+const SHAPE_PX = { width: 160, height: 100 };
+const TEXT_PX = 32;
+
+export interface ShapeInsertDeps {
+  store: Store<AppState>;
+  editable: () => boolean;
+  diagramInfo: () => Promise<DiagramInfo | null>;
+  freshId: (root: string, kind: ComposeKind) => Promise<string>;
+  apply: (op: EditOp) => Promise<EditResult | undefined>;
+  selectInScope: (id: string, scope: string, editText: boolean) => Promise<void>;
+}
+
+/** The selected part's paint, which a new shape copies (none for the drawing or a group). */
+function neighbourPaint(s: AppState) {
+  const svg = s.editing.selection?.svg;
+  return svg && svg.kind !== 'svg' && svg.kind !== 'g' ? svg.paint : undefined;
+}
+
+/** The insertSvgElement op for `kind` at the centre of the entered drawing. */
+function insertOp(kind: ShapeKind, info: DiagramInfo, id: string, s: AppState): EditOp {
+  const width = SHAPE_PX.width * info.scale, height = kind === 'line' || kind === 'arrow' ? 0 : SHAPE_PX.height * info.scale;
+  const box = { x: info.centre.x - width / 2, y: info.centre.y - height / 2, width, height };
+  const fontSize = Math.min(1000, Math.max(1, Math.round(TEXT_PX * info.scale)));
+  const t = shapeTemplate(kind, { id, box, paint: neighbourPaint(s), made: 'app', ...(kind === 'text' ? { fontSize } : {}) });
+  // core's insertSvgElement moves a var() paint to inline style itself
+  const attrs = { ...t.attrs, ...t.style };
+  return { op: 'insertSvgElement', args: { parent: info.parent, tag: t.tag, attrs, ...(t.text !== undefined ? { text: t.text } : {}) } };
+}
+
+/** Insert > Shape in Drawing; false (with the reason in the status line) when nothing was inserted. */
+export async function insertShape(d: ShapeInsertDeps, kind: ShapeKind): Promise<boolean> {
+  const refuse = (status: string) => { d.store.set('status', status); return false; };
+  if (d.store.state.playback.playing) return refuse(PLAYING_STATUS);
+  if (!d.editable()) return refuse(NOT_EDITABLE_STATUS);
+  const info = await d.diagramInfo();
+  if (!info) return refuse(NO_SCOPE_STATUS);
+  let op: EditOp, id: string;
+  try {
+    id = await d.freshId(info.scope.split('>')[0]!, COMPOSE_KINDS[kind]);
+    op = insertOp(kind, info, id, d.store.state);
+  } catch (e) {
+    d.store.set('error', `Could not insert the shape: ${(e as Error).message}`);
+    return false;
+  }
+  if (!(await d.apply(op))) return false;
+  await d.selectInScope(id, info.scope, kind === 'text');
+  return true;
+}
+
+export function installDiagram(app: Pick<App, 'commands' | 'editing' | 'store' | 'sidecar' | 'canvas'>): void {
+  const deps: ShapeInsertDeps = {
+    store: app.store,
+    editable: () => app.editing.editable,
+    diagramInfo: async () => (await app.canvas.overlay?.diagramInfo()) ?? null,
+    freshId: async (root, kind) => {
+      const client = app.sidecar.current?.client;
+      if (!client) throw new Error('the sidecar is not running');
+      const id = (await compose(client, { intent: 'id', root, kind })).ids[0];
+      return id ?? Promise.reject(new Error('talk.compose returned no id'));
+    },
+    apply: (op) => app.editing.apply(op),
+    selectInScope: (id, scope, editText) => app.editing.selectInScope(id, scope, editText),
+  };
   app.commands
     .on('diagram.enterDrawing', () => app.editing.enterDrawing())
-    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing());
+    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing())
+    .on('diagram.insertShape', async (m) => { await insertShape(deps, m.kind); });
 }

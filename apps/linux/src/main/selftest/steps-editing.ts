@@ -237,3 +237,41 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
     `edit: the canvas shows the original (headline '${String(title)}', #c1-eye left ${String(eyeLeft)}, authors unbolded ${String(authors)}, hold 1 at ${e.s.document.holds[0]?.at ?? 0})`);
   await shot(app, ctx, 'edit-undone.png');
 }
+
+/**
+ * Insert > Shape in Drawing on a temp copy: enter #need1's drawing, insert a rectangle, check the
+ * scene holds it (made by the app) and the reloaded canvas selects it in the drawing; then one
+ * Ctrl+Z leaves every source file byte-identical.
+ */
+export async function insertShapeStep(app: App, ctx: SelfTestContext, source: string): Promise<void> {
+  const { copy, remove } = tempCopy(source, 'insert-shape');
+  const e = new Editing(app);
+  try {
+    const start = sources(copy);
+    await app.openPath(copy);
+    if (!ctx.check(await waitFor(60, () => booted(app) && e.s.document.talk?.root === copy && !!app.editing.currentSpine), 'insert shape: temp copy opened')) return;
+    const hold = await e.firstHoldShowing('need1');
+    if (!ctx.check(!!hold, 'insert shape: a hold where #need1 shows')) return;
+    await goToHold(app, hold!.index);
+    await waitFor(5, () => e.overlayOn());
+    await e.call("SageCanvas.select(null, { scope: 'need1>svg' }); return true;");
+    if (!ctx.check(await waitFor(5, () => e.s.editing.scope === 'need1>svg'), `insert shape: entered #need1's drawing (scope ${e.s.editing.scope ?? 'none'})`)) return;
+    const ready = e.film.readyCount, applied = e.edits.state.applied;
+    await app.dispatch({ type: 'diagram.insertShape', kind: 'rect' });
+    const inserted = await e.waitForEdit(applied + 1, ready);
+    const tag = /<rect [^>]*\bid="(need1-x-box-[0-9a-f]{4})"[^>]*\/>/.exec(readFileSync(join(copy, 'scenes/dfb.html'), 'utf8'));
+    const part = tag?.[0].includes(' data-made="app"') ? tag : null;
+    ctx.check(inserted && !!part && e.edits.undoTitle.includes('Insert Shape'), `insert shape: the scene holds ${part?.[1] ?? 'no new rect'} (undo '${e.edits.undoTitle}')`);
+    ctx.check(await waitFor(5, () => !!part && e.sel?.id === part[1] && e.s.editing.scope === 'need1>svg'),
+      `insert shape: after the reload the new rect is selected in the drawing (selection ${e.sel?.id ?? 'none'}, scope ${e.s.editing.scope ?? 'none'})`);
+    await shot(app, ctx, 'insert-shape.png');
+    const before = e.film.readyCount;
+    await e.edits.undo();
+    await waitFor(30, () => e.film.readyCount > before && !e.edits.state.busy);
+    const end = sources(copy);
+    const same = start.size === end.size && [...start].every(([k, v]) => end.get(k)?.equals(v) === true);
+    ctx.check(same, 'insert shape: one undo left every source file byte-identical');
+  } finally {
+    remove();
+  }
+}

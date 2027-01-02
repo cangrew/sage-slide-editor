@@ -43,6 +43,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((id: string) => void) | undefined;
+  /** A part to select in its drawing when the canvas next reloads (an insert's rebuild). */
+  private pendingSelect: { id: string; scope: string; editText: boolean } | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -130,11 +132,14 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.state.selection?.id ?? null;
-    const scope = this.state.scope;
+    const pending = this.pendingSelect;
+    this.pendingSelect = undefined;
+    const id = pending?.id ?? this.state.selection?.id ?? null;
+    const scope = pending?.scope ?? this.state.scope;
     this.patch({ scope: null, textEditing: null, textState: null }); // a reload ends text editing
     const picked = await bridge.enable(src, id, scope); // and re-enters the drawing
     if (id !== null && !this.suspended) this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
+    if (pending?.editText && picked?.object?.id === pending.id) await bridge.beginText(pending.id);
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -305,6 +310,19 @@ export class EditingController implements CanvasListener, TalkHooks {
     // The select is silent, so the scope it leaves (outside the drawing: none) comes back here.
     const picked = await this.bridge.pick(id, true);
     this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
+  }
+
+  /**
+   * Selects the part `id` in the drawing `scope`, and puts the caret in its text with `editText`.
+   * A part an edit just inserted shows after the rebuild's reload, which then selects it.
+   */
+  async selectInScope(id: string, scope: string, editText: boolean): Promise<void> {
+    this.pendingSelect = { id, scope, editText };
+    const picked = await this.bridge?.pick(id, true, scope);
+    if (picked?.object?.id !== id || this.pendingSelect?.id !== id) return; // not on the page yet
+    this.pendingSelect = undefined;
+    this.patch({ selection: picked.object, scope: picked.scope });
+    if (editText) await this.bridge?.beginText(id);
   }
 
   /** Edit > Enter Drawing: the canvas posts the select (with its scope) when it enters. */

@@ -106,6 +106,12 @@ export class CanvasBridge {
     await this.safe('if (window.SageCanvas && SageCanvas.on) SageCanvas.leaveDiagram(); return null;');
   }
 
+  /** Puts the caret into #id's text, all of it selected; false for an element the canvas cannot edit in place. */
+  async beginText(id: string): Promise<boolean> {
+    const body = 'const C = window.SageCanvas, el = C && C.on && C.el(id); return !!(el && C.editable(el) && C.beginText(id, "all"));';
+    return (await this.safe(body, { id })) === true;
+  }
+
   /** 'inline' (applied to the selected range), 'element' (posted as a style message) or null. */
   async format(f: CanvasFormat): Promise<string | null> {
     const r = await this.safe('return window.SageCanvas && SageCanvas.on ? SageCanvas.format(cmd, value) : null;',

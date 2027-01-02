@@ -145,7 +145,7 @@ export function shapeTemplate(kind: ShapeKind, opts: ShapeOptions): ShapeTemplat
   }
   if (kind === 'line' || kind === 'arrow') {
     const geometry = kind === 'line' ? boxAttrs('line', opts.box) : { d: arrowPath(opts.box, strokeWidth) };
-    const join = kind === 'arrow' ? { 'stroke-linejoin': 'round' } : {};
+    const join: ShapeAttrs = kind === 'arrow' ? { 'stroke-linejoin': 'round' } : {};
     const attrs = { id, ...geometry, fill: 'none', stroke: ink, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', ...join };
     return withStyle(kind === 'line' ? 'line' : 'path', { ...attrs, 'data-made': made });
   }

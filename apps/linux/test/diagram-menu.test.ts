@@ -18,7 +18,7 @@ const { diagramMenuKey } = await import('../src/main/diagram/menu.ts');
 const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} };
 const SELECTED = { id: 'dia', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false };
 const withEditing = (p: Partial<AppState['editing']>): AppState => ({ ...initialState, editing: { ...initialState.editing, canEdit: true, ...p } });
-const enabled = (s: AppState) => (diagramMenu(host, s).edit ?? []).map((i) => i.enabled);
+const enabled = (s: AppState) => (diagramMenu(host, s).edit ?? []).slice(0, 2).map((i) => i.enabled); // Enter, Leave
 
 describe('diagram commands', () => {
   it.each([{ type: 'diagram.enterDrawing' }, { type: 'diagram.leaveDrawing' }])('accepts $type', (cmd) => {
