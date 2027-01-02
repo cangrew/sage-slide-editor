@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadTalk, sceneElements } from '@sage/core';
-import { applyInverse, sha256, takenIds } from '../src/edit.ts';
+import { applyEdit, applyInverse, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
@@ -171,5 +171,60 @@ describe('takenIds', () => {
       expect(ids.length, f.path).toBeGreaterThan(0);
       for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
     }
+  });
+});
+
+describe('the motion guard on group and ungroup', () => {
+  const NEEDS: EditParams = { op: 'groupElements', args: { ids: ['need1', 'need2'], id: 'needs', box: { left: 420, top: 300, width: 920, height: 260 },
+    children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } } } };
+  const DFB = 'scenes/dfb.html';
+  /** A temp issta26 copy whose beats/dfb.js went through `patch`. */
+  const copyWith = (patch: (js: string) => string) => {
+    const t = tempTalk();
+    const js = path.join(t.root, 'beats/dfb.js');
+    const before = fs.readFileSync(js, 'utf8');
+    const after = patch(before);
+    expect(after).not.toBe(before);
+    fs.writeFileSync(js, after);
+    return t;
+  };
+  // The same elements before grouping, but `#c4 > .needg` no longer matches #need1 and #need2 inside the wrapper.
+  const bySelector = (js: string) => js.replace("'#c4-h, #bugchip, #need1, #need2, #need3, #need4, #need5, #needlines'", "'#c4-h, #bugchip, #c4 > .needg, #needlines'");
+
+  it('accepts grouping #need1 and #need2 on the unpatched copy', () => {
+    const t = tempTalk();
+    try {
+      const before = fs.readFileSync(path.join(t.root, DFB), 'utf8');
+      const r = applyEdit(t.root, null, NEEDS);
+      expect(r.changed).toEqual([DFB]);
+      applyInverse(t.root, null, r.inverse);
+      expect(fs.readFileSync(path.join(t.root, DFB), 'utf8')).toBe(before);
+    } finally { t.cleanup(); }
+  });
+
+  it('refuses grouping on the patched dfb.js copy for every author, and writes nothing', () => {
+    const t = copyWith(bySelector);
+    try {
+      const before = fs.readFileSync(path.join(t.root, DFB), 'utf8');
+      for (const author of ['app', 'claude'] as const) {
+        expect(() => applyEdit(t.root, null, NEEDS, author)).toThrow(expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
+      }
+      expect(fs.readFileSync(path.join(t.root, DFB), 'utf8')).toBe(before);
+    } finally { t.cleanup(); }
+  });
+
+  it('refuses a wrapper the motion selects, when grouping and when ungrouping', () => {
+    const selectsNeeds = (js: string) => js.replace("B.in('#bugchip',", "B.in('#needs', 2.0, { dur: 0.5 });\n  B.in('#bugchip',");
+    const refused = expect.objectContaining({ code: ErrorCode.EditFailed, data: expect.objectContaining({ code: 'wrapper-referenced' }) });
+    const t = copyWith(selectsNeeds);
+    try { expect(() => applyEdit(t.root, null, NEEDS, 'claude')).toThrow(refused); } finally { t.cleanup(); }
+    const u = tempTalk();
+    try {
+      applyEdit(u.root, null, NEEDS);
+      const js = path.join(u.root, 'beats/dfb.js');
+      fs.writeFileSync(js, selectsNeeds(fs.readFileSync(js, 'utf8')));
+      const ungroup: EditParams = { op: 'ungroupElement', args: { id: 'needs', children: { need1: { left: 420, top: 300 }, need2: { left: 1180, top: 300 } } } };
+      expect(() => applyEdit(u.root, null, ungroup, 'claude')).toThrow(refused);
+    } finally { u.cleanup(); }
   });
 });
