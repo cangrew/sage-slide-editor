@@ -250,6 +250,19 @@ describe('compose arrowToConnector', () => {
     expect(() => compose(loadTalk(t.root), toChip)).toThrow(bad);
   });
 
+  it('carries a recolored arrow\'s last color declaration, and refuses one a stroke cannot hold', () => {
+    const recolor = (style: string) => {
+      const f = path.join(t.root, 'scenes/dfb.html'), html = read('scenes/dfb.html');
+      fs.writeFileSync(f, html.replace(new RegExp(`(id="${id}"[^>]*style=")([^"]*)"`), `$1$2;${style}"`));
+      return loadTalk(t.root);
+    };
+    const strokeOf = (next: LoadedTalk) => (opsOf(compose(next, toChip))[2]!.args as unknown as { attrs: { stroke: string } }).attrs.stroke;
+    place();
+    expect(strokeOf(recolor('color:var(--ink);COLOR:#f00'))).toBe('#f00');
+    expect(strokeOf(recolor("font-family:'x;color:#fff'"))).toBe('#f00');
+    expect(() => compose(recolor('color:red'), toChip)).toThrow(expect.objectContaining({ code: 'bad-intent', message: expect.stringContaining('"red"') }));
+  });
+
   it('the batch reverts byte-identically, and the wire fixtures are what compose returns', () => {
     const next = place(), files = ['talk.json', 'scenes/dfb.html'], original = files.map(read);
     const fixture = (f: string) => JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'build', f), 'utf8'));

@@ -3,7 +3,7 @@
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
   EditError, PASTE_OFFSET, PRIMITIVE_KINDS, applyPatches, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps,
-  insertSvgElement, isAddress, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, retargetStepsOps, sceneElements, talkCues,
+  insertSvgElement, isAddress, isPaint, parseDecls, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, retargetStepsOps, sceneElements, talkCues,
   type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
@@ -188,7 +188,13 @@ function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?:
   return { op: { op: 'batch', args: { title: 'Insert Connector', ops } }, ids };
 }
 
-const COLOR = /(?:^|;)\s*color\s*:\s*([^;]+)/;
+/** The arrow's stroke: its last color declaration (as CSS applies it) or var(--ink); one a stroke cannot hold is refused. */
+function arrowStroke(id: string, style: string): string {
+  const decl = parseDecls(style).filter((d) => d.name === 'color').at(-1);
+  const color = decl ? style.slice(decl.valueStart, decl.valueEnd) : INK.stroke;
+  if (!isPaint(color)) throw new EditError('bad-intent', `#${id}'s color ${JSON.stringify(color)} is not a hex colour or var() token a connector can carry`);
+  return color;
+}
 
 /** A free arrow as a connector: delete it, then its wire-layer steps with the path under its id; its steps then take the heads too. */
 function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, made: MadeBy): ComposeResult {
@@ -198,7 +204,7 @@ function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, ma
   const ids = [i.id, ...i.heads.map((e) => headId(i.id, e))], taken = takenIds(talk);
   const clash = ids.slice(1).find((h) => taken.has(h) || !elementId(h));
   if (clash !== undefined) throw new EditError('bad-id', `#${clash} is taken or longer than an element id may be`);
-  const stroke = COLOR.exec(sceneElements(html)[0]!.attrs.get('style') ?? '')?.[1]!.trim() ?? INK.stroke;
+  const stroke = arrowStroke(i.id, sceneElements(html)[0]!.attrs.get('style') ?? '');
   const gone = { ...scene, text: applyPatches(scene.text, deleteElement(scene, i.id).patches, scene.path) };
   const steps = wireSteps(talk, gone, root, i, i.id, made, { stroke, width: arrow.width });
   const lifetime = ids.length > 1 ? retargetStepsOps(talk.raw, i.id, ids.map((x) => `#${x}`).join(', ')) as LeafEditParams[] : [];
