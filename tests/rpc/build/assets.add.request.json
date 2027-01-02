@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 71,
+  "method": "assets.add",
+  "params": {
+    "name": "Sage Logo.png",
+    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  }
+}

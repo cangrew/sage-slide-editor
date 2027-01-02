@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 35,
+  "method": "presets.export",
+  "params": {
+    "id": "fly-in",
+    "scope": "builtin"
+  }
+}

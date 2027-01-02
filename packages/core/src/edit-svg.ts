@@ -1,5 +1,5 @@
 // edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write, and deleteSvgParts. Only allowlisted names
-// with checked values are written (never on*, href or url(...)); paint follows precedence:
+// with checked values are written (never on*, href or url(...), at most 32 per op); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
 // insertSvgElement adds one allowlisted shape (or g, text, tspan) inside an svg or g.
 import { addressIndex, attrEdit, byId, elementRemovalRange, indexById, insertChildPatch, isAddress, isImplicitlyClosed, patchStyle, removalGuard, resolveAddress, styleEdit, widenToLine } from './edit-html.ts';
@@ -9,7 +9,9 @@ import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 export type SvgAttrValue = number | string | null;
 
-const MAX_VALUE = 4096;
+export const MAX_VALUE = 4096;
+/** The most attributes one setSvgAttrs or insertSvgElement writes. */
+export const MAX_ATTRS = 32;
 /** The most keys one deleteSvgParts takes; the sidecar wire check and the app schema use this bound. */
 export const MAX_DELETE_KEYS = 200;
 
@@ -90,19 +92,36 @@ function checked(name: string, v: SvgAttrValue): string | null {
   return text;
 }
 
+/** The attribute entries of an op, refused past MAX_ATTRS before any name or value is checked. */
+function attrEntries(attrs: Readonly<Record<string, SvgAttrValue | undefined>> | undefined): [string, SvgAttrValue][] {
+  const entries = Object.entries(attrs ?? {}).filter((e): e is [string, SvgAttrValue] => e[1] !== undefined);
+  if (entries.length > MAX_ATTRS) throw new EditError('too-many-attrs', `an SVG op takes at most ${MAX_ATTRS} attributes, got ${entries.length}`);
+  return entries;
+}
+
+/** Parts no diagram op edits, deletes or inserts into: they run script, load content, animate or restyle the page. */
+const HOSTILE_TAGS = new Set(['script', 'foreignobject', 'iframe', 'a', 'use', 'image', 'animate', 'set', 'style',
+  'feimage', 'textpath', 'mpath', 'animatemotion', 'animatetransform', 'discard']);
+function refuseHostile(el: SceneElement, key: string) {
+  if (HOSTILE_TAGS.has(el.tag.toLowerCase())) throw new EditError('bad-tag', `${key} is a <${el.tag}>, which diagram ops leave alone`);
+}
+
 /** SVG elements whose children are parsed as HTML. */
 const HTML_POINTS = new Set(['foreignobject', 'desc', 'title']);
 
-/** The element an id or address names; it must be an svg or sit inside one. */
+/** The element an id or address names; it must be an svg or sit inside one, with no hostile tag on the way
+ *  up to the outermost svg (a nested svg does not end the walk: it may sit inside an <a>). */
 function svgPart(scene: SourceFile, id: string): SceneElement {
   const el = isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id);
+  refuseHostile(el, id);
   const els = sceneElements(scene.text);
-  let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
-  while (i >= 0 && els[i]!.tag.toLowerCase() !== 'svg') {
-    i = els[i]!.parent;
-    if (i >= 0 && HTML_POINTS.has(els[i]!.tag.toLowerCase())) i = -1; // HTML content, not SVG
-  }
-  if (i < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
+  const i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const up = (i < 0 ? [] : [i, ...ancestors(els, i)]).map((a) => els[a]!);
+  const html = up.findIndex((e, k) => k > 0 && HTML_POINTS.has(e.tag.toLowerCase())); // HTML content, not SVG
+  const svgChain = html < 0 ? up : up.slice(0, html);
+  const top = svgChain.findLastIndex((e) => e.tag.toLowerCase() === 'svg');
+  if (top < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
+  svgChain.slice(1, top + 1).forEach((e) => refuseHostile(e, `an ancestor of ${id}`));
   return el;
 }
 
@@ -113,8 +132,7 @@ function svgPart(scene: SourceFile, id: string): SceneElement {
  * property (which would override it), and the style attribute if that empties it; null removes both.
  */
 export function setSvgAttrs(scene: SourceFile, id: string, attrs: Readonly<Record<string, SvgAttrValue | undefined>>): Edit {
-  const entries = Object.entries(attrs).filter((e): e is [string, SvgAttrValue] => e[1] !== undefined);
-  const values = entries.map(([name, v]) => [name, checked(name, v)] as const);
+  const values = attrEntries(attrs).map(([name, v]) => [name, checked(name, v)] as const);
   const el = svgPart(scene, id);
   const toStyle = (name: string, v: string | null) => PAINT.has(name) && v !== null && TOKEN.test(v);
   const style = Object.fromEntries(values.filter(([n]) => !NOT_CSS.test(n)).map(([n, v]) => [n, toStyle(n, v) ? v : null]));
@@ -175,6 +193,7 @@ export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit
   const picked = new Set(keys.map((key) => {
     const i = keyIndex(scene, els, key);
     removalGuard(scene, els, i, key);
+    refuseHostile(els[i]!, key);
     if (!isDeletablePart(els, i)) throw new EditError('not-svg', `${key} is not an SVG part or an x-wires layer; use deleteElement`);
     return i;
   }));
@@ -185,7 +204,7 @@ export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit
   return makeEdit({ [scene.path]: scene.text }, joinTouching(widened));
 }
 
-/** Tags insertSvgElement writes; each other tag (script, foreignObject, a, use, image, animate, set, style, iframe, svg) is refused. */
+/** Tags insertSvgElement writes; each other tag (HOSTILE_TAGS, svg, filters) is refused. */
 const SHAPES = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
 const CONTAINERS = new Set(['g', 'text', 'tspan']);
 const CLASS = /^[\w-]{1,64}(?:\s+[\w-]{1,64}){0,15}$/;
@@ -206,8 +225,7 @@ export interface InsertSvgArgs {
 function svgMarkup(scene: SourceFile, tag: string, attrs: InsertSvgArgs['attrs'], text?: string): string {
   if (!SHAPES.has(tag) && !CONTAINERS.has(tag)) throw new EditError('bad-tag', `<${tag}> cannot be inserted into an SVG`);
   if (text !== undefined && tag !== 'text' && tag !== 'tspan') throw new EditError('bad-element', `<${tag}> takes no text`);
-  const entries = Object.entries(attrs ?? {}).filter((e): e is [string, SvgAttrValue] => e[1] !== undefined);
-  const out = entries.map(([n, v]) => [n, n === 'id' || n === 'class' ? ownAttr(scene, n, v) : written(n, v)] as const);
+  const out = attrEntries(attrs).map(([n, v]) => [n, n === 'id' || n === 'class' ? ownAttr(scene, n, v) : written(n, v)] as const);
   const style = out.filter(([n, v]) => PAINT.has(n) && TOKEN.test(v)).map(([n, v]) => `${n}:${v}`).join(';');
   const list = out.filter(([n, v]) => !(PAINT.has(n) && TOKEN.test(v))).map(([n, v]) => ` ${n}="${v}"`).join('') + (style ? ` style="${style}"` : '');
   if (SHAPES.has(tag)) return `<${tag}${list}/>`;
