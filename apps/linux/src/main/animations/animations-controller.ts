@@ -3,10 +3,13 @@
 // through app.editing, so each is one undo step. Refused while the film plays, presenting or
 // while another edit is still queued (its result is not in the spine yet).
 import {
-  addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
+  addStep, copyAnimations, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds, type JsRow,
 } from '@sage/app-core/animation-model';
+import { cues } from '@sage/app-core/cues-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+import { describeEditError } from '@sage/app-core/fonts';
 import type { CommandOf } from '../../shared/commands.ts';
+import { selectedIds } from '../../shared/state.ts';
 import type { App } from '../app.ts';
 
 type SetCommand = CommandOf<'anim.set'>;
@@ -30,6 +33,66 @@ export function installAnimationEdits(app: App): void {
     .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
     .on('anim.move', (m) => edit(m.ref, valid((b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) }))))
     .on('anim.set', (m) => edit(m.ref, valid((b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) }))));
+  installPainter(app, run, status);
+}
+
+// Animation Painter (B6.11): armed on the selected element, it paints the next selection.
+
+function installPainter(app: App, run: (task: () => Promise<void>) => Promise<void>, status: RefusalStatus): void {
+  const { store } = app;
+  let lastKey = selectedIds(store.state.editing).join(' ');
+  app.commands
+    .on('anim.paintArm', (m) => {
+      const source = store.state.editing.selection?.id;
+      if (!source || !PLAIN_ID.test(source)) { status.refuse('Select a named element to copy its animations.'); return; }
+      store.patch('animations', { painter: { source, sticky: m.sticky ?? false } });
+    })
+    .on('anim.paintCancel', () => store.patch('animations', { painter: null }));
+  store.subscribe((s) => {
+    const ids = selectedIds(s.editing);
+    const key = ids.join(' ');
+    if (key === lastKey) return;
+    lastKey = key;
+    const painter = s.animations.painter;
+    const targets = ids.filter((id) => id !== painter?.source);
+    if (!painter || targets.length === 0) return; // painting onto the source alone does nothing
+    if (!painter.sticky) store.patch('animations', { painter: null });
+    void run(() => paint(app, status, painter.source, targets));
+  });
+}
+
+const PLAIN_ID = /^[A-Za-z_][\w-]*$/;
+
+async function paint(app: App, status: RefusalStatus, source: string, targets: string[]): Promise<void> {
+  let op: EditOp | null;
+  let skipped: JsRow[];
+  try {
+    checkEditable(app);
+    const spine = app.editing.currentSpine;
+    const client = app.sidecar.current?.client;
+    if (!spine || !client) throw new RefusedError('The talk is not ready to paint animations.');
+    const copied = copyAnimations(spine, await cues(client), source, targets);
+    const ops = copied.edits.map((e) => ({ op: 'setBuilds', args: { ref: e.beat, builds: e.builds.length > 0 ? e.builds : null } }));
+    op = ops.length > 0 ? { op: 'batch', args: { title: 'Animation Painter', ops } } as EditOp : null;
+    skipped = copied.jsRows;
+  } catch (e) {
+    status.refuse(e instanceof RefusedError || e instanceof RangeError ? e.message : describeEditError(e));
+    return;
+  }
+  if (skipped.length > 0) status.refuse(skippedStatus(skipped));
+  else status.accepted();
+  if (op) await app.editing.apply(op);
+}
+
+const LOCK_REASONS: Readonly<Record<string, string>> = {
+  loop: 'in a loop', conditional: 'in a condition', helper: 'in a helper', absolute: 'at an absolute time',
+  computed: 'computed values', unparsed: 'not parsed',
+};
+
+/** The JS rows the Painter left on the source, each with why (B6.12 converts the literal ones). */
+function skippedStatus(rows: readonly JsRow[]): string {
+  const why = (r: JsRow) => `${r.label} on ${r.beat} (${r.lock ? LOCK_REASONS[r.lock] ?? r.lock : 'JS source'})`;
+  return `${rows.length} JS animation${rows.length === 1 ? '' : 's'} not copied: ${rows.map(why).join('; ')}.`;
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */

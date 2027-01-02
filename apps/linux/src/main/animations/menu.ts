@@ -5,6 +5,9 @@ import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 
 export function animationsMenu(host: MenuHost, s: AppState): MenuExtras {
   return {
+    format: [
+      { label: 'Animation Painter', enabled: !!s.document.talk && !!s.editing.selection, toolTip: "Copy the selected element's animations to the next selection", click: run(host, { type: 'anim.paintArm' }) },
+    ],
     view: [
       { label: 'Show Animations', accelerator: 'CmdOrCtrl+Alt+A', enabled: !!s.document.talk, toolTip: 'Build steps and the preset gallery', click: run(host, { type: 'animations.show' }) },
     ],
@@ -13,5 +16,5 @@ export function animationsMenu(host: MenuHost, s: AppState): MenuExtras {
 
 /** The parts of the state the menu depends on (it is rebuilt when they change). */
 export function animationsMenuKey(s: AppState): unknown {
-  return !!s.document.talk;
+  return [!!s.document.talk, !!s.editing.selection];
 }

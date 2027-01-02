@@ -32,8 +32,10 @@ export interface AnimationsState {
   previewing: AnimationPreviewView | null;
   /** Bumped by animations.show; the talk window switches to the Animation tab when it changes. */
   shown: number;
+  /** The Animation Painter is armed: it copies source's steps to the next selection. */
+  painter: { source: string; sticky: boolean } | null;
 }
 
 export const initialAnimations: AnimationsState = {
-  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0,
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, painter: null,
 };

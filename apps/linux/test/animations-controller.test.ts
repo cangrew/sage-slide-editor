@@ -7,6 +7,7 @@ import { CommandRegistry } from '../src/main/commands.ts';
 import { installAnimations } from '../src/main/animations/install.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { EditingController } from '../src/main/canvas/editing-controller.ts';
+import { SpineSnapshot } from '@sage/app-core/inspector';
 
 vi.mock('electron', () => ({}));
 
@@ -285,6 +286,85 @@ describe('animations controller edits', () => {
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, params: many })).toBe(false);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, params: { from: [[1]] } })).toBe(false);
     expect(ok({ type: 'anim.set', ref: 'c.b', index: 0, params: { from: 'x'.repeat(513) } })).toBe(false);
+  });
+});
+
+describe('Animation Painter', () => {
+  const builds = [{ sel: '#need1', effect: 'in', t: 0, dur: 1 }, { sel: '#other', effect: 'in', start: 'after', t: 0 }];
+  const spine = new SpineSnapshot([{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds }] }]);
+  const jsCue = (lock: string | null) => ({
+    beat: 'c.b', origin: 'js', method: 'in', sel: '#need1', key: { method: 'in', sel: '#need1', nth: 0, text: "B.in('#need1')" },
+    file: 'beats/c.js', range: [0, 10], count: 1, calls: 1, start: 0, end: 1, targets: ['#need1'],
+    lock, editable: ['t'], opts: {}, t: 0, dur: 1, opacity: true,
+  });
+  const item = (id: string) => ({ id }) as never;
+
+  function painter(cues: unknown[] = []) {
+    const f = fakeApp(async () => ({ cues, digests: { 'beats/c.js': 'a'.repeat(64) } }));
+    (f.editing as { currentSpine: unknown }).currentSpine = spine;
+    const select = async (...ids: string[]) => {
+      f.app.store.patch('editing', { canEdit: true, selection: ids.length ? item(ids[0]!) : null, multi: ids.length > 1 ? ids.map(item) : [] });
+      await settle();
+    };
+    return { ...f, select };
+  }
+  const batchOf = (call: unknown[] | undefined) => (call?.[0] as { args: { title: string; ops: { args: { ref: string; builds: { sel: string }[] } }[] } }).args;
+
+  it('paints every selected element in one titled batch, then disarms', async () => {
+    const { app, editing, select } = painter();
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    expect(app.store.state.animations.painter).toEqual({ source: 'need1', sticky: false });
+    await select('need2', 'need3');
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+    const batch = batchOf(editing.apply.mock.calls[0]);
+    expect(batch.title).toBe('Animation Painter');
+    expect(batch.ops.map((o) => [o.args.ref, o.args.builds.map((b) => b.sel)])).toEqual([['c.b', ['#need1', '#need2', '#need3', '#other']]]);
+    expect(app.store.state.animations.painter).toBeNull();
+    await select('other');
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays armed when sticky until Escape cancels it', async () => {
+    const { app, editing, select } = painter();
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm', sticky: true });
+    await select('need2');
+    await select('need3');
+    expect(editing.apply).toHaveBeenCalledTimes(2);
+    expect(app.store.state.animations.painter).toEqual({ source: 'need1', sticky: true });
+    await app.commands.dispatch({ type: 'anim.paintCancel' });
+    await select('other');
+    expect(editing.apply).toHaveBeenCalledTimes(2);
+    expect(app.store.state.animations.painter).toBeNull();
+  });
+
+  it('reports the JS rows it did not copy, with their lock reason', async () => {
+    const { app, editing, select } = painter([jsCue('loop'), jsCue(null)]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2');
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+    const status = app.store.state.animations.status ?? '';
+    expect(status).toMatch(/2 JS animations not copied/);
+    expect(status).toMatch(/in a loop/);
+  });
+
+  it('does nothing when the selection is only the source', async () => {
+    const { app, editing, select } = painter();
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select();
+    await select('need1');
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.painter).toEqual({ source: 'need1', sticky: false });
+  });
+
+  it('refuses to arm without a named element selected', async () => {
+    const { app } = painter();
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    expect(app.store.state.animations.painter).toBeNull();
+    expect(app.store.state.animations.status).toBeTruthy();
   });
 });
 

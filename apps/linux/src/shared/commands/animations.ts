@@ -37,4 +37,7 @@ export const animationsCommands = [
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
     params: params.optional(), preset: id.optional(),
   }),
+  // Animation Painter: copies the selected element's steps to the next selection (sticky until cancelled).
+  cmd('anim.paintArm', { sticky: z.boolean().optional() }),
+  cmd('anim.paintCancel'),
 ] as const;
