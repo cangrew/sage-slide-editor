@@ -144,12 +144,12 @@ describe('compose connect', () => {
     expect(dfb().match(/id="c4-x-wires"/g)).toHaveLength(1);
   });
 
-  it('the lifetime steps fade the path in at the beat and out at the next chapter', () => {
+  it('the lifetime steps fade the path and its heads in at the beat and out at the next chapter', () => {
     const [, , , enter, exit] = opsOf(compose(talk, eyeToChip, { rand: zero }));
     expect(enter).toMatchObject({ op: 'setBuilds', args: { ref: 'dfb.needs' } });
-    expect((enter!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000', preset: 'fade' });
+    expect((enter!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000, #c4-x-wire-0000-head-to', preset: 'fade' });
     expect(exit).toMatchObject({ op: 'setBuilds', args: { ref: 'tools.rr' } });
-    expect((exit!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000', preset: 'fade-out' });
+    expect((exit!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000, #c4-x-wire-0000-head-to', preset: 'fade-out' });
   });
 
   it("made 'claude' writes data-made=\"claude\" on the path and its heads", () => {

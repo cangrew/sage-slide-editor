@@ -122,6 +122,13 @@ function checkSteps(scene: SourceFile, steps: readonly InsertSvgArgs[]): void {
   steps.reduce((s, a) => ({ ...s, text: applyPatches(s.text, insertSvgElement(s, a).patches, s.path) }), scene);
 }
 
+type LifetimeOp = ReturnType<typeof insertLifetimeOps>[number];
+/** The path's lifetime retargeted at the path and its heads together, so a head never shows outside it. */
+function lifetimeOf(ops: readonly LifetimeOp[], ids: readonly string[]): LifetimeOp[] {
+  const sel = ids.map((x) => `#${x}`).join(', ');
+  return ops.map((o) => ({ ...o, args: { ...o.args, builds: (o.args.builds ?? []).map((b, k, all) => (k === all.length - 1 ? { ...(b as object), sel } : b)) } }));
+}
+
 /** The wire-layer steps for one connector: the layer if absent, the path, its heads; then the path's lifetime. */
 function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?: () => number): ComposeResult {
   if (i.from === undefined && i.to === undefined) throw new EditError('bad-intent', 'a connector needs at least one attached end; place a free arrow instead');
@@ -145,8 +152,9 @@ function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?:
   const steps = [...base, ...heads];
   checkSteps(scene, steps);
   const svgOps = steps.map((args) => ({ op: 'insertSvgElement' as const, args: args as LeafEditOps['insertSvgElement'] }));
-  const ops = [...svgOps, ...insertLifetimeOps(talk.raw, i.beat, id) as LeafEditParams[]];
-  return { op: { op: 'batch', args: { title: 'Insert Connector', ops } }, ids: [id, ...i.heads.map((e) => headId(id, e))] };
+  const ids = [id, ...i.heads.map((e) => headId(id, e))];
+  const ops = [...svgOps, ...lifetimeOf(insertLifetimeOps(talk.raw, i.beat, id), ids) as LeafEditParams[]];
+  return { op: { op: 'batch', args: { title: 'Insert Connector', ops } }, ids };
 }
 
 /** An intent as exact EditParams (insert, connect) or a fresh id (id). Throws EditError for a refused intent. */
