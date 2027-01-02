@@ -1,7 +1,7 @@
 // The Animation pane and the preset catalog (Direct Building B6).
 // This feature's commands (validated by the main process before they run).
 import { z } from 'zod';
-import { presetScopeSchema } from '@sage/app-core/preset-protocol';
+import { presetSchema, presetScopeSchema } from '@sage/app-core/preset-protocol';
 import { cmd, id } from './common.ts';
 
 /** A build step's index in its beat's builds array. */
@@ -44,4 +44,12 @@ export const animationsCommands = [
     params: newParams.optional(), dur: seconds.optional(), loop: z.boolean().optional(),
   }),
   cmd('anim.previewStop'),
+  // The preset editor (B8.2): a draft of a copy of a preset, saved to the talk or the library.
+  cmd('preset.editor.open', { id, scope: presetScopeSchema }),
+  cmd('preset.editor.update', { doc: presetSchema }),
+  cmd('preset.editor.validate'),
+  cmd('preset.editor.preview', { target: id, loop: z.boolean().optional() }),
+  cmd('preset.editor.saveToTalk'),
+  cmd('preset.editor.saveToLibrary', { replace: z.boolean().optional() }),
+  cmd('preset.editor.close'),
 ] as const;

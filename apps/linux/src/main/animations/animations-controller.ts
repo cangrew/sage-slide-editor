@@ -12,7 +12,8 @@ import type { CommandOf } from '../../shared/commands.ts';
 import type { App } from '../app.ts';
 
 type SetCommand = CommandOf<'anim.set'>;
-type PreviewCommand = CommandOf<'anim.preview'>;
+/** anim.preview, or the preset editor's draft: doc replaces the catalog lookup by preset and scope. */
+export type PreviewRequest = Omit<CommandOf<'anim.preview'>, 'type'> & { doc?: unknown };
 
 /** A hover waits this long before it expands and plays, so sweeping the gallery plays only the last card. */
 export const PREVIEW_DEBOUNCE_MS = 150;
@@ -43,23 +44,25 @@ export function installAnimationEdits(app: App): void {
  * Each preview or stop supersedes the one before, even while its expand is in flight: a
  * superseded expand writes nothing, and a preview that cannot play ends the one still running.
  */
-export function installAnimationPreview(app: App): void {
+export function installAnimationPreview(app: App): (m: PreviewRequest) => void {
   const status = refusalStatus(app);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   const cancel = (): number => { clearTimeout(timer); timer = undefined; return ++generation; };
+  const preview = (m: PreviewRequest): void => {
+    const gen = cancel();
+    timer = setTimeout(() => { void playPreview(app, status, m, () => gen === generation); }, PREVIEW_DEBOUNCE_MS);
+  };
   app.commands
-    .on('anim.preview', (m) => {
-      const gen = cancel();
-      timer = setTimeout(() => { void playPreview(app, status, m, () => gen === generation); }, PREVIEW_DEBOUNCE_MS);
-    })
+    .on('anim.preview', preview)
     .on('anim.previewStop', async () => {
       cancel();
       await endPreview(app);
     });
+  return preview;
 }
 
-async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, isCurrent: () => boolean): Promise<void> {
+async function playPreview(app: App, status: RefusalStatus, m: PreviewRequest, isCurrent: () => boolean): Promise<void> {
   const bridge = app.canvas.overlay;
   const client = app.sidecar.current?.client;
   // A hover while playing or presenting, or with no sidecar, plays nothing.
@@ -86,11 +89,11 @@ async function endPreview(app: App): Promise<void> {
 
 /** The preset's lowered calls, or the reason it cannot be previewed. */
 async function expandForPreview(
-  client: Parameters<typeof presetService>[0], m: PreviewCommand,
+  client: Parameters<typeof presetService>[0], m: PreviewRequest,
 ): Promise<readonly LoweredCall[] | string> {
-  const { preset: id, scope, params, dur } = m;
+  const { preset: id, scope, params, dur, doc } = m;
   try {
-    const r = await presetService(client).expandPreset({ id, scope, params, dur });
+    const r = await presetService(client).expandPreset(doc === undefined ? { id, scope, params, dur } : { doc, params, dur });
     return r.calls ?? `${id} cannot be previewed: ${r.problems.join('; ')}`;
   } catch (e) {
     return `${id} cannot be previewed: ${describeEditError(e)}`;
