@@ -7,11 +7,12 @@ import { claudeMenu, claudeMenuKey } from './claude/menu.ts';
 import { themesMenu, themesMenuKey } from './themes/menu.ts';
 import { publishMenu, publishMenuKey } from './publish/menu.ts';
 import { presentMenu, presentMenuKey } from './present/menu.ts';
+import { diagramMenu, diagramMenuKey } from './diagram/menu.ts';
 
 export type { MenuHost } from './menu-types.ts';
 
-const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu];
-const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey];
+const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, diagramMenu];
+const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, diagramMenuKey];
 
 function extras(host: MenuHost, s: AppState): Required<MenuExtras> {
   const all = FEATURE_MENUS.map((m) => m(host, s));

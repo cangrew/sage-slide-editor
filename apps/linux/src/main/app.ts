@@ -28,6 +28,8 @@ import { installClaude } from './claude/install.ts';
 import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
+import { installBuild } from './build/install.ts';
+import { installDiagram } from './diagram/install.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -94,6 +96,8 @@ export class App {
     installThemes(this);
     installPublish(this);
     installPresent(this);
+    installBuild(this);
+    installDiagram(this);
   }
 
   private registerCommands(): void {

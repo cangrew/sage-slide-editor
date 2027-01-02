@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type LeafEditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -132,7 +132,12 @@ export type CanvasMessage =
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
-  | { type: 'playing'; playing: boolean };
+  | { type: 'playing'; playing: boolean }
+  /** The connectors whose d no longer meets their elements (all of them: empty when none), each with its route. */
+  | { type: 'connectors'; stale: StaleConnector[] };
+
+/** A stale connector: its id or element address, and the d its route gives now. */
+export interface StaleConnector { id: string; d: string }
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
@@ -163,6 +168,9 @@ const objectSchema = z.object({
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
 });
+/** The most stale connectors one message may list. */
+const MAX_STALE = 1000;
+const staleConnectorsSchema = z.array(z.object({ id: z.string().min(1).max(SVG_MAX_VALUE), d: z.string().min(1).max(SVG_MAX_VALUE) })).max(MAX_STALE);
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
@@ -229,6 +237,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
+    case 'connectors': {
+      const stale = staleConnectorsSchema.safeParse(body.stale);
+      return stale.success ? { type: 'connectors', stale: stale.data } : undefined;
+    }
     default: return undefined;
   }
 }
@@ -250,4 +262,18 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     default: return undefined;
   }
+}
+
+/** An element address (`g1>path`), not an id: it cannot enter a batch (core isAddress). */
+export const isElementAddress = (id: string): boolean => id.includes('>');
+
+/** One connector's reroute: setSvgAttrs(d); on an address the edit gives the path an id. */
+export function rerouteEditOp(c: StaleConnector): LeafEditOp {
+  return { op: 'setSvgAttrs', args: { id: c.id, attrs: { d: c.d } } };
+}
+
+/** Reroute All: one batch over the stale connectors with ids (at most MAX_BATCH_OPS), or undefined when none has one. */
+export function rerouteAllEditOp(stale: readonly StaleConnector[]): EditOp | undefined {
+  const ops = stale.filter((c) => !isElementAddress(c.id)).slice(0, MAX_BATCH_OPS).map(rerouteEditOp);
+  return ops.length ? { op: 'batch', args: { title: 'Reroute Connectors', ops } } : undefined;
 }

@@ -4,8 +4,11 @@
 // while presenting. Every edit goes to the sidecar at once (talk.edit), which rebuilds; an edit
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
-import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
+import { MAX_BATCH_OPS, editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
+import {
+  canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, isElementAddress, parseCanvasMessage, rerouteAllEditOp, rerouteEditOp,
+  type CanvasFormat, type CanvasMessage, type StaleConnector,
+} from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -42,6 +45,9 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  /** The overlay's last list of stale connectors, and the status line it set. */
+  private stale: readonly StaleConnector[] = [];
+  private staleStatus: string | null = null;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -108,6 +114,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
+    this.setStale([]);
     this.opts.store.update((s) => ({ ...s, editing: { ...emptyEditing, canEdit: s.editing.canEdit } }));
   }
 
@@ -121,6 +128,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   private async restore(bridge: CanvasBridge): Promise<void> {
+    this.setStale([]); // an enabled page reports its stale connectors again (only when there are some)
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
@@ -157,6 +165,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'rebind':
         this.opts.canvas.reload();
+        return;
+      case 'connectors':
+        this.setStale(msg.stale);
         return;
       case 'refused':
         this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
@@ -249,6 +260,34 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!beats.size) return;
     const next = [...new Set([...this.state.changedBeats, ...beats])];
     if (next.length !== this.state.changedBeats.length) this.patch({ changedBeats: next });
+  }
+
+  // --- stale connectors --------------------------------------------------------------
+
+  private setStale(stale: readonly StaleConnector[]): void {
+    this.stale = stale;
+    const n = stale.length, bare = stale.filter((c) => isElementAddress(c.id)).length;
+    const text = n === 0 ? null
+      : `${n} connector${n === 1 ? ' no longer meets its' : 's no longer meet their'} elements` +
+        (bare ? ` (${bare} without an id: reroute ${bare === 1 ? 'it' : 'each'} on its own)` : '') +
+        (n - bare > MAX_BATCH_OPS ? ` (Reroute All fixes ${MAX_BATCH_OPS} at a time)` : '');
+    // only the line this set is cleared: another status stays
+    if (text !== null || this.opts.store.state.status === this.staleStatus) this.opts.store.set('status', text);
+    this.staleStatus = text;
+  }
+
+  /** Reroute All: one batch (one undo step) for the stale connectors with ids; id-less ones reroute alone. */
+  async rerouteAll(): Promise<void> {
+    const op = rerouteAllEditOp(this.stale);
+    if (op) await this.apply(op);
+    else this.setStale(this.stale);
+  }
+
+  /** Reroutes one stale connector: an addressed setSvgAttrs that gives an id-less path its id. */
+  async reroute(id: string): Promise<void> {
+    const c = this.stale.find((s) => s.id === id);
+    if (!c) { this.opts.store.set('status', `"${id}" is not a stale connector.`); return; }
+    await this.apply(rerouteEditOp(c));
   }
 
   // --- undo, redo --------------------------------------------------------------------

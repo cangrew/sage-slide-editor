@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
-import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { allMsgs, at, drag, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
 // The synthetic pages are enough here, so the ISSTA talk is not compiled.
 useCanvasHarness({ build: false });
@@ -517,6 +517,58 @@ describe('connector routes, gap and heads (C5.14)', () => {
     const fails = (d: string, size?: unknown) => p.evaluate(([d, size]) => { try { (window as any).SageCanvas.wires.headPath(d, 'to', size); return null; } catch (e) { return String(e); } }, [d, size] as const);
     for (const size of [Number.NaN, -10, 0, '10']) expect(await fails('M 0 0 L 10 0', size)).toMatch(/size must be a positive number/);
     for (const d of ['M 0 0 H 100', 'M 0 0 l 10 0', 'M 0 0 A 5 5 0 0 1 10 0']) expect(await fails(d)).toMatch(/only absolute M, L and C/);
+    await p.close();
+  });
+});
+
+describe('stale connectors (C5.10)', () => {
+  const connectors = async (p: Page) => (await allMsgs(p)).filter((m) => m.type === 'connectors');
+  const outlines = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-stale')).filter((n) => n.style.display !== 'none').length);
+
+  it('posts the connectors whose d no longer meets their elements, by id or address, with dashed outlines', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { enable: false });
+    const w1 = await p.evaluate(() => (window as any).SageCanvas.wires.routeOf(document.getElementById('w1')));
+    await p.evaluate((d) => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+      `<path data-from="dia" data-to="rot" d="M 0 0 L 5 5"/><path id="ok" data-from="dia" data-to="rot" d="${d.replace(/(\d+)\.\d+/g, '$1.3')}"/>`), w1);
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.stale().map((s: any) => s.el.id || s.el.localName))).toEqual(['w1', 'path']);
+    await p.evaluate(() => { (window as any).__msgs = []; (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m) }); });
+    expect(await connectors(p)).toEqual([{ type: 'connectors', stale: [{ id: 'w1', d: w1 }, { id: 's1-x-wires>path:1', d: w1 }] }]);
+    expect(await outlines(p)).toBe(2);
+    // fixed by hand: the next check posts an empty list and the outlines go
+    await p.evaluate((d) => { for (const n of Array.from(document.querySelectorAll('#s1-x-wires path:not(#ok)'))) n.setAttribute('d', d); (window as any).SageCanvas.checkStale(); }, w1);
+    expect(await connectors(p)).toEqual([{ type: 'connectors', stale: [] }]);
+    expect(await outlines(p)).toBe(0);
+    await p.evaluate(() => (window as any).SageCanvas.checkStale());
+    expect(await connectors(p)).toEqual([]); // unchanged: not posted again
+    await p.close();
+  });
+
+  it('a hand move or a settled nudge of an attached element posts its id-less connector as stale', async () => {
+    // an id-less connector: a move cannot reroute it (no batch address), so it is left stale
+    const p = await open(path.join(tmp, 'diagram.html'), { enable: false });
+    await p.evaluate(() => { const w = document.getElementById('w1')!; w.removeAttribute('id'); w.setAttribute('d', (window as any).SageCanvas.wires.routeOf(w)); });
+    await p.evaluate(() => { (window as any).__msgs = []; (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50 }); });
+    expect(await connectors(p)).toEqual([]); // nothing stale: nothing posted
+    const key = 's1-x-wires>path';
+    await drag(p, await at(p, 800, 800), 40, 0);
+    expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([[key]]);
+    await p.evaluate(() => { const w = document.querySelector('#s1-x-wires path')!; w.setAttribute('d', (window as any).SageCanvas.wires.routeOf(w)); (window as any).SageCanvas.checkStale(); });
+    expect(await connectors(p)).toEqual([{ type: 'connectors', stale: [] }]);
+    await p.keyboard.press('ArrowDown');
+    await p.waitForTimeout(150);
+    expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([[key]]);
+    await p.close();
+  });
+
+  it('an unseen stale connector stays in the list but gets no outline; a style edit checks at once', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { enable: false });
+    await p.evaluate(() => { (document.getElementById('s1-x-wires') as unknown as HTMLElement).style.opacity = '0'; (window as any).__msgs = []; (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m) }); });
+    expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([['w1']]);
+    expect(await outlines(p)).toBe(0);
+    // a whole-element format that moves an attached box checks at once, without a seek
+    await p.evaluate(() => { const w = document.getElementById('w1')!; w.setAttribute('d', (window as any).SageCanvas.wires.routeOf(w)); (window as any).SageCanvas.checkStale(); });
+    await p.evaluate(() => { (window as any).__msgs = []; const C = (window as any).SageCanvas; C.select('rot'); document.getElementById('rot')!.style.width = '300px'; C.format('fontSize', 40); });
+    expect((await connectors(p)).map((m) => (m.stale as { id: string }[]).map((s) => s.id))).toEqual([['w1']]);
     await p.close();
   });
 });
