@@ -203,7 +203,7 @@ first child (full-stage, no pointer events, z-index 5), which the first connecto
 - Draw one with `talk_compose` `connect` (beat, root, from/to ids, points, head), never by hand:
   it writes exactly what the app's Connector tool writes.
 
-
+## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play
 through · Home / End · F fullscreen · N presenter window (notes, talk clock, mirrored frame) · T
