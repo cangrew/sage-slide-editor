@@ -27,7 +27,8 @@ async function nodeImports(entry: string): Promise<string[]> {
 }
 
 describe('browser bundles', () => {
-  it.each(['src/renderer/src/main.tsx', 'src/renderer/src/animations/AnimationPane.tsx', 'src/preload/app.ts', 'src/preload/film.ts'])(
+  it.each(['src/renderer/src/main.tsx', 'src/renderer/src/animations/AnimationPane.tsx',
+    'src/renderer/src/animations/PresetEditor.tsx', 'src/preload/app.ts', 'src/preload/film.ts'])(
     '%s pulls in no Node modules',
     async (entry) => {
       expect(await nodeImports(entry)).toStrictEqual([]);
