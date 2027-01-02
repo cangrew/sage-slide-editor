@@ -314,7 +314,7 @@ const attrsFit = (svg: unknown): boolean =>
 // An svg message's bounds: an id or address, and one to SVG_MAX_ATTRS short names with finite
 // numbers, bounded strings or null. core's setSvgAttrs allowlist stays the final gate.
 const SVG_MAX_ID = 1024;
-const NODES_MAX = 100_000;
+export const NODES_MAX = 100_000;
 const nodesSchema = z.object({
   id: z.string().min(1).max(SVG_MAX_ID),
   count: z.number().int().min(0).max(NODES_MAX),

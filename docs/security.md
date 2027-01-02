@@ -10,6 +10,24 @@ A11.2 signs off the release.
 
 Signed off against the code for A11.1 (#233); the Diagram section for C4.12 (#366).
 
+## Release sign-off index
+
+A11.2 (#412) signed off every section below on 2027-01-02 against revision `71881c97` (the
+merge of every area's review branch), with each listed test file passing. A test path here is
+repo-relative; `build-security.test.ts` "every test file the sign-off index lists exists" keeps
+the list honest.
+
+| Area | Sections | Tests |
+|---|---|---|
+| A11.1 | assets.add, pasteElement and duplicate, setAttr, Preset import, Batch cost, Compose made | `packages/sidecar/test/security.test.ts`, `packages/core/test/edit-html.test.ts` |
+| A11.1b | Canvas page messages | `apps/linux/test/build-security.test.ts`, `apps/linux/test/build-context-menu.test.ts` |
+| B11.1 | Presets | `packages/core/test/presets-security.test.ts`, `packages/sidecar/test/presets-security.test.ts` |
+| C4.12 | Diagram | `packages/core/test/edit-svg-security.test.ts`, `packages/app-core/test/inspector-security.test.ts` |
+| D9.1 | Layout | `packages/app-core/test/layout-security.test.ts`, `apps/linux/test/layout-security.test.ts` |
+| E (E3.6, E4.1b to E4.2b) | Cue ops | `packages/core/test/cuewrite.test.ts`, `packages/core/test/cueedit.test.ts` |
+| F8.1 | Claude tools, context, turns and rebase | `packages/sidecar/test/claude-security.test.ts` |
+| A11.2 | Canvas nodes and convert messages | `apps/linux/test/build-security.test.ts` |
+
 ## assets.add
 
 Source: `packages/sidecar/src/build/assets.ts`, `buildParamCheckers['assets.add']` in
@@ -201,6 +219,24 @@ assets.add and the menu.
 Note: talk JS can still post a select for an element and then a delete, menu or arrow for it.
 That is the same trust as the move and text messages the page already posts: each is one undo
 step on an element the talk itself holds.
+
+## Canvas nodes and convert messages
+
+Source: the `nodes` and `convert` cases of `parseCanvasMessage` (`nodesSchema`,
+`convertMessageSchema`) and `EditingController.handle`, `convertArrow` in
+`apps/linux/src/main/diagram/install.ts` and `CanvasBridge.convertPlan`; C2.15, C5.17a, C5.17b,
+reviewed for A11.2 (#412). These landed after S5, so the canvas page review above does not cover
+them. The cases are in `build-security.test.ts`, with the diagram feature installed as well; its
+control case shows a nodes message for the selected part reaches the node inspector and a convert
+of the selected arrow reaches talk.compose.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A huge nodes message costs work or drives the node inspector past the path | count and the selected index at most `NODES_MAX` (100000) integers | build-security.test.ts "ignores a nodes message with too many points", "a selected vertex index past the cap" |
+| A NaN or infinite vertex reaches the X and Y rows and their setSvgAttrs | the parser takes only finite x and y | "a NaN point", "an infinite point" |
+| A forged nodes message points the node inspector at another part | main takes an active nodes message only when its id equals the selection (fixed here) | "an unselected id" |
+| A forged convert rewires an arrow the person did not select | main passes convert on only for the selected id, and `convertArrow` checks again that it is a selected free arrow | "ignores a convert message for an unselected id" |
+| A convert names a target that is not on the page, an address, or an oversized or unknown end | the parser bounds ids at 1024 characters and ends to tail or head; the plan is read from the page, which finds no element for an unknown target, and `composeParamsSchema` checks the plan before talk.compose | "an unknown target", "a target that is an address", "an oversize target", "an unknown end" |
 
 ## Claude tools, context, turns and rebase
 

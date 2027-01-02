@@ -312,6 +312,8 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.canvas.reload();
         return;
       case 'nodes':
+        // Like delete, node mode is believed only for the part selected here (ending it is always safe).
+        if (msg.active && s.selection?.id !== msg.id) return;
         this.patch({ nodes: msg.active ? { id: msg.id, count: msg.count, selected: msg.selected } : null });
         if (!msg.active && this.opts.store.state.status === EDIT_POINTS_STATUS) this.opts.store.set('status', null); // the hint ends with node mode
         return;
