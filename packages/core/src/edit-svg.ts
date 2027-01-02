@@ -182,5 +182,20 @@ export function insertSvgElement(scene: SourceFile, args: InsertSvgArgs): Edit {
   const parent = svgPart(scene, args.parent), ptag = parent.tag.toLowerCase();
   const fits = tag === 'tspan' ? ptag === 'text' : ptag === 'svg' || ptag === 'g';
   if (!fits) throw new EditError('bad-parent', `<${tag}> cannot go inside <${parent.tag}>`);
-  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, parent, html, args.index)]);
+  const patch = ptag === 'text' ? textChildPatch(scene, parent, html, args.index) : insertChildPatch(scene, parent, html, args.index);
+  return makeEdit({ [scene.path]: scene.text }, [patch]);
+}
+
+/** Places a tspan in a text as is: whitespace there renders, so none is added, and the
+ *  insertion lands before the element child at `index` (or before the end tag when last). */
+function textChildPatch(scene: SourceFile, parent: SceneElement, html: string, index?: number): Patch {
+  const et = parent.loc.endTag;
+  if (!et) throw new EditError('no-end-tag', `the parent <${parent.tag}> has no explicit end tag`);
+  const els = sceneElements(scene.text);
+  const me = els.findIndex((e) => e.loc.startOffset === parent.loc.startOffset && e.tag === parent.tag);
+  const kids = els.filter((e) => e.parent === me);
+  const at = index ?? kids.length;
+  if (!Number.isInteger(at) || at < 0 || at > kids.length) throw new EditError('bad-index', `index ${at} is outside 0..${kids.length}`);
+  const offset = at < kids.length ? kids[at]!.loc.startOffset : et.startOffset;
+  return { file: scene.path, range: [offset, offset], newText: html };
 }

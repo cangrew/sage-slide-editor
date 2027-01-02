@@ -121,6 +121,20 @@ describe('insertSvgElement', () => {
     expect(applyPatches(INDENTED, txt.patches)).toContain('<text x="1">a&lt;b&amp;c</text>');
   });
 
+  it('puts a tspan into a text as is, appended after character data or before the indexed tspan', () => {
+    const t = { path: 'scenes/t.html', text: '<svg id="s">\n  <text id="t" x="1">Hi<tspan>a</tspan>!</text>\n</svg>\n' };
+    const last = insertSvgElement(t, { parent: 't', tag: 'tspan', text: 'yo' });
+    expect(applyPatches(t.text, last.patches)).toContain('<text id="t" x="1">Hi<tspan>a</tspan>!<tspan>yo</tspan></text>');
+    expect(applyPatches(applyPatches(t.text, last.patches), last.inverse)).toBe(t.text);
+    const first = insertSvgElement(t, { parent: 't', tag: 'tspan', text: 'yo', index: 0 });
+    expect(applyPatches(t.text, first.patches)).toContain('>Hi<tspan>yo</tspan><tspan>a</tspan>!</text>');
+    const bare = { path: 'scenes/b.html', text: '<svg id="s"><text id="t">Hi</text></svg>' };
+    const e = insertSvgElement(bare, { parent: 't', tag: 'tspan', text: 'yo' });
+    expect(applyPatches(bare.text, e.patches)).toBe('<svg id="s"><text id="t">Hi<tspan>yo</tspan></text></svg>');
+    expect(applyPatches(applyPatches(bare.text, e.patches), e.inverse)).toBe(bare.text);
+    expect(() => insertSvgElement(t, { parent: 't', tag: 'tspan', index: 2 })).toThrow(/outside 0..1/);
+  });
+
   it('refuses forbidden tags, a nested svg, on* attributes, bad values, duplicate ids and non-svg parents', () => {
     const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
     for (const tag of ['script', 'foreignObject', 'a', 'use', 'image', 'animate', 'set', 'style', 'iframe', 'svg', 'div']) {
