@@ -1026,3 +1026,108 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('group and ungroup plans (a live-DOM trial)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** The stage's markup, which a trial must leave byte for byte as it was. */
+  const html = (p: Page) => p.evaluate(() => document.querySelector('.stage')!.outerHTML);
+  const addStyle = (p: Page, css: string) => p.evaluate((css) => { const s = document.createElement('style'); s.textContent = css; document.head.append(s); }, css);
+
+  it('plans the union box and each member\'s offset in it, and restores the DOM exactly', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const before = await html(p);
+    expect(await C(p, 'planGroup', ['b', 'a'])).toEqual({
+      ok: true, ids: ['a', 'b'], box: { left: 100, top: 100, width: 800, height: 500 },
+      children: { a: { left: 0, top: 0 }, b: { left: 500, top: 300 } },
+    });
+    expect(await html(p)).toBe(before);
+    await C(p, 'selectMany', ['b', 'h']); // the set by default; #ghost between them, clear of #b, stays below
+    await msgs(p);
+    expect(await C(p, 'planGroup')).toMatchObject({ ok: true, ids: ['b', 'h'], box: { left: 600, top: 400 }, children: { b: { left: 0, top: 0 }, h: { left: 400, top: 300 } } });
+    expect(await html(p)).toBe(before);
+    expect(await allMsgs(p)).toEqual([]); // posts nothing
+    await p.close();
+  });
+
+  it('plans an ungroup with each child placed in the wrapper\'s parent', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="g" class="x-group" style="position:absolute;left:300px;top:200px;width:400px;height:300px">' +
+      '<div id="g1" style="position:absolute;left:10px;top:20px;width:50px;height:50px;background:#000"></div> ' +
+      '<div id="g2" style="position:absolute;left:100px;top:150px;width:50px;height:50px;background:#000"></div></div>'));
+    const before = await html(p);
+    expect(await C(p, 'planUngroup', 'g')).toEqual({ ok: true, id: 'g', children: { g1: { left: 310, top: 220 }, g2: { left: 400, top: 350 } } });
+    expect(await html(p)).toBe(before);
+    expect(await C(p, 'planUngroup', 'wrap')).toMatchObject({ ok: false, reason: 'child-no-id' });
+    expect(await allMsgs(p)).toEqual([]);
+    await p.evaluate(() => document.getElementById('g')!.insertAdjacentText('afterbegin', 'Label'));
+    expect(await C(p, 'planUngroup', 'g')).toMatchObject({ ok: false, reason: 'group-text' });
+    await p.close();
+  });
+
+  it('refuses when a wrapper paints, clips or stacks on its own, or a member would paint over a sibling', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(p, '.card { background: red; overflow: hidden; opacity: .5; border-radius: 20px }');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="g" class="card" style="position:absolute;left:100px;top:100px;width:200px;height:100px">' +
+      '<div id="g1" style="position:absolute;left:0;top:0;width:400px;height:50px"></div></div>'));
+    expect(await C(p, 'planUngroup', 'g')).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await C(p, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
+    await addStyle(p, '#b { left: 150px !important; top: 150px !important }'); // #b, between them, under #a
+    expect(await C(p, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: false, reason: 'layout-changed', message: '#a would paint over #b' });
+    await addStyle(p, '#s1 div { opacity: .8 }'); // the new wrapper would match it too
+    expect(await C(p, 'planGroup', ['h', 'p'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await p.close();
+  });
+
+  it('keeps animation times and scroll offsets through a trial', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(p, '@keyframes spin { to { transform: rotate(360deg) } }');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="an" style="position:absolute;left:0;top:900px;width:50px;height:50px;animation:spin 10s linear infinite paused"></div>' +
+      '<div id="sc" style="position:absolute;left:100px;top:900px;width:50px;height:50px;overflow:auto"><div style="height:1000px"></div></div>'));
+    const state = () => p.evaluate(() => [document.getElementById('an')!.getAnimations()[0]!.currentTime, document.getElementById('sc')!.scrollTop]);
+    await p.evaluate(() => { document.getElementById('an')!.getAnimations()[0]!.currentTime = 5000; document.getElementById('sc')!.scrollTop = 300; });
+    expect(await C(p, 'planGroup', ['an', 'sc'])).toMatchObject({ ok: true });
+    expect(await state()).toEqual([5000, 300]);
+    await p.close();
+  });
+
+  it('refuses with layout-changed when a member would move or restyle', async () => {
+    const p = await open(path.join(tmp, 'flow.html'));
+    const before = await html(p);
+    expect(await C(p, 'planGroup', ['flow', 'flow2'])).toMatchObject({ ok: false, reason: 'layout-changed' }); // in a flex column
+    expect(await html(p)).toBe(before);
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(q, '#s1 > #b { color: rgb(1, 2, 3) }'); // b leaves #s1: same box, other colour
+    expect(await C(q, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await C(q, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
+    await q.close();
+    const r = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(r, '#s1 > #b { opacity: 0.6 }'); // a unitless number gets no px tolerance
+    expect(await C(r, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await r.close();
+  });
+
+  it('refuses members that are not siblings, and unknown ids', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    expect(await C(p, 'planGroup', ['a', 'inner'])).toMatchObject({ ok: false, reason: 'not-siblings' });
+    expect(await C(p, 'planGroup', ['a', 'nope'])).toMatchObject({ ok: false, reason: 'no-element' });
+    expect(await C(p, 'planGroup', [])).toMatchObject({ ok: false, reason: 'no-members' });
+    expect(await C(p, 'planUngroup', 'a')).toMatchObject({ ok: false, reason: 'no-members' });
+    await p.close();
+  });
+
+  it('plans grouping #need1 and #need2 and refuses ungrouping #stations (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    const before = await html(p);
+    const plan = await C(p, 'planGroup', ['need1', 'need2']);
+    expect(plan).toMatchObject({ ok: true, ids: ['need1', 'need2'] });
+    expect(plan.children.need2.left - plan.children.need1.left).toBe(760);
+    expect(await C(p, 'planUngroup', 'stations')).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await html(p)).toBe(before);
+    expect(await allMsgs(p)).toEqual([]);
+    await p.close();
+  });
+});
