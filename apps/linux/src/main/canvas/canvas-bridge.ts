@@ -17,20 +17,19 @@ const pickFrom = (json: unknown): CanvasPick | null => {
   }
 };
 
-const objectFrom = (json: unknown): CanvasObject | null => pickFrom(json)?.object ?? null;
-
 export class CanvasBridge {
   constructor(private readonly film: FilmHost) {}
 
-  /** Injects canvas.js (once per page load), enables it and restores `select` silently. */
-  async enable(src: string, select: string | null): Promise<CanvasObject | null> {
+  /** Injects canvas.js (once per page load), enables it and restores `select` (in `scope`) silently. */
+  async enable(src: string, select: string | null, scope: string | null = null): Promise<CanvasPick | null> {
     const body = `
       if (!window.SageCanvas) { (0, eval)(src); }
       if (!window.SageCanvas) return null;
       SageCanvas.enable(opts);
+      if (id && scope) SageCanvas.enterDiagram(scope);
       const m = id ? SageCanvas.select(id, { silent: true }) : null;
       return m && m.id ? JSON.stringify(m) : null;`;
-    return objectFrom(await this.safe(body, { src, id: select, opts: CANVAS_OPTIONS }));
+    return pickFrom(await this.safe(body, { src, id: select, scope, opts: CANVAS_OPTIONS }));
   }
 
   disable(): void {
@@ -41,9 +40,9 @@ export class CanvasBridge {
     return (await this.pick(id, silent))?.object ?? null;
   }
 
-  /** Like select, with the scope the canvas is left in (a selection outside a drawing leaves it). */
+  /** Like select, with the scope the canvas is left in (also when the id did not resolve). */
   async pick(id: string | null, silent = false): Promise<CanvasPick | null> {
-    const body = 'if (!window.SageCanvas) return null; const m = SageCanvas.select(id, { silent }); return m && m.id ? JSON.stringify(m) : null;';
+    const body = 'if (!window.SageCanvas) return null; const m = SageCanvas.select(id, { silent }); return m ? JSON.stringify(m) : null;';
     return pickFrom(await this.safe(body, { id, silent }));
   }
 

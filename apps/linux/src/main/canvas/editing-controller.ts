@@ -131,9 +131,10 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const id = this.state.selection?.id ?? null;
-    this.patch({ scope: null, textEditing: null, textState: null }); // a reload ends text editing and the drawing
-    const obj = await bridge.enable(src, id);
-    if (id !== null && !this.suspended) this.patch({ selection: obj });
+    const scope = this.state.scope;
+    this.patch({ scope: null, textEditing: null, textState: null }); // a reload ends text editing
+    const picked = await bridge.enable(src, id, scope); // and re-enters the drawing
+    if (id !== null && !this.suspended) this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -303,17 +304,18 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!this.state.canEdit || !this.bridge) return;
     // The select is silent, so the scope it leaves (outside the drawing: none) comes back here.
     const picked = await this.bridge.pick(id, true);
-    this.patch({ selection: picked?.object ?? null, scope: id === null ? this.state.scope : picked?.scope ?? null });
+    this.patch({ selection: picked?.object ?? null, scope: picked?.scope ?? null });
   }
 
   /** Edit > Enter Drawing: the canvas posts the select (with its scope) when it enters. */
   async enterDrawing(): Promise<void> {
-    if (this.editable && this.state.textEditing === null) await this.bridge?.enterDrawing();
+    if (!this.editable || this.state.textEditing !== null || !this.bridge) return;
+    if (!(await this.bridge.enterDrawing())) this.opts.store.set('status', 'The selection is not a drawing.');
   }
 
   /** Edit > Leave Drawing: a selection outside the drawing gets no select message, so clear here too. */
   async leaveDrawing(): Promise<void> {
-    if (!this.editable || this.state.scope === null || !this.bridge) return;
+    if (!this.editable || this.state.scope === null || this.state.textEditing !== null || !this.bridge) return;
     await this.bridge.leaveDrawing();
     this.patch({ scope: null });
   }

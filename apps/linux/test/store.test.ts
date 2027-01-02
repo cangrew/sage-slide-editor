@@ -46,7 +46,7 @@ describe('the drawing scope in the editing state', () => {
     const store = new Store<AppState>(initialState);
     const opts = {
       store, sidecar: { current: undefined }, canvas: { overlay, reload: () => {} },
-      script: () => undefined, nativeUndo: () => {},
+      script: () => 'canvas.js', nativeUndo: () => {},
     } as unknown as EditingOptions;
     return { store, ctl: new EditingController(opts) };
   }
@@ -94,5 +94,79 @@ describe('the drawing scope in the editing state', () => {
     // Assert
     expect(store.state.editing.selection?.id).toBe('a');
     expect(store.state.editing.scope).toBeNull();
+  });
+
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const inDrawing = (overlay: unknown) => {
+    const e = editing(overlay);
+    e.store.patch('editing', { canEdit: true });
+    e.ctl.canvasMessage({ kind: 'canvas', type: 'select', ...part, scope: 'dia>svg' });
+    return e;
+  };
+
+  it('a reload re-enters the drawing and keeps the part selected in it', async () => {
+    // Arrange
+    const calls: unknown[][] = [];
+    const bridge = { enable: async (...a: unknown[]) => { calls.push(a); return { object: part, scope: 'dia>svg' }; } };
+    const { store, ctl } = inDrawing(bridge);
+    // Act
+    ctl.booted(bridge as never);
+    await settle();
+    // Assert
+    expect(calls).toEqual([['canvas.js', 'dia>svg>rect', 'dia>svg']]);
+    expect(store.state.editing.selection?.id).toBe('dia>svg>rect');
+    expect(store.state.editing.scope).toBe('dia>svg');
+  });
+
+  it('a host select the canvas cannot resolve keeps the scope the canvas stays in', async () => {
+    // Arrange
+    const { store, ctl } = inDrawing({ pick: async () => ({ object: null, scope: 'dia>svg' }) });
+    // Act
+    await ctl.selectObject('gone');
+    // Assert
+    expect(store.state.editing.selection).toBeNull();
+    expect(store.state.editing.scope).toBe('dia>svg');
+  });
+
+  it('presenting clears the scope', async () => {
+    // Arrange
+    const { store, ctl } = inDrawing({ disable: () => {} });
+    // Act
+    await ctl.suspend();
+    // Assert
+    expect(store.state.editing.scope).toBeNull();
+  });
+
+  it('Leave Drawing asks the canvas and clears the scope, and does nothing outside a drawing or mid-text', async () => {
+    // Arrange
+    let left = 0;
+    const { store, ctl } = inDrawing({ leaveDrawing: async () => { left++; } });
+    store.patch('editing', { textEditing: 'dia>svg>rect' });
+    // Act
+    await ctl.leaveDrawing();
+    const midText = left;
+    store.patch('editing', { textEditing: null });
+    await ctl.leaveDrawing();
+    await ctl.leaveDrawing();
+    // Assert
+    expect(midText).toBe(0);
+    expect(left).toBe(1);
+    expect(store.state.editing.scope).toBeNull();
+  });
+
+  it('Enter Drawing is skipped mid-text and says so when the selection is not a drawing', async () => {
+    // Arrange
+    let entered = 0;
+    const { store, ctl } = editing({ enterDrawing: async () => { entered++; return false; } });
+    store.patch('editing', { canEdit: true, selection: { ...part, id: 'a', tag: 'div' }, textEditing: 'a' });
+    // Act
+    await ctl.enterDrawing();
+    const midText = entered;
+    store.patch('editing', { textEditing: null });
+    await ctl.enterDrawing();
+    // Assert
+    expect(midText).toBe(0);
+    expect(entered).toBe(1);
+    expect(store.state.status).toMatch(/not a drawing/);
   });
 });

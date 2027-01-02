@@ -31,7 +31,7 @@ export function CanvasHost() {
       {scope !== null && (
         <div className="scope-pill" role="status">
           <span>Drawing: {describeCanvasObject(scope)}</span>
-          <button type="button" title="Leave Drawing (Escape)" onClick={() => send({ type: 'diagram.leaveDrawing' })}>Leave</button>
+          <button type="button" title="Leave Drawing" onClick={() => send({ type: 'diagram.leaveDrawing' })}>Leave</button>
         </div>
       )}
     </div>
