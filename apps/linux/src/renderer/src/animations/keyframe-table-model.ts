@@ -27,6 +27,9 @@ export const pickableProps = (columns: readonly ColumnProp[]): ColumnProp[] =>
 /** A cell's text as a keyframe value: blank clears the property, numbers stay numbers, the rest is CSS text. */
 export const cellValue = (text: string): number | string | undefined => (text.trim() === '' ? undefined : numOrText(text));
 
+/** An offset cell's text as a value: blank clears the offset, anything else is read as a number (NaN is refused later). */
+export const offsetValue = (text: string): number | undefined => (text.trim() === '' ? undefined : Number(text));
+
 /** The offsets the player uses: missing first and last default to 0 and 1, the rest spread evenly between explicit ones. */
 export function impliedOffsets(kf: readonly Keyframe[]): number[] {
   const last = kf.length - 1;

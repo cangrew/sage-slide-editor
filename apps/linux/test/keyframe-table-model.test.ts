@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PresetEditError, type Keyframe } from '@sage/app-core/preset-editor';
 import {
-  cellValue, checkOffset, impliedOffsets, keyframeColumns, pickableProps,
+  cellValue, checkOffset, impliedOffsets, keyframeColumns, offsetValue, pickableProps,
 } from '../src/renderer/src/animations/keyframe-table-model.ts';
 
 describe('keyframe table columns', () => {
@@ -43,6 +43,14 @@ describe('keyframe table offsets', () => {
     expect(() => checkOffset(kf, 1, 0.4)).not.toThrow();
     expect(() => checkOffset(kf, 1, 0.2)).not.toThrow();
     expect(() => checkOffset(kf, 0, undefined)).not.toThrow();
+  });
+
+  it('reads committed offset text as a number, blank as a cleared offset, and lets the check refuse junk', () => {
+    const kf: Keyframe[] = [{ offset: 0.2 }, {}, { offset: 0.6 }];
+    expect(offsetValue('0.45')).toBe(0.45);
+    expect(offsetValue(' ')).toBeUndefined();
+    expect(() => checkOffset(kf, 1, offsetValue('0.45'))).not.toThrow();
+    expect(() => checkOffset(kf, 1, offsetValue('abc'))).toThrow(PresetEditError);
   });
 
   it('refuses an offset outside 0..1 or out of order', () => {
