@@ -231,9 +231,20 @@ describe('canvas messages', () => {
       { attrs: 'x=1' },
       { id: undefined },
       { id: 'i'.repeat(1025) },
+      { reload: 'yes' },
     ]) {
       expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
     }
+  });
+
+  it('reloads the film after an svg move of a part with an inline dash (nl1)', () => {
+    const moved = { type: 'svg', id: 'nl1', attrs: { transform: 'translate(1 0)' } };
+    expect(canvasMessageNeedsReload(parseCanvasMessage(moved)!)).toBe(false);
+    const dashed = parseCanvasMessage({ ...moved, reload: true });
+    expect(dashed).toStrictEqual({ ...moved, reload: true });
+    expect(canvasMessageNeedsReload(dashed!)).toBe(true);
+    expect(canvasMessageEditOp(dashed!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: moved.attrs } });
+    expect(parseCanvasMessage({ ...moved, reload: false })).toStrictEqual(moved);
   });
 
   it('parses the format-bar messages', () => {

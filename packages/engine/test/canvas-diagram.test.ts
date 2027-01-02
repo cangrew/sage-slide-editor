@@ -331,7 +331,7 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await p.close();
   });
 
-  it('does not move a path, a g or a part whose position has units', async () => {
+  it('does not move a part whose position has units', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => {
       document.querySelector('#dia circle')!.setAttribute('cx', '70%');
@@ -339,8 +339,8 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
         '<path id="pp" d="M0 0H50"/><text id="tp" x="0" y="0"><textPath href="#pp">c</textPath></text><rect id="css" x="5" y="5" width="9" height="9" style="x: 50px"/>');
     });
     const movable = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMovable(document.querySelector(q)), q);
-    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle'), await movable('#placed'), await movable('#tp'), await movable('#css')])
-      .toEqual([true, true, false, false, false, false, false, false]);
+    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia circle'), await movable('#placed'), await movable('#tp'), await movable('#css')])
+      .toEqual([true, true, false, false, false, false]);
     await p.close();
   });
 
@@ -355,6 +355,49 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await p.evaluate(() => document.querySelector('#dia rect')!.setAttribute('transform', 'scale(0)'));
     await p.mouse.move(c.x + 40, c.y, { steps: 3 }); await p.mouse.up();
     expect([await attr(p, '#dia rect', 'x'), await svgMsgs(p)]).toEqual(['0', []]);
+    await p.close();
+  });
+
+  it('moves a path by one merged translate, and a polyline, a polygon or a g by its transform', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const c = await enter(p, 382, 235);
+    await drag(p, c, 40, 20, true);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { transform: 'translate(10 5)' } }]);
+    expect(await attr(p, '#dia svg > path', 'transform')).toBe('translate(10 5)');
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia svg > path'), 8, -4))).toEqual({ transform: 'translate(12 4)' });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<polyline points="0 0 5 5"/><polygon points="0 0 5 5 0 5"/>'));
+    const movable = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMovable(document.querySelector(q)), q);
+    expect([await movable('#dia polyline'), await movable('#dia polygon'), await movable('#dia g')]).toEqual([true, true, true]);
+    await p.evaluate(() => (document.querySelector('#dia g') as SVGElement).style.transform = 'scale(2)');
+    expect(await movable('#dia g')).toBe(false);
+    await p.close();
+  });
+
+  it('writes matrix() when the merged transform is more than a translate, and a cancelled move restores none', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const moveAttrs = (t: string, dx: number) => p.evaluate(([t, dx]) => {
+      const el = document.querySelector('#dia svg > path')!; el.setAttribute('transform', t as string);
+      return (window as any).SageCanvas.svgMoveAttrs(el, dx, 0);
+    }, [t, dx] as const);
+    await enter(p, 382, 235);
+    expect(await moveAttrs('scale(2) translate(5 0)', 40)).toEqual({ transform: 'matrix(2 0 0 2 20 0)' });
+    await p.evaluate(() => document.querySelector('#dia svg > path')!.setAttribute('transform', 'rotate(90 50 45)'));
+    for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowRight');
+    await p.waitForFunction(() => !(window as any).SageCanvas.nudge);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { transform: 'matrix(0 1 -1 0 96 -5)' } }]);
+    await p.evaluate(() => { (window as any).SageCanvas.applySvgAttrs(document.querySelector('#dia svg > path'), {}, { transform: null }); });
+    expect(await attr(p, '#dia svg > path', 'transform')).toBeNull();
+    await p.close();
+  });
+
+  it('asks for a reload when the moved part has an inline dash, as nl1 has after B.draw', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<path id="nl1" d="M 60 48 L 90 48" stroke="#000" stroke-width="2" style="stroke-dasharray: 30; stroke-dashoffset: 0"/>'));
+    await enter(p, 400, 292);
+    for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowRight');
+    await p.waitForFunction(() => !(window as any).SageCanvas.nudge);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'nl1', attrs: { transform: 'translate(1 0)' }, reload: true }]);
     await p.close();
   });
 });
