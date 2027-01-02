@@ -120,6 +120,19 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
   });
 
+  it('groupElements refuses what the sidecar checker refuses', () => {
+    const args = { ids: ['a'], id: 'g', box: { left: -5, top: -5, width: 10, height: 10 }, children: { a: { left: 0, top: 0 } } };
+    expect(editOpSchema.safeParse({ op: 'groupElements', args }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, ids: [] } }).success).toBe(false);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, width: -1 } } }).success).toBe(false);
+    expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, height: -1 } } }).success).toBe(false);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const children = JSON.parse(`{"${key}": {"left": 1, "top": 2}, "a": {"left": 0, "top": 0}}`);
+      expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, children } }).success).toBe(false);
+      expect(editOpSchema.safeParse({ op: 'ungroupElement', args: { id: 'g', children } }).success).toBe(false);
+    }
+  });
+
   it('text style keys round-trip the fixture', () => {
     const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-text.json') as { params: unknown }).params);
     const style = { color: '#ff2d78', textAlign: 'center', fontWeight: 700, fontStyle: 'italic', fontFamily: '"Inter Tight", sans-serif', textDecoration: null };
@@ -132,6 +145,7 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+    expect(editOpTitle({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect' } })).toBe('Insert Shape');
   });
 
   it('batch ops carry their title and refuse nesting', () => {

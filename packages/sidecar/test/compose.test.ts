@@ -1,4 +1,4 @@
-// talk.compose insert, id (A7.5) and duplicate (A7.6b) intents: the ops they build against issta26, applied through talk.edit.
+// talk.compose insert, id (A7.5), connect (C5.9a), delete and duplicate (A7.6b) intents: the ops they build against issta26, applied through talk.edit.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,7 +6,7 @@ import { loadTalk, readArrow, sceneElements, validateTalk, type LoadedTalk } fro
 import { compose } from '../src/build/compose.ts';
 import { applyEdit, applyInverse } from '../src/edit.ts';
 import { buildParamCheckers, buildResultCheckers, paramCheckers, type EditParams, type LeafEditParams } from '../src/protocol.ts';
-import { tempTalk } from './helpers.ts';
+import { RPC_FIXTURES, tempTalk } from './helpers.ts';
 
 let t: ReturnType<typeof tempTalk>;
 let talk: LoadedTalk;
@@ -74,7 +74,7 @@ describe('compose insert', () => {
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'app' })).toEqual([]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'claude' })).toEqual(["params.made: expected 'app' (only in-process callers pass 'claude')"]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', from: { x: 0, y: 0 }, to: { x: 1, y: 1 } })).toEqual(['params: only an arrow takes from, to and head']);
-    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete or duplicate']);
+    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete, duplicate or connect']);
   });
 
   it('refuses an image intent talk.edit would refuse', () => {
@@ -96,10 +96,109 @@ describe('compose id', () => {
     expect(r).toEqual({ ids: ['c5-x-box-0001'] });
   });
 
+  it('names a group wrapper, a kind only the id intent takes', () => {
+    expect(buildParamCheckers['talk.compose']({ intent: 'id', root: 'c5', kind: 'group' })).toEqual([]);
+    expect(compose(talk, { intent: 'id', root: 'c5', kind: 'group' }, { rand: zero })).toEqual({ ids: ['c5-x-group-0000'] });
+    expect(buildParamCheckers['talk.compose']({ intent: 'insert', beat: 'tools.rr', kind: 'group' })).toHaveLength(1);
+  });
+
   it('refuses a root too long for the id to fit the wire', () => {
     const root = 'a'.repeat(128);
     expect(buildParamCheckers['talk.compose']({ intent: 'id', root, kind: 'ellipse' })).toEqual([]);
     expect(() => compose(talk, { intent: 'id', root, kind: 'ellipse' })).toThrow(expect.objectContaining({ code: 'bad-id' }));
+  });
+});
+
+describe('compose connect', () => {
+  const LAYER_STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+  const bare = { intent: 'connect', beat: 'dfb.needs', root: 'c4', d: 'M 100 100 L 400 100', heads: ['to'] } as const;
+  const eyeToChip = { ...bare, from: 'c4-eye', to: 'bugchip', anchors: { from: 'auto', to: 'auto' } };
+  const dfb = () => read('scenes/dfb.html');
+
+  it('the first connector creates the <root>-x-wires layer, then the path, its head and the lifetime, all keyed by id', () => {
+    const r = compose(talk, eyeToChip, { rand: zero });
+    expect(r.ids).toEqual(['c4-x-wire-0000', 'c4-x-wire-0000-head-to']);
+    const [layer, wire, head, ...lifetime] = opsOf(r);
+    expect(layer).toEqual({ op: 'insertSvgElement', args: { parent: 'c4', tag: 'svg', attrs: { id: 'c4-x-wires', class: 'x-wires', style: LAYER_STYLE }, index: 0 } });
+    expect(wire).toEqual({ op: 'insertSvgElement', args: { parent: 'c4-x-wires', tag: 'path', attrs: {
+      id: 'c4-x-wire-0000', d: 'M 100 100 L 400 100', fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2,
+      'data-from': 'c4-eye', 'data-to': 'bugchip', 'data-from-anchor': 'auto', 'data-to-anchor': 'auto', 'data-route': 'straight', 'data-made': 'app',
+    } } });
+    expect(head).toEqual({ op: 'insertSvgElement', args: { parent: 'c4-x-wires', tag: 'path', attrs: {
+      id: 'c4-x-wire-0000-head-to', d: 'M400 100 L388 106 L388 94 Z', fill: 'var(--ink)', 'data-head-of': 'c4-x-wire-0000', 'data-head': 'to', 'data-made': 'app',
+    } } });
+    expect(lifetime.map((o) => o.op)).toEqual(['setBuilds', 'setBuilds']);
+    expect(JSON.stringify(opsOf(r))).not.toContain('>');
+    expect(paramCheckers['talk.edit'](r.op)).toEqual([]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const before = validateTalk(talk).filter((d) => d.severity === 'error');
+    const files = ['talk.json', 'scenes/dfb.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(dfb()).toMatch(/<svg id="c4-x-wires" class="x-wires" style="[^"]+">\s*<path id="c4-x-wire-0000" d="M 100 100 L 400 100"[^>]*\/>\s*<path id="c4-x-wire-0000-head-to"/);
+    expect(validateTalk(loadTalk(t.root)).filter((d) => d.severity === 'error')).toEqual(before);
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
+  it('the second connector reuses the layer and takes fresh ids for its path and heads', () => {
+    applyEdit(t.root, null, compose(talk, eyeToChip, { rand: zero }).op as EditParams);
+    const r = compose(loadTalk(t.root), { ...bare, to: 'bugchip', anchors: { to: '0.5, 1' }, heads: ['from', 'to'], route: 'elbow' }, { rand: zero });
+    expect(r.ids).toEqual(['c4-x-wire-0001', 'c4-x-wire-0001-head-from', 'c4-x-wire-0001-head-to']);
+    const ops = opsOf(r);
+    expect(ops.map((o) => o.op)).toEqual(['insertSvgElement', 'insertSvgElement', 'insertSvgElement', 'setBuilds', 'setBuilds']);
+    expect(ops[0]!.args).toMatchObject({ parent: 'c4-x-wires', attrs: { id: 'c4-x-wire-0001', 'data-to': 'bugchip', 'data-to-anchor': '0.5,1', 'data-route': 'elbow' } });
+    expect(ops[0]!.args).not.toHaveProperty('attrs.data-from');
+    expect(ops[1]!.args).toMatchObject({ attrs: { id: 'c4-x-wire-0001-head-from', d: 'M100 100 L112 94 L112 106 Z', 'data-head': 'from' } });
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(dfb().match(/id="c4-x-wires"/g)).toHaveLength(1);
+  });
+
+  it('the lifetime steps fade the path and its heads in at the beat and out at the next chapter', () => {
+    const [, , , enter, exit] = opsOf(compose(talk, eyeToChip, { rand: zero }));
+    expect(enter).toMatchObject({ op: 'setBuilds', args: { ref: 'dfb.needs' } });
+    expect((enter!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000, #c4-x-wire-0000-head-to', preset: 'fade' });
+    expect(exit).toMatchObject({ op: 'setBuilds', args: { ref: 'tools.rr' } });
+    expect((exit!.args as { builds: unknown[] }).builds.at(-1)).toMatchObject({ sel: '#c4-x-wire-0000, #c4-x-wire-0000-head-to', preset: 'fade-out' });
+  });
+
+  it("made 'claude' writes data-made=\"claude\" on the path and its heads", () => {
+    const r = compose(talk, eyeToChip, { made: 'claude', rand: zero });
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(dfb().match(/data-made="claude"/g)).toHaveLength(2);
+  });
+
+  it('refuses both ends free, a d outside the path grammar and a missing target', () => {
+    const free = { ...bare, anchors: {} };
+    expect(() => compose(talk, free)).toThrow(expect.objectContaining({ code: 'bad-intent' }));
+    expect(() => compose(talk, { ...eyeToChip, d: 'M 100 100 L 400' })).toThrow(expect.objectContaining({ code: 'bad-value' }));
+    expect(() => compose(talk, { ...eyeToChip, to: 'nope' })).toThrow(expect.objectContaining({ code: 'no-target' }));
+  });
+
+  it('refuses heads and anchors outside their grammar and a malformed intent as bad-intent', () => {
+    const bad = expect.objectContaining({ code: 'bad-intent' });
+    for (const heads of [['__proto__'], ['to', 'to'], undefined]) expect(() => compose(talk, { ...eyeToChip, heads } as never)).toThrow(bad);
+    for (const anchors of [{ to: 'bogus' }, { to: '2,2' }, { to: 5 }, undefined]) expect(() => compose(talk, { ...eyeToChip, anchors } as never)).toThrow(bad);
+  });
+
+  it('refuses a self loop and targets that are the root, the layer, a wire or a head', () => {
+    const bad = expect.objectContaining({ code: 'bad-intent' });
+    expect(() => compose(talk, { ...eyeToChip, to: 'c4-eye' })).toThrow(bad);
+    applyEdit(t.root, null, compose(talk, eyeToChip, { rand: zero }).op as EditParams);
+    for (const to of ['c4', 'c4-x-wires', 'c4-x-wire-0000', 'c4-x-wire-0000-head-to']) expect(() => compose(loadTalk(t.root), { ...eyeToChip, to })).toThrow(bad);
+  });
+
+  it('a head takes its direction from the first point that differs from the tip', () => {
+    const headOf = (d: string, end: 'from' | 'to') => opsOf(compose(talk, { ...eyeToChip, d, heads: [end] }, { rand: zero }))[2]!.args;
+    expect(headOf('M 0 0 C 0 0 50 50 100 100', 'from')).toMatchObject({ attrs: { d: 'M0 0 L12.73 4.24 L4.24 12.73 Z' } });
+    expect(headOf('M 100 100 C 200 0 400 100 400 100', 'to')).toMatchObject({ attrs: { 'data-head': 'to' } });
+    expect(headOf('M 0 0 L 100 0 L 100 0', 'to')).toMatchObject({ attrs: { d: 'M100 0 L88 6 L88 -6 Z' } });
+    expect(() => headOf('M 5 5 L 5 5', 'to')).toThrow(expect.objectContaining({ code: 'bad-intent' }));
+  });
+
+  it('the wire fixtures are what compose returns for the request', () => {
+    const fixture = (f: string) => JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'build', f), 'utf8'));
+    const request = fixture('talk.compose.request.connect.json'), response = fixture('talk.compose.response.connect.json');
+    expect(compose(talk, request.params, { rand: () => 0x3a7f / 0x10000 })).toEqual(response.result);
   });
 });
 

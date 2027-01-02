@@ -118,6 +118,27 @@ public enum AttrValue: Codable, Equatable, Sendable {
     }
 }
 
+/// An SVG attribute value for insertSvgElement: a number, a string, or null (refused by core on insert).
+public enum SvgAttrValue: Codable, Equatable, Sendable {
+    case number(Double)
+    case string(String)
+    case remove
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .remove }
+        else if let d = try? c.decode(Double.self) { self = .number(d) }
+        else { self = .string(try c.decode(String.self)) }
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .number(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .remove: try c.encodeNil()
+        }
+    }
+}
+
 /// reorderElement's target: a direction (a JSON string), or the sibling index to take (`{index}`).
 public enum StackTo: Codable, Equatable, Sendable {
     case front
@@ -275,6 +296,47 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// groupElements: the members, the wrapper's id and box, each member's place inside it, and
+/// who made it ("app" or "claude"; nil means app).
+public struct GroupArgs: Equatable, Sendable {
+    public var ids: [String]
+    public var id: String
+    public var box: Box
+    public var children: [String: Point]
+    public var made: String?
+    public var scene: String?
+    public init(ids: [String], id: String, box: Box, children: [String: Point], made: String? = nil, scene: String? = nil) {
+        self.ids = ids; self.id = id; self.box = box; self.children = children; self.made = made; self.scene = scene
+    }
+
+    /// Nested so the names never clash with SwiftUI's GroupBox in files importing both modules.
+    public struct Box: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public var width: Double
+        public var height: Double
+        public init(left: Double, top: Double, width: Double, height: Double) {
+            self.left = left; self.top = top; self.width = width; self.height = height
+        }
+    }
+
+    public struct Point: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public init(left: Double, top: Double) { self.left = left; self.top = top }
+    }
+}
+
+/// ungroupElement: the wrapper's id and each child's place in the wrapper's parent.
+public struct UngroupArgs: Equatable, Sendable {
+    public var id: String
+    public var children: [String: GroupArgs.Point]
+    public var scene: String?
+    public init(id: String, children: [String: GroupArgs.Point], scene: String? = nil) {
+        self.id = id; self.children = children; self.scene = scene
+    }
+}
+
 /// Who made an inserted or pasted element, its `data-made`: the sidecar accepts only these two.
 public enum MadeBy: String, Codable, Sendable { case app, claude }
 
@@ -320,6 +382,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
     case setStyle(id: String, style: StyleArgs, scene: String? = nil)
     case setAttr(id: String, name: String, value: AttrValue, scene: String? = nil)
+    /// One SVG part inside the svg or g `parent` (an id or an address).
+    case insertSvgElement(parent: String, tag: String, attrs: [String: SvgAttrValue]? = nil, text: String? = nil, index: Int? = nil, scene: String? = nil)
     /// Moves the endpoints of the x-arrow #id; `head` ("end", "both" or "none") and `width` (1 to 24) change only when given.
     case setArrow(id: String, from: ArrowPoint, to: ArrowPoint, head: String? = nil, width: Double? = nil, scene: String? = nil)
     case deleteElement(id: String, scene: String? = nil)
@@ -336,6 +400,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    case groupElements(GroupArgs)
+    case ungroupElement(UngroupArgs)
     case insertElement(InsertElementArgs)
     /// A copy of one element as the last child of the .scene element #root, moved by dx, dy; its
     /// id becomes `id` and each descendant id d becomes `id-d`. `made` is "app" (default) or "claude".
@@ -343,7 +409,7 @@ public enum EditOp: Codable, Equatable, Sendable {
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
 
-    /// The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement) edits: an id or an address; insertElement's and pasteElement's new id.
+    /// The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement) edits, an id or an address; insertElement's and pasteElement's new id.
     public var elementId: String? {
         switch self {
         case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setArrow(let id, _, _, _, _, _), .deleteElement(let id, _), .reorderElement(let id, _, _), .pasteElement(let id, _, _, _, _, _): id
@@ -357,6 +423,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setText: "setText"
         case .setStyle: "setStyle"
         case .setAttr: "setAttr"
+        case .insertSvgElement: "insertSvgElement"
         case .setArrow: "setArrow"
         case .deleteElement: "deleteElement"
         case .reorderElement: "reorderElement"
@@ -370,14 +437,17 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .groupElements: "groupElements"
+        case .ungroupElement: "ungroupElement"
         case .insertElement: "insertElement"
         case .pasteElement: "pasteElement"
         case .batch: "batch"
         }
     }
 
-    public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "pasteElement", "batch"]
+    public static let allNames = ["setText", "setStyle", "setAttr", "insertSvgElement", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
+                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "groupElements", "ungroupElement",
+                                  "insertElement", "pasteElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -391,7 +461,9 @@ public enum EditOp: Codable, Equatable, Sendable {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
+        case parent, tag, attrs
         case dx, dy
+        case ids, children
     }
 
     public init(from decoder: Decoder) throws {
@@ -402,6 +474,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setText": self = .setText(id: try a.decode(String.self, forKey: .id), html: try a.decode(String.self, forKey: .html), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setStyle": self = .setStyle(id: try a.decode(String.self, forKey: .id), style: try a.decode(StyleArgs.self, forKey: .style), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setAttr": self = .setAttr(id: try a.decode(String.self, forKey: .id), name: try a.decode(String.self, forKey: .name), value: try a.decode(AttrValue.self, forKey: .value), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "insertSvgElement": self = .insertSvgElement(parent: try a.decode(String.self, forKey: .parent), tag: try a.decode(String.self, forKey: .tag), attrs: try a.decodeIfPresent([String: SvgAttrValue].self, forKey: .attrs), text: try a.decodeIfPresent(String.self, forKey: .text), index: try a.decodeIfPresent(Int.self, forKey: .index), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setArrow":
             self = .setArrow(id: try a.decode(String.self, forKey: .id), from: try a.decode(ArrowPoint.self, forKey: .from), to: try a.decode(ArrowPoint.self, forKey: .to),
                              head: try a.decodeIfPresent(String.self, forKey: .head), width: try a.decodeIfPresent(Double.self, forKey: .width),
@@ -418,6 +491,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "groupElements":
+            self = .groupElements(GroupArgs(ids: try a.decode([String].self, forKey: .ids), id: try a.decode(String.self, forKey: .id),
+                                            box: try a.decode(GroupArgs.Box.self, forKey: .box), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                            made: try a.decodeIfPresent(String.self, forKey: .made), scene: try a.decodeIfPresent(String.self, forKey: .scene)))
+        case "ungroupElement":
+            self = .ungroupElement(UngroupArgs(id: try a.decode(String.self, forKey: .id), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                               scene: try a.decodeIfPresent(String.self, forKey: .scene)))
         case "insertElement":
             self = .insertElement(InsertElementArgs(
                 kind: try a.decode(InsertElementArgs.Kind.self, forKey: .kind), root: try a.decode(String.self, forKey: .root),
@@ -456,6 +536,9 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setAttr(let id, let name, let value, let scene):
             try a.encode(id, forKey: .id); try a.encode(name, forKey: .name); try a.encode(value, forKey: .value)
             try a.encodeIfPresent(scene, forKey: .scene)
+        case .insertSvgElement(let parent, let tag, let attrs, let text, let index, let scene):
+            try a.encode(parent, forKey: .parent); try a.encode(tag, forKey: .tag); try a.encodeIfPresent(attrs, forKey: .attrs)
+            try a.encodeIfPresent(text, forKey: .text); try a.encodeIfPresent(index, forKey: .index); try a.encodeIfPresent(scene, forKey: .scene)
         case .setArrow(let id, let from, let to, let head, let width, let scene):
             try a.encode(id, forKey: .id); try a.encode(from, forKey: .from); try a.encode(to, forKey: .to)
             try a.encodeIfPresent(head, forKey: .head); try a.encodeIfPresent(width, forKey: .width); try a.encodeIfPresent(scene, forKey: .scene)
@@ -483,6 +566,11 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .groupElements(let g):
+            try a.encode(g.ids, forKey: .ids); try a.encode(g.id, forKey: .id); try a.encode(g.box, forKey: .box)
+            try a.encode(g.children, forKey: .children); try a.encodeIfPresent(g.made, forKey: .made); try a.encodeIfPresent(g.scene, forKey: .scene)
+        case .ungroupElement(let u):
+            try a.encode(u.id, forKey: .id); try a.encode(u.children, forKey: .children); try a.encodeIfPresent(u.scene, forKey: .scene)
         case .insertElement(let e):
             try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id)
             try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
@@ -502,6 +590,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setText: "Edit Text"
         case .setStyle(_, let s, _): s.title
         case .setAttr(_, let name, _, _): name == "src" ? "Replace Image" : "Set Attribute"
+        case .insertSvgElement: "Insert Shape"
         case .setArrow: "Edit Arrow"
         case .deleteElement: "Delete"
         case .reorderElement: "Arrange"
@@ -515,6 +604,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .groupElements: "Group"
+        case .ungroupElement: "Ungroup"
         case .insertElement: "Insert"
         case .pasteElement: "Paste"
         case .batch(let title, _): title

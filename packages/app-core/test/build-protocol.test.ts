@@ -68,6 +68,16 @@ describe('build fixtures', () => {
     expect(B.composeResultSchema.safeParse(result(['A'])).success).toBe(true);
     expect(B.composeResultSchema.safeParse(result(['B'])).success).toBe(false);
   });
+
+  it('holds a connect to at least one attached end and its ids to the path and heads, not the layer', () => {
+    const p = message('talk.compose.request.connect.json').params as Record<string, unknown>;
+    const { from: _f, to: _t, ...free } = p;
+    expect(B.composeParamsSchema.safeParse(p).success).toBe(true);
+    expect(B.composeParamsSchema.safeParse({ ...free, anchors: {} }).success).toBe(false);
+    expect(B.composeParamsSchema.safeParse({ ...p, heads: ['to', 'to'] }).success).toBe(false);
+    const r = message('talk.compose.response.connect.json').result as { ids: string[] };
+    expect(B.composeResultSchema.safeParse({ ...r, ids: ['c4-x-wires', ...r.ids] }).success).toBe(false);
+  });
 });
 
 describe('build client calls', () => {
