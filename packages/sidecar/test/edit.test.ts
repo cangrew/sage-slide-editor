@@ -662,3 +662,19 @@ describe('pasteElement', () => {
     );
   });
 });
+
+describe('rename through setAttr data-name', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let before: Record<string, string>;
+  const scene = 'scenes/dfb.html';
+  beforeAll(() => { t = tempTalk(); before = SOURCES(t.root); });
+  afterAll(() => t.cleanup());
+
+  it('writes data-name with quotes escaped and reverts byte for byte', () => {
+    const r = applyEdit(t.root, null, { op: 'setAttr', args: { id: 'fifty-n', name: 'data-name', value: 'Say "50" & <b>' } });
+    expect(r.changed).toEqual([scene]);
+    expect(fs.readFileSync(path.join(t.root, scene), 'utf8')).toContain('<div id="fifty-n" data-a style="display:flex;align-items:baseline;gap:30px" data-name="Say &quot;50&quot; &amp; <b>">');
+    applyInverse(t.root, null, r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+});

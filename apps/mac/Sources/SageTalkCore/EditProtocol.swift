@@ -584,7 +584,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         switch self {
         case .setText: "Edit Text"
         case .setStyle(_, let s, _): s.title
-        case .setAttr(_, let name, _, _): name == "src" ? "Replace Image" : "Set Attribute"
+        case .setAttr(_, let name, _, _): name == "src" ? "Replace Image" : name == "data-name" ? "Rename" : "Set Attribute"
         case .setArrow: "Edit Arrow"
         case .deleteElement: "Delete"
         case .reorderElement: "Arrange"

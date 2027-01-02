@@ -53,6 +53,7 @@
 .insp-stack { display: flex; flex-direction: column; gap: 18px; padding-top: 10px; }
 .insp-object { display: flex; align-items: center; gap: 8px; }
 .insp-object-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-weight: 500; user-select: text; }
+.insp-object-name { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .insp-tag { padding: 1px 7px; border-radius: 99px; background: var(--panel-2); color: var(--muted); font: 500 11px var(--mono); }
 .insp-section > header { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 7px; }
 .insp-title { font-size: 13px; font-weight: 600; }

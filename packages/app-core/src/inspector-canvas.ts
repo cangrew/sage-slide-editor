@@ -62,6 +62,8 @@ export interface CanvasObject {
   rect?: CanvasRect;
   /** Its computed text formatting. */
   text?: CanvasTextInfo;
+  /** Its data-name (the Layers name); absent when it has none. */
+  name?: string;
   /** Under opts.build: its class attribute ('' when none). */
   cls?: string;
   /** Under opts.build: its data-made ('app' or 'claude'); absent when it has none. */
@@ -161,7 +163,7 @@ const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
-  cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
+  name: z.string().nullish(), cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -193,9 +195,10 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, cls, made, paint, root, ...rest } = r.data;
+  const { html, src, rect, text: info, name, cls, made, paint, root, ...rest } = r.data;
   return {
     ...rest,
+    ...(name != null ? { name } : {}),
     ...(cls != null ? { cls } : {}),
     ...(made != null ? { made } : {}),
     ...(paint != null ? { paint } : {}),

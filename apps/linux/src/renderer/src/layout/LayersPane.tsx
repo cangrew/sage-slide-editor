@@ -1,8 +1,9 @@
 // The Layers navigator tab (D6.4): the chapter's objects in stacking order, topmost first, with
 // their beat ranges. Rows hidden at the current hold are dimmed; clicking one seeks and selects it.
 // Dragging a row onto the upper or lower half of a sibling row restacks it above or below that one.
-// Names come from the talk's files, so they only ever render as text.
-import { memo, useMemo, useRef, type DragEvent, type MouseEvent, type MutableRefObject } from 'react';
+// Names come from the talk's files, so they only ever render as text. Double-click or F2 renames
+// a row (data-name); the arrow keys, Home and End move the selection through the tree.
+import { memo, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react';
 import { selectedIds } from '../../../shared/state.ts';
 import { currentLayerHold, type LayerRowView } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
@@ -22,13 +23,30 @@ export function LayersPane({ onAnimations }: { onAnimations: (id: string) => voi
   const dragged = useRef<LayerRowView | null>(null);
   if (rows.length === 0) return <div className="placeholder">{emptyText(chapter, s.editing.canEdit)}</div>;
   return (
-    <ul className="layers" role="tree" aria-label="Layers">
+    <ul className="layers" role="tree" aria-label="Layers" onKeyDown={navigate}>
       {rows.map((r) => (
         <LayerRow key={r.id} row={r} count={counts.get(r.id) ?? 0} selected={selected.has(r.id)}
           dimmed={isDimmed(r.visible, now)} onAnimations={onAnimations} dragged={dragged} />
       ))}
     </ul>
   );
+}
+
+const NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End']);
+
+/** Moves focus and the selection to the row above or below (or the first or last) the focused one. */
+function navigate(e: KeyboardEvent<HTMLUListElement>) {
+  const from = (e.target as HTMLElement).closest<HTMLElement>('.layer-name');
+  if (!from || !NAV_KEYS.has(e.key)) return;
+  e.preventDefault();
+  const names = [...e.currentTarget.querySelectorAll<HTMLElement>('.layer-name')];
+  const at = names.indexOf(from);
+  const to = e.key === 'Home' ? 0 : e.key === 'End' ? names.length - 1 : at + (e.key === 'ArrowUp' ? -1 : 1);
+  const target = names[Math.max(0, Math.min(names.length - 1, to))];
+  const id = target?.closest<HTMLElement>('[data-layer]')?.dataset.layer;
+  if (!target || !id || target === from) return;
+  target.focus();
+  send({ type: 'layers.select', id });
 }
 
 interface RowProps {
@@ -43,7 +61,6 @@ const canDrop = (from: LayerRowView | null, to: LayerRowView): from is LayerRowV
 
 // Memoized: the pane re-renders on every playhead move, a row only when its own props change.
 const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimations, dragged }: RowProps) {
-  const select = (e: MouseEvent) => send({ type: 'layers.select', id: row.id, additive: e.shiftKey || e.ctrlKey });
   const start = (e: DragEvent) => { dragged.current = row; e.dataTransfer.effectAllowed = 'move'; };
   const over = (e: DragEvent) => { if (canDrop(dragged.current, row)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
   const drop = (e: DragEvent) => {
@@ -54,17 +71,24 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
     const box = e.currentTarget.getBoundingClientRect();
     send({ type: 'layers.restack', id: from.id, over: row.id, above: e.clientY < box.top + box.height / 2 });
   };
+  const [renaming, setRenaming] = useState(false);
+  const refocus = useRef(false); // Enter or Escape closed the field: focus comes back to the row
+  const done = (keyboard: boolean) => { refocus.current = keyboard; setRenaming(false); };
+  const focusBack = (b: HTMLButtonElement | null) => { if (b && refocus.current) { refocus.current = false; b.focus(); } };
+  const select = (e: MouseEvent) => send({ type: 'layers.select', id: row.id, additive: e.shiftKey || e.ctrlKey });
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); setRenaming(true); } };
   const classes = ['layer-row', selected && 'selected', dimmed && 'dimmed', row.locked && 'locked'].filter(Boolean).join(' ');
   return (
     <li className={classes} role="treeitem" aria-level={row.depth + 1} aria-selected={selected} data-layer={row.id}
       draggable onDragStart={start} onDragOver={over} onDrop={drop} onDragEnd={() => { dragged.current = null; }}
       style={{ paddingLeft: ROW_PAD_PX + row.depth * INDENT_PX }}>
-      <button type="button" className="layer-name" onClick={select}
-        title={`#${row.id} (${row.tag}), ${row.range}${row.locked ? ', locked on the canvas' : ''}`}>
+      {renaming ? <RenameField row={row} done={done} /> : (
+      <button type="button" className="layer-name" ref={focusBack} onClick={select} onDoubleClick={() => setRenaming(true)} onKeyDown={onKey}
+        title={`#${row.id} (${row.tag}), ${row.range}${row.locked ? ', locked on the canvas' : ''}. Double-click to rename`}>
         {row.made === 'claude' && <span className="claude-dot" role="img" aria-label="Made by Claude" title="Made by Claude" />}
         <span className="layer-label">{row.label}</span>
         <span className="layer-range">{row.range}</span>
-      </button>
+      </button>)}
       {count > 0 && (
         <button type="button" className="layer-anims" aria-label={`${count} animations of #${row.id}`}
           title={`Show the animations of #${row.id}`} onClick={() => onAnimations(row.id)}>{count}</button>
@@ -72,6 +96,27 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
     </li>
   );
 });
+
+/** The inline rename field: Enter or leaving it renames (when the text changed), Escape cancels. */
+function RenameField({ row, done }: { row: LayerRowView; done: (keyboard: boolean) => void }) {
+  const closed = useRef(false); // Enter or Escape closed it: the blur as it unmounts does nothing
+  const close = (keyboard: boolean) => { closed.current = true; done(keyboard); };
+  const commit = (e: FocusEvent<HTMLInputElement> | KeyboardEvent<HTMLInputElement>) => {
+    if (closed.current) return;
+    const name = e.currentTarget.value;
+    close(e.type === 'keydown');
+    if (name !== row.label) send({ type: 'layers.rename', id: row.id, name });
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') commit(e);
+    else if (e.key === 'Escape') close(true);
+  };
+  return (
+    <input className="layer-rename" aria-label={`Name of #${row.id}`} defaultValue={row.label}
+      autoFocus onFocus={(e) => e.currentTarget.select()} onKeyDown={onKey} onBlur={commit} />
+  );
+}
 
 function emptyText(chapter: string | null, canEdit: boolean): string {
   if (!canEdit) return 'Layers list the objects of an editable talk.';

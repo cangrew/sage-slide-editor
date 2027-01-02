@@ -526,6 +526,7 @@
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
+        name: el.hasAttribute('data-name') ? capText(el.getAttribute('data-name')) : null,
         ...(this.opts.build ? this.buildInfo(el) : {}),
       };
     },

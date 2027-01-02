@@ -3,6 +3,7 @@
 // dispatching one reports it is not available. The menu is layout/menu.ts. The Layers panel's
 // controller is wired here.
 import { compose } from '@sage/app-core/build-protocol';
+import { renameOp } from '@sage/app-core/edit-protocol';
 import type { App } from '../app.ts';
 import { GroupController } from './group-controller.ts';
 import { LayersController } from './layers-controller.ts';
@@ -44,5 +45,6 @@ export function installLayout(app: App): void {
     .on('layers.select', (m) => layers.select(m.id, m.additive ?? false))
     .on('layers.restack', async (m) => { await layers.restack(m.id, m.over, m.above); })
     .on('layout.group', async () => { await groups.group(); })
-    .on('layout.ungroup', async () => { await groups.ungroup(); });
+    .on('layout.ungroup', async () => { await groups.ungroup(); })
+    .on('layers.rename', async (m) => { await app.editing.apply(renameOp(m.id, m.name)); });
 }
