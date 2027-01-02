@@ -12,6 +12,8 @@ import { diagnostic, wireHold } from './sidecar-protocol.ts';
 
 export type EditOp = W.EditParams;
 export type EditOpName = W.EditOpName;
+export type LeafEditOp = W.LeafEditParams;
+export type LeafOpName = W.LeafOpName;
 export type EditArgs<K extends EditOpName> = W.EditOps[K];
 export type StyleArgs = W.StyleArgs;
 export type WirePatch = W.WirePatch;
@@ -28,12 +30,14 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'insertSvgElement', 'deleteSvgParts', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
+  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'batch',
 ];
 
 /** The most keys one deleteSvgParts takes: core's MAX_DELETE_KEYS (rpc-fixtures.test ties the two). */
 export const MAX_DELETE_KEYS = 200;
 
+/** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
+export const MAX_BATCH_OPS = 200;
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
@@ -48,7 +52,8 @@ export const styleArgsSchema = z.object({
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
-export const editOpSchema = z.discriminatedUnion('op', [
+/** A batch step: any op but batch, so zod refuses a nested batch. */
+export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
@@ -72,6 +77,14 @@ export const editOpSchema = z.discriminatedUnion('op', [
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
   })),
+]) satisfies z.ZodType<LeafEditOp>;
+
+/** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
+const nonBlank = str.refine((s) => s.trim().length > 0, 'expected a non-empty string');
+
+export const editOpSchema = z.discriminatedUnion('op', [
+  ...leafEditOpSchema.options,
+  op('batch', z.object({ title: nonBlank, ops: z.array(leafEditOpSchema).min(1).max(MAX_BATCH_OPS) })),
 ]) satisfies z.ZodType<EditOp>;
 
 export const wirePatchSchema = z.object({
@@ -138,7 +151,7 @@ export function editOpElementId(e: EditOp): string | undefined {
   return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' ? e.args.id : undefined;
 }
 
-const TITLES: Record<EditOpName, string> = {
+const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertSvgElement: 'Insert Shape', deleteSvgParts: 'Delete Shapes',
   insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
@@ -149,6 +162,7 @@ const TITLES: Record<EditOpName, string> = {
 export function editOpTitle(e: EditOp): string {
   if (e.op === 'setStyle') return styleTitle(e.args.style);
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
+  if (e.op === 'batch') return e.args.title;
   return TITLES[e.op];
 }
 

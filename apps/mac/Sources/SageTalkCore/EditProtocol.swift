@@ -268,6 +268,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
+    indirect case batch(title: String, ops: [EditOp])
 
     /// The element an element op (setText, setStyle, setAttr) edits: an id or an address.
     public var elementId: String? {
@@ -293,15 +295,23 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .batch: "batch"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "insertSvgElement", "deleteSvgParts", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter"]
+                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "batch"]
+
+    /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
+    public static let maxBatchOps = 200
+    /// The characters JS `String.prototype.trim` strips, so a blank title means the same on every side.
+    private static let jsTrimmed = CharacterSet.whitespacesAndNewlines
+        .subtracting(CharacterSet(charactersIn: "\u{0085}"))
+        .union(CharacterSet(charactersIn: "\u{FEFF}"))
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props
+        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops
         case parent, tag, attrs, text, keys
     }
 
@@ -324,6 +334,19 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "batch":
+            let ops = try a.decode([EditOp].self, forKey: .ops)
+            if ops.contains(where: { $0.name == "batch" }) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch cannot contain a batch")
+            }
+            if !(1...EditOp.maxBatchOps).contains(ops.count) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch holds 1 to \(EditOp.maxBatchOps) ops")
+            }
+            let title = try a.decode(String.self, forKey: .title)
+            if title.trimmingCharacters(in: EditOp.jsTrimmed).isEmpty {
+                throw DecodingError.dataCorruptedError(forKey: .title, in: a, debugDescription: "a batch needs a non-empty title")
+            }
+            self = .batch(title: title, ops: ops)
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }
     }
@@ -363,6 +386,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .batch(let title, let ops):
+            try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
     }
 
@@ -383,6 +408,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .batch(let title, _): title
         }
     }
 }

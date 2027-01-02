@@ -4,7 +4,7 @@ import { applyPatches, loadTalk } from '@sage/core';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { computeEdit, runtimeTextKeys } from '../src/edit.ts';
+import { computeEdit, foldEdits, runtimeTextKeys } from '../src/edit.ts';
 import { RpcError } from '../src/protocol.ts';
 
 const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../fixtures/issta26');
@@ -59,6 +59,12 @@ describe('element addresses (elements without an id)', () => {
 
   it('keeps the runtime-text guard for addressed elements', () => {
     expect(refusal(() => setText('verd>span.verdict:2', 'X'))).toBe('runtime-text');
+  });
+
+  it('keeps the guard for an addressed setText inside a batch', () => {
+    const addressed = { op: 'setText', args: { id: 'verd>span.verdict:2', html: 'X' } } as const;
+    expect(refusal(() => foldEdits(talk, [addressed]))).toBe('runtime-text');
+    expect(refusal(() => foldEdits(talk, [{ op: 'setHold', args: { ref: 'line.title', hold: 3 } }, addressed]))).toBe('runtime-text');
   });
 
   it('refuses an address the source does not have', () => {
