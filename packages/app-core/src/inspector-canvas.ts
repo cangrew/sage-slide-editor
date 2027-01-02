@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs, type SvgAttrValue } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -119,6 +119,8 @@ export type CanvasMessage =
   /** `position` is "relative" when the object sat in the page flow. */
   | { type: 'move'; id: string; left: number; top: number; position?: string }
   | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
+  /** A drawing part's new attributes (a drag or nudges settled): setSvgAttrs, which checks them again. */
+  | { type: 'svg'; id: string; attrs: Record<string, SvgAttrValue> }
   /** `rebind`: the edit replaced parts of the text the film animates, so the film must reload. */
   | { type: 'text'; id: string; html: string; rebind: boolean }
   /** An edit replaced animated parts and was then cancelled: reload the film. */
@@ -155,6 +157,14 @@ const svgInfoSchema = z.object({
 /** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
 const attrsFit = (svg: unknown): boolean =>
   isObject(svg) && isObject(svg.attrs) && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
+// An svg message's bounds: an id or address, and one to SVG_MAX_ATTRS short names with finite
+// numbers, bounded strings or null. core's setSvgAttrs allowlist stays the final gate.
+const SVG_MAX_ID = 1024;
+const svgMessageSchema = z.object({
+  id: z.string().min(1).max(SVG_MAX_ID),
+  attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))
+    .refine((a) => Object.keys(a).length > 0, 'attrs is empty'),
+});
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
@@ -205,6 +215,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       if (id === undefined || left === undefined || top === undefined || width === undefined || height === undefined) return undefined;
       return { type: 'resize', id, left, top, width, height, ...withPosition };
     }
+    case 'svg': {
+      const svg = attrsFit(body) ? svgMessageSchema.safeParse(body) : undefined;
+      return svg?.success ? { type: 'svg', ...svg.data } : undefined;
+    }
     case 'text': {
       const html = text(body.html);
       return id === undefined || html === undefined ? undefined : { type: 'text', id, html, rebind: body.rebind === true };
@@ -243,6 +257,7 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'move': return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, ...positionOf(m) }) } };
     case 'resize':
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
+    case 'svg': return { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     default: return undefined;
