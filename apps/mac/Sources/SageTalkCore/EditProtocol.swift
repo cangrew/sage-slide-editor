@@ -139,7 +139,8 @@ public enum SvgAttrValue: Codable, Equatable, Sendable {
     }
 }
 
-/// The undo menu's name for an SVG attribute change.
+/// The undo menu's name for an SVG attribute change. It looks only at key names (TS: svgAttrsTitle), so a
+/// merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape.
 func svgAttrsTitle(_ attrs: [String: SvgAttrValue]) -> String {
     if ["width", "height", "r", "rx", "ry"].contains(where: { attrs[$0] != nil }) { return "Resize" }
     if ["x", "y", "cx", "cy", "x1", "y1", "x2", "y2", "transform"].contains(where: { attrs[$0] != nil }) { return "Move" }
@@ -315,7 +316,10 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setText": self = .setText(id: try a.decode(String.self, forKey: .id), html: try a.decode(String.self, forKey: .html), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setStyle": self = .setStyle(id: try a.decode(String.self, forKey: .id), style: try a.decode(StyleArgs.self, forKey: .style), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setAttr": self = .setAttr(id: try a.decode(String.self, forKey: .id), name: try a.decode(String.self, forKey: .name), value: try a.decode(AttrValue.self, forKey: .value), scene: try a.decodeIfPresent(String.self, forKey: .scene))
-        case "setSvgAttrs": self = .setSvgAttrs(id: try a.decode(String.self, forKey: .id), attrs: try a.decode([String: SvgAttrValue].self, forKey: .attrs), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "setSvgAttrs":
+            let attrs = try a.decode([String: SvgAttrValue].self, forKey: .attrs)
+            if attrs.isEmpty { throw DecodingError.dataCorruptedError(forKey: .attrs, in: a, debugDescription: "setSvgAttrs attrs is empty") }
+            self = .setSvgAttrs(id: try a.decode(String.self, forKey: .id), attrs: attrs, scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "insertBeat": self = .insertBeat(chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index), beat: try a.decode(NewBeat.self, forKey: .beat))
         case "deleteBeat": self = .deleteBeat(ref: try a.decode(String.self, forKey: .ref))
         case "duplicateBeat": self = .duplicateBeat(ref: try a.decode(String.self, forKey: .ref), newId: try a.decode(String.self, forKey: .newId), label: try a.decodeIfPresent(String.self, forKey: .label))

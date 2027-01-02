@@ -22,6 +22,7 @@ describe('addresses', () => {
     const op = editOpSchema.parse({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4, fill: null } } });
     expect(JSON.stringify(op)).toContain('"fill":null');
     expect(() => editOpSchema.parse({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: { x: true } } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: {} } })).toThrow();
     const title = (attrs: Record<string, number | string | null>) => editOpTitle({ op: 'setSvgAttrs', args: { id: 'r', attrs } });
     expect([title({ x: 1, y: 2 }), title({ width: 3, x: 1 }), title({ stroke: '#000' })]).toEqual(['Move', 'Resize', 'Edit Shape']);
   });

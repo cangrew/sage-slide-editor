@@ -51,7 +51,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
   op('setText', z.object({ id: str, html: str, scene: opt(str) })),
   op('setStyle', z.object({ id: str, style: styleArgsSchema, scene: opt(str) })),
   op('setAttr', z.object({ id: str, name: str, value: z.union([str, z.literal(true), z.null()]), scene: opt(str) })),
-  op('setSvgAttrs', z.object({ id: str, attrs: z.record(str, z.union([z.number(), str, z.null()])), scene: opt(str) })),
+  op('setSvgAttrs', z.object({ id: str, attrs: z.record(str, z.union([z.number(), str, z.null()])).refine((a) => Object.keys(a).length > 0, 'attrs is empty'), scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -136,7 +136,8 @@ export function editOpElementId(e: EditOp): string | undefined {
 const SVG_RESIZE = ['width', 'height', 'r', 'rx', 'ry'];
 const SVG_MOVE = ['x', 'y', 'cx', 'cy', 'x1', 'y1', 'x2', 'y2', 'transform'];
 
-/** The undo menu's name for an SVG attribute change. */
+/** The undo menu's name for an SVG attribute change. It looks only at key names (Swift: svgAttrsTitle), so a
+ *  merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape. */
 export function svgAttrsTitle(attrs: Readonly<Record<string, SvgAttrValue>>): string {
   if (SVG_RESIZE.some((k) => k in attrs)) return 'Resize';
   if (SVG_MOVE.some((k) => k in attrs)) return 'Move';
