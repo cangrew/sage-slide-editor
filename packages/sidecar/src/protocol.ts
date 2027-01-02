@@ -11,7 +11,7 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import { MAX_DELETE_KEYS, parseTheme, type Theme } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -337,8 +337,8 @@ export interface EditOps {
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
 }
 export type EditOpName = keyof EditOps;
-/** The most keys one deleteSvgParts takes, the same bound core enforces. */
-export const MAX_DELETE_KEYS = 200;
+/** The most keys one deleteSvgParts takes: core's own bound, so the wire check never drifts from it. */
+export { MAX_DELETE_KEYS };
 export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertSvgElement', 'deleteSvgParts', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];

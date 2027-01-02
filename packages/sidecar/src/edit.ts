@@ -48,19 +48,30 @@ export function takenIds(talk: LoadedTalk): Set<string> {
   return taken;
 }
 
-/** The scene file that holds #id. */
-function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
+/** A lookup of the scene file that holds #id; it parses each scene file once, on the first lookup that needs it. */
+function sceneFinder(talk: LoadedTalk): (id: string, scene?: string) => SourceFile {
   const files = sceneFiles(talk);
-  if (scene !== undefined) {
-    const f = files.get(scene);
-    if (!f) throw new RpcError(ErrorCode.EditFailed, `${scene} is not a scene of this talk`, { code: 'no-scene' });
-    return f;
-  }
-  const hits = [...files.values()].filter((f) => sceneElements(f.text).some((e) => e.id === id));
-  if (!hits.length) throw new RpcError(ErrorCode.EditFailed, `no element #${id} in any scene file (generated elements cannot be edited here)`, { code: 'no-element' });
-  if (hits.length > 1) throw new RpcError(ErrorCode.EditFailed, `#${id} is in ${hits.map((f) => f.path).join(' and ')}; name the scene`, { code: 'duplicate-element' });
-  return hits[0]!;
+  let holders: Map<string, SourceFile[]> | undefined;
+  const index = () => {
+    const m = new Map<string, SourceFile[]>();
+    for (const f of files.values()) for (const id of new Set(sceneElements(f.text).map((e) => e.id))) if (id) m.set(id, [...(m.get(id) ?? []), f]);
+    return m;
+  };
+  return (id, scene) => {
+    if (scene !== undefined) {
+      const f = files.get(scene);
+      if (!f) throw new RpcError(ErrorCode.EditFailed, `${scene} is not a scene of this talk`, { code: 'no-scene' });
+      return f;
+    }
+    const hits = (holders ??= index()).get(id) ?? [];
+    if (!hits.length) throw new RpcError(ErrorCode.EditFailed, `no element #${id} in any scene file (generated elements cannot be edited here)`, { code: 'no-element' });
+    if (hits.length > 1) throw new RpcError(ErrorCode.EditFailed, `#${id} is in ${hits.map((f) => f.path).join(' and ')}; name the scene`, { code: 'duplicate-element' });
+    return hits[0]!;
+  };
 }
+
+/** The scene file that holds #id. */
+const sceneFor = (talk: LoadedTalk, id: string, scene?: string): SourceFile => sceneFinder(talk)(id, scene);
 
 /**
  * Element ids whose text the film rewrites while it plays: targets of count, type, or a
@@ -127,10 +138,11 @@ function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
 
 /** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
 function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
-  // bound the scene lookups below: each one may parse every scene file
+  // fail fast on an oversized request, before any scene file is parsed
   if (a.keys.length > MAX_DELETE_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${a.keys.length}`);
   const bases = new Set(a.keys.map((k) => parseAddress(k)?.base ?? k));
-  const scenes = new Map([...bases].map((id) => sceneFor(talk, id, a.scene)).map((f) => [f.path, f]));
+  const find = sceneFinder(talk);
+  const scenes = new Map([...bases].map((id) => find(id, a.scene)).map((f) => [f.path, f]));
   if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);
   return deleteSvgParts([...scenes.values()][0]!, a.keys);
 }

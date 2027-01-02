@@ -10,7 +10,8 @@ import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 export type SvgAttrValue = number | string | null;
 
 const MAX_VALUE = 4096;
-const MAX_KEYS = 200;
+/** The most keys one deleteSvgParts takes; the sidecar wire check and the app schema use this bound. */
+export const MAX_DELETE_KEYS = 200;
 
 const NUM = String.raw`[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?`;
 const LENGTH = new RegExp(`^${NUM}(?:px|%|em)?$`), UNITLESS = new RegExp(`^${NUM}$`);
@@ -169,7 +170,7 @@ function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
  */
 export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit {
   if (!keys.length) throw new EditError('no-keys', 'deleteSvgParts needs at least one key');
-  if (keys.length > MAX_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_KEYS} keys, got ${keys.length}`);
+  if (keys.length > MAX_DELETE_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${keys.length}`);
   const els = sceneElements(scene.text);
   const picked = new Set(keys.map((key) => {
     const i = keyIndex(scene, els, key);

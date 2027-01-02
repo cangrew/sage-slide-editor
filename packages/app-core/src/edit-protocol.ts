@@ -31,7 +31,7 @@ export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
 ];
 
-/** The most keys one deleteSvgParts takes (MAX_DELETE_KEYS in the sidecar protocol). */
+/** The most keys one deleteSvgParts takes: core's MAX_DELETE_KEYS (rpc-fixtures.test ties the two). */
 export const MAX_DELETE_KEYS = 200;
 
 const str = z.string();
