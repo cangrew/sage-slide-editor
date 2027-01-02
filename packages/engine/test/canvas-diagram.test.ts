@@ -801,4 +801,24 @@ describe('Bezier control handles (C2.13)', () => {
     expect(chain).toEqual(['M50,45 C60,30 80,30 95,45 C112 62 130,60,140,45 S150,30,160,45', 'M50,45 C60,30 80,30 95,45 S130,60,140,45 C170 70 150,30,160,45']);
     await p.close();
   });
+
+  it('a handle on top of its vertex is hidden, so a second press on the vertex still moves it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, 'M 50 45 L 95 45 S 130 60 140 45'); // the S implies a control at (95, 45)
+    expect(await centre(p, '.sage-canvas-overlay .sc-ctl')).toEqual([]);
+    await drag(p, { x: 480, y: 280 }, 8, 4);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 50 45 L 97 46 S 130 60 140 45' } }]);
+    await p.close();
+  });
+
+  it('the turned handle keeps the source precision, and an S first segment is no TypeError', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onVertex(p, D);
+    await pull(p, await ctl(p, 'in'), -3, 10); // (80, 30) to (79.25, 32.5): the out handle at 3 decimals, as the dragged one
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { d: 'M 50 45 C 60 30 79.25 32.5 95 45 C 106.749 54.325 130 60 140 45' } }]);
+    expect(await p.evaluate(() => { const P = (window as any).SageCanvas.pathd;
+      return [P.setHandle('M 50 45 C 60 30 80 30 95 45 C 104 57 130 60 140 45', 1, 'in', 79.3, 33.1, 'd', true, 2), P.setHandle('S 0 0 10 10', 0, 'in', 7, 7, 'd')]; }))
+      .toEqual(['M 50 45 C 60 30 79.3 33.1 95 45 C 106.95 54.06 130 60 140 45', 'S 7 7 10 10']);
+    await p.close();
+  });
 });

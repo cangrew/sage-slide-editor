@@ -147,6 +147,7 @@
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', ...LINE_KINDS]);
   const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line or a vertex moves (not the 45 degree endpoint handles)
   const NODE_SNAP = 6; // screen px: a dragged vertex snaps onto another vertex of its part this close
+  const CTL_HIDE = 7; // screen px: a control handle this close to its vertex is hidden, so a press there moves the vertex
   const NODE_ATTR = { path: 'd', polyline: 'points', polygon: 'points' };
 
   const round = (v) => Math.round(v);
@@ -243,7 +244,7 @@
   };
   /** The inverse of pdFull, keeping as a C or Q each S or T whose control no longer is the implied one. */
   const pdFold = (f) => f.map((s, i) => {
-    const q = s.was && pdRefl(f[i - 1], f[i - 1].pts[f[i - 1].pts.length - 1], s.U), c = s.pts[0];
+    const q = s.was && pdRefl(f[i - 1], f[i - 1]?.pts.at(-1) ?? { x: 0, y: 0 }, s.U), c = s.pts[0];
     return q && Math.hypot(q.x - c.x, q.y - c.y) <= PD_EPS ? { ...s, U: s.was, pts: s.pts.slice(1) } : s;
   });
   /** Gives an S written as a C (or a T as a Q) its letter and first control, and a repeat after one its own letter. */
@@ -353,8 +354,8 @@
     },
     /** Moves the in or out handle of vertex n (an S or T one too) to (x, y). smooth turns the opposite
      *  handle onto the same line at its own length. An S or T whose implied control would change is
-     *  written as a C or Q, so no other segment changes shape. */
-    setHandle(text, n, which, x, y, kind, smooth = true) {
+     *  written as a C or Q, so no other segment changes shape. The turned handle is rounded to dp decimals. */
+    setHandle(text, n, which, x, y, kind, smooth = true, dp = 6) {
       if (which !== 'in' && which !== 'out') throw new Error(`pathd: no handle "${which}"`);
       return this.edit(text, kind, n, x, y, (g, v) => {
         const f = pdFull(g), at = (w) => {
@@ -364,7 +365,8 @@
         const h = at(which), o = smooth && at(which === 'in' ? 'out' : 'in');
         if (!h) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
         const q = o && f[o.i].pts[o.k], r = Math.hypot(x - v.x, y - v.y), len = q && Math.hypot(q.x - v.x, q.y - v.y) / r;
-        const moves = [{ ...h, to: { x, y } }, ...(q && r > PD_EPS ? [{ ...o, to: { x: v.x + (v.x - x) * len, y: v.y + (v.y - y) * len } }] : [])];
+        const t = (a, b) => Number((a + (a - b) * len).toFixed(dp));
+        const moves = [{ ...h, to: { x, y } }, ...(q && r > PD_EPS ? [{ ...o, to: { x: t(v.x, x), y: t(v.y, y) } }] : [])];
         return pdFold(f.map((s, i) => ({ ...s, pts: s.pts.map((p, k) => moves.find((m) => m.i === i && m.k === k)?.to ?? p) })));
       });
     },
@@ -1797,12 +1799,17 @@
       } catch (err) { return []; } // the host wrote a value the model cannot read
     },
     userToStage(m, v) { const c = new DOMPoint(v.x, v.y).matrixTransform(m); return this.toStage(c.x, c.y); },
-    /** The pressed vertex's in and out handles ({in, out}, each a stage point or null), S and T ones too. */
+    /** The pressed vertex's in and out handles ({in, out}, each a stage point or null), S and T ones too.
+     *  One on top of its vertex is null (unless it is being dragged), so it does not catch the vertex's presses. */
     ctlPoints(el) {
-      const m = el.getScreenCTM(), a = this.nodes.attr;
+      const m = el.getScreenCTM(), a = this.nodes.attr, lim = CTL_HIDE / this.geom().k;
       try {
-        const v = m && PATHD.handles(el.getAttribute(a), a)[this.nodes.sel];
-        return v ? { in: v.in && this.userToStage(m, v.in), out: v.out && this.userToStage(m, v.out) } : {};
+        const v = m && PATHD.handles(el.getAttribute(a), a)[this.nodes.sel], at = v && this.userToStage(m, v);
+        const show = (c, w) => {
+          const q = c && this.userToStage(m, c);
+          return q && (this.drag?.ctl === w || Math.hypot(q.x - at.x, q.y - at.y) >= lim) ? q : null;
+        };
+        return v ? { in: show(v.in, 'in'), out: show(v.out, 'out') } : {};
       } catch (err) { return {}; }
     },
     /** Shows a handle on each point, reusing the ones there (a dragged handle keeps its capture). */
@@ -1861,7 +1868,8 @@
     /** A handle drag: the opposite handle stays collinear with it unless Alt is held. */
     dragCtl(d, dx, dy, mods, e) {
       const from = d.svg[d.attr], u = this.userMove(d.el, PATHD.handles(from, d.attr)[d.node][d.ctl], dx, dy);
-      this.nodeSet(d, PATHD.setHandle(from, d.node, d.ctl, u.x, u.y, d.attr, !mods.alt), { x: d.c.x + dx, y: d.c.y + dy }, e);
+      const dp = this.svgDp(d.el.getScreenCTM().inverse(), this.geom().k);
+      this.nodeSet(d, PATHD.setHandle(from, d.node, d.ctl, u.x, u.y, d.attr, !mods.alt, dp), { x: d.c.x + dx, y: d.c.y + dy }, e);
     },
     /** Moves the nudged vertex by (dx, dy) stage px now; one svg message once the keys settle. */
     nudgeNode(dx, dy) {
