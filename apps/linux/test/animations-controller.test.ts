@@ -28,8 +28,8 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
     currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
     selectOnReload: vi.fn((_id: string | undefined) => {}),
-    pathListener: undefined as ((m: unknown) => Promise<void>) | undefined,
-    onPath(fn: (m: unknown) => Promise<void>) { this.pathListener = fn; },
+    pathListener: undefined as ((m: unknown) => Promise<boolean>) | undefined,
+    onPath(fn: (m: unknown) => Promise<boolean>) { this.pathListener = fn; },
   };
 }
 
@@ -172,8 +172,9 @@ describe('animations controller edits', () => {
     const route = { sel: '#box', preset: 'path-line', start: 'with', t: 0, params: { points: [[0, 0], [100, 0]] } };
     const { editing } = edit([fade, route]);
     const points = [[0, 0], [120, -40], [200, 0]];
-    await editing.pathListener!({ type: 'path', id: 'box', ref: 'c.b', index: 1, points });
-    await editing.pathListener!({ type: 'path', id: 'title', ref: 'c.b', index: 1, points }); // not that step's element
+    expect(await editing.pathListener!({ type: 'path', id: 'box', ref: 'c.b', index: 1, points })).toBe(true);
+    // Not that step's element: refused, so the canvas drops its redrawn route.
+    expect(await editing.pathListener!({ type: 'path', id: 'title', ref: 'c.b', index: 1, points })).toBe(false);
     expect(applied(editing)).toEqual([batch('Edit Motion Path', [fade, { ...route, params: { points } }])]);
   });
 
@@ -339,5 +340,18 @@ describe('editing controller reselection', () => {
     expect(ctl.spineStale).toBe(false);
     ctl.changedExternally({ source: 'claude', paths: ['talk.json'] } as never);
     expect(ctl.spineStale).toBe(true);
+  });
+
+  it('reloads the canvas when a dragged path is refused, not when it is taken', async () => {
+    const reload = vi.fn();
+    const canvas = { overlay: undefined, reload } as never;
+    const ctl = new EditingController({ store: new Store(initialState), sidecar: { current: null } as never, canvas, script: () => '', nativeUndo: () => {} });
+    const taken = [true, false];
+    ctl.onPath(async () => taken.shift()!);
+    const path = { type: 'path', id: 'box', ref: 'c.b', index: 0, points: [[0, 0], [10, 0]] };
+    ctl.canvasMessage(path);
+    ctl.canvasMessage(path);
+    await settle();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

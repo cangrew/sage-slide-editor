@@ -19,7 +19,8 @@ class RefusedError extends Error {}
 export function installAnimationEdits(app: App): void {
   const run = serialized();
   const status = refusalStatus(app);
-  const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
+  const taken = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
+  const edit = async (ref: string, change: (builds: Builds) => BuildsEdit) => { await taken(ref, change); };
   // The sidecar rejects a setBuilds with an invalid step in it: only removing one still works.
   const valid = (change: (builds: Builds) => BuildsEdit) => (b: Builds) => change(requireValidSteps(b));
   app.commands
@@ -31,15 +32,15 @@ export function installAnimationEdits(app: App): void {
     .on('anim.move', (m) => edit(m.ref, valid((b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) }))))
     .on('anim.set', (m) => edit(m.ref, valid((b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) }))));
   // A motion path edited on the canvas: the step's params.points, as anim.set writes params.
-  app.editing.onPath((m) => edit(m.ref, valid((b) => {
+  app.editing.onPath((m) => taken(m.ref, valid((b) => {
     if (stepSel(b, m.index) !== `#${m.id}`) throw new RefusedError('The motion path is out of date; select the step again.');
     return { title: 'Edit Motion Path', builds: setParams(b, m.index, { points: m.points }), sel: stepSel(b, m.index) };
   })));
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
-function serialized(): (task: () => Promise<void>) => Promise<void> {
-  let tail: Promise<void> = Promise.resolve();
+function serialized(): (task: () => Promise<boolean>) => Promise<boolean> {
+  let tail: Promise<unknown> = Promise.resolve();
   return (task) => {
     const next = tail.then(task);
     tail = next.catch(() => {}); // the caller sees the failure; the chain goes on
@@ -96,7 +97,8 @@ function refusalStatus(app: App): RefusalStatus {
   };
 }
 
-async function editBuilds(app: App, status: RefusalStatus, ref: string, change: (builds: Builds) => BuildsEdit): Promise<void> {
+/** Resolves false when the edit is refused, true when it is applied or changes nothing. */
+async function editBuilds(app: App, status: RefusalStatus, ref: string, change: (builds: Builds) => BuildsEdit): Promise<boolean> {
   let current: Builds;
   let next: BuildsEdit;
   try {
@@ -106,10 +108,10 @@ async function editBuilds(app: App, status: RefusalStatus, ref: string, change: 
   } catch (e) {
     if (!(e instanceof RefusedError || e instanceof RangeError)) throw e;
     status.refuse(e.message);
-    return;
+    return false;
   }
   status.accepted();
-  if (JSON.stringify(next.builds) === JSON.stringify(current)) return; // nothing changes: no empty undo step
+  if (JSON.stringify(next.builds) === JSON.stringify(current)) return true; // nothing changes: no empty undo step
   const builds = next.builds.length > 0 ? next.builds : null;
   const op = { op: 'batch', args: { title: next.title, ops: [{ op: 'setBuilds', args: { ref, builds } }] } } as EditOp;
   // The edit reloads the canvas, maybe before apply resolves: the reload selects the step's element.
@@ -118,6 +120,7 @@ async function editBuilds(app: App, status: RefusalStatus, ref: string, change: 
   // Only a successful build reloads the canvas: otherwise cancel, or a later reload selects a stale element.
   const r = await app.editing.apply(op);
   if (id && !r?.ok) app.editing.selectOnReload(undefined);
+  return true; // a failed apply already reloads the canvas
 }
 
 /** The element id of a plain `#id` selector, or undefined for anything else. */

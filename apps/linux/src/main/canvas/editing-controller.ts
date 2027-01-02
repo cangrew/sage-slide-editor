@@ -46,7 +46,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
-  private pathListener: ((msg: PathMessage) => Promise<void>) | undefined;
+  private pathListener: ((msg: PathMessage) => Promise<boolean>) | undefined;
   /** The element the next reload selects instead of the current selection (an edit's target). */
   private selectionOnReload: string | undefined;
 
@@ -77,8 +77,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     listener(this.spine);
   }
 
-  /** Hears motion paths edited on the canvas (the animations controller writes them). */
-  onPath(listener: (msg: PathMessage) => Promise<void>): void {
+  /** Hears motion paths edited on the canvas (the animations controller writes them); false is a refusal. */
+  onPath(listener: (msg: PathMessage) => Promise<boolean>): void {
     this.pathListener = listener;
   }
 
@@ -174,7 +174,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.store.patch('playback', { playing: msg.playing });
         return;
       case 'path':
-        void this.pathListener?.(msg);
+        void this.takePath(msg);
         return;
       case 'rebind':
         this.opts.canvas.reload();
@@ -187,6 +187,11 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (op) void this.applyNow(op, !canvasMessageNeedsReload(msg));
       }
     }
+  }
+
+  /** A refused path leaves the overlay drawing points talk.json lacks: reload to drop them. */
+  private async takePath(msg: PathMessage): Promise<void> {
+    if (this.pathListener && !(await this.pathListener(msg))) this.opts.canvas.reload();
   }
 
   // --- applying edits ----------------------------------------------------------------
