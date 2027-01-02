@@ -25,6 +25,7 @@ import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type Comp
 import { loadTalk } from '@sage/core';
 import { elementInfo } from './build/elements.ts';
 import { composeAt } from './build/compose.ts';
+import { addAsset } from './build/assets.ts';
 
 const VERSION = '0.0.0';
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
@@ -127,6 +128,9 @@ themeMethod('fonts.search', (p) => themer.searchFonts(p));
 themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
 
+// --- Build: assets.add is queued like edits and writes through session.computedEdit ---------
+buildMethod('assets.add', (p) => addAsset(session, p));
+
 // --- Claude bridge (Phase 4) ---------------------------------------------------------------
 // One bridge per open talk, created on the first claude.* call and closed with the talk.
 let bridge: ClaudeBridge | null = null;
@@ -195,14 +199,6 @@ function buildRoot(method: BuildMethodName): string {
   if (!root) throw new RpcError(ErrorCode.NoTalkOpen, 'no talk is open');
   if (session.kind !== 'beatFormat') throw new RpcError(ErrorCode.UnsupportedForKind, `${method} is not available for ${session.kind} talks`, { kind: session.kind });
   return root;
-}
-function buildMethod<M extends BuildMethodName>(name: M, fn: (params: never) => unknown) {
-  peer.handle(name, (params) => {
-    if (shuttingDown) throw new RpcError(ErrorCode.ShuttingDown, 'sidecar is shutting down');
-    const problems = buildParamCheckers[name](params);
-    if (problems.length) throw new RpcError(ErrorCode.InvalidParams, problems.join('; '), { problems });
-    return fn(params as never);
-  });
 }
 buildMethod('talk.element', (p: ElementParams) => elementInfo(loadTalk(buildRoot('talk.element')), p.id));
 
