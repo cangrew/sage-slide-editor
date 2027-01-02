@@ -650,12 +650,19 @@
         points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coord));
     },
 
+    /** el's box (stage px) at rest: its own animations (a played path or build) left out. */
+    restRect(el) {
+      const anims = el.getAnimations?.() ?? [], effects = anims.map((a) => a.effect);
+      anims.forEach((a) => { a.effect = null; });
+      try { return this.rectOf(el); } finally { anims.forEach((a, i) => { a.effect = effects[i]; }); }
+    },
+
     /** Draws the shown path over el (the selection), or hides it. */
     drawPath(svg, el, k) {
       const p = this.path;
       if (!svg) return;
       if (!p || !el || p.key !== this.sel) { svg.style.display = 'none'; svg.innerHTML = ''; return; }
-      const r = this.rectOf(el), [x0, y0] = p.points[0];
+      const r = this.restRect(el), [x0, y0] = p.points[0];
       const pts = p.points.map(([x, y]) => [r2(r.x + r.w / 2 + x - x0), r2(r.y + r.h / 2 + y - y0)]);
       const shape = p.closed ? 'polygon' : 'polyline';
       svg.innerHTML = `<${shape} points="${pts.map((q) => q.join(',')).join(' ')}"></${shape}>` +

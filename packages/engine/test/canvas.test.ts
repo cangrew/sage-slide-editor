@@ -1081,6 +1081,20 @@ describe('motion-path overlay (showPath)', () => {
     await p.close();
   });
 
+  it('anchors the route at the rest centre, not where a played path left the element', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const moved = () => p.evaluate(() => { const e = document.getElementById('a')!; return [e.getBoundingClientRect().left, e.getAnimations()[0]?.currentTime]; });
+    await p.evaluate(() => {
+      const a = document.getElementById('a')!.animate([{ translate: '0px 0px' }, { translate: '300px 0px' }], { duration: 1000, fill: 'forwards' });
+      a.pause(); a.currentTime = 1000; // after the path build: #a shows at +300px
+    });
+    const before = await moved();
+    expect(await show(p, 'a', [[0, 0], [300, 0]])).toBe(true);
+    expect((await drawn(p))?.points).toBe('200,150 500,150'); // from the rest centre 200,150, not 500,150
+    expect(await moved()).toEqual(before); // the animation is untouched
+    await p.close();
+  });
+
   it('selects the element it is shown for and refuses bad points', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     expect(await show(p, 'b', [[0, 0], [100, 0]])).toBe(true);
