@@ -81,6 +81,9 @@ describe('editing fixtures', () => {
     expect(check({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } })).toEqual([]);
     expect(check({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } })).toEqual([`params.args.keys: expected an array of 1 to ${MAX_DELETE_KEYS} strings`]);
     expect(check({ op: 'deleteSvgParts', args: { keys: [] } })).toHaveLength(1);
+    expect(check({ op: 'reorderElement', args: { id: 'x', to: 'top' } })).toEqual(['params.args.to: expected front, back, forward, backward or {index}']);
+    expect(check({ op: 'reorderElement', args: { id: 'x', to: { index: 2 } } })).toEqual([]);
+    expect(check({ op: 'deleteElement', args: { id: 'x', scene: 'scenes/a.html' } })).toEqual([]);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });

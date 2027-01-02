@@ -1,6 +1,6 @@
 // Text the film rewrites while it plays (counters, typewriters, B.set text steps) must not be
 // edited in place: the app would capture whatever the runtime showed and save it to the source.
-import { applyPatches, loadTalk } from '@sage/core';
+import { applyPatches, loadTalk, loadTalkFrom, memoryHost } from '@sage/core';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -34,6 +34,14 @@ describe('runtime-rewritten text', () => {
 
   it('refuses editing a parent whose html carries a rewritten named child', () => {
     expect(refusal(() => setText('fifty-n', '<span class="stat-num" id="n50">50</span>'))).toBe('runtime-text');
+  });
+
+  it('finds text a build step preset types, though its method is preset:<id>', () => {
+    const tw = { format: 'sage-preset/1', id: 'tw', name: 'Typewriter', category: 'emphasis', dur: 1, params: {}, calls: [{ fn: 'type', dur: 'dur', kf: [{ type: 0 }, { type: 1 }] }] };
+    const spine = { format: 'sage-talk/1', title: 'Mini', presets: { tw },
+      chapters: [{ id: 'c', label: 'c', scene: 'scenes/c.html', beats: [{ id: 'y', label: 'y', notes: 'n', builds: [{ sel: '#t', preset: 'tw', t: 0 }] }] }] };
+    const built = loadTalkFrom(memoryHost({ 'talk.json': JSON.stringify(spine, null, 2), 'scenes/c.html': '<div class="scene"><p id="t">hi</p></div>' }));
+    expect(runtimeTextKeys(built)).toEqual(['#t']);
   });
 
   it('still allows ordinary text', () => {

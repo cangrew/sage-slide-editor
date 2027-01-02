@@ -116,6 +116,14 @@ describe('RPC fixtures', () => {
     const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
     expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } }).success).toBe(true);
     expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } }).success).toBe(false);
+    const builds = editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: null } });
+    expect(JSON.stringify(builds)).toContain('"builds":null');
+    expect(editOpTitle(builds)).toBe('Timing');
+    const step = { sel: '#a', preset: 'rise', t: 1, params: { dy: 40 } };
+    expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [step] } });
+    const after = { sel: '#b', preset: 'fly-in', start: 'after' };
+    expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } });
+    expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
   });
 
   it('text style keys round-trip the fixture', () => {
@@ -125,6 +133,8 @@ describe('RPC fixtures', () => {
     expect(isTextFormat(style)).toBe(true);
     expect(isTextFormat(styleArgsPx({ left: 1 }))).toBe(false);
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { fontWeight: '700' } } })).toBe('Bold');
+    expect(editOpTitle({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 } } })).toBe('Edit Arrow');
+    expect(() => editOpSchema.parse({ op: 'setArrow', args: { id: 'a', from: { x: 0, y: 0 }, to: { x: 9, y: 9 }, width: 0 } })).toThrow();
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
@@ -141,6 +151,29 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'batch', args: { title: '', ops: [hold] } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'batch', args: { title: ' \t ', ops: [hold] } })).toThrow();
     expect(editOpSchema.parse({ op: 'batch', args: { title: ' Group ', ops: [hold] } })).toMatchObject({ args: { title: ' Group ' } });
+  });
+
+  it('insertElement is titled Insert and refuses an unknown maker', () => {
+    const args = { kind: 'box', root: 'c5', id: 'n1', box: { x: 1, y: 2, w: 3, h: 4 } } as const;
+    expect(editOpTitle(editOpSchema.parse({ op: 'insertElement', args }))).toBe('Insert');
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, made: 'robot' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
+    const arrow = { from: { x: 200, y: 300 }, to: { x: 600, y: 300 }, head: 'both', width: 4 } as const;
+    expect(editOpSchema.parse((fixtureJSON('talk.edit.request.insertElement-arrow.json') as { params: unknown }).params))
+      .toStrictEqual({ op: 'insertElement', args: { kind: 'arrow', root: 'c5', id: 'c5-arrow', arrow, made: 'claude' } });
+    const noBox = { kind: 'box', root: 'c5', id: 'n1' } as const;
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, kind: 'arrow', arrow } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...noBox, kind: 'arrow' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, arrow } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'insertElement', args: noBox })).toThrow();
+  });
+
+  it('element ops decode, carry their titles and refuse an unknown direction', () => {
+    const reorder = editOpSchema.parse((fixtureJSON('talk.edit.request.reorderElement.json') as { params: unknown }).params);
+    expect(reorder).toStrictEqual({ op: 'reorderElement', args: { id: 'tc-rr', to: { index: 0 }, scene: 'scenes/tools.html' } });
+    expect(editOpTitle(reorder)).toBe('Arrange');
+    expect(editOpTitle({ op: 'deleteElement', args: { id: 'c5-eye' } })).toBe('Delete');
+    expect(() => editOpSchema.parse({ op: 'reorderElement', args: { id: 'a', to: 'top' } })).toThrow();
   });
 
   it('parse error keeps a null id', () => {
