@@ -355,13 +355,20 @@ export interface LeafEditOps {
    * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
    */
   insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
+  /**
+   * A copy of one element (`html`, at most MAX_PASTE_HTML bytes) as the last child of the
+   * .scene element #root, moved by dx, dy px: its id becomes `id`, each descendant id d becomes
+   * `${id}-${d}`, and data-made records `made` (default 'app').
+   */
+  pasteElement: { id: string; root: string; html: string; dx: number; dy: number; made?: MadeBy };
 }
 /** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement'];
 export const MAX_BATCH_OPS = 200;
+export const MAX_PASTE_HTML = 256 * 1024;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
 export interface EditOps extends LeafEditOps {
@@ -473,6 +480,11 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
     box: [false, isBox, '{x, y, w, h} as finite numbers'],
     text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
+  pasteElement: {
+    id: [true, isStr, 'a string'], root: [true, isStr, 'a string'],
+    html: [true, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+    dx: [true, isNum, 'a finite number'], dy: [true, isNum, 'a finite number'], made: [false, (v) => v === 'app' || v === 'claude', "'app' or 'claude'"],
   },
 };
 
@@ -803,6 +815,29 @@ export interface AskParams {
 export type AskDecision = 'allow' | 'allowTalk' | 'deny';
 export interface AskResult { decision: AskDecision }
 
+/** A canvas box in CSS px, top-left origin. */
+export interface SelectedBox { x: number; y: number; w: number; h: number }
+/** A beat build step that targets the object (index into the beat's builds). */
+export interface SelectedBuildRef { beat: string; index: number }
+/** The most chars SelectedObject.text may carry (the producer caps it). */
+export const SELECTED_TEXT_MAX = 200;
+/** One selected object as talk_state reports it. */
+export interface SelectedObject {
+  id: string;
+  /** Lower-case tag name, e.g. "img". */
+  tag: string;
+  /** Scene file stem (scenes/<scene>.html). */
+  scene: string;
+  /** Id of the .scene root the object sits under. */
+  root: string;
+  box: SelectedBox;
+  /** Plain text, tags stripped, at most SELECTED_TEXT_MAX chars. */
+  text?: string;
+  /** The raw data-made value (usually 'app' or 'claude', but talk files are hand-editable). Omitted, never null, when absent. */
+  made?: string;
+  builds?: SelectedBuildRef[];
+}
+
 export interface AppStateResult {
   /** Canvas time in seconds. */
   t: number;
@@ -813,6 +848,10 @@ export interface AppStateResult {
   label?: string;
   /** Selected object ids on the canvas (Phase 3). */
   selection: string[];
+  /** The selected objects in detail, in selection order (producers send one per id; not checked here). */
+  selected?: SelectedObject[];
+  /** The 1-based hold the inspector shows, whenever it shows one (it may differ from hold). */
+  selectedHold?: number;
   /** True when the user pinned the canvas (it does not follow Claude). */
   pinned: boolean;
 }
@@ -899,15 +938,32 @@ export const appRequestParamCheckers: { [M in AppRequestName]: (p: unknown) => P
   ]),
 };
 
+const nonNeg = (v: unknown) => isNum(v) && v >= 0;
+const checkSelectedBox = (b: unknown, at: string) => shape(b, at, ['x', 'y', 'w', 'h'], [], (v) => [
+  ...want(isNum(v.x), `${at}.x: expected a number`), ...want(isNum(v.y), `${at}.y: expected a number`),
+  ...want(nonNeg(v.w), `${at}.w: expected a non-negative number`), ...want(nonNeg(v.h), `${at}.h: expected a non-negative number`),
+]);
+const checkBuildRef = (r: unknown, at: string) => shape(r, at, ['beat', 'index'], [], (v) => [
+  ...strs(v, ['beat'], at), ...want(isInt(v.index) && v.index >= 0, `${at}.index: expected a non-negative integer`),
+]);
+const checkSelectedObject = (o: unknown, at: string) => shape(o, at, ['id', 'tag', 'scene', 'root', 'box'], ['text', 'made', 'builds'], (v) => [
+  ...strs(v, ['id', 'tag', 'scene', 'root'], at), ...checkSelectedBox(v.box, `${at}.box`), ...optStrAt(v, 'text', at),
+  ...want(typeof v.text !== 'string' || v.text.length <= SELECTED_TEXT_MAX, `${at}.text: expected at most ${SELECTED_TEXT_MAX} chars`),
+  ...optStrAt(v, 'made', at),
+  ...(v.builds === undefined ? [] : checkList(v.builds, `${at}.builds`, checkBuildRef)),
+]);
+
 export const appRequestResultCheckers: { [M in AppRequestName]: (r: unknown) => Problems } = {
   'app.ask': (r) => shape(r, 'result', ['decision'], [], (v) => oneOf(v.decision, ['allow', 'allowTalk', 'deny'], 'result.decision')),
-  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label'], (v) => [
+  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label', 'selected', 'selectedHold'], (v) => [
     ...want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number'),
     ...want(typeof v.playing === 'boolean', 'result.playing: expected a boolean'),
     ...want(typeof v.pinned === 'boolean', 'result.pinned: expected a boolean'),
     ...checkList(v.selection, 'result.selection', (x, at) => want(typeof x === 'string', `${at}: expected a string`)),
     ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), 'result.hold: expected a positive integer'),
     ...optStrAt(v, 'beat', 'result'), ...optStrAt(v, 'label', 'result'),
+    ...(v.selected === undefined ? [] : checkList(v.selected, 'result.selected', checkSelectedObject)),
+    ...want(v.selectedHold === undefined || (isInt(v.selectedHold) && v.selectedHold >= 1), 'result.selectedHold: expected a positive integer'),
   ]),
   'app.goto': (r) => shape(r, 'result', ['t'], [], (v) => want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number')),
 };
@@ -1621,10 +1677,16 @@ export interface ComposeInsertIntent {
 export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
 /** Elements to delete: ids (one batch with their steps removed), or one address alone (a plain deleteElement). */
 export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
-export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent;
+/**
+ * Copies pasted into a .scene root, moved by dx, dy (default PASTE_OFFSET each): the elements `ids`
+ * (root defaults to each one's own), or one `html` fragment into `root`. steps (default true) also
+ * copies the talk.json steps naming the source ids, remapped to the new ids.
+ */
+export interface ComposeDuplicateIntent { intent: 'duplicate'; ids?: string[]; html?: string; root?: string; dx?: number; dy?: number; steps?: boolean }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
-/** op (insert only) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+/** op (insert and duplicate) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 /** A JS motion site that animates a deleted element; it stays in the motion file. */
 export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
@@ -1698,7 +1760,16 @@ const checkComposeDeleteResult = (r: unknown): Problems => shape(r, 'result', ['
   ...checkList(v.jsRefs, 'result.jsRefs', checkJsRef),
   ...(v.stepRefs === undefined ? [] : checkList(v.stepRefs, 'result.stepRefs', checkStepRef)),
 ]);
-
+const COMPOSE_DUPLICATE: ArgSpec = {
+  intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, root: [false, elementId, 'an element id'],
+  ids: [false, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_BATCH_OPS && v.every(elementId), `1 to ${MAX_BATCH_OPS} element ids`],
+  html: [false, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+  dx: [false, isNum, 'a finite number'], dy: [false, isNum, 'a finite number'], steps: [false, isBool, 'a boolean'],
+};
+const checkComposeDuplicate = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DUPLICATE),
+  ...want('ids' in v ? !('html' in v) : 'html' in v && 'root' in v, 'params: a duplicate takes ids or html with a root'),
+];
 const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
   ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
@@ -1707,16 +1778,23 @@ const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
   ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
 ];
-/** The composed op exactly as talk.edit checks it, and a batch. */
-const checkComposedBatch = (v: unknown): Problems => [
+/** The ids of the elements a composed batch creates, in order. */
+const createdIds = (op: unknown): unknown[] => {
+  const ops = isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops : [];
+  return ops.filter((o) => isObj(o) && (o.op === 'insertElement' || o.op === 'pasteElement') && isObj(o.args)).map((o) => (o.args as { id: unknown }).id);
+};
+/** The composed op exactly as talk.edit checks it, a batch, and `ids` naming the elements it creates. */
+const checkComposedBatch = (v: unknown, ids: unknown): Problems => [
   ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
+  ...want(JSON.stringify(createdIds(v)) === JSON.stringify(ids), 'result.ids: expected the ids of the new elements'),
 ];
 
 export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
   'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
     : p.intent === 'insert' ? checkComposeInsert(p)
       : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
-        : p.intent === 'delete' ? checkComposeDelete(p) : ['params.intent: expected insert, id or delete'],
+        : p.intent === 'delete' ? checkComposeDelete(p)
+          : p.intent === 'duplicate' ? checkComposeDuplicate(p) : ['params.intent: expected insert, id, delete or duplicate'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
@@ -1727,11 +1805,11 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
 export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
   'talk.compose': (r) => isObj(r) && 'jsRefs' in r ? checkComposeDeleteResult(r) : shape(r, 'result', ['ids'], ['op'], (v) => [
     ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
-    ...(v.op === undefined ? [] : checkComposedBatch(v.op)),
+    ...(v.op === undefined ? [] : checkComposedBatch(v.op, v.ids)),
   ]),
   'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
     ...strs(v, ['scene', 'root', 'html'], 'result'),
-    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a non-empty id`)),
     ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
     ...checkList(v.builds, 'result.builds', checkElementBuild),
   ]),

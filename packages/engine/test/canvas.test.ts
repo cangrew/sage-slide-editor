@@ -771,3 +771,429 @@ describe('building (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('multi-selection (opts.build)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const ids = (m: Msg | undefined) => m && { type: m.type, id: m.id, ids: m.ids };
+  async function click(p: Page, x: number, y: number, key?: string) {
+    const c = await at(p, x, y);
+    if (key) await p.keyboard.down(key);
+    await p.mouse.click(c.x, c.y);
+    if (key) await p.keyboard.up(key);
+  }
+
+  it('toggles objects in and out of the set with Shift or Ctrl-click', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await click(p, 150, 150);
+    expect(ids((await msgs(p))[0])).toEqual({ type: 'select', id: 'a', ids: ['a'] });
+    await click(p, 700, 500, 'Shift');
+    const m = await msgs(p);
+    expect(m.map(ids)).toEqual([{ type: 'selection', id: 'b', ids: ['a', 'b'] }]);
+    expect(m[0]?.items).toEqual([
+      { id: 'a', left: 100, top: 100, width: 200, height: 100, movable: true },
+      { id: 'b', left: 600, top: 400, width: 300, height: 200, movable: true },
+    ]);
+    await click(p, 150, 150, 'Shift'); // out again: one object left, a plain select
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'b', ids: ['b'] }]);
+    await click(p, 150, 150, 'Control');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'a', ids: ['b', 'a'] }]);
+    expect(await C(p, 'selection')).toBe('a'); // the primary
+    await click(p, 1050, 730); // a plain click starts over
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'h', ids: ['h'] }]);
+    expect(await C(p, 'items')).toHaveLength(1);
+    await p.keyboard.down('Shift'); // a Shift-drag still selects and moves, on one axis
+    await drag(p, await at(p, 700, 500), 100, 10);
+    await p.keyboard.up('Shift');
+    expect((await msgs(p)).map((x) => [x.type, x.id, x.left, x.top])).toEqual([['select', 'b', 600, 400], ['move', 'b', 700, 400]]);
+    await p.close();
+  });
+
+  it('maps an address to its id\'d ancestor; a set never holds addresses', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const ttl = await p.evaluate(() => (window as any).SageCanvas.keyOf(document.querySelector('#card .ttl')));
+    expect(ttl).toContain('>');
+    await C(p, 'select', 'a');
+    await msgs(p);
+    expect(ids(await C(p, 'toggle', ttl))).toEqual({ type: 'selection', id: 'card', ids: ['a', 'card'] });
+    await C(p, 'select', ttl); // an addressed single selection joins the set as its ancestor
+    await msgs(p);
+    expect(ids(await C(p, 'toggle', 'b'))).toEqual({ type: 'selection', id: 'b', ids: ['card', 'b'] });
+    expect(ids(await C(p, 'selectMany', [ttl, 'a', 'missing']))).toEqual({ type: 'selection', id: 'card', ids: ['card', 'a'] });
+    await p.close();
+  });
+
+  it('replaces members inside an added ancestor and refuses one inside a member', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
+    await C(p, 'selectMany', ['a', 'ttl']);
+    await msgs(p);
+    expect(ids(await C(p, 'toggle', 'card'))).toEqual({ type: 'selection', id: 'card', ids: ['a', 'card'] });
+    expect(await C(p, 'toggle', 'ttl')).toBeNull(); // #card already covers it
+    expect(ids(await C(p, 'selectMany', ['ttl', 'b', 'card']))).toEqual({ type: 'selection', id: 'card', ids: ['b', 'card'] }); // card took the first key's place
+    expect((await msgs(p)).map((x) => x.type)).toEqual(['selection', 'selection']);
+    await p.close();
+  });
+
+  it('restores a set silently with selectMany and reports it through items()', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const m = await C(p, 'selectMany', ['b', 'a'], { silent: true });
+    expect(ids(m)).toEqual({ type: 'selection', id: 'b', ids: ['b', 'a'] });
+    expect(await msgs(p)).toEqual([]);
+    expect(await C(p, 'selection')).toBe('b');
+    expect((await C(p, 'items')).map((i: { id: string }) => i.id)).toEqual(['b', 'a']);
+    await C(p, 'selectMany', [], { silent: true });
+    expect(await C(p, 'items')).toEqual([]);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('forgets the set on disable and drops members gone from the DOM', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.SageCanvas.disable();
+      w.SageCanvas.enable({ build: true, post: (m: unknown) => w.__msgs.push(m) });
+    });
+    expect(await C(p, 'items')).toEqual([]);
+    expect(ids(await C(p, 'toggle', 'b'))).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => document.getElementById('b')!.remove());
+    expect(ids(await C(p, 'toggle', 'h'))).toEqual({ type: 'selection', id: 'h', ids: ['a', 'h'] });
+    await p.close();
+  });
+
+  it('drops a named object that does not show instead of taking its container', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { const t = document.querySelector<HTMLElement>('#card .ttl')!; t.id = 'ttl'; t.style.opacity = '0'; });
+    expect(ids(await C(p, 'selectMany', ['ttl', 'b']))).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    await expect(C(p, 'selectMany', [1, 'a'])).rejects.toThrow('selectMany: ids must be an array of strings');
+    await p.close();
+  });
+
+  it('revalidates every member: a hidden one leaves the set, the rest stay', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.opacity = '0'; });
+    await C(p, 'revalidate');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'a', ids: ['a'] }]);
+    await p.evaluate(() => { document.getElementById('b')!.style.opacity = '1'; });
+    await C(p, 'selectMany', ['a', 'b', 'h'], { silent: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.opacity = '0'; }); // the primary
+    await C(p, 'revalidate');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'b', ids: ['b', 'h'] }]);
+    await C(p, 'revalidate'); // nothing changed: no message
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps a drilled-in address when Shift-clicking inside the same object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'card>div.ttl');
+    await msgs(p);
+    expect(await C(p, 'toggle', 'card>div.dsc')).toBeNull();
+    expect(await C(p, 'toggle', 'card>div.ttl')).toBeNull();
+    expect(await C(p, 'selection')).toBe('card>div.ttl');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps one selection and the old messages without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await click(p, 150, 150);
+    await click(p, 700, 500, 'Shift');
+    const m = await msgs(p);
+    expect(m.map((x) => [x.type, x.id, 'ids' in x])).toEqual([['select', 'a', false], ['select', 'b', false]]);
+    expect(await C(p, 'toggle', 'a')).toBeNull();
+    expect(await C(p, 'selectMany', ['a', 'b'])).toBeNull();
+    expect(await C(p, 'selection')).toBe('b');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('draw-to-place tool mode', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const cursor = (p: Page) => p.evaluate(() => getComputedStyle(document.querySelector('.stage')!).cursor);
+  const hudText = (p: Page) => p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-hud')!.textContent);
+  /** Draws from stage point a to b, holding `keys`; returns the HUD text just before release. */
+  async function draw(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
+    const s = await at(p, ...a), e = await at(p, ...b);
+    for (const k of keys) await p.keyboard.down(k);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
+    await p.mouse.move(e.x, e.y, { steps: 3 });
+    const hud = await hudText(p);
+    await p.mouse.up();
+    for (const k of keys) await p.keyboard.up(k);
+    return hud;
+  }
+  const noSnap = (p: Page) => p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+
+  it('arms with a crosshair, snaps the drawn box to other objects and disarms after one place', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    expect(await cursor(p)).not.toBe('crosshair');
+    await C(p, 'setTool', 'box');
+    expect(await cursor(p)).toBe('crosshair');
+    // the press snaps to #a's right edge (300), the release to #b's top left corner (600, 400)
+    expect(await draw(p, [303, 250], [597, 397])).toBe('W 300   H 150');
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'box', root: 's1', box: { left: 300, top: 250, width: 300, height: 150 } }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await cursor(p)).not.toBe('crosshair');
+    await draw(p, [303, 250], [597, 397]); // disarmed: an empty-stage drag places nothing
+    expect((await msgs(p)).filter((m) => m.type === 'place')).toEqual([]);
+    await C(p, 'setTool', 'text'); // a click places a zero box for the host's default size
+    const c = await at(p, 1202, 1000);
+    await p.mouse.click(c.x, c.y);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'text', root: 's1', box: { left: 1202, top: 1000, width: 0, height: 0 } }]);
+    await expect(C(p, 'setTool', 'bogus')).rejects.toThrow('setTool: unknown kind bogus');
+    await p.close();
+  });
+
+  it('squares the box with Shift and draws from the centre with Alt', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    const place = async () => (await msgs(p)).map((m) => m.box);
+    await C(p, 'setTool', 'ellipse');
+    expect(await draw(p, [1200, 150], [1300, 230], ['Shift'])).toBe('W 100   H 100');
+    expect(await place()).toEqual([{ left: 1200, top: 150, width: 100, height: 100 }]);
+    await C(p, 'setTool', 'ellipse');
+    await draw(p, [1200, 150], [1120, 60], ['Shift']); // up and left: the longer side wins
+    expect(await place()).toEqual([{ left: 1110, top: 60, width: 90, height: 90 }]);
+    await C(p, 'setTool', 'box');
+    expect(await draw(p, [1200, 500], [1250, 530], ['Alt'])).toBe('W 100   H 60');
+    expect(await place()).toEqual([{ left: 1150, top: 470, width: 100, height: 60 }]);
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 500], [1250, 530], ['Alt', 'Shift']);
+    expect(await place()).toEqual([{ left: 1150, top: 450, width: 100, height: 100 }]);
+    await p.close();
+  });
+
+  it('disarms on Escape, posting tool null, and keeps the selection', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'a');
+    await msgs(p);
+    await C(p, 'setTool', 'image');
+    await p.keyboard.press('Escape');
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await C(p, 'selection')).toBe('a');
+    expect(await cursor(p)).not.toBe('crosshair');
+    const c = await at(p, 700, 500); // clicks select again
+    await p.mouse.click(c.x, c.y);
+    expect((await msgs(p)).map((m) => [m.type, m.id])).toEqual([['select', 'b']]);
+    await p.close();
+  });
+
+  it('places into the visible scene under the press', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    await p.evaluate(() => {
+      document.getElementById('s1')!.style.display = 'none';
+      const s2 = document.createElement('div');
+      s2.className = 'scene';
+      s2.id = 's2';
+      s2.style.cssText = 'position:absolute;inset:0';
+      document.querySelector('.stage')!.prepend(s2);
+    });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]);
+    expect((await msgs(p)).map((m) => [m.type, m.root])).toEqual([['place', 's2']]);
+    await p.close();
+  });
+
+  it('posts a zero box for a draw that snaps one side to nothing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 542], [1400, 538]); // both corners snap to the y=540 centre guide
+    const [m] = await msgs(p);
+    expect([m?.type, m?.box]).toEqual(['place', expect.objectContaining({ top: 540, width: 0, height: 0 })]);
+    await p.close();
+  });
+
+  it('refuses a draw outside every visible scene and disarms', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('s1')!.style.display = 'none'; });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: null, reason: 'no-scene' }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await p.close();
+  });
+
+  it('disarms when text editing begins and on disable', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'h');
+    await C(p, 'setTool', 'box');
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
+    await p.keyboard.press('Escape'); // commits the edit
+    expect(await p.evaluate(() => !!(window as any).SageCanvas.editing)).toBe(false);
+    await C(p, 'setTool', 'box');
+    await p.evaluate(() => { const w = window as any; w.SageCanvas.disable(); w.SageCanvas.enable({ build: true, post: (m: unknown) => w.__msgs.push(m) }); });
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await cursor(p)).not.toBe('crosshair');
+    await p.close();
+  });
+});
+
+describe('arrow tool endpoint drag', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const hudText = (p: Page) => p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-hud')!.textContent);
+  const lineShown = (p: Page) => p.evaluate(() => getComputedStyle(document.querySelector('.sage-canvas-overlay .sc-line')!).display !== 'none');
+  /** Presses at stage point a and drags to b, holding `keys`; returns the HUD text before release. */
+  async function press(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
+    const s = await at(p, ...a), e = await at(p, ...b);
+    for (const k of keys) await p.keyboard.down(k);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
+    await p.mouse.move(e.x, e.y, { steps: 3 });
+    return hudText(p);
+  }
+  async function release(p: Page, keys: string[] = []) {
+    await p.mouse.up();
+    for (const k of keys) await p.keyboard.up(k);
+  }
+  const noSnap = (p: Page) => p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+
+  it('posts the press as the tail and the release as the head', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    await C(p, 'setTool', 'arrow');
+    expect(await press(p, [1500, 200], [1200, 300])).toBe('L 316   162°');
+    expect(await lineShown(p)).toBe(true);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await lineShown(p)).toBe(false);
+    await p.close();
+  });
+
+  it('snaps each endpoint to target edges and centres', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'arrow');
+    // the tail snaps to #a's right edge and centre (300, 150), the head to #b's left edge and centre (600, 500)
+    expect(await press(p, [303, 152], [597, 497])).toBe('L 461   49°');
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'arrow', root: 's1', x1: 300, y1: 150, x2: 600, y2: 500 }]);
+    await p.close();
+  });
+
+  it('keeps the angle on 15 degree steps with Shift', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await noSnap(p);
+    const angle = (m: Msg) => Math.atan2((m.y2 as number) - (m.y1 as number), (m.x2 as number) - (m.x1 as number)) * 180 / Math.PI;
+    const length = (m: Msg) => Math.hypot((m.x2 as number) - (m.x1 as number), (m.y2 as number) - (m.y1 as number));
+    await C(p, 'setTool', 'arrow');
+    expect(await press(p, [1200, 300], [1300, 330], ['Shift'])).toBe('L 104   15°');
+    await release(p, ['Shift']);
+    let m = (await msgs(p))[0]!;
+    expect([m.x1, m.y1]).toEqual([1200, 300]);
+    expect(angle(m)).toBeCloseTo(15, 1);
+    expect(length(m)).toBeCloseTo(Math.hypot(100, 30), 0);
+    await C(p, 'setTool', 'arrow');
+    expect(await press(p, [1200, 300], [1100, 210], ['Shift'])).toBe('L 135   -135°');
+    await release(p, ['Shift']);
+    m = (await msgs(p))[0]!;
+    expect(angle(m)).toBeCloseTo(-135, 1);
+    await p.close();
+  });
+
+  it('keeps the host envelope kind canvas on place and tool messages', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.__host = [];
+      w.sageHost = { post: (m: unknown) => w.__host.push(m) };
+      w.SageCanvas.disable(); w.SageCanvas.enable({ build: true });
+    });
+    await noSnap(p);
+    await C(p, 'setTool', 'arrow');
+    await press(p, [1500, 200], [1200, 300]);
+    await release(p);
+    await C(p, 'setTool', 'box');
+    await p.keyboard.press('Escape');
+    const host = (await p.evaluate(() => (window as any).__host)) as Msg[];
+    expect(host.filter((m) => m.type === 'place' || m.type === 'tool')).toEqual([
+      { kind: 'canvas', type: 'place', tool: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 },
+      { kind: 'canvas', type: 'tool', tool: null },
+    ]);
+    await p.close();
+  });
+
+  it('disarms on Escape mid-drag and places nothing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'arrow');
+    await press(p, [1200, 300], [1400, 400]);
+    await p.keyboard.press('Escape');
+    expect(await lineShown(p)).toBe(false);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await p.close();
+  });
+});
+
+describe('build info (activeRoot, stack, paint)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('reports the visible scene as the active root on a 2-scene page', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="opacity:0"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('s2').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // both show: the one on top
+    await C(p, `document.getElementById('s1').style.opacity = '0'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.display = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBeNull();
+    await p.close();
+  });
+
+  it('stack reports the siblings with their inline z or auto', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('b').style.zIndex = '2'`);
+    const s = await C(p, `SageCanvas.stack('b')`) as { id: string; z: number | string; position: string }[];
+    expect(s.map((x) => x.id)).toEqual(['a', 'b', 'ghost', 'h', 'p', 'blk', 'card', 's1>div:5', 'wrap']);
+    expect(s[0]).toEqual({ id: 'a', z: 'auto', position: 'absolute' });
+    expect(s[1]).toEqual({ id: 'b', z: 2, position: 'absolute' });
+    expect(await C(p, `SageCanvas.stack('card>div.ttl')`)).toEqual([
+      { id: 'card>div.cap', z: 'auto', position: 'static' }, { id: 'card>div.ttl', z: 'auto', position: 'static' }, { id: 'card>div.dsc', z: 'auto', position: 'static' },
+    ]);
+    expect(await C(p, `SageCanvas.stack('nope')`)).toBeNull();
+    await p.close();
+  });
+
+  it('info reports cls, made, paint and root under opts.build only', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
+      Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
+    const a = await C(p, `SageCanvas.info('a')`) as Msg;
+    expect(a).toMatchObject({ cls: 'x-box hot', made: 'app', root: 's1',
+      paint: { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 } });
+    expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
+    expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
+    expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    const plain = await C(q, `SageCanvas.info('a')`) as Msg;
+    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    await q.close();
+  });
+
+  it('paint radius resolves percentages to px and is null for an elliptical corner', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const radius = async (css: string) => {
+      await C(p, `Object.assign(document.getElementById('b').style, ${css})`);
+      return ((await C(p, `SageCanvas.info('b')`)) as { paint: { radius: number | null } }).paint.radius;
+    };
+    expect(await radius(`{ width: '96px', height: '96px', borderRadius: '50%' }`)).toBe(48);
+    expect(await radius(`{ width: '200px', height: '100px', borderRadius: '50%' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
+    await p.close();
+  });
+});

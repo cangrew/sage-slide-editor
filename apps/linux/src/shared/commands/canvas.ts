@@ -1,6 +1,7 @@
 // The canvas film, its transport, and editing.
 import { z } from 'zod';
 import { editOpSchema } from '@sage/app-core/edit-protocol';
+import { MAX_CANVAS_ITEMS } from '@sage/app-core/inspector-canvas';
 import { cmd, id, time } from './common.ts';
 
 export const formatSchema = z.discriminatedUnion('kind', [
@@ -29,6 +30,8 @@ export const canvasCommands = [
   cmd('canvas.key', { name: z.enum(CANVAS_KEYS), shift: z.boolean().optional() }),
   cmd('canvas.format', { format: formatSchema }),
   cmd('canvas.selectObject', { id: id.nullable() }),
+  // Selects a set of objects (the first is the primary); empty selects nothing.
+  cmd('canvas.selectMany', { ids: z.array(id).max(MAX_CANVAS_ITEMS) }),
   cmd('edit.apply', { op: editOpSchema }),
   cmd('edit.undo'),
   cmd('edit.redo'),
