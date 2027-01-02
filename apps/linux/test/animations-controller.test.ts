@@ -394,6 +394,20 @@ describe('Animation Painter', () => {
     expect(status).toBe('1 JS animation not copied: in on c.b (in a loop).');
   });
 
+  it('skips a shared JS call that already reaches a target, as a shared selector', async () => {
+    const shared = jsCue(null, {
+      sel: '.card', key: { method: 'in', sel: '.card', nth: 0, text: "B.in('.card', 0.5, { stagger: 0.1 })" },
+      targets: ['#need1', '#need2'], opts: { stagger: 0.1 },
+    });
+    const { app, editing, select } = painter([shared]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2');
+    const ops = batchOf(editing.apply.mock.calls[0]).ops;
+    expect(ops.map((o) => o.args.ref)).toEqual(['c.b']);
+    expect(app.store.state.animations.status).toBe('1 JS animation not copied: in on c.b (shared selector).');
+  });
+
   it('adds a converted JS exit after the copied steps of the same beat', async () => {
     const exit = jsCue(null, { method: 'out', key: { method: 'out', sel: '#need1', nth: 0, text: "B.out('#need1', 2)" }, t: 2, opts: {} });
     const { app, editing, select } = painter([exit]);
