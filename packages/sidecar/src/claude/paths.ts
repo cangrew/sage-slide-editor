@@ -10,19 +10,35 @@ export function within(p: string, root: string): boolean {
 
 const MAX_LINKS = 40;
 
-/** `p` with every symlink resolved, a dangling one included; a missing tail is kept as written. */
-export function realish(p: string, depth = 0): string {
+/** `p` with every symlink resolved, a dangling one included; a missing tail is kept as written. Throws past MAX_LINKS link hops. */
+export function realish(p: string, hops = 0): string {
   const abs = path.resolve(p);
   try { return fs.realpathSync(abs); } catch { /* missing, or a dangling link */ }
   const dir = path.dirname(abs);
-  if (dir === abs || depth > MAX_LINKS) return abs;
+  if (dir === abs) return abs;
   let link: string | null = null;
   try { link = fs.readlinkSync(abs); } catch { /* not a link */ }
-  return link === null ? path.join(realish(dir, depth + 1), path.basename(abs)) : realish(path.resolve(dir, link), depth + 1);
+  if (link === null) return path.join(realish(dir, hops), path.basename(abs));
+  if (hops >= MAX_LINKS) throw new Error(`Too many symlinks resolving ${abs}`);
+  return realish(path.resolve(dir, link), hops + 1);
 }
 
+/** `realish`, or null when the path cannot be resolved (callers treat null as outside every root). */
+const realOrNull = (p: string): string | null => {
+  try { return realish(p); } catch { return null; }
+};
+
 /** True when `p` lies inside one of `roots`, symlinks resolved on both sides. */
-export const realWithin = (p: string, roots: readonly string[]): boolean => roots.some((r) => within(realish(p), realish(r)));
+export const realWithin = (p: string, roots: readonly string[]): boolean => {
+  const real = realOrNull(p);
+  return real !== null && roots.some((r) => { const rr = realOrNull(r); return rr !== null && within(real, rr); });
+};
+
+/** Talk-relative path of `p` inside `root`, symlinks resolved on both sides, or null (unresolvable counts as outside). */
+export function realRelInside(root: string, p: string): string | null {
+  const rr = realOrNull(root), real = realOrNull(p);
+  return rr === null || real === null ? null : relInside(rr, real);
+}
 
 /** Talk-relative POSIX path of an absolute path inside `root`, or null. */
 export function relInside(root: string, p: string): string | null {

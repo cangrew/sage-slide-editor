@@ -12,7 +12,7 @@
 // Pure functions plus a tiny store, so the policy is unit-tested without an SDK process.
 import fs from 'node:fs';
 import path from 'node:path';
-import { absFrom, realish, realWithin, relInside, within } from './paths.ts';
+import { absFrom, realRelInside, realWithin, within } from './paths.ts';
 
 export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 export const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -131,7 +131,7 @@ export function decide(toolName: string, input: Record<string, unknown>, ctx: Po
   // Symlinks are resolved first, so a link inside the talk cannot reach a file outside it.
   if (READ_TOOLS.has(toolName) && p && realWithin(p, ctx.readRoots)) return { kind: 'allow', why: 'read in talk or materials' };
   if (WRITE_TOOLS.has(toolName) && p) {
-    const rel = relInside(realish(ctx.talkRoot), realish(p));
+    const rel = realRelInside(ctx.talkRoot, p);
     if (rel !== null) {
       const content = predictWrite(toolName, input, readText(p));
       return content === null ? { kind: 'allow', why: 'write in talk' } : { kind: 'allow', why: 'write in talk', announce: { rel, content } };

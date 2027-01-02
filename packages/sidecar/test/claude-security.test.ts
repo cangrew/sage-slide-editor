@@ -126,9 +126,11 @@ describe('Claude surface: refused without writing', () => {
     fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'notes.txt'));
     fs.symlinkSync(outside, path.join(root, 'linked'));
     fs.symlinkSync(path.join(outside, 'new.txt'), path.join(root, 'dangling.txt'));
+    fs.symlinkSync('loop', path.join(root, 'loop'));
     const ctx = { talkRoot: root, readRoots: [root], rules: [] };
     for (const [tool, file] of [['Read', 'notes.txt'], ['Read', 'linked/secret.txt'], ['Grep', 'linked'], ['Read', '../outside/secret.txt'],
-      ['Write', 'linked/x.js'], ['Edit', 'notes.txt'], ['Write', 'dangling.txt']] as const) {
+      ['Write', 'linked/x.js'], ['Edit', 'notes.txt'], ['Write', 'dangling.txt'],
+      ['Write', `linked/${Array.from({ length: 45 }, (_, i) => `d${i}`).join('/')}/x.js`], ['Write', 'loop/x.js']] as const) {
       expect(decide(tool, { file_path: file, path: file, content: 'x' }, ctx).kind, `${tool} ${file}`).toBe('ask');
     }
     fs.copyFileSync(path.join(root, 'assets', fs.readdirSync(path.join(root, 'assets')).find((f) => f.endsWith('.png'))!), path.join(outside, 'a.png'));
