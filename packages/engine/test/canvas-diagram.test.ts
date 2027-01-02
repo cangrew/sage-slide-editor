@@ -213,15 +213,14 @@ describe('an outermost positioned svg moves and resizes as a box (C2.5)', () => 
     await p.close();
   });
 
-  it('reports the CSS box of a rotated svg, and moves and resizes it by the pointer', async () => {
+  // Resizing a turned svg waits for D8.8: D8.3 hides the handles on a turned object.
+  it('reports the CSS box of a rotated svg, and moves it by the pointer', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => { document.getElementById('bare')!.style.transform = 'rotate(45deg)'; });
     await press(p, 1250, 200);
     expect(sel((await msgs(p)).filter((m) => m.type === 'select').pop())).toMatchObject({ id: 'bare', width: 100, height: 100 });
     await drag(p, await at(p, 1250, 200), 40, 0, true);
     expect((await msgs(p)).filter((m) => m.type === 'move')).toEqual([{ type: 'move', id: 'bare', left: 1240, top: 150 }]);
-    await drag(p, await handle(p, 'se'), 10, 10, true);
-    expect((await msgs(p)).filter((m) => m.type === 'resize')).toEqual([{ type: 'resize', id: 'bare', left: 1240, top: 150, width: 110, height: 110 }]);
     await p.close();
   });
 
@@ -251,7 +250,8 @@ describe('an outermost positioned svg moves and resizes as a box (C2.5)', () => 
     expect(await style(p, 'bare')).toMatchObject({ left: '1200px', top: '150px' });
     const q = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     expect(await q.evaluate(() => (window as any).SageCanvas.movable(document.getElementById('s1-x-wires')))).toBe(false);
-    expect(await q.evaluate(() => (window as any).SageCanvas.movable(document.querySelector('#bare rect')))).toBe(false);
+    // A drawing part moves by its attributes, never as a box: the select message says not movable.
+    expect(await q.evaluate(() => (window as any).SageCanvas.info('bare>rect').movable)).toBe(false);
     await q.close();
     await p.close();
   });
