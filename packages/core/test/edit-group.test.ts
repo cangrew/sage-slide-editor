@@ -68,10 +68,11 @@ describe('groupElements', () => {
     expect(wrapper.attrs.get('data-made')).toBe('claude');
   });
 
-  const refusal = (text: string, opts: Parameters<typeof groupElements>[1]) => {
-    try { groupElements(file(text), opts, new Set()); } catch (e) { return e instanceof EditError ? e.code : String(e); }
+  const groupElementsRefusal = (text: string, opts: Parameters<typeof groupElements>[1], taken: ReadonlySet<string>) => {
+    try { groupElements(file(text), opts, taken); } catch (e) { return e instanceof EditError ? e.code : String(e); }
     return 'accepted';
   };
+  const refusal = (text: string, opts: Parameters<typeof groupElements>[1]) => groupElementsRefusal(text, opts, new Set());
   const two = { left: 0, top: 0 };
 
   it('refuses a parent whose content model would reparse the wrapper elsewhere', () => {
@@ -89,6 +90,59 @@ describe('groupElements', () => {
   it('refuses a repeated member id', () => {
     const text = '<div id="s"><p id="a">a</p><p id="b">b</p></div>';
     expect(refusal(text, { ids: ['a', 'a', 'b'], id: 'g', box: { ...two, width: 1, height: 1 }, children: { a: two, b: two } })).toBe('duplicate-member');
+  });
+
+  const box = { ...two, width: 1, height: 1 };
+  const ab = '<div id="s"><p id="a">a</p><p id="b">b</p></div>';
+  const pair = { ids: ['a', 'b'], id: 'g', box, children: { a: two, b: two } };
+
+  it('refuses members that are not siblings', () => {
+    const text = '<div id="s"><p id="a">a</p><div id="t"><p id="b">b</p></div></div>';
+    expect(refusal(text, pair)).toBe('not-siblings');
+  });
+
+  it('refuses a member nested in another member', () => {
+    const text = '<div id="s"><div id="a"><p id="b">b</p></div></div>';
+    expect(refusal(text, pair)).toBe('nested-member');
+  });
+
+  it('refuses members inside an svg', () => {
+    const text = '<div id="s"><svg id="v"><rect id="a"/><rect id="b"/></svg></div>';
+    expect(refusal(text, pair)).toBe('in-svg');
+  });
+
+  it('refuses a taken wrapper id, in the scene or in taken', () => {
+    expect(refusal(ab, { ...pair, id: 's' })).toBe('id-taken');
+    expect(groupElementsRefusal(ab, pair, new Set(['g']))).toBe('id-taken');
+  });
+
+  it('refuses a malformed wrapper id', () => {
+    expect(refusal(ab, { ...pair, id: 'a"b' })).toBe('bad-id');
+    expect(refusal(ab, { ...pair, id: '' })).toBe('bad-id');
+  });
+
+  it('refuses a children map with a key that is not a member', () => {
+    expect(refusal(ab, { ...pair, children: { a: two, b: two, c: two } })).toBe('bad-children');
+    expect(refusal(ab, { ...pair, children: { a: two, b: { left: NaN, top: 0 } } })).toBe('bad-children');
+  });
+
+  it('refuses a non-finite box', () => {
+    expect(refusal(ab, { ...pair, box: { ...box, width: Infinity } })).toBe('bad-box');
+    expect(refusal(ab, { ...pair, box: { ...box, left: NaN } })).toBe('bad-box');
+    expect(refusal(ab, { ...pair, box: { ...box, width: -1 } })).toBe('bad-box');
+    expect(refusal(ab, { ...pair, box: { ...box, height: -1 } })).toBe('bad-box');
+  });
+
+  it('refuses a children map or ids list of the wrong type', () => {
+    const bad = (o: object) => o as Parameters<typeof groupElements>[1];
+    expect(refusal(ab, bad({ ...pair, children: null }))).toBe('bad-children');
+    expect(refusal(ab, bad({ ...pair, children: ['a'] }))).toBe('bad-children');
+    expect(refusal(ab, bad({ ...pair, ids: 'ab' }))).toBe('bad-ids');
+  });
+
+  it('refuses a made that is not app or claude', () => {
+    expect(refusal(ab, { ...pair, made: 'x" onclick="alert(1)' as 'app' })).toBe('bad-made');
+    expect(refusal(ab, { ...pair, made: 'claude' })).toBe('accepted');
   });
 
   it('keeps CRLF line endings', () => {
