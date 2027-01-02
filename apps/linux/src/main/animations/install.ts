@@ -46,7 +46,7 @@ const card = (p: PresetSummary): PresetCardView => ({
   id: p.id, name: p.name, category: p.category, scope: p.scope, description: p.description ?? null, made: p.made ?? null,
 });
 
-const talkIds = (presets: readonly PresetSummary[]): string[] => presets.filter((p) => p.scope === 'talk').map((p) => p.id);
+const talkPresets = (presets: readonly PresetSummary[]): PresetSummary[] => presets.filter((p) => p.scope === 'talk');
 
 const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null, newFromClaude: [] } as const;
 
@@ -58,37 +58,48 @@ interface CatalogLoader {
 
 /**
  * Fills the slice from presets.list, but only while an editable talk is open; a reply that a
- * later load or clear superseded is dropped. After a talk.json change of author claude, the next
- * load flags the talk-scope ids it had not seen before as New from Claude.
+ * later load or clear superseded is dropped. A load flags as New from Claude the talk-scope ids
+ * missing from the last successful list when a talk.json change of author claude is pending or the
+ * preset is made 'claude' (a focus or turn-end load can read Claude's write first). With no
+ * baseline yet (the load at open failed) nothing is flagged. Flags whose preset left are dropped.
  */
 function catalogLoader(app: App): CatalogLoader {
   const { store } = app;
   let generation = 0;
   let editable = false;
-  let known: ReadonlySet<string> = new Set();
+  let known: ReadonlySet<string> | null = null;
   let claudePending = false;
   const clear = (): void => {
     generation++;
-    known = new Set();
+    known = null;
     claudePending = false;
     store.patch('animations', EMPTY);
   };
   const apply = (presets: readonly PresetSummary[]): void => {
-    const ids = talkIds(presets);
-    const fresh = claudePending ? ids.filter((id) => !known.has(id)) : [];
-    const flagged = store.state.animations.newFromClaude;
+    const talk = talkPresets(presets);
+    const ids = talk.map((p) => p.id);
+    const seen = known;
+    const fresh = seen === null ? [] : talk
+      .filter((p) => !seen.has(p.id) && (claudePending || p.made === 'claude'))
+      .map((p) => p.id);
+    const kept = store.state.animations.newFromClaude.filter((id) => ids.includes(id));
     known = new Set(ids);
     claudePending = false;
     store.patch('animations', {
       catalog: presets.map(card), loading: false,
-      newFromClaude: [...flagged, ...fresh.filter((id) => !flagged.includes(id))],
+      newFromClaude: [...kept, ...fresh.filter((id) => !kept.includes(id))],
     });
   };
   const load = async (): Promise<void> => {
     if (!editable) return;
     const gen = ++generation;
     const client = app.sidecar.current?.client;
-    if (!client) { store.patch('animations', { ...EMPTY, status: 'The sidecar is not running.' }); return; }
+    if (!client) {
+      // Keeps the session flags: the ids stay in known, so they would never be flagged again.
+      const { newFromClaude } = store.state.animations;
+      store.patch('animations', { ...EMPTY, newFromClaude, status: 'The sidecar is not running.' });
+      return;
+    }
     store.patch('animations', { loading: true, status: null });
     try {
       const { presets } = await presetService(client).listPresets();
