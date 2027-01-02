@@ -24,6 +24,7 @@ const SELECTED = { id: 'c5-eye', tag: 'svg', left: 0, top: 0, width: 10, height:
 const HOLD = { index: 7, at: 41, label: 'd4c', backup: false, chapter: 'tools', beat: 'tools.d4c' };
 const DROP = { kind: 'canvas', type: 'drop', name: 'pic.png', mime: 'image/png', data: 'QUFB', x: 960, y: 540 };
 const MAX_DROP_BASE64 = Math.ceil(MAX_DROP_BYTES / 3) * 4;
+const READ_ONLY_METHODS = new Set(['talk.element']);
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 /** The real editing controller and build feature, over a fake bridge, sidecar and edit service. */
@@ -39,7 +40,13 @@ function harness() {
     edit: async (op) => { edits.push(op); return { ok: true, diagnostics: [], changed: [], inverse: { patches: [], digests: {} } }; },
     revert: async () => { throw new Error('unused'); },
   };
-  const client = { call: async (method: string) => { rpc.push(method); throw new Error('the fake sidecar answers nothing'); } };
+  // Only mutating calls are recorded: the selection watcher's read-only talk.element lookup is not an action the page caused.
+  const client = {
+    call: async (method: string) => {
+      if (!READ_ONLY_METHODS.has(method)) rpc.push(method);
+      throw new Error('the fake sidecar answers nothing');
+    },
+  };
   const commands = { on() { return commands; } };
   const app = { store, editing, canvas, window: {}, sidecar: { current: { client } }, commands, opts: {}, dispatch: async () => {} } as unknown as App;
   installBuild(app);
