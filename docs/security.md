@@ -86,8 +86,9 @@ messages are untrusted too.
 
 Caps: 64 KB of preset text (RPC and library files), nesting 16 deep, 8 calls, 32 keyframes, 16
 params, 16 enum values of 16 fields, 256 characters per expression or CSS value (nesting 32
-deep), 64 per `sub`, 80 per name, 500 per description, 60 s per time, ids of at most 128
-characters as lowercase slugs.
+deep), 64 per `sub`, 80 per name, 500 per description, 60 s per time. Ids are lowercase slugs in the format; the 128 character id cap applies
+only on presets.* RPC and to library files, so a talk.json or Claude preset id is bounded only
+by the 64 KB text cap (recorded, not fixed).
 
 | Threat | Mitigation | Test |
 |---|---|---|
@@ -98,7 +99,7 @@ characters as lowercase slugs.
 | Over-deep or over-long input | the caps above; deep JSON fails the schema at its first level | core "refuses over-deep and over-long expressions", "never a throw or a hang" |
 | A symlinked library folder or file redirects a read or write | the folder is lstat-checked and refused; files open with O_NOFOLLOW and are skipped; a replace renames over the link, never writing its target | sidecar presets-security "a symlinked library folder", "a symlinked file is skipped" |
 | A planted `../` id walks out of the folder | ids must match `PRESET_ID`; library files whose id does not match their name are skipped | sidecar "a planted ../ id" |
-| A 10 MB import exhausts memory | refused by byte length before JSON.parse, on the wire and in the library | sidecar "refuses a 10 MB import before parsing it" |
+| A 10 MB import exhausts memory | the main process stats the file and reads at most 64 KB (`readPresetFile`); the wire check refuses oversized text after the RPC frame is parsed; the library refuses it by byte length before JSON.parse. The RPC reader has no frame cap (recorded, not fixed: its only caller is the app) | sidecar "refuses a 10 MB import before parsing it"; apps/linux presets-library-controller.test.ts "refuses an over-size import file before any RPC" |
 | Two sidecars save at once | temp file, fsync, then rename or link (link fails on a taken id) | sidecar "concurrent saves from separate processes" |
 | import or export opens a path given over RPC | presets.* params are closed shapes; text in, text out | sidecar "every presets method refuses a path" |
 | Claude writes the personal library | its tools get `Pick<PresetLibrary, 'list' \| 'get'>`; talk_preset_save writes only talk.json through setPreset; a file tool write there asks the user | sidecar "no Claude tool reaches the library write path" |

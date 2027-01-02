@@ -86,16 +86,19 @@ describe('library folder', () => {
 
   it('concurrent saves from separate processes leave whole files, one winner per id and no temp files', async () => {
     const mod = path.resolve(import.meta.dirname, '../src/presets/library.ts');
-    const script = `import { PresetLibrary } from ${JSON.stringify(mod)};
+    const script = `import { PresetLibrary, PresetWriteError } from ${JSON.stringify(mod)};
       const [lib, id, name] = process.argv.slice(1);
       const doc = { format: 'sage-preset/1', id, name, category: 'entrance', dur: 0.5, calls: [{ fn: 'anim', dur: 0.5, kf: [{ opacity: 1 }] }] };
-      try { new PresetLibrary({ library: lib, builtins: [] }).save(doc, false); console.log('saved'); } catch (e) { console.log('refused'); }`;
+      let out = 'saved';
+      try { new PresetLibrary({ library: lib, builtins: [] }).save(doc, false); } catch (e) { out = e instanceof PresetWriteError ? 'refused' : 'error:' + e; }
+      process.stdout.write(out);`;
     const run = (id: string, name: string) => promisify(execFile)(process.execPath,
       ['--import', 'tsx', '--input-type=module', '-e', script, lib, id, name], { cwd: import.meta.dirname });
     const same = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((n) => run('same', n)));
     const distinct = await Promise.all(['a', 'b', 'c'].map((n) => run(`own-${n}`, n)));
-    expect(same.filter((r) => r.stdout.trim() === 'saved')).toHaveLength(1);
-    expect(distinct.every((r) => r.stdout.trim() === 'saved')).toBe(true);
+    expect([...same, ...distinct].map((r) => r.stdout).filter((o) => o.startsWith('error:'))).toEqual([]);
+    expect(same.filter((r) => r.stdout === 'saved')).toHaveLength(1);
+    expect(distinct.every((r) => r.stdout === 'saved')).toBe(true);
     expect(fs.readdirSync(lib).sort()).toEqual(['own-a.sagepreset', 'own-b.sagepreset', 'own-c.sagepreset', 'same.sagepreset']);
     for (const f of fs.readdirSync(lib)) expect(parsePreset(JSON.parse(fs.readFileSync(path.join(lib, f), 'utf8'))).preset).not.toBeNull();
   }, 60_000);
