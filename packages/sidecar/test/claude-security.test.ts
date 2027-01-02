@@ -5,6 +5,7 @@ import path from 'node:path';
 import { rebasePatches } from '@sage/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addAsset } from '../src/build/assets.ts';
+import { composeAt } from '../src/build/compose.ts';
 import { ClaudeBridge, type BridgeHost } from '../src/claude/bridge.ts';
 import { contextPreamble } from '../src/claude/context.ts';
 import { PermissionStore, decide } from '../src/claude/policy.ts';
@@ -89,11 +90,28 @@ describe('Claude surface: refused without writing', () => {
   it('talk_compose arrowToConnector refuses an id that is not a free arrow', async () => {
     const { root } = talk();
     const { call, sent } = tools(root);
-    await refusesAll(root, sent, [
-      () => call('talk_compose', { intent: 'arrowToConnector', id: 'c4-eye', to: 'bugchip' }),
-      () => call('talk_compose', { intent: 'arrowToConnector', id: 'nope', to: 'bugchip' }),
-      () => call('talk_compose', { intent: 'arrowToConnector', to: 'bugchip' }),
-    ]);
+    const refused = (id: string | undefined, reason: RegExp) => async () => {
+      const r = await call('talk_compose', { intent: 'arrowToConnector', id, to: 'bugchip' });
+      expect(r.text).toMatch(reason);
+      return r;
+    };
+    await refusesAll(root, sent, [refused('c4-eye', /#c4-eye is not a free arrow/), refused('nope', /nope/), refused(undefined, /undefined/)]);
+    expect(sent).toEqual([]);
+  });
+
+  it('talk_compose arrowToConnector refuses a hand-edited x-arrow, and a head, d or heads of its own', async () => {
+    const { root } = talk();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    applyEdit(root, null, composeAt(root, { intent: 'insert', kind: 'arrow', beat: 'dfb.needs', root: 'c4', from: { x: 100, y: 100 }, to: { x: 400, y: 100 } }).op as EditParams);
+    const scene = path.join(root, 'scenes/dfb.html'), id = 'c4-x-arrow-0000';
+    const { call, sent } = tools(root);
+    const convert = (extra: Record<string, unknown>) => call('talk_compose', { intent: 'arrowToConnector', id, to: 'bugchip', ...extra });
+    for (const extra of [{ head: 'none' }, { d: 'M 0 0 L 1 1' }, { heads: [] }]) {
+      expect(await convert(extra)).toEqual({ isError: true, text: expect.stringMatching(/keeps the arrow's head and path; it takes no (head|d|heads)$/) });
+    }
+    fs.writeFileSync(scene, fs.readFileSync(scene, 'utf8').replace(/(id="c4-x-arrow-0000"[^>]*viewBox=")0 0/, '$11 1'));
+    await refusesAll(root, sent, [() => convert({})]);
+    expect((await convert({})).text).toMatch(/#c4-x-arrow-0000 is not a free arrow/);
     expect(sent).toEqual([]);
   });
 

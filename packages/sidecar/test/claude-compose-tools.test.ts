@@ -223,6 +223,17 @@ describe('talk_compose arrowToConnector', () => {
     expect(chapters(read(root, 'talk.json'))).toBe(chapters(spine).replaceAll(`"#${id}"`, `"#${id}, #${id}-head-to"`));
   });
 
+  it('an elbow or curve convert without points is refused without writing', async () => {
+    const root = talk();
+    place(root);
+    const before = read(root, 'scenes/dfb.html');
+    for (const route of ['elbow', 'curve']) {
+      const r = await composeTool(root)({ intent: 'arrowToConnector', id, to: 'bugchip', route });
+      expect(r).toEqual({ isError: true, text: `points: a ${route} convert takes the points of its route from talk_layout; only a straight one defaults to the arrow's ends` });
+    }
+    expect(read(root, 'scenes/dfb.html')).toBe(before);
+  });
+
   it('a curve convert through four points writes M a C c1 c2 b', async () => {
     const root = talk();
     place(root);

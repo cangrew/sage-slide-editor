@@ -95,8 +95,9 @@ const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-
 /** The routes canvas.js redraws a connector along. */
 export const CONNECT_ROUTES: readonly unknown[] = ['straight', 'elbow', 'curve'];
 
-/** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
+/** What connect and arrowToConnector share: the ends, anchors, heads and route of the wire. */
 type WireSpec = Omit<ComposeConnectIntent, 'intent' | 'beat' | 'root'>;
+/** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
 function checkConnect(i: WireSpec): void {
   const bad = (m: string): never => { throw new EditError('bad-intent', m); };
   const { heads, anchors } = i;
