@@ -165,12 +165,14 @@ describe('platformDirs', () => {
       appSupport: '/Users/k/Library/Application Support/io.sagelab.talk',
       caches: '/Users/k/Library/Caches/io.sagelab.talk',
       themeLibrary: '/Users/k/Library/Application Support/SAGE Talk/Themes',
+      presetLibrary: '/Users/k/Library/Application Support/SAGE Talk/Presets',
       playwrightCache: '/Users/k/Library/Caches/ms-playwright',
     });
     expect(platformDirs({ XDG_CACHE_HOME: '/c' }, '/home/k', 'linux')).toEqual({
       appSupport: '/home/k/.local/share/io.sagelab.talk',
       caches: '/c/io.sagelab.talk',
       themeLibrary: '/home/k/.local/share/sage-talk/themes',
+      presetLibrary: '/home/k/.local/share/sage-talk/presets',
       playwrightCache: '/c/ms-playwright',
     });
   });

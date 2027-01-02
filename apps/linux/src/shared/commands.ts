@@ -10,6 +10,7 @@ import { themesCommands } from './commands/themes.ts';
 import { publishCommands } from './commands/publish.ts';
 import { presentCommands } from './commands/present.ts';
 import { buildCommands } from './commands/build.ts';
+import { animationsCommands } from './commands/animations.ts';
 import { diagramCommands } from './commands/diagram.ts';
 
 
@@ -22,6 +23,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   ...publishCommands,
   ...presentCommands,
   ...buildCommands,
+  ...animationsCommands,
   ...diagramCommands,
 ]);
 
