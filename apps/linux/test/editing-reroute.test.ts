@@ -88,4 +88,40 @@ describe('rerouting a geometry edit', () => {
     expect(h.ops[1]).toEqual({ op: 'batch', args: { title: 'Move', ops: [{ op: 'setStyle', args: { id: 'need2', style: { left: 5, top: 6 } } }, wire('nl2', 'M 0 0 L 1 1')] } });
     expect(h.asked).toHaveLength(1);
   });
+
+  it('hands a move waiting on rerouteFor to the EditSession before an undo pressed right after it', async () => {
+    // Arrange
+    const h = rerouting({});
+    const log: string[] = [];
+    const service = h.ctl.edits.service!;
+    h.ctl.edits.service = {
+      edit: async (op) => { log.push(`edit ${op.op === 'setStyle' ? Object.keys(op.args.style).join() : op.op}`); return service.edit(op); },
+      revert: async (inverse) => { log.push('revert'); return service.revert(inverse); },
+    };
+    await h.ctl.apply({ op: 'setStyle', args: { id: 'need1', style: { color: '#ff0000' } } });
+    Object.assign(h.bridge, { rerouteFor: async () => { await settle(); await settle(); return []; } });
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'move', id: 'need1', left: 5, top: 6 }));
+    await h.ctl.undo();
+    // Assert
+    expect(log).toEqual(['edit color', 'edit left,top', 'revert']);
+  });
+
+  it('sends the plain moveMany and reloads the canvas when its reroutes would pass MAX_BATCH_OPS or the answer is bad', async () => {
+    // Arrange
+    const ids = Array.from({ length: 101 }, (_, i) => `n${i}`);
+    const h = rerouting(Object.fromEntries(ids.map((id) => [id, [{ id: `w${id}`, d: 'M 0 0 L 1 1' }]])), ids.map((id) => item(id)));
+    const moveMany = canvas({ type: 'moveMany', items: ids.map((id) => ({ id, left: 1, top: 2 })) });
+    // Act
+    h.ctl.canvasMessage(moveMany);
+    await settle();
+    Object.assign(h.bridge, { rerouteFor: async () => null });
+    h.ctl.canvasMessage(canvas({ type: 'move', id: 'n0', left: 5, top: 6 }));
+    await settle();
+    // Assert
+    expect(h.ops[0]).toMatchObject({ op: 'batch', args: { title: 'Move 101 Objects' } });
+    expect((h.ops[0] as { args: { ops: unknown[] } }).args.ops).toHaveLength(101);
+    expect(h.ops[1]).toEqual({ op: 'setStyle', args: { id: 'n0', style: { left: 5, top: 6 } } });
+    expect(h.calls.filter((c) => c[0] === 'reload')).toHaveLength(2);
+  });
 });

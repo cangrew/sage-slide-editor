@@ -54,10 +54,12 @@ export interface RerouteChange { id: string; style: StyleArgs }
 /** A connector's (or head's) id and its new d. */
 export type RerouteWire = NonNullable<CanvasWires['reroute']>[number];
 
-/** The page's rerouteFor answer, checked by the move message's own reroute schema; anything bad is []. */
-const rerouteFrom = (json: unknown): RerouteWire[] => {
-  const m = parseCanvasMessage({ kind: 'canvas', type: 'move', id: 'reroute', left: 0, top: 0, reroute: parsed(json) });
-  return m?.type === 'move' ? (m.reroute ?? []) : [];
+/** The page's rerouteFor answer, checked by the move message's own reroute schema: [] when off, null when bad. */
+const rerouteFrom = (json: unknown): RerouteWire[] | null => {
+  const answer = parsed(json);
+  if (answer === null) return [];
+  const m = parseCanvasMessage({ kind: 'canvas', type: 'move', id: 'reroute', left: 0, top: 0, reroute: answer });
+  return m?.type === 'move' ? (m.reroute ?? []) : null;
 };
 
 export class CanvasBridge {
@@ -140,8 +142,11 @@ export class CanvasBridge {
     try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
   }
 
-  /** The new d of each id'd connector attached to the changed elements, as if each took its style; [] when the overlay is off. */
-  async rerouteFor(changes: readonly RerouteChange[]): Promise<RerouteWire[]> {
+  /**
+   * The new d of each id'd connector attached to the changed elements, as if each took its style
+   * (the page already shows them); [] when the overlay is off, null when the answer is bad.
+   */
+  async rerouteFor(changes: readonly RerouteChange[]): Promise<RerouteWire[] | null> {
     return rerouteFrom(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.rerouteFor(changes)) : null;', { changes }));
   }
 

@@ -583,7 +583,7 @@ describe('reroute while dragging (C5.3)', () => {
     const style = () => p.evaluate(() => document.getElementById('hi')!.getAttribute('style'));
     const before = await style();
     const moved = await p.evaluate(() => (window as any).SageCanvas.rerouteFor([{ id: 'hi', style: { left: 1000, top: 400 } }, { id: 'nope', style: { left: 1 } }]));
-    expect(moved).toEqual([{ id: 'ka', d: 'M 500 200 L 1000 450' }, { id: 'kb', d: await d(p, '#kb') }]);
+    expect(moved).toEqual([{ id: 'ka', d: 'M 500 200 L 1000 450' }, { id: 'kb', d: 'M 1050 500 L 1050 606.7 L 850 606.7 L 850 713.4' }]); // hi's bottom (1050, 500), elbowed to rot's top
     expect(await style()).toBe(before);
     const turned = await p.evaluate(() => (window as any).SageCanvas.rerouteFor([{ id: 'hi', style: { rotate: 90 } }]));
     expect(turned[0]).toEqual({ id: 'ka', d: 'M 500 200 L 950 500' });

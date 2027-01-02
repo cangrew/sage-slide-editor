@@ -55,6 +55,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineBeforeExternal: SpineSnapshot | undefined;
   private root: string | undefined;
   private canvasEditsInFlight = 0;
+  /** Settles once the latest edit, undo or redo has been handed to the EditSession. */
+  private handoff: Promise<void> = Promise.resolve();
   private textFieldFocused = false;
   private colorTimer: NodeJS.Timeout | undefined;
   private suspended = false;
@@ -260,22 +262,48 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   /** `fromCanvas`: the canvas already shows this change, so its rebuild does not reload it. */
   async applyNow(op: EditOp, fromCanvas: boolean): Promise<EditResult | undefined> {
-    await this.saveCanvasText();
-    return this.perform(await this.withReroute(op), fromCanvas);
+    const { performed, dropped } = await this.handOff(op, fromCanvas);
+    const r = await performed;
+    if (r && dropped && fromCanvas) this.opts.canvas.reload(); // the page shows reroutes the edit left out
+    return r;
+  }
+
+  /** Saves canvas text, adds the reroutes and hands the edit to the EditSession, in call order. */
+  private async handOff(op: EditOp, fromCanvas: boolean): Promise<{ performed: Promise<EditResult | undefined>; dropped: boolean }> {
+    const release = await this.turn();
+    try {
+      await this.saveCanvasText();
+      const { op: next, dropped } = await this.withReroute(op);
+      return { performed: this.perform(next, fromCanvas), dropped };
+    } finally { release(); }
+  }
+
+  /**
+   * Waits until every earlier edit, undo and redo has reached the EditSession (the page RPCs
+   * before it must not reorder them); the caller releases the next once its own has.
+   */
+  private async turn(): Promise<() => void> {
+    const previous = this.handoff;
+    let release: () => void = () => {};
+    this.handoff = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    return release;
   }
 
   /**
    * A geometry edit with each attached connector's new d, as one batch so one undo takes them all
-   * back; the edit itself when nothing reroutes, or when the batch would pass MAX_BATCH_OPS.
+   * back; the edit itself when nothing reroutes, or (dropped) when the page's answer was bad or the
+   * batch would pass MAX_BATCH_OPS.
    */
-  private async withReroute(op: EditOp): Promise<EditOp> {
+  private async withReroute(op: EditOp): Promise<{ op: EditOp; dropped: boolean }> {
     const changes = geometryChanges(op);
-    if (!changes.length || !this.bridge) return op;
+    if (!changes.length || !this.bridge) return { op, dropped: false };
     const wires = await this.bridge.rerouteFor(changes);
     const steps = stepsOf(op);
-    if (!wires.length || steps.length + wires.length > MAX_BATCH_OPS) return op;
+    if (!wires || steps.length + wires.length > MAX_BATCH_OPS) return { op, dropped: true };
+    if (!wires.length) return { op, dropped: false };
     const reroutes = wires.map((w): LeafEditOp => ({ op: 'setSvgAttrs', args: { id: w.id, attrs: { d: w.d } } }));
-    return { op: 'batch', args: { title: editOpTitle(op), ops: [...steps, ...reroutes] } };
+    return { op: { op: 'batch', args: { title: editOpTitle(op), ops: [...steps, ...reroutes] } }, dropped: false };
   }
 
   private async perform(op: EditOp, fromCanvas: boolean): Promise<EditResult | undefined> {
@@ -368,11 +396,21 @@ export class EditingController implements CanvasListener, TalkHooks {
   async redo(): Promise<void> { await this.step(true); }
 
   private async step(redo: boolean): Promise<void> {
-    const field = this.opts.textFieldFocused ? await this.opts.textFieldFocused() : this.textFieldFocused;
-    if (field) { await this.opts.nativeUndo('window', redo); return; }
-    if (this.state.textEditing !== null) { await this.opts.nativeUndo('canvas', redo); return; }
-    const r = redo ? await this.edits.redo() : await this.edits.undo();
+    const { performed } = await this.stepHandOff(redo);
+    if (!performed) return;
+    const r = await performed;
     if (!r && this.edits.lastError) this.opts.store.set('error', this.edits.lastError);
+  }
+
+  /** After earlier edits reach the EditSession: a native undo (done here), else the talk's, handed to it. */
+  private async stepHandOff(redo: boolean): Promise<{ performed?: Promise<EditResult | undefined> }> {
+    const release = await this.turn();
+    try {
+      const field = this.opts.textFieldFocused ? await this.opts.textFieldFocused() : this.textFieldFocused;
+      if (field) { await this.opts.nativeUndo('window', redo); return {}; }
+      if (this.state.textEditing !== null) { await this.opts.nativeUndo('canvas', redo); return {}; }
+      return { performed: redo ? this.edits.redo() : this.edits.undo() };
+    } finally { release(); }
   }
 
   // --- format bar, selection ---------------------------------------------------------
