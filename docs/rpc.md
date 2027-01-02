@@ -340,14 +340,21 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 | `claude.delta` | `{text}`: Markdown to append to the current assistant message |
 | `claude.tool` | `{id, name, summary, status: 'running'\|'done'\|'error'\|'denied', detail?, path?, beat?}` |
 | `claude.result` | `{cost, totalCost, usage: {inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, contextTokens}, sessionId, durationMs, turns, error?: {kind: 'budget'\|'max_turns'\|'execution'\|'interrupted'\|'process', message}}` |
+| `claude.turn` | `{turn, files, beats, elements: [{id, beat?, made?}], excluded?: [{file, reason: 'mixed'\|'created'\|'tooLarge'\|'binary'\|'external'}], inverse: {patches, digests}}` |
 
+- `claude.turn` reports what one turn wrote in the talk: the talk-relative `files` the
+  `inverse` restores (apply it with `talk.revert`), the `beats` (`chapter.beat`) and `elements`
+  it changed (`made` is the element's `data-made`), and the files left out of the inverse with
+  a reason. Not sent yet: the sidecar starts emitting it with turn recording, and the chat
+  ignores it until the review card handles it.
 - `claude.tool` is sent when a call starts (`running`) and again when it ends, with the same
   `id`. `name` drops the app server prefix (`talk_frame`). `path` is talk-relative, for file
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`
   added or `talk_set_notes` changed (or the beat `talk_goto` and `talk_frame` moved to): the canvas
   follows edits unless the user pinned the canvas.
-- `talk_insert_beat` and `talk_set_notes` write through `talk.edit` labelled as Claude's, so
-  their `talk.changed` has `source: 'claude'`.
+- `talk_insert_beat`, `talk_set_notes` and `talk_preset_save` write through `talk.edit` labelled
+  as Claude's, so their `talk.changed` has `source: 'claude'`. A `talk_preset_save` row names no
+  beat.
 - `cost` is this request's spend; `totalCost` is the conversation's spend since the sidecar
   started. `contextTokens` is the context size of the request's last model call.
 - `error.kind: 'budget'` is the SDK's `error_max_budget_usd`: the request hit `maxBudgetUsd`

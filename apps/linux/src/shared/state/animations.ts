@@ -13,8 +13,8 @@ export interface PresetCardView {
   category: string;
   scope: PresetScope;
   description: string | null;
-  /** 'claude' when Claude wrote the preset (the gallery badges it). */
-  made?: 'app' | 'claude';
+  /** Who wrote the preset document; 'claude' shows the persistent Claude badge. */
+  made: 'app' | 'claude' | null;
 }
 
 /** The step the canvas is previewing now. */
@@ -36,8 +36,13 @@ export interface AnimationsState {
   shown: number;
   /** The last animations.show asked for the preset gallery (Format > Add Animation...). */
   gallery: boolean;
+  /**
+   * Talk-scope ids that first appeared after a talk.changed of author claude, flagged
+   * New from Claude until the talk closes.
+   */
+  newFromClaude: readonly string[];
 }
 
 export const initialAnimations: AnimationsState = {
-  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, gallery: false,
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, gallery: false, newFromClaude: [],
 };

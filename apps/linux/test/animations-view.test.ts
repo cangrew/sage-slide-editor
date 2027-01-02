@@ -26,8 +26,8 @@ const { chapters } = SpineSnapshot.parse(JSON.stringify({
   }],
 }));
 const catalog: PresetCardView[] = [
-  { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'builtin', description: null },
-  { id: 'pulse', name: 'Pulse', category: 'emphasis', scope: 'library', description: null },
+  { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'builtin', description: null, made: null },
+  { id: 'pulse', name: 'Pulse', category: 'emphasis', scope: 'library', description: null, made: null },
 ];
 
 describe('animations view', () => {

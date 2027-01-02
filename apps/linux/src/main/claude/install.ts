@@ -18,6 +18,7 @@ export function installClaude(app: App): void {
     client: async () => (await app.sidecar.ensure()).client,
     seek: (t) => app.canvas.seek(t),
     roots: app.opts.appRoots,
+    revert: (inverse) => app.editing.edits.performRevert(inverse),
     shell: { reveal: (p) => shell.showItemInFolder(p), open: (p) => shell.openPath(p) },
     spine: () => app.editing.currentSpine,
   });
@@ -38,6 +39,8 @@ export function installClaude(app: App): void {
     .on('claude.detach', (m) => chat.detach(m.path))
     .on('claude.removeContext', () => chat.removeContext())
     .on('claude.askAbout', (m) => claude.askAbout(m))
+    .on('claude.turnAccept', (m) => claude.acceptTurn(m.turn))
+    .on('claude.turnRevert', (m) => claude.revertTurn(m.turn, m.file))
     .on('claude.toggleTool', (m) => chat.toggleExpanded(m.id))
     .on('materials.preview', (m) => claude.showPreview(m.path))
     .on('materials.closePreview', () => claude.closePreview())

@@ -45,7 +45,7 @@ describe('Store', () => {
 describe('animations slice and commands', () => {
   it('starts with an empty catalog, no status and nothing previewing', () => {
     expect(initialState.animations).toEqual(initialAnimations);
-    expect(initialAnimations).toEqual({ catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, gallery: false });
+    expect(initialAnimations).toEqual({ catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, gallery: false, newFromClaude: [] });
   });
 
   it('accepts the animations commands', () => {

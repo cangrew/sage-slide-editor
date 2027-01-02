@@ -43,6 +43,8 @@ export const claudeCommands = [
   cmd('claude.detach', { path: z.string().min(1).max(4096) }),
   cmd('claude.removeContext'),
   cmd('claude.askAbout', askAboutShape),
+  cmd('claude.turnAccept', { turn: z.number().int().nonnegative() }),
+  cmd('claude.turnRevert', { turn: z.number().int().nonnegative(), file: path.optional() }),
   cmd('claude.toggleTool', { id: z.string().min(1).max(512) }),
   cmd('materials.preview', { path }),
   cmd('materials.closePreview'),

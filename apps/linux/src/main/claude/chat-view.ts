@@ -1,11 +1,11 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
-import type { ChatState } from '@sage/app-core/claude-chat';
+import type { ChatState, LastTurn } from '@sage/app-core/claude-chat';
 import { SELECTED_TEXT_MAX, type SelectedObject, type SendContext, type StateResult } from '@sage/app-core/claude-protocol';
 import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
 import type { AppState, Hold } from '../../shared/state.ts';
-import type { ClaudeState } from '../../shared/state/claude.ts';
+import type { ClaudeState, LastTurnView } from '../../shared/state/claude.ts';
 import type { AskAbout } from '../../shared/commands/claude.ts';
 
 /** The chat part of the slice (materials, the preview and focusRequest are kept by the controller). */
@@ -31,7 +31,14 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
     // A removed chip shows nothing, though app-core keeps the context to notice when it changes.
     ...(c.context && !c.contextDismissed ? { context: c.context } : {}),
     contextPinned: c.contextPinned,
+    lastTurn: c.lastTurn ? lastTurnView(c.lastTurn) : null,
   };
+}
+
+/** The turn under review as plain data; the inverse stays in the main process. */
+export function lastTurnView(t: LastTurn): LastTurnView {
+  const { turn, files, beats, elements, excluded } = t.turn;
+  return { turn, status: t.status, files, beats, elements, excluded: excluded ?? [], reverted: t.reverted, conflicts: t.conflicts };
 }
 
 /** The context the selection implies (the chip): the selected id and the inspector's hold, else

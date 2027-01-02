@@ -5,9 +5,9 @@ import { addCommand, cardKey, galleryCards, galleryKeyIsOwn, galleryRequests, ga
 const catalog: PresetCardView[] = [
   { id: 'swing', name: 'Swing In', category: 'entrance', scope: 'talk', description: 'A gentle swing', made: 'claude' },
   { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'builtin', description: null, made: 'app' },
-  { id: 'my-drop', name: 'Drop', category: 'entrance', scope: 'library', description: 'Falls in' },
-  { id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null },
-  { id: 'pulse', name: 'Pulse', category: 'emphasis', scope: 'builtin', description: null },
+  { id: 'my-drop', name: 'Drop', category: 'entrance', scope: 'library', description: 'Falls in', made: null },
+  { id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null, made: null },
+  { id: 'pulse', name: 'Pulse', category: 'emphasis', scope: 'builtin', description: null, made: null },
 ];
 
 const ids = (category: string, query = '') => gallerySections(catalog, category, query).map((s) => [s.scope, s.cards.map((c) => c.id)]);
@@ -53,7 +53,7 @@ describe('gallery model', () => {
   });
 
   it('hides a built-in that a talk preset of the same id shadows', () => {
-    const shadowed = [...catalog, { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'talk', description: null } as const];
+    const shadowed = [...catalog, { id: 'fly-in', name: 'Fly In', category: 'entrance', scope: 'talk', description: null, made: null } as const];
     expect(gallerySections(shadowed, 'entrance', '').map((s) => [s.scope, s.cards.map((c) => c.id)]))
       .toEqual([['builtin', ['fade-in']], ['talk', ['swing', 'fly-in']], ['library', ['my-drop']]]);
   });

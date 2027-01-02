@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import type * as W from '../../sidecar/src/protocol.ts';
 import { DecodeError, decode, type JSONValue } from './json.ts';
+import { inverseSchema } from './edit-protocol.ts';
 import { ErrorCode, schemas as core } from './sidecar-protocol.ts';
 import { SidecarError, rpcFault, type RequestHandler, type SidecarClient } from './sidecar-client.ts';
 
@@ -21,6 +22,7 @@ export const ClaudeNotification = {
   delta: 'claude.delta',
   tool: 'claude.tool',
   result: 'claude.result',
+  turn: 'claude.turn',
 } as const;
 
 /** Requests the sidecar sends to the app. */
@@ -42,6 +44,9 @@ export type ToolParams = W.ClaudeToolParams;
 export type Usage = W.ClaudeUsage;
 export type ErrorKind = W.ClaudeErrorKind;
 export type ResultParams = W.ClaudeResultParams;
+export type TurnElement = W.ClaudeTurnElement;
+export type TurnExcludedReason = W.ClaudeTurnExcludedReason;
+export type TurnParams = W.ClaudeTurnParams;
 export type AskParams = W.AskParams;
 export type AskDecision = W.AskDecision;
 export type AskResult = W.AskResult;
@@ -116,6 +121,18 @@ const selectedObject = z.object({
   builds: z.array(z.object({ beat: str, index: int.nonnegative() })).exactOptional(),
 }) satisfies z.ZodType<SelectedObject>;
 
+const turnParams = z.object({
+  turn: int,
+  files: z.array(str),
+  beats: z.array(str),
+  elements: z.array(z.object({ id: str, beat: str.exactOptional(), made: str.exactOptional() })),
+  excluded: z.array(z.object({
+    file: str,
+    reason: z.enum(['mixed', 'created', 'tooLarge', 'binary', 'external']),
+  })).exactOptional(),
+  inverse: inverseSchema,
+}) satisfies z.ZodType<TurnParams>;
+
 export const schemas = {
   sendParams: z.object({
     text: str,
@@ -151,6 +168,7 @@ export const schemas = {
   }) satisfies z.ZodType<ToolParams>,
   usage,
   resultParams,
+  turnParams,
   askParams: z.object({
     tool: str,
     title: str,
