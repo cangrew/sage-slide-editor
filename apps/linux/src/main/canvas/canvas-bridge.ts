@@ -1,12 +1,18 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
+import type { EditOp } from '@sage/app-core/edit-protocol';
 import {
-  canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
+  canvasCommand, canvasCommandValue, canvasMessageEditOp, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry, type CanvasToolKind,
 } from '@sage/app-core/inspector-canvas';
 import type { SelectionItem } from '../../shared/state.ts';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
+
+/** A head path for insertSvgElement: its svg or g parent (an id or address) and its attributes. */
+export interface HeadInsert { parent: string; attrs: Record<string, string> }
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStrings = (v: unknown): boolean => isRecord(v) && Object.values(v).every((x) => typeof x === 'string');
 
 const objectOf = (v: unknown): CanvasObject | null => {
   if (typeof v !== 'object' || v === null) return null;
@@ -157,6 +163,56 @@ export class CanvasBridge {
   /** Arms a draw-to-place kind on the overlay (null disarms); false when the overlay is off. */
   async setTool(kind: CanvasToolKind | null): Promise<boolean> {
     return (await this.safe('if (!window.SageCanvas || !SageCanvas.on) return false; SageCanvas.setTool(kind); return true;', { kind })) === true;
+  }
+
+  /**
+   * The edit that writes `attrs` (null removes) on connector `id` with its d, and its heads' d,
+   * redrawn for them (one batch, so one undo); 'off' while the overlay is off, null when it
+   * cannot be routed. The page is put back as it was: the rebuild redraws it.
+   */
+  async route(id: string, attrs: Record<string, string | number | null>): Promise<EditOp | 'off' | null> {
+    const body = `
+      const C = window.SageCanvas;
+      if (!C || !C.on) return 'off';
+      const path = C.el(id);
+      if (!path || !C.wires.model(path)) return null;
+      const put = (el, a) => { for (const [n, v] of Object.entries(a)) v === null ? el.removeAttribute(n) : el.setAttribute(n, String(v)); };
+      const old = Object.fromEntries(Object.keys(attrs).map((n) => [n, path.getAttribute(n)]));
+      const heads = [...document.querySelectorAll('path[data-head-of]')].map((h) => [h, { d: h.getAttribute('d') }]);
+      let d, moved;
+      try { put(path, attrs); d = C.wires.routeOf(path); moved = d ? C.followHeads(path, d) : []; }
+      finally { put(path, old); heads.forEach(([h, a]) => put(h, a)); }
+      return d ? JSON.stringify({ d, heads: moved }) : null;`;
+    const r = await this.safe(body, { id, attrs });
+    if (r === 'off') return 'off';
+    if (typeof r !== 'string') return null;
+    try {
+      // checked as a wire message, since the page runs talk JS (end only names a dragged end; the edit does not use it)
+      const { d, heads } = JSON.parse(r) as { d: unknown; heads: unknown };
+      const m = parseCanvasMessage({ kind: 'canvas', type: 'wire', id, end: 'to', attrs: { ...attrs, d }, heads });
+      return (m && canvasMessageEditOp(m)) ?? null;
+    } catch { return null; }
+  }
+
+  /** The connector attributes that attach plain path `id` where it is drawn (canvas.js attachGuess), or null. */
+  attachGuess(id: string): Promise<Record<string, string> | null> {
+    return this.ask('attachGuess(id)', { id }, (v): v is Record<string, string> => isStrings(v));
+  }
+
+  /** A new head for connector `id`'s end ({parent, attrs} for insertSvgElement), or null. */
+  headInsert(id: string, end: 'from' | 'to'): Promise<HeadInsert | null> {
+    return this.ask('headInsert(id, end)', { id, end }, (v): v is HeadInsert => isRecord(v) && typeof v.parent === 'string' && isStrings(v.attrs));
+  }
+
+  /** The id or address of connector `id`'s head at end, or null when it has none. */
+  headKey(id: string, end: 'from' | 'to'): Promise<string | null> {
+    return this.ask('headKey(id, end)', { id, end }, (v): v is string => typeof v === 'string');
+  }
+
+  /** SageCanvas.<call>'s answer when it has the checked shape (the page runs talk JS), else null. */
+  private async ask<T>(call: string, args: Record<string, unknown>, ok: (v: unknown) => v is T): Promise<T | null> {
+    const r = await this.safe(`return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.${call}) : null;`, args);
+    try { const v: unknown = typeof r === 'string' ? JSON.parse(r) : null; return ok(v) ? v : null; } catch { return null; }
   }
 
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */

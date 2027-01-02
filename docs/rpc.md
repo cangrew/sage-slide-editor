@@ -193,6 +193,7 @@ interface EditResult {
 | `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
 | `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
 | `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
+| `deleteSvgParts` | `{keys, scene?}`: removes 1 to 200 SVG parts or `x-wires` layers (ids or addresses) in one edit, every key resolved against the same source; a key inside another key is dropped, and a part's line goes too when nothing else is on it. All keys must be in one scene (else EditFailed `cross-scene`); an HTML element or a plain `svg` is `not-svg` (use deleteElement), and the scene root is `scene-root` |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |

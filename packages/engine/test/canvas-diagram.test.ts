@@ -1004,3 +1004,82 @@ describe('connector tool mode (C5.8)', () => {
     await p.close();
   });
 });
+
+describe('attaching existing lines and arrowheads (C5.7)', () => {
+  /** The DIAGRAM page with a copy of dfb's #nl1 (a plain line from #bugchip to #need1 in an id-less g). */
+  const opened = async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="bugchip" style="position:absolute;left:885px;top:470px;width:150px;height:60px;z-index:1;background:#c33"></div>'
+      + '<svg id="needlines" viewBox="0 0 1920 1080" style="position:absolute;inset:0;width:1920px;height:1080px;pointer-events:none;z-index:0">'
+      + '<g fill="none" stroke="#c7c7cc" stroke-width="3"><path id="nl1" d="M 905 500 L 650 420"/><path data-head-of="w1" d="M 0 0 L 1 1 Z"/></g></svg>'
+      + '<div id="need1" style="position:absolute;left:420px;top:300px;width:260px;height:200px;background:#eee"></div>'));
+    return p;
+  };
+  const call = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+
+  it('attachGuess(\'nl1\') names the element under each end at the anchor its point is on', async () => {
+    const p = await opened();
+    const guess = await call(p, 'attachGuess', 'nl1');
+    expect(guess).toEqual({ 'data-from': 'bugchip', 'data-from-anchor': '0.1333,0.5', 'data-to': 'need1', 'data-to-anchor': '0.8846,0.6' });
+    expect(await call(p, 'attachGuess', 'dia>svg>path')).toBeNull(); // no end over another object
+    expect(await call(p, 'attachGuess', 'w1')).toBeNull(); // already a connector
+    await p.evaluate(() => document.getElementById('nl1')!.setAttribute('data-head-of', 'w1'));
+    expect(await call(p, 'attachGuess', 'nl1')).toBeNull(); // a head never becomes a connector
+    await p.close();
+  });
+
+  it('attachGuess skips the line\'s own id\'d head in a hit-testable svg, and refuses a two-leg d', async () => {
+    const p = await opened();
+    const guess = await p.evaluate(() => {
+      const nl1 = document.getElementById('nl1')!, C = (window as any).SageCanvas;
+      Object.assign(document.getElementById('needlines')!.style, { pointerEvents: 'auto', zIndex: '2' }); // over #need1
+      nl1.insertAdjacentHTML('afterend', `<path id="nl1-head" data-head-of="nl1" fill="#c7c7cc" stroke-width="20" d="${C.wires.headPath('M 905 500 L 650 420', 'to')}"/>`);
+      const head = C.attachGuess('nl1');
+      nl1.setAttribute('d', 'M 905 500 L 650 500 L 650 420');
+      return [head?.['data-to'], C.attachGuess('nl1')];
+    });
+    expect(guess).toEqual(['need1', null]);
+    await p.close();
+  });
+
+  it('the route of the guessed ends reproduces d within 0.5', async () => {
+    const p = await opened();
+    const route = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, path = document.getElementById('nl1')!;
+      for (const [n, v] of Object.entries(C.attachGuess('nl1') as Record<string, string>)) path.setAttribute(n, v);
+      return C.wires.routeOf(path) as string;
+    });
+    const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number);
+    expect(route).toMatch(/^M [\d.]+ [\d.]+ L [\d.]+ [\d.]+$/);
+    nums(route).forEach((v, i) => expect(Math.abs(v - nums('M 905 500 L 650 420')[i]!)).toBeLessThanOrEqual(0.5));
+    await p.close();
+  });
+
+  it('a head on is a path with a free id, the line\'s colour and the head d; a head off names an id-less head by address', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<i id="w1-head"></i>'));
+    const d = await p.evaluate(() => (window as any).SageCanvas.wires.headPath('M 300 300 L 800 700', 'to'));
+    expect(await call(p, 'headInsert', 'w1', 'to')).toEqual({ parent: 's1-x-wires', attrs: { id: 'w1-head-2', d, fill: '#000', 'data-head-of': 'w1', 'data-head': 'to' } });
+    expect(await call(p, 'headKey', 'w1', 'to')).toBe('needlines>g>path:1');
+    expect(await call(p, 'headKey', 'w1', 'from')).toBeNull();
+    expect(await call(p, 'headInsert', 'nl1', 'to')).toBeNull(); // not a connector
+    await p.close();
+  });
+
+  it('a head on a token-stroked connector takes the token, so it follows the theme with its line', async () => {
+    const p = await opened();
+    /** headInsert's fill after w1's stroke is written as `style`, as a `stroke` attribute, or on its layer. */
+    const fill = (on: 'style' | 'attr' | 'layer', v: string) => p.evaluate(([on, v]) => {
+      const w = document.getElementById('w1')!;
+      w.removeAttribute('stroke'); w.removeAttribute('style');
+      if (on === 'style') w.setAttribute('style', `stroke:${v}`);
+      else (on === 'attr' ? w : w.parentElement!).setAttribute('stroke', v);
+      return (window as any).SageCanvas.headInsert('w1', 'to').attrs.fill as string;
+    }, [on, v] as const);
+    expect(await fill('style', 'var(--ink)')).toBe('var(--ink)');
+    expect(await fill('attr', 'var(--accent)')).toBe('var(--accent)');
+    expect(await fill('layer', 'currentColor')).toBe('currentColor');
+    await p.close();
+  });
+});

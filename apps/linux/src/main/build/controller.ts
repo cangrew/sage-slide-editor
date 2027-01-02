@@ -8,6 +8,10 @@ import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit
 import type { CanvasBoxToolKind, CanvasPlaceBox, CanvasPlaceEnds } from '@sage/app-core/inspector-canvas';
 import { selectedBeat, selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
+// A namespace import, so it sits beside a named ElementResult import of the same module.
+import type * as BuildProtocol from '@sage/app-core/build-protocol';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 import type { Store } from '../state/store.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
 
@@ -33,7 +37,14 @@ export interface BuildControllerOptions {
   selectAfterReload: (id: string, text: boolean) => () => void;
   /** Applies a composed edit as one undo step (undefined when it failed; the error is shown). */
   apply: (op: EditOp) => Promise<EditResult | undefined>;
+  /** Where an unexpected talk.element failure is reported. */
+  log?: (text: string) => void;
 }
+
+/** The answers that only mean there is no element to read: no sidecar, no talk, not editable. */
+const NO_ELEMENT_CODES: ReadonlySet<number> = new Set([ErrorCode.editFailed, ErrorCode.noTalkOpen, ErrorCode.notATalk, ErrorCode.unsupportedForKind]);
+const isNoElement = (e: unknown): boolean =>
+  e instanceof SidecarError && (e.detail.kind === 'notRunning' || NO_ELEMENT_CODES.has(e.rpcError?.code ?? 0));
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
 export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, editable talk.';
@@ -87,7 +98,51 @@ export function jsRefsStatus(ids: readonly string[], refs: ComposeDeleteResult['
 }
 
 export class BuildController {
+  /** Bumped by every element fetch: an answer for an older one is dropped. */
+  private fetches = 0;
+
   constructor(private readonly opts: BuildControllerOptions) {}
+
+  /**
+   * Fetches talk.element into editing.element for each new selection, and again when the
+   * document changes under the same one (an edit, undo, a rebuild, a reload); returns the unsubscribe.
+   */
+  watchSelection(): () => void {
+    let last: string | null = null;
+    let doc: AppState['document'] | null = null;
+    return this.opts.store.subscribe((s) => {
+      const id = s.editing.selection?.id ?? null;
+      if (id === last && s.document === doc) return;
+      const moved = id !== last;
+      last = id;
+      doc = s.document;
+      void this.loadElement(id, !moved);
+    });
+  }
+
+  /**
+   * Reads `id` into editing.element, unless the selection moved on while it was asked. A refresh
+   * keeps the old answer until the new one lands, so the sections do not blink on every edit.
+   */
+  async loadElement(id: string | null, refresh = false): Promise<void> {
+    const fetch = ++this.fetches;
+    if (!refresh) this.setElement(null);
+    if (id === null) return;
+    let result: BuildProtocol.ElementResult | null = null;
+    let failure: unknown;
+    try { result = await this.opts.element(id); } catch (e) { failure = e; }
+    if (fetch !== this.fetches || this.opts.store.state.editing.selection?.id !== id) return;
+    // An element the sidecar cannot read (an address without an id, no talk open) has no
+    // element info: the sections that need it stay hidden. Only other failures are logged.
+    if (failure !== undefined && !isNoElement(failure)) {
+      this.opts.log?.(`build: talk.element ${id} failed: ${failure instanceof Error ? failure.message : String(failure)}`);
+    }
+    this.setElement(result);
+  }
+
+  private setElement(element: BuildProtocol.ElementResult | null): void {
+    if (this.opts.store.state.editing.element !== element) this.opts.store.patch('editing', { element });
+  }
 
   /** Whether a build action may run now; when not, the status line says why. */
   ready(): boolean {

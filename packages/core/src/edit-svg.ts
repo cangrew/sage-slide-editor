@@ -1,9 +1,9 @@
-// edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write. Only allowlisted names
+// edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write, and deleteSvgParts. Only allowlisted names
 // with checked values are written (never on*, href or url(...)); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
 // insertSvgElement adds one allowlisted shape (or g, text, tspan) inside an svg or g, or an
 // x-wires layer <svg> under an HTML parent.
-import { attrEdit, byId, insertChildPatch, isAddress, isImplicitlyClosed, patchStyle, resolveAddress, styleEdit } from './edit-html.ts';
+import { addressIndex, attrEdit, byId, elementRemovalRange, indexById, insertChildPatch, isAddress, isImplicitlyClosed, patchStyle, removalGuard, resolveAddress, styleEdit, widenToLine } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
@@ -11,6 +11,8 @@ import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patc
 export type SvgAttrValue = number | string | null;
 
 const MAX_VALUE = 4096;
+/** The most keys one deleteSvgParts takes; the sidecar wire check and the app schema use this bound. */
+export const MAX_DELETE_KEYS = 200;
 
 const NUM = String.raw`[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?`;
 const LENGTH = new RegExp(`^${NUM}(?:px|%|em)?$`), UNITLESS = new RegExp(`^${NUM}$`);
@@ -147,6 +149,49 @@ function joinTouching(patches: readonly Patch[]): Patch[] {
     if (last.range[1] > p.range[0]) throw new EditError('overlap', 'two patches of one edit overlap');
     return [...out.slice(0, -1), { file: p.file, range: [last.range[0], p.range[1]], newText: last.newText + p.newText }];
   }, []);
+}
+
+/** Index in `els` (parsed once from `scene`) of the element a key (an id or an element address) names. */
+const keyIndex = (scene: SourceFile, els: readonly SceneElement[], key: string): number =>
+  isAddress(key) ? addressIndex(scene, els, key).at : indexById(scene, els, key);
+
+/** HTML integration points inside an svg: their content parses as HTML. */
+const SVG_HTML_POINTS = new Set(['foreignobject', 'title', 'desc']);
+
+const ancestors = (els: readonly SceneElement[], i: number): number[] =>
+  els[i]!.parent < 0 ? [] : [els[i]!.parent, ...ancestors(els, els[i]!.parent)];
+
+/** True when element `i` sits inside an svg (not through foreignObject, title or desc), or is an x-wires layer. */
+function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
+  const tags = ancestors(els, i).map((p) => els[p]!.tag.toLowerCase());
+  const svgAt = tags.indexOf('svg'), htmlAt = tags.findIndex((t) => SVG_HTML_POINTS.has(t));
+  if (svgAt >= 0 && (htmlAt < 0 || htmlAt > svgAt)) return true;
+  const el = els[i]!;
+  return el.tag.toLowerCase() === 'svg' && (el.attrs.get('class') ?? '').split(/\s+/).includes('x-wires');
+}
+
+/**
+ * Removes several SVG parts (ids or element addresses, all resolved against the same source)
+ * in one Edit. A key inside another key, or a repeat, is dropped; each range (or run of touching
+ * ranges) takes its line when nothing else is on it. Refuses an empty list, over 200 keys, what removalGuard refuses
+ * (a scene root, a part containing one, a misnested part), and a key
+ * that is neither inside an svg nor an x-wires layer (deleteElement covers HTML).
+ */
+export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit {
+  if (!keys.length) throw new EditError('no-keys', 'deleteSvgParts needs at least one key');
+  if (keys.length > MAX_DELETE_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${keys.length}`);
+  const els = sceneElements(scene.text);
+  const picked = new Set(keys.map((key) => {
+    const i = keyIndex(scene, els, key);
+    removalGuard(scene, els, i, key);
+    if (!isDeletablePart(els, i)) throw new EditError('not-svg', `${key} is not an SVG part or an x-wires layer; use deleteElement`);
+    return i;
+  }));
+  const outer = [...picked].filter((i) => !ancestors(els, i).some((p) => picked.has(p)));
+  const patches = outer.map((i): Patch => ({ file: scene.path, range: elementRemovalRange(scene.text, els[i]!), newText: '' }));
+  // Parts that share a line only fill it together: widen the joined ranges, then join again.
+  const widened = joinTouching(patches).map((p): Patch => ({ ...p, range: widenToLine(scene.text, p.range) }));
+  return makeEdit({ [scene.path]: scene.text }, joinTouching(widened));
 }
 
 /** Tags insertSvgElement writes inside an svg (plus the x-wires svg under HTML); each other tag

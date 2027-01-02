@@ -1,13 +1,13 @@
 // edit.ts — the source-edit API (PLAN 4). Every operation reads source text and returns an
 // Edit: {file, range, newText} patches plus their inverse; nothing is written here.
-// Scene edits: setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, setSvgAttrs (the allowlisted SVG write). Beat edits (talk.json + motion): insertBeat,
+// Scene edits: setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, setSvgAttrs (the allowlisted SVG write), deleteSvgParts. Beat edits (talk.json + motion): insertBeat,
 // moveBeat, deleteBeat, duplicateBeat, setHold, setNotes, setBuilds, stretchBeat.
 // applyEditToDisk writes an edit (or its inverse) into a talk folder.
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyPatches, EditError, type Patch } from './patch.ts';
 
-export { setSvgAttrs, insertSvgElement, isPaint, type SvgAttrValue, type InsertSvgArgs } from './edit-svg.ts';
+export { setSvgAttrs, deleteSvgParts, insertSvgElement, MAX_DELETE_KEYS, isPaint, type SvgAttrValue, type InsertSvgArgs } from './edit-svg.ts';
 export { setText, setStyle, setAttr, setArrow, type ArrowProps, deleteElement, reorderElement, type StackTo, elementRemovalRange, isSceneRoot, insertElement, insertChildPatch, type InsertElementArgs, pasteElement, pasteIds, type PasteElementArgs, patchStyle, parseDecls, STYLE_KEYS, type StyleProps, isAddress, parseAddress, resolveAddress, newIdFor, assignId, stepClass, type AddressStep } from './edit-html.ts';
 export { insertBeat, deleteBeat, duplicateBeat, moveBeat, setHold, setNotes, setBuilds, setBeatProps, setChapterProps, spineSources, type SpineSources, type InsertBeatOptions, type BuildStepInput, type BeatProps, type ChapterProps } from './edit-spine.ts';
 export { groupElements, ungroupElement, type GroupBox, type GroupOptions, type UngroupOptions } from './edit-group.ts';

@@ -398,6 +398,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case deleteElement(id: String, scene: String? = nil)
     /// Restacks #id among its element siblings.
     case reorderElement(id: String, to: StackTo, scene: String? = nil)
+    /// Removes SVG parts or x-wires layers (ids or addresses) of one scene in one edit.
+    case deleteSvgParts(keys: [String], scene: String? = nil)
     case insertBeat(chapter: String, index: Int, beat: NewBeat)
     case deleteBeat(ref: String)
     case duplicateBeat(ref: String, newId: String, label: String? = nil)
@@ -437,6 +439,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setArrow: "setArrow"
         case .deleteElement: "deleteElement"
         case .reorderElement: "reorderElement"
+        case .deleteSvgParts: "deleteSvgParts"
         case .insertBeat: "insertBeat"
         case .deleteBeat: "deleteBeat"
         case .duplicateBeat: "duplicateBeat"
@@ -455,7 +458,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         }
     }
 
-    public static let allNames = ["setText", "setStyle", "setAttr", "setSvgAttrs", "insertSvgElement", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
+    public static let allNames = ["setText", "setStyle", "setAttr", "setSvgAttrs", "insertSvgElement", "deleteSvgParts", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
                                   "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "groupElements", "ungroupElement",
                                   "insertElement", "pasteElement", "batch"]
 
@@ -471,7 +474,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
-        case parent, tag, attrs
+        case parent, tag, attrs, keys
         case dx, dy
         case ids, children
     }
@@ -495,6 +498,7 @@ public enum EditOp: Codable, Equatable, Sendable {
                              scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "deleteElement": self = .deleteElement(id: try a.decode(String.self, forKey: .id), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "reorderElement": self = .reorderElement(id: try a.decode(String.self, forKey: .id), to: try a.decode(StackTo.self, forKey: .to), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "deleteSvgParts": self = .deleteSvgParts(keys: try a.decode([String].self, forKey: .keys), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "insertBeat": self = .insertBeat(chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index), beat: try a.decode(NewBeat.self, forKey: .beat))
         case "deleteBeat": self = .deleteBeat(ref: try a.decode(String.self, forKey: .ref))
         case "duplicateBeat": self = .duplicateBeat(ref: try a.decode(String.self, forKey: .ref), newId: try a.decode(String.self, forKey: .newId), label: try a.decodeIfPresent(String.self, forKey: .label))
@@ -562,6 +566,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(id, forKey: .id); try a.encodeIfPresent(scene, forKey: .scene)
         case .reorderElement(let id, let to, let scene):
             try a.encode(id, forKey: .id); try a.encode(to, forKey: .to); try a.encodeIfPresent(scene, forKey: .scene)
+        case .deleteSvgParts(let keys, let scene):
+            try a.encode(keys, forKey: .keys); try a.encodeIfPresent(scene, forKey: .scene)
         case .insertBeat(let chapter, let index, let beat):
             try a.encode(chapter, forKey: .chapter); try a.encode(index, forKey: .index); try a.encode(beat, forKey: .beat)
         case .deleteBeat(let ref):
@@ -611,6 +617,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setArrow: "Edit Arrow"
         case .deleteElement: "Delete"
         case .reorderElement: "Arrange"
+        case .deleteSvgParts: "Delete Shapes"
         case .insertBeat: "Insert Beat"
         case .deleteBeat: "Delete Beat"
         case .duplicateBeat: "Duplicate Beat"
