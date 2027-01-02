@@ -11,6 +11,11 @@ export const formatSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('fontFamily'), value: z.string().min(1).max(300) }),
 ]);
 
+/** The keys the window forwards to the canvas outside text fields; Escape has no other owner. */
+export const CANVAS_KEYS = ['ArrowRight', 'ArrowLeft', 'Enter', 'Delete', 'Backspace', 'Escape'] as const;
+export type CanvasKey = (typeof CANVAS_KEYS)[number];
+export const isCanvasKey = (key: string): key is CanvasKey => (CANVAS_KEYS as readonly string[]).includes(key);
+
 export const canvasCommands = [
   // The canvas <webview> reports its web contents once attached (main loads and drives it).
   cmd('canvas.attach', { webContentsId: z.number().int().positive() }),
@@ -21,7 +26,7 @@ export const canvasCommands = [
   cmd('film.scrub', { t: time }),
   cmd('hold.select', { index: z.number().int().positive() }),
   // A key pressed outside any text field: the overlay gets it first, else the film.
-  cmd('canvas.key', { name: z.enum(['ArrowRight', 'ArrowLeft', 'Enter']), shift: z.boolean().optional() }),
+  cmd('canvas.key', { name: z.enum(CANVAS_KEYS), shift: z.boolean().optional() }),
   cmd('canvas.format', { format: formatSchema }),
   cmd('canvas.selectObject', { id: id.nullable() }),
   cmd('edit.apply', { op: editOpSchema }),
