@@ -14,8 +14,11 @@
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
-//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
-//    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
+//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, locked, editable, html,
+//    src, rect, text}             text: {bold, italic, underline, color, align, family} (computed)
+//                                 locked: it or an ancestor has data-locked (clicks, the marquee,
+//                                 selectAll, Tab and Escape pass over it; it neither moves nor
+//                                 edits its text in place; the host can still select it)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -332,11 +335,11 @@
         !el.closest('#slideno') && !this.isBackground(el) && this.visible(el));
     },
     /**
-     * Any object outside an SVG drawing moves, except inline markup inside a line of text. One
-     * in the page flow moves by a relative offset.
+     * Any object outside an SVG drawing moves, except inline markup inside a line of text and
+     * anything locked. One in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement || this.locked(el)) return false;
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
     },
@@ -405,9 +408,9 @@
       if (el.querySelector('[id]')) return false;
       return !!this.addressOf(el);
     },
-    /** The nearest enclosing candidate (Escape goes up to it), or null. */
+    /** The nearest enclosing candidate that is not hit-blocked (Escape goes up to it), or null. */
     parentCandidate(el) {
-      for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) return n;
+      for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n) && !this.blockedAt(n)) return n;
       return null;
     },
 
@@ -459,11 +462,17 @@
 
     el(id) { return this.resolve(id); },
 
+    /** True when `el` or an ancestor below the stage carries data-locked (the Layers panel's lock). */
+    locked(el) {
+      const l = el?.closest?.('[data-locked]');
+      return !!l && l !== this.stage && this.stage.contains(l);
+    },
+
     /**
      * True when clicks, the marquee and selectAll pass over the element (the host can still
-     * select it). Nothing is blocked yet: locking (D6.6) and hiding (D6.8) fill this in.
+     * select it): it is locked. Hiding (D6.8) adds to this.
      */
-    hitBlocked(el) { return false; },
+    hitBlocked(el) { return this.locked(el); },
 
     /** True when `el` or any ancestor below the stage is hit-blocked (a locked group blocks its children). */
     blockedAt(el) {
@@ -503,7 +512,7 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), locked: this.locked(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
       };
@@ -1090,7 +1099,7 @@
         return false;
       }
       if (name === 'Tab') {
-        const objs = this.objects();
+        const objs = this.objects().filter((el) => !this.blockedAt(el));
         if (!objs.length) return true;
         const i = objs.indexOf(this.el(this.sel));
         const n = i < 0 ? (shift ? objs.length - 1 : 0) : (i + (shift ? -1 : 1) + objs.length) % objs.length;
@@ -1148,11 +1157,12 @@
 
     /**
      * Puts the caret into #id's text: at a client point ({x, y}), at the 'end', or with 'all'
-     * of it selected. Refuses (with a message) text that has block children.
+     * of it selected. Refuses (with a message) text that has block children, and (silently)
+     * locked text: the host can select it, but the canvas does not edit it.
      */
     beginText(id, at = 'all') {
       const el = this.el(id);
-      if (!el || this.suspended) return false;
+      if (!el || this.suspended || this.locked(el)) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
       if (id !== this.sel) this.select(id);

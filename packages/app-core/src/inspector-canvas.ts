@@ -36,6 +36,8 @@ export interface CanvasObject {
   height: number;
   fontSize: number;
   movable: boolean;
+  /** It or an ancestor has data-locked: the canvas click and marquee pass over it (Layers selects it). Missing means false. */
+  locked?: boolean;
   editable: boolean;
   html?: string;
   src?: string;
@@ -56,9 +58,9 @@ export interface CanvasTextState {
   range: boolean;
 }
 
-/** A CanvasObject with the same defaults as the Swift initializer. */
+/** A CanvasObject with the same defaults as the Swift initializer (which has no `locked` yet: the Mac ignores it). */
 export function canvasObject(o: Partial<CanvasObject> & { id: string }): CanvasObject {
-  return { tag: 'div', left: 0, top: 0, width: 0, height: 0, fontSize: 16, movable: true, editable: false, ...o };
+  return { tag: 'div', left: 0, top: 0, width: 0, height: 0, fontSize: 16, movable: true, locked: false, editable: false, ...o };
 }
 
 /**
@@ -111,7 +113,7 @@ const textInfoSchema = z.object({
 });
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
-  movable: z.boolean(), editable: z.boolean(),
+  movable: z.boolean(), locked: z.boolean().default(false), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
 });
 const textStateSchema = z.object({
