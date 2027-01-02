@@ -56,7 +56,7 @@ describe('the drawing scope (C1.3a)', () => {
   it('a double-click enters the drawing and selects the part under the pointer by address', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await dbl(p, 180, 140);
-    expect(sel(await lastSelect(p))).toMatchObject({ id: 'dia>svg>g>rect', tag: 'rect', scope: 'dia>svg', movable: true, editable: false });
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'dia>svg>g>rect', tag: 'rect', scope: 'dia>svg', movable: false, editable: false });
     expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe('dia>svg');
     // inside the scope the chain starts below the drawing: the g, then its shapes
     expect(await hit(p, 380, 140)).toBe('dia>svg>g');
@@ -295,7 +295,7 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await drag(p, c, 40, 20, true); // the viewBox scales by 4: 10 and 5 user units
     expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 5 } }]);
     expect([await attr(p, '#dia rect', 'x'), await attr(p, '#dia rect', 'y')]).toEqual(['10', '5']);
-    expect(await p.evaluate(() => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), -40, 0))).toEqual({ x: 0, y: 5 });
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia rect'), -40, 0))).toEqual({ x: 0 });
     await p.close();
   });
 
@@ -304,17 +304,19 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await p.evaluate(() => document.querySelector('#dia circle')!.setAttribute('transform', 'rotate(90 70 10)'));
     const c = await enter(p, 380, 140);
     await drag(p, c, 40, 0, true); // screen right is the rotated circle's -y
-    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>circle', attrs: { cx: 70, cy: 0 } }]);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>circle', attrs: { cy: 0 } }]);
     await p.close();
   });
 
-  it('keeps a Shift drag to one axis', async () => {
+  it('keeps a Shift drag to one axis, leaving the other out and the moved one at its precision', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { const r = document.querySelector('#dia rect')!; r.setAttribute('x', '0.123'); r.setAttribute('y', '5.125'); });
     const c = await enter(p, 180, 140);
     await p.keyboard.down('Shift');
     await drag(p, c, 40, 8, true);
     await p.keyboard.up('Shift');
-    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 0 } }]);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10.123 } }]);
+    expect(await attr(p, '#dia rect', 'y')).toBe('5.125');
     await p.close();
   });
 
@@ -331,10 +333,13 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
 
   it('does not move a path, a g or a part whose position has units', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
-    await p.evaluate(() => document.querySelector('#dia circle')!.setAttribute('cx', '70%'));
+    await p.evaluate(() => {
+      document.querySelector('#dia circle')!.setAttribute('cx', '70%');
+      document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<text id="placed" x="60" y="48">a<tspan x="70">b</tspan></text>');
+    });
     const movable = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMovable(document.querySelector(q)), q);
-    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle')])
-      .toEqual([true, true, false, false, false]);
+    expect([await movable('#dia rect'), await movable('#dia text'), await movable('#dia svg > path'), await movable('#dia g'), await movable('#dia circle'), await movable('#placed')])
+      .toEqual([true, true, false, false, false, false]);
     await p.close();
   });
 });

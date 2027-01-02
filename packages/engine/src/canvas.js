@@ -349,13 +349,15 @@
     /**
      * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
      * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
-     * inverts, so a stage delta maps to its user units.
+     * inverts, so a stage delta maps to its user units. A text whose tspans place themselves does
+     * not follow its own x and y, so it is left to a transform.
      */
     svgMovable(el) {
       const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
       const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
-      return Number.isFinite(det) && det !== 0 && pairs.flat().every(plain);
+      const tspansPlaced = el.tagName.toLowerCase() === 'text' && !!el.querySelector('[x],[y],[dx],[dy]');
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every(plain) && !tspansPlaced;
     },
     /** A movable part's placing attributes as numbers (an absent one is 0). */
     svgPos(el) {
@@ -363,18 +365,28 @@
     },
     /**
      * The setSvgAttrs attrs that move a part by (dx, dy) stage px from `from` (its svgPos; now by
-     * default), through the inverse of its screen matrix; null when it cannot move. D's align uses it.
+     * default), through the inverse of its screen matrix; null when it cannot move. An axis that does
+     * not move is left out, and a moved one keeps its source precision. D's align uses it.
      */
     svgMoveAttrs(el, dx, dy, from = null) {
       if (!this.svgMovable(el)) return null;
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
       const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
-      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [[x, r2(base[x] + ux)], [y, r2(base[y] + uy)]]));
+      const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, r2(ux)), ...add(y, r2(uy))]));
     },
-    /** Shows a move now (the host writes the source from the svg message). */
-    applySvgAttrs(el, attrs) { for (const [n, v] of Object.entries(attrs)) el.setAttribute(n, String(v)); },
-    /** True when attrs differ from the part's svgPos `from`. */
-    svgMoved(attrs, from) { return Object.entries(attrs).some(([n, v]) => v !== r2(from[n])); },
+    /**
+     * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
+     * axis left out of attrs goes back to `from`, in case an earlier step of the gesture moved it.
+     */
+    applySvgAttrs(el, attrs, from) {
+      for (const [n, v] of Object.entries(from)) {
+        if (n in attrs) el.setAttribute(n, String(attrs[n]));
+        else if (el.hasAttribute(n)) el.setAttribute(n, String(v));
+      }
+    },
+    /** True when a move changes any attribute (svgMoveAttrs leaves out the unmoved ones). */
+    svgMoved(attrs) { return Object.keys(attrs).length > 0; },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
     editable(el) {
@@ -555,7 +567,9 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), editable,
+        // a drawing part moves by its attributes, not by the hosts' left/top and width/height rows
+        movable: this.movable(el) && !(el instanceof SVGElement),
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
@@ -898,7 +912,7 @@
     dragSvg(d, dx, dy, mods, e) {
       const m = this.moveDelta(d, dx, dy, mods);
       d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
-      if (d.attrs) this.applySvgAttrs(d.el, d.attrs);
+      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
       this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
       this.update();
     },
@@ -978,7 +992,7 @@
       this.guides(null, null);
       this.hud(null);
       if (d.attrs) {
-        if (this.svgMoved(d.attrs, d.svg)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+        if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
         this.update();
         return;
       }
@@ -1163,7 +1177,7 @@
       const n = this.nudge && this.nudge.el === el ? this.nudge : { el, svg: this.svgPos(el), dx: 0, dy: 0 };
       n.dx += dx; n.dy += dy;
       n.attrs = this.svgMoveAttrs(el, n.dx, n.dy, n.svg);
-      if (n.attrs) this.applySvgAttrs(el, n.attrs);
+      if (n.attrs) this.applySvgAttrs(el, n.attrs, n.svg);
       clearTimeout(n.timer);
       n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
       this.nudge = n;
@@ -1176,7 +1190,7 @@
       clearTimeout(n.timer);
       this.nudge = null;
       if (n.svg) {
-        if (n.attrs && this.svgMoved(n.attrs, n.svg)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
+        if (n.attrs && this.svgMoved(n.attrs)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
         return;
       }
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
