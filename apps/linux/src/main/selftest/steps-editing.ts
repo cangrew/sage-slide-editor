@@ -227,8 +227,8 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   }
   await sleep(500);
   const end = sources(copy);
-  const differing = [...new Set([...start.keys(), ...end.keys()])].filter((k) => !start.get(k)?.equals(end.get(k) ?? Buffer.alloc(0)) || !end.has(k)).sort();
-  ctx.check(differing.length === 0, `edit: after ${total} undos every source file is byte-identical to the start (${differing.length ? `differ: ${differing.join(', ')}` : `${end.size} files`})`);
+  const differing = differingFiles(start, end);
+  const identical = ctx.check(differing.length === 0, `edit: after ${total} undos every source file is byte-identical to the start (${differing.length ? `differ: ${differing.join(', ')}` : `${end.size} files`})`);
   ctx.check(!e.edits.canUndo && e.edits.redoStack.length === 5, `edit: undo stack empty, redo stack ${JSON.stringify(e.edits.redoStack.map((u) => u.title))}`);
 
   await waitFor(5, () => e.overlayOn());
@@ -238,7 +238,8 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   ctx.check(title === 'How Far are We?' && eyeLeft === `${num(left0)}px` && authors === true && near(e.s.document.holds[0]?.at ?? 0, h1.at),
     `edit: the canvas shows the original (headline '${String(title)}', #c1-eye left ${String(eyeLeft)}, authors unbolded ${String(authors)}, hold 1 at ${e.s.document.holds[0]?.at ?? 0})`);
   await shot(app, ctx, 'edit-undone.png');
-  await drawingPart(e, ctx, copy, start, log);
+  if (identical) await drawingPart(e, ctx, copy, start, log);
+  else log.push('drawing: skipped, the sources already differ from the start');
 }
 
 // need1's icon: its front card is the third rect (no id, so an address). (18, 10) in the icon's
@@ -247,6 +248,11 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
 const CARD = 'need1>svg>rect:2';
 const CARD_SRC = '<rect x="14" y="6" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/>';
 const CARD_MOVED = /<rect id="need1-rect" x="(-?[\d.]+)" y="(-?[\d.]+)" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"\/>/;
+
+/** The paths whose bytes differ between the two snapshots, or that only one has, sorted. */
+function differingFiles(a: Map<string, Buffer>, b: Map<string, Buffer>): string[] {
+  return [...new Set([...a.keys(), ...b.keys()])].filter((k) => !a.has(k) || !b.has(k) || !a.get(k)!.equals(b.get(k)!)).sort();
+}
 
 /** One sha256 over the files' paths and bytes, in path order. */
 function digest(files: Map<string, Buffer>): string {
@@ -265,15 +271,15 @@ async function drawingPart(e: Editing, ctx: SelfTestContext, copy: string, start
   const entered = await waitFor(5, () => e.sel?.id === CARD && e.s.editing.scope !== null);
   if (!ctx.check(entered, `drawing: a double-click on #need1's icon entered it (scope ${e.s.editing.scope ?? 'none'}) at its front card (selection ${e.sel?.id ?? 'none'})`)) return;
 
-  const ready = e.film.readyCount;
+  const [ready, applied0] = [e.film.readyCount, e.edits.state.applied];
   await e.call(SVG_POINTER_JS, { ...at, dx: 25, dy: 15 });
-  const moved = await e.waitForEdit(e.edits.state.applied + 1, ready, false);
+  const moved = await e.waitForEdit(applied0 + 1, ready, false);
   const scene = readFileSync(join(copy, 'scenes/dfb.html'), 'utf8');
   const m = CARD_MOVED.exec(scene);
   const [x, y] = m ? [Number(m[1]), Number(m[2])] : [NaN, NaN];
   const onlyXY = !!m && scene.replace(m[0], CARD_SRC) === start.get('scenes/dfb.html')?.toString('utf8');
-  ctx.check(moved && onlyXY && Math.abs(x - 34) <= 0.5 && Math.abs(y - 18) <= 0.5 && e.edits.undoTitle === 'Undo Move',
-    `drawing: dragging the card wrote setSvgAttrs x ${x} y ${y} (want 34, 18) and nothing else into scenes/dfb.html (${onlyXY ? 'only x and y' : 'more changed'}, ${e.edits.undoTitle}, selection ${e.sel?.id ?? 'none'})`);
+  ctx.check(moved && onlyXY && Math.abs(x - 34) <= 0.5 && Math.abs(y - 18) <= 0.5 && e.edits.undoTitle === 'Undo Move' && e.sel?.id === 'need1-rect',
+    `drawing: dragging the card wrote setSvgAttrs x ${x} y ${y} (want 34, 18) (and the assigned id #need1-rect) and nothing else into scenes/dfb.html (${onlyXY ? 'only x, y and id' : 'more changed'}, ${e.edits.undoTitle}, selection ${e.sel?.id ?? 'none'})`);
   log.push(`drawing: ${CARD} -> x ${x} y ${y}, ${e.edits.undoTitle}`);
   await shot(e.app, ctx, 'edit-drawing.png');
 
@@ -281,10 +287,14 @@ async function drawingPart(e: Editing, ctx: SelfTestContext, copy: string, start
   const undone = await e.edits.undo();
   await waitFor(30, () => e.film.readyCount > ready2 && !e.edits.state.busy);
   await sleep(500);
-  const [before, after] = [digest(start), digest(sources(copy))];
+  const end = sources(copy);
+  const differing = differingFiles(start, end);
+  const [before, after] = [digest(start), digest(end)];
   const shown = await e.call("return document.querySelector('#need1 svg rect:nth-of-type(3)').getAttribute('x')");
-  ctx.check(!!undone && before === after && shown === '14',
-    `drawing: one undo put the card back (canvas x ${String(shown)}) and the sources hash the same (${before.slice(0, 12)} vs ${after.slice(0, 12)})`);
+  const redo = e.edits.redoStack.map((u) => u.title).join();
+  const clean = e.edits.lastError === undefined && !e.edits.canUndo && redo === 'Move';
+  ctx.check(!!undone && clean && differing.length === 0 && shown === '14',
+    `drawing: one undo put the card back (canvas x ${String(shown)}, redo [${redo}], error ${e.edits.lastError ?? 'none'}) and the sources hash the same (${before.slice(0, 12)} vs ${after.slice(0, 12)}${differing.length ? `, differ: ${differing.join(', ')}` : ''})`);
   log.push(`drawing undo: ${before === after ? 'same hash' : 'hash differs'}`);
   await e.key('Escape');
   await e.key('Escape');
