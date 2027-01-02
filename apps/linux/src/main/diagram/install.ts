@@ -64,8 +64,10 @@ export async function insertShape(d: ShapeInsertDeps, kind: ShapeKind): Promise<
     d.store.set('error', `Could not insert the shape: ${(e as Error).message}`);
     return false;
   }
-  if (!(await d.apply(op))) return false;
-  await d.selectInScope(id, info.scope, kind === 'text');
+  const result = await d.apply(op);
+  if (!result) return false;
+  // A failed rebuild reloads nothing, so a select waiting for the reload would fire on a later one.
+  if (result.ok) await d.selectInScope(id, info.scope, kind === 'text');
   return true;
 }
 

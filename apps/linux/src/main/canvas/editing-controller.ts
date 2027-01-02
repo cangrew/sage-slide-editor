@@ -116,6 +116,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
+    this.pendingSelect = undefined; // a new film: a part an earlier insert waited for is gone
     this.opts.store.update((s) => ({ ...s, editing: { ...emptyEditing, canEdit: s.editing.canEdit } }));
   }
 

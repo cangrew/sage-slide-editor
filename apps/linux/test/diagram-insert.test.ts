@@ -10,6 +10,7 @@ const { initialState } = await import('../src/shared/state.ts');
 const { Store } = await import('../src/main/state/store.ts');
 const { insertShape, NO_SCOPE_STATUS } = await import('../src/main/diagram/install.ts');
 const { diagramMenu } = await import('../src/main/diagram/menu.ts');
+const { EditingController } = await import('../src/main/canvas/editing-controller.ts');
 type AppState = typeof initialState;
 type Deps = Parameters<typeof insertShape>[0];
 
@@ -22,7 +23,7 @@ function rig(info: typeof INFO | null = INFO) {
   const deps: Deps = {
     store, editable: () => true, diagramInfo: async () => info,
     freshId: async (root, kind) => { composed.push({ root, kind }); return `${root}-x-${kind}-00aa`; },
-    apply: async (op) => { applied.push(op); return {} as Awaited<ReturnType<Deps['apply']>>; },
+    apply: async (op) => { applied.push(op); return { ok: true } as Awaited<ReturnType<Deps['apply']>>; },
     selectInScope: async (id, scope, editText) => { selected.push({ id, scope, editText }); },
   };
   return { deps, store, composed, applied, selected };
@@ -77,6 +78,56 @@ describe('diagram.insertShape', () => {
     expect(await insertShape({ ...r.deps, apply: async () => undefined }, 'rect')).toBe(false);
     expect(await insertShape({ ...r.deps, freshId: async () => { throw new Error('bad root id'); } }, 'rect')).toBe(false);
     expect([r.selected, r.store.state.error]).toEqual([[], 'Could not insert the shape: bad root id']);
+  });
+
+  it('inserts but arms no select when the rebuild fails', async () => {
+    const r = rig();
+    expect(await insertShape({ ...r.deps, apply: async () => ({ ok: false }) as Awaited<ReturnType<Deps['apply']>> }, 'rect')).toBe(true);
+    expect(r.selected).toEqual([]);
+  });
+});
+
+describe('EditingController.selectInScope', () => {
+  const part = { id: 'need1-x-text-00aa', tag: 'text', left: 0, top: 0, width: 4, height: 2, fontSize: 16, movable: false, editable: true };
+  /** A controller over a fake overlay whose first pick misses (the part is not on the page yet). */
+  function editing() {
+    const store = new Store<AppState>({ ...initialState, editing: { ...initialState.editing, canEdit: true } });
+    const calls: unknown[][] = [];
+    const bridge = {
+      pick: async () => null,
+      enable: async (...a: unknown[]) => { calls.push(['enable', ...a]); return a[1] === part.id ? { object: part, scope: 'need1>svg' } : null; },
+      beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
+    };
+    const opts = { store, sidecar: { current: undefined }, canvas: { overlay: bridge }, script: () => 'canvas.js', nativeUndo: () => {} };
+    const ctl = new EditingController(opts as unknown as ConstructorParameters<typeof EditingController>[0]);
+    return { store, ctl, bridge, calls };
+  }
+
+  it('selects a missed part in its scope on the next reload only, and starts its text', async () => {
+    const e = editing();
+    await e.ctl.selectInScope(part.id, 'need1>svg', true);
+    expect(e.calls).toEqual([]);
+    e.ctl.booted(e.bridge as never);
+    await vi.waitFor(() => expect(e.calls).toEqual([['enable', 'canvas.js', part.id, 'need1>svg'], ['beginText', part.id]]));
+    expect([e.store.state.editing.selection, e.store.state.editing.scope]).toEqual([part, 'need1>svg']);
+    e.store.patch('editing', { selection: null, scope: null });
+    e.ctl.booted(e.bridge as never);
+    await vi.waitFor(() => expect(e.calls).toHaveLength(3));
+    expect(e.calls[2]).toEqual(['enable', 'canvas.js', null, null]);
+  });
+
+  it('starts no text without editText, and forgets the pending part when the film resets', async () => {
+    const e = editing();
+    await e.ctl.selectInScope(part.id, 'need1>svg', false);
+    e.ctl.booted(e.bridge as never);
+    await vi.waitFor(() => expect(e.store.state.editing.selection).toEqual(part));
+    expect(e.calls).toEqual([['enable', 'canvas.js', part.id, 'need1>svg']]);
+    await e.ctl.selectInScope(part.id, 'need1>svg', true);
+    e.ctl.reset();
+    e.store.patch('editing', { selection: null, scope: null });
+    e.ctl.booted(e.bridge as never);
+    await vi.waitFor(() => expect(e.calls).toHaveLength(2));
+    expect(e.calls[1]).toEqual(['enable', 'canvas.js', null, null]);
   });
 });
 
