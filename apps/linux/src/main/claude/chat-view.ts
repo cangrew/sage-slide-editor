@@ -4,7 +4,7 @@ import type { ChatState } from '@sage/app-core/claude-chat';
 import { SELECTED_TEXT_MAX, type SelectedObject, type StateResult } from '@sage/app-core/claude-protocol';
 import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
-import { selectedIds, type AppState, type Hold } from '../../shared/state.ts';
+import { selectedIds, selectedItems, type AppState, type Hold } from '../../shared/state.ts';
 import type { ClaudeState } from '../../shared/state/claude.ts';
 
 /** The chat part of the slice (materials and the preview are kept by the controller). */
@@ -34,7 +34,7 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
 export function canvasStateResult(s: AppState, followsClaude: boolean, spine?: SpineSnapshot): StateResult {
   const t = s.playback.t;
   const h = new HoldTimeline(s.document.holds, s.document.duration).current(t);
-  const sel = s.editing.multi.length ? s.editing.multi : s.editing.selection ? [s.editing.selection] : [];
+  const sel = selectedItems(s.editing);
   return {
     t,
     playing: s.playback.playing,

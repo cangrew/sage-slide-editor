@@ -1,6 +1,7 @@
 // Layout tools: wires the feature into the app (the layout.* command handlers, the arrange
 // controller and the Layers panel's controller). The menu is layout/menu.ts.
 import type { App } from '../app.ts';
+import { objectsHaveFocus } from '../build/clipboard.ts';
 import { ArrangeController } from './arrange-controller.ts';
 import { LayersController } from './layers-controller.ts';
 
@@ -31,5 +32,6 @@ export function installLayout(app: App): void {
     .on('layout.align', async (m) => { await arrange.run({ kind: 'align', edge: m.edge, to: m.to }); })
     .on('layout.distribute', async (m) => { await arrange.run({ kind: 'distribute', axis: m.axis }); })
     .on('layout.matchSize', async (m) => { await arrange.run({ kind: 'match', dimension: m.dimension }); })
-    .on('layout.lock', async (m) => { await arrange.lock(m.locked, m.ids); });
+    // Ctrl+L is a plain accelerator, so a text field keeps it; a Layers padlock names its ids.
+    .on('layout.lock', async (m) => { if (m.ids || await objectsHaveFocus()) await arrange.lock(m.locked, m.ids); });
 }

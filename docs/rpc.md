@@ -546,7 +546,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
 `bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `unsafe-html`, `duplicate-id`,
-`compose-address-multi`, `locked` (a delete of an element that has or sits inside a `data-locked` one), and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
+`compose-address-multi`, `locked` (a delete of an element that has `data-locked`, sits inside one or holds one), and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
 `duplicate-element`, `stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |

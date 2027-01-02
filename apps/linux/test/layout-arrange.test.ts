@@ -1,10 +1,13 @@
 // The layout feature: its commands and the Format > Align and Distribute submenu.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
 import { arrangeItem, type AlignEdge, type ArrangeItem } from '@sage/app-core/arrange';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { ArrangeController, lockOp } from '../src/main/layout/arrange-controller.ts';
 import { Store } from '../src/main/state/store.ts';
+import type { App } from '../src/main/app.ts';
+import { setObjectEditHandler } from '../src/main/build/clipboard.ts';
+import { installLayout } from '../src/main/layout/install.ts';
 import { menuTemplate } from '../src/main/menu.ts';
 import { LAYOUT_SUBMENU, LOCK_ACCELERATOR, layoutMenu } from '../src/main/layout/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
@@ -253,5 +256,39 @@ describe('lock and unlock', () => {
     expect(runs).toEqual([false, false]);
     expect(apply).not.toHaveBeenCalled();
     expect(store.state.status).toBe('Select an object with an id to lock it.');
+  });
+});
+
+describe('the layout.lock handler', () => {
+  afterEach(() => setObjectEditHandler(null));
+  function install(fieldFocused: boolean) {
+    const store = new Store<AppState>(initialState);
+    const apply = vi.fn(async (_op: EditOp) => ({}) as never);
+    const handlers = new Map<string, (m: unknown) => Promise<void>>();
+    const commands = { on(type: string, h: (m: unknown) => Promise<void>) { handlers.set(type, h); return commands; } };
+    const editing = { editable: true, selectedIds: () => ['a'], apply, selectObject: () => {}, selectMany: () => {} };
+    const app = { store, editing, canvas: { overlay: undefined }, talk: { addHooks: () => {} }, commands, debug: () => {} } as unknown as App;
+    setObjectEditHandler({ run: async () => {}, textFieldFocused: async () => fieldFocused, focusedElsewhere: () => false });
+    installLayout(app);
+    return { apply, lock: (m: object) => handlers.get('layout.lock')!({ type: 'layout.lock', ...m }) };
+  }
+
+  it('ignores Ctrl+L on the selection while a text field has the focus, but not a Layers padlock', async () => {
+    // Arrange
+    const { apply, lock } = install(true);
+    // Act
+    await lock({ locked: true });
+    await lock({ locked: true, ids: ['b'] });
+    // Assert
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([lockOp(['b'], true)]);
+  });
+
+  it('locks the selection when the canvas has the focus', async () => {
+    // Arrange
+    const { apply, lock } = install(false);
+    // Act
+    await lock({ locked: true });
+    // Assert
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([lockOp(['a'], true)]);
   });
 });

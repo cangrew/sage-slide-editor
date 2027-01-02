@@ -125,11 +125,12 @@ function addressStepRefs(talk: LoadedTalk, scene: SourceFile, els: readonly Scen
     byId.has(`${ref}:${index}`) || (inScene.has(chapter) && names?.test(step.sel)) ? [{ beat: ref, index, sel: step.sel }] : [])));
 }
 
-/** Refuses a delete of el when it or an element holding it has data-locked (the canvas lock). */
+/** Refuses a delete of el when it, an element holding it or one inside it has data-locked (the canvas lock). */
 function refuseLocked(scene: SourceFile, el: SceneElement, key: string): void {
-  const els = sceneElements(scene.text);
+  const els = sceneElements(scene.text), locked = (x: SceneElement) => x.attrs.has('data-locked');
+  if (subtree(scene, el).some(locked)) throw new EditError('locked', `${key} is or holds a locked element; unlock it to delete it`);
   for (let at = els.findIndex((x) => x.loc.startOffset === el.loc.startOffset); at >= 0; at = els[at]!.parent) {
-    if (els[at]!.attrs.has('data-locked')) throw new EditError('locked', `${key} is locked; unlock it to delete it`);
+    if (locked(els[at]!)) throw new EditError('locked', `${key} is locked; unlock it to delete it`);
   }
 }
 

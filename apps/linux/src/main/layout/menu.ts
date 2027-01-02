@@ -5,7 +5,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
 import type { Command } from '../../shared/commands.ts';
 import type { AlignEdge, AlignTarget } from '../../shared/commands/layout.ts';
-import { selectedIds, type AppState } from '../../shared/state.ts';
+import { selectedIds, selectedItems, type AppState } from '../../shared/state.ts';
 import { isOwnLocked } from '../../shared/state/layers.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 import { minObjects, type LayoutCommand } from './arrange-controller.ts';
@@ -22,7 +22,7 @@ export const LOCK_ACCELERATOR = 'CmdOrCtrl+L';
 
 /** Unlock when every selected object carries data-locked itself (not only an ancestor), else Lock. */
 function isSelectionLocked(s: AppState): boolean {
-  const items = s.editing.multi.length ? s.editing.multi : s.editing.selection ? [s.editing.selection] : [];
+  const items = selectedItems(s.editing);
   return items.length > 0 && items.every((i) => isOwnLocked(s.layers, i.id, i.locked === true));
 }
 

@@ -52,7 +52,7 @@ const LayerRow = memo(function LayerRow({ row, count, selected, dimmed, onAnimat
           title={`Show the animations of #${row.id}`} onClick={() => onAnimations(row.id)}>{count}</button>
       )}
       <button type="button" className="layer-lock" aria-pressed={row.locked}
-        aria-label={`${row.locked ? 'Unlock' : 'Lock'} #${row.id}`} title={row.locked ? 'Unlock it on the canvas' : 'Lock it on the canvas'}
+        aria-label={`Locked #${row.id}`} title={row.locked ? 'Unlock it on the canvas' : 'Lock it on the canvas'}
         onClick={() => send({ type: 'layout.lock', locked: !row.locked, ids: [row.id] })}><LockIcon open={!row.locked} /></button>
     </li>
   );
