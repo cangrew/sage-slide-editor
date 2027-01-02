@@ -3,6 +3,7 @@
 import { compose, element } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
 import { ObjectClipboard, objectsHaveFocus } from './clipboard.ts';
+import { SidecarError } from '@sage/app-core/sidecar-client';
 import { BuildController } from './controller.ts';
 
 const features = new WeakMap<App, BuildController>();
@@ -26,7 +27,11 @@ export function installBuild(app: App): void {
     compose: async (p) => compose(sidecar(), p),
     composeInsert: async (p) => compose(sidecar(), p),
     composeDuplicate: async (p) => compose(sidecar(), p),
-    element: async (id) => element(sidecar(), id),
+    element: (id) => {
+      const client = app.sidecar.current?.client;
+      return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
+    },
+    log: app.opts.log,
     clipboard: new ObjectClipboard(),
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     saveText: () => app.editing.saveCanvasText(),
@@ -34,6 +39,7 @@ export function installBuild(app: App): void {
     apply: (op) => app.editing.apply(op),
   });
   features.set(app, build);
+  build.watchSelection();
   app.editing.onDelete((ids) => { void build.delete(ids); });
 
   app.commands
