@@ -10,11 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
+  EditError, applyPatches, assignId, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -39,6 +39,13 @@ function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   if (talk.layers) files.set(talk.layers.path, talk.layers);
   for (const c of [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])]) if (c.scene) files.set(c.scene.path, c.scene);
   return files;
+}
+
+/** Every element id across the talk's scene files, so a new id never collides with one in another scene. */
+export function takenIds(talk: LoadedTalk): Set<string> {
+  const taken = new Set<string>();
+  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
+  return taken;
 }
 
 /** The scene file that holds #id. */
@@ -96,9 +103,7 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
-  const taken = new Set<string>();
-  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
-  const r = assignId(scene, p.args.id, taken);
+  const r = assignId(scene, p.args.id, takenIds(talk));
   let op: Edit;
   switch (p.op) {
     case 'setText':
@@ -110,6 +115,14 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   }
   const next = applyPatches(r.scene.text, op.patches, scene.path);
   return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
+}
+
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
 }
 
 /** Computes the core Edit for an op against the talk as loaded from disk. */
@@ -125,6 +138,7 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       }
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
+      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);
