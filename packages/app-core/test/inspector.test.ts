@@ -183,6 +183,24 @@ describe('canvas messages', () => {
     expect(canvasMessageNeedsReload(move)).toBe(false);
   });
 
+  it('parses connect, and drops an oversized or malformed one', () => {
+    const connect = { kind: 'canvas', type: 'connect', root: 's1', from: 'a', to: 'b', anchors: { from: 'auto', to: 'auto' }, d: 'M 278.57 200 L 600 404.55', heads: ['to'] };
+    const { kind, ...want } = connect;
+    const m = parseCanvasMessage(connect)!;
+    expect(m).toStrictEqual(want);
+    expect(canvasMessageEditOp(m)).toBeUndefined();
+    const oneEnd = { type: 'connect', root: 's1', to: 'b', anchors: { to: '0.5,0' }, d: 'M 1500 200 L 900 440', heads: [] };
+    expect(parseCanvasMessage(oneEnd)).toStrictEqual(oneEnd);
+    const bad: Record<string, unknown>[] = [
+      { from: undefined, to: undefined, anchors: {} }, // no attached end
+      { root: 'x'.repeat(257) }, { from: 'x'.repeat(257) }, // key length
+      { anchors: { from: 'x'.repeat(65), to: 'auto' } }, { anchors: { from: 'auto' } }, { anchors: { from: 'auto', to: 'auto', via: 'auto' } },
+      { d: 'M 1 2' + ' L 3 4'.repeat(700) }, { d: 'M NaN 2 L 3 4' }, { d: 'M 1e999 2 L 3 4' }, { d: 'M 1 2 Z' }, { d: 7 },
+      { heads: ['to', 'nope'] }, { heads: 'to' }, { root: 5 },
+    ];
+    for (const b of bad) expect(parseCanvasMessage({ ...connect, ...b })).toBeUndefined();
+  });
+
   it('parses a select with and without svg info, and drops an oversized or malformed svg block', () => {
     const select = { type: 'select', id: 'dia>svg>g>rect', tag: 'rect', left: 0, top: 0, width: 160, height: 80, fontSize: 16, movable: false, editable: false, html: null, src: null, scope: 'dia>svg' };
     const svg = {

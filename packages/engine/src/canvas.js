@@ -54,6 +54,13 @@
 //   {type: 'place', tool: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
 //                                                               is the press, the head the release,
 //                                                               in stage px
+//   {type: 'connect', root, from?, to?, anchors, d, heads}      a connect draw ended with an end on an
+//                                                               element: from and to name the ids under
+//                                                               the press and the release (a free end has
+//                                                               none), anchors {from?, to?} theirs ('auto'),
+//                                                               d the straight route in stage px, heads
+//                                                               the ends with an arrowhead (['to'])
+//   {type: 'refused', id, reason: 'same-target'}                a connect draw began and ended on #id
 //   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
@@ -97,7 +104,9 @@
 // disarms, so one arming places one element. setTool('arrow') draws an endpoint drag instead: the
 // press is the tail and the release the head, each snapped to target edges and centres, Shift keeps
 // the angle on LINE_ANGLE_STEP (15) degree steps and the HUD shows length and angle. endpointDrag(e, done) is
-// the reusable drag (C5.8 connectors).
+// the reusable drag. setTool('connect') uses it too: a draw with an end on an element posts connect,
+// the element under the head is outlined while dragging, and one between two free points posts the
+// arrow's place.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -117,7 +126,7 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
-  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', ...LINE_KINDS]);
+  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
   const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
 
   const round = (v) => Math.round(v);
@@ -264,15 +273,19 @@
       const ends = [[m.from, m.fromAnchor, 0], [m.to, m.toAnchor, 1]].map(([id, anchor, last]) => {
         const el = id ? document.getElementById(id) : null;
         if (id && !el?.getClientRects().length) return null; // missing, or not rendered
-        if (el) return { el, anchor, auto: !['named', 'fraction'].includes(wires.parseAnchor(anchor)?.kind) };
+        if (el) return { el, anchor };
         const q = path.getTotalLength() > 0 && fromUser(path, path.getPointAtLength(last ? path.getTotalLength() : 0));
         return q ? { free: q } : null;
       });
       if (ends.includes(null) || ends.every((e) => e.free)) return null; // a free end needs a drawn d
-      const ref = (e) => e.free ?? wires.anchorPoint(e.el, e.auto ? 'center' : e.anchor);
-      const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
-      const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
+      const [p, q] = wires.endPoints(ends).map((e) => wires.toLayer(path, e));
       return p && q ? draw(p, q) : null;
+    },
+    /** The stage points of two ends, each {el, anchor} or {free: point}: an auto anchor faces the other end. */
+    endPoints(ends) {
+      const auto = (e) => !!e.el && !['named', 'fraction'].includes(wires.parseAnchor(e.anchor)?.kind);
+      const ref = (e) => e.free ?? wires.anchorPoint(e.el, auto(e) ? 'center' : e.anchor);
+      return ends.map((e, i) => (auto(e) ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
     },
   };
 
@@ -1336,6 +1349,7 @@
     },
 
     startDraw(e) {
+      if (this.toolKind === 'connect') return this.endpointDrag(e, (d) => this.placeConnect(d));
       if (LINE_KINDS.has(this.toolKind)) return this.endpointDrag(e, (d) => this.placeLine(d));
       const d = this.pressDraw(e);
       this.drag = { ...d, result: { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } };
@@ -1345,7 +1359,7 @@
     pressDraw(e) {
       const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
-      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false };
+      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, pa: p, x0: e.clientX, y0: e.clientY, moved: false };
     },
 
     /** The drawn box (stage px) from press corner a to pointer b: Shift squares it, Alt centres it on a. */
@@ -1401,6 +1415,8 @@
       const p = this.toStage(e.clientX, e.clientY);
       const b = e.shiftKey ? this.stepHead(d.a, p) : this.snapPoint(p, !e[this.opts.noSnapKey]);
       d.b = b;
+      d.pb = p;
+      if (d.kind === 'connect') this.setHover(this.connectTarget(p)?.id ?? null); // the rubber band's target
       this.guides(b.gx, b.gy);
       this.drawLine(d.a, b);
       const len = Math.hypot(b.x - d.a.x, b.y - d.a.y), deg = (Math.atan2(b.y - d.a.y, b.x - d.a.x) * 180) / Math.PI;
@@ -1420,6 +1436,23 @@
     placeLine(d) {
       const { a, b } = d;
       this.post({ type: 'place', tool: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
+    },
+
+    /** The element with an id a connector end at a stage point attaches to (the outermost under it), else null. */
+    connectTarget(p) {
+      return this.chainFor(p).find((n) => n.id) ?? null;
+    },
+
+    /** A connect draw ended: an end on an element posts connect (straight, head at the release); none posts the arrow's place. */
+    placeConnect(d) {
+      const [from, to] = [d.pa, d.pb ?? d.pa].map((p) => this.connectTarget(p));
+      if (!from && !to) return this.placeLine({ ...d, kind: 'arrow' });
+      if (from === to) return this.post({ type: 'refused', id: from.id, reason: 'same-target' });
+      const free = (q) => ({ free: { x: r2(q.x), y: r2(q.y) } });
+      const [a, b] = wires.endPoints([from ? { el: from } : free(d.a), to ? { el: to } : free(d.b)]);
+      const ids = { ...(from ? { from: from.id } : {}), ...(to ? { to: to.id } : {}) };
+      const anchors = Object.fromEntries(Object.keys(ids).map((k) => [k, 'auto']));
+      this.post({ type: 'connect', root: d.root, ...ids, anchors, d: ROUTES.straight(a, b), heads: ['to'] });
     },
 
     endDraw(d) {

@@ -433,3 +433,82 @@ describe('connector geometry (C5.1)', () => {
     await p.close();
   });
 });
+
+describe('connector tool mode (C5.8)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** Arms the connect tool, presses at stage point a and drags to b holding `keys`; returns the HUD text and the hover before release. */
+  async function press(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
+    await C(p, 'setTool', 'connect');
+    const s = await at(p, ...a), e = await at(p, ...b);
+    for (const k of keys) await p.keyboard.down(k);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
+    await p.mouse.move(e.x, e.y, { steps: 3 });
+    return p.evaluate(() => ({ hud: document.querySelector('.sage-canvas-overlay .sc-hud')!.textContent, hover: (window as any).SageCanvas.hover }));
+  }
+  async function release(p: Page, keys: string[] = []) {
+    await p.mouse.up();
+    for (const k of keys) await p.keyboard.up(k);
+  }
+  /** The synthetic page (#a at 100,100 200x100; #b at 600,400 300x200) with snapping off. */
+  const page = async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+    return p;
+  };
+
+  it('posts connect from A to B with auto anchors facing each other and a head at B', async () => {
+    const p = await page();
+    expect((await press(p, [200, 150], [750, 500])).hover).toBe('b'); // the rubber band shows the end's target
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', from: 'a', to: 'b', anchors: { from: 'auto', to: 'auto' },
+      d: 'M 278.57 200 L 600 404.55', heads: ['to'] }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await press(p, [150, 120], [250, 180]); // both ends on #a
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'a', reason: 'same-target' }]);
+    await p.close();
+  });
+
+  it('posts connect with one free end at the pointer', async () => {
+    const p = await page();
+    await press(p, [200, 150], [1500, 900]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', from: 'a', anchors: { from: 'auto' }, d: 'M 286.67 200 L 1500 900', heads: ['to'] }]);
+    await press(p, [1500, 200], [750, 500]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', to: 'b', anchors: { to: 'auto' }, d: 'M 1500 200 L 900 440', heads: ['to'] }]);
+    await p.close();
+  });
+
+  it('posts the arrow tool place when both ends are free', async () => {
+    const p = await page();
+    await press(p, [1500, 200], [1200, 300]);
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'place', tool: 'arrow', root: 's1', x1: 1500, y1: 200, x2: 1200, y2: 300 }]);
+    await p.close();
+  });
+
+  it('keeps the free head on the shared 15 degree step with Shift', async () => {
+    const p = await page();
+    expect((await press(p, [200, 150], [1300, 420], ['Shift'])).hud).toBe('L 1133   15°');
+    await release(p, ['Shift']);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'connect', from: 'a' });
+    const [x, y] = String(m!.d).split(' ').slice(-2).map(Number);
+    expect(Math.atan2(y! - 150, x! - 200) * 180 / Math.PI).toBeCloseTo(15, 1);
+    await p.close();
+  });
+
+  it('cancels on Escape mid-drag and posts nothing but the disarm', async () => {
+    const p = await page();
+    await press(p, [200, 150], [750, 500]);
+    await p.keyboard.press('Escape');
+    await release(p);
+    expect(await msgs(p)).toEqual([{ type: 'tool', tool: null }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.hover)).toBeNull();
+    await p.close();
+  });
+});
