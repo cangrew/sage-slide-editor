@@ -3,9 +3,9 @@
 // one slice; slices are replaced, never mutated.
 import type { Diagnostic } from '@sage/app-core/sidecar-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
-import type { CanvasObject, CanvasTextState } from '@sage/app-core/inspector-canvas';
+import type { CanvasObject, CanvasTextState, CanvasToolKind } from '@sage/app-core/inspector-canvas';
 
-export type { CanvasObject, CanvasTextState, Diagnostic, Hold };
+export type { CanvasObject, CanvasTextState, CanvasToolKind, Diagnostic, Hold };
 import { initialThumbs, type ThumbsState } from './state/thumbs.ts';
 import { initialClaude, type ClaudeState } from './state/claude.ts';
 import { initialThemes, type ThemesState } from './state/themes.ts';
@@ -64,6 +64,8 @@ export interface EditingState {
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
   textState: CanvasTextState | null;
+  /** The armed draw-to-place tool, else null. */
+  tool: CanvasToolKind | null;
   canUndo: boolean;
   canRedo: boolean;
   undoTitle: string;
@@ -99,7 +101,7 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, multi: [], textEditing: null, textState: null,
+  canEdit: false, selection: null, multi: [], textEditing: null, textState: null, tool: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
 

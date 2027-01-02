@@ -122,6 +122,18 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 /** The command's value (a CSS string or a px number), or undefined for the toggles. */
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
+/** The kinds canvas.js setTool arms for draw-to-place. */
+export const CANVAS_TOOL_KINDS = ['text', 'box', 'ellipse', 'image'] as const;
+export type CanvasToolKind = (typeof CANVAS_TOOL_KINDS)[number];
+
+/** A drawn box in stage px; a click (or a side drawn to nothing) has width and height 0. */
+export interface CanvasPlaceBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export type CanvasMessage =
   | { type: 'select'; object?: CanvasObject }
   /** `position` is "relative" when the object sat in the page flow. */
@@ -147,7 +159,11 @@ export type CanvasMessage =
   /** The set was dragged or nudged: one message for every member. */
   | { type: 'moveMany'; items: CanvasItem[] }
   /** The set was resized by its union handles; every item has width and height. */
-  | { type: 'resizeMany'; items: CanvasItem[] };
+  | { type: 'resizeMany'; items: CanvasItem[] }
+  /** A draw with the armed tool ended in the scene `root` (the overlay disarmed itself). */
+  | { type: 'place'; tool: CanvasToolKind; root: string; box: CanvasPlaceBox }
+  /** The overlay's armed tool changed (null: Escape or text editing disarmed it). */
+  | { type: 'tool'; tool: CanvasToolKind | null };
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
@@ -186,6 +202,12 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
+
+const toolKind = z.enum(CANVAS_TOOL_KINDS);
+const placeSchema = z.object({
+  tool: toolKind, root: z.string().min(1),
+  box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
+});
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -264,6 +286,14 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'moveMany': case 'resizeMany': {
       const items = (type === 'moveMany' ? moveItemsSchema : resizeItemsSchema).safeParse(body.items);
       return items.success ? { type, items: items.data } : undefined;
+    }
+    case 'place': {
+      const p = placeSchema.safeParse(body);
+      return p.success ? { type: 'place', ...p.data } : undefined;
+    }
+    case 'tool': {
+      const t = toolKind.nullable().safeParse(body.tool);
+      return t.success ? { type: 'tool', tool: t.data } : undefined;
     }
     default: return undefined;
   }

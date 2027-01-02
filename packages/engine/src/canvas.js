@@ -41,12 +41,12 @@
 //                                                               selected; id is the primary, items
 //                                                               [{id, left, top, width, height, movable}]
 //   Under opts.build a select message with an id also carries ids: [id].
-//   {type: 'place', kind, root, box}                            a draw with the armed tool ended; root
+//   {type: 'place', tool, root, box}                            a draw with the armed tool ended; root
 //                                                               is the visible .scene under the press,
 //                                                               box {left, top, width, height} in stage
 //                                                               px (a click, or a side drawn to 0:
 //                                                               width and height 0)
-//   {type: 'tool', kind: null}                                  Escape or a text edit disarmed the tool
+//   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -1113,7 +1113,7 @@
       this.setTool(null);
       if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
       const b = d.result, flat = !b.width || !b.height;
-      this.post({ type: 'place', kind: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
+      this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
     },
 
     // --- keyboard -------------------------------------------------------------------------
@@ -1144,7 +1144,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
-      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', kind: null }); return true; }
+      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', tool: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -1222,7 +1222,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
-      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', kind: null }); }
+      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', tool: null }); }
       if (id !== this.sel) this.select(id);
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));

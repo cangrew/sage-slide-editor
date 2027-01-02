@@ -286,6 +286,26 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp({ type: 'playing', playing: false })).toBeUndefined();
   });
 
+  it('parses the draw-to-place place and tool messages', () => {
+    const box = { left: 300, top: 250, width: 300, height: 150 };
+    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box })).toStrictEqual({ type: 'place', tool: 'box', root: 's1', box });
+    const click = { left: 1202, top: 1000, width: 0, height: 0 };
+    // framed as the overlay posts it: the frame's kind stays 'canvas'
+    expect(parseCanvasMessage({ kind: 'canvas', type: 'place', tool: 'text', root: 's1', box: click })).toStrictEqual({ type: 'place', tool: 'text', root: 's1', box: click });
+    expect(parseCanvasMessage({ type: 'place', tool: 'arrow', root: 's1', box })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'place', tool: 'script', root: 's1', box })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box: { ...box, width: Number.NaN } })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box: { ...box, top: Infinity } })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box: { ...box, height: -1 } })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: null, box })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1' })).toBeUndefined();
+    expect(canvasMessageEditOp({ type: 'place', tool: 'box', root: 's1', box })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'tool', tool: null })).toStrictEqual({ type: 'tool', tool: null });
+    expect(parseCanvasMessage({ type: 'tool', tool: 'ellipse' })).toStrictEqual({ type: 'tool', tool: 'ellipse' });
+    expect(parseCanvasMessage({ type: 'tool', tool: 'bogus' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'tool', kind: 'box' })).toBeUndefined();
+  });
+
   it('parses selection, moveMany and resizeMany', () => {
     expect(parseCanvasMessage({ type: 'selection', ids: ['need1', 'need2'] })).toStrictEqual({ type: 'selection', ids: ['need1', 'need2'] });
     expect(parseCanvasMessage({ type: 'selection', ids: [] })).toStrictEqual({ type: 'selection', ids: [] });
