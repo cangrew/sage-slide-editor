@@ -1,0 +1,112 @@
+// edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write. Only allowlisted names
+// with checked values are written (never on*, href or url(...)); paint follows precedence:
+// a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
+import { attrEdit, byId, isAddress, resolveAddress, styleEdit } from './edit-html.ts';
+import { sceneElements, type SceneElement } from './html.ts';
+import type { SourceFile } from './load.ts';
+import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+
+export type SvgAttrValue = number | string | null;
+
+const MAX_ATTRS = 32, MAX_VALUE = 4096;
+
+const NUM = String.raw`[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?`;
+const LENGTH = new RegExp(`^${NUM}(?:px|%|em)?$`);
+const LIST = new RegExp(`^\\s*${NUM}(?:(?:\\s*,\\s*|\\s+)${NUM})*\\s*$`);
+const TRANSFORM = new RegExp(`^\\s*(?:(?:matrix|translate|scale|rotate|skewX|skewY)\\s*\\(${LIST.source.slice(1, -1)}\\)\\s*,?\\s*)+$`);
+const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const TOKEN = /^var\(--[\w-]+\)$/;
+const ID = /^[A-Za-z_][\w-]*$/;
+const WORD = /^[\w.,-]{1,128}$/;
+/** Numbers each path command takes per repeat (z takes none). */
+const PATH_ARGS: Record<string, number> = { m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 };
+
+type Check = (v: string) => boolean;
+const oneOf = (...words: string[]): Check => (v) => words.includes(v);
+const matches = (re: RegExp): Check => (v) => re.test(v);
+
+/** True when `d` is move-first path data whose commands each take whole sets of numbers. */
+function isPathData(d: string): boolean {
+  const tokens = d.match(new RegExp(`[A-Za-z]|${NUM}|[\\s,]+`, 'g')) ?? [];
+  if (tokens.join('') !== d) return false;
+  const parts = tokens.filter((t) => !/^[\s,]+$/.test(t));
+  if (!/^[Mm]$/.test(parts[0] ?? '')) return false;
+  // each command with the count of numbers after it (a number becomes '#')
+  const runs = parts.map((t) => (/^[A-Za-z]$/.test(t) ? t : '#')).join('').split(/(?=[A-Za-z])/).map((r) => [r[0]!.toLowerCase(), r.length - 1] as const);
+  return runs.every(([c, n]) => PATH_ARGS[c] !== undefined && (c === 'z' ? n === 0 : n > 0 && n % PATH_ARGS[c]! === 0));
+}
+
+const isList = (v: string, even = false) => LIST.test(v) && (!even || v.trim().split(/[\s,]+/).length % 2 === 0);
+const paint: Check = (v) => HEX.test(v) || TOKEN.test(v) || v === 'none' || v === 'currentColor';
+
+/** The allowlist: groups of writable attributes, the check their values pass, and what it wants. */
+const GROUPS: readonly (readonly [Check, string, readonly string[]])[] = [
+  [matches(LENGTH), 'a number', ['x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2',
+    'stroke-width', 'stroke-dashoffset', 'opacity', 'fill-opacity', 'stroke-opacity', 'font-size', 'data-gap']],
+  [isPathData, 'path data', ['d']],
+  [(v) => isList(v, true), 'a list of coordinate pairs', ['points']],
+  [matches(TRANSFORM), 'a transform list', ['transform']],
+  [paint, 'a colour or var() token', ['fill', 'stroke']],
+  [(v) => v === 'none' || isList(v), 'a dash list', ['stroke-dasharray']],
+  [oneOf('butt', 'round', 'square'), 'a line cap', ['stroke-linecap']],
+  [oneOf('miter', 'round', 'bevel', 'arcs', 'miter-clip'), 'a line join', ['stroke-linejoin']],
+  [matches(/^(?:normal|bold|bolder|lighter|[1-9]00)$/), 'a font weight', ['font-weight']],
+  [oneOf('start', 'middle', 'end'), 'a text anchor', ['text-anchor']],
+  [matches(ID), 'an id', ['data-from', 'data-to', 'data-head-of']],
+  [matches(WORD), 'a plain word', ['data-from-anchor', 'data-to-anchor', 'data-route', 'data-head']],
+  [oneOf('app', 'claude'), 'app or claude', ['data-made']],
+];
+const ALLOWED: ReadonlyMap<string, readonly [Check, string]> = new Map(GROUPS.flatMap(([c, what, names]) => names.map((n) => [n, [c, what] as const])));
+const PAINT = new Set(['fill', 'stroke']);
+
+/** The value as written, after the name and value checks; throws EditError otherwise. */
+function checked(name: string, v: SvgAttrValue): string | null {
+  if (/^on/i.test(name)) throw new EditError('bad-attr', `${name}: event handler attributes are refused`);
+  const rule = ALLOWED.get(name);
+  if (!rule) throw new EditError('bad-attr', `${name} is not allowed on an SVG part`);
+  if (v === null) return null;
+  if (typeof v === 'number' && !Number.isFinite(v)) throw new EditError('bad-value', `${name}: not a finite number`);
+  if (typeof v !== 'number' && typeof v !== 'string') throw new EditError('bad-value', `${name}: expected a number, a string or null`);
+  const text = typeof v === 'number' ? String(+v.toFixed(3)) : v;
+  if (text.length > MAX_VALUE) throw new EditError('bad-value', `${name}: value is over ${MAX_VALUE} characters`);
+  const bad = /url\(|javascript:/i.exec(text.replace(/\s+/g, ''));
+  if (bad) throw new EditError('bad-value', `${name}: ${bad[0]} values are refused`);
+  if (!rule[0](text)) throw new EditError('bad-value', `${name}: ${JSON.stringify(text)} is not ${rule[1]}`);
+  return text;
+}
+
+/** The element an id or address names; it must be an svg or sit inside one. */
+function svgPart(scene: SourceFile, id: string): SceneElement {
+  const el = isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id);
+  const els = sceneElements(scene.text);
+  let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  while (i >= 0 && els[i]!.tag.toLowerCase() !== 'svg') i = els[i]!.parent;
+  if (i < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
+  return el;
+}
+
+/**
+ * Sets (value) or removes (null) allowlisted attributes of the SVG part `id` (an id or an
+ * element address) in one Edit. Paint precedence: a var() token is written to the inline
+ * style; any other colour is written as the attribute and drops the inline declaration that
+ * would override it; null removes both.
+ */
+export function setSvgAttrs(scene: SourceFile, id: string, attrs: Readonly<Record<string, SvgAttrValue | undefined>>): Edit {
+  const entries = Object.entries(attrs).filter((e): e is [string, SvgAttrValue] => e[1] !== undefined);
+  if (entries.length > MAX_ATTRS) throw new EditError('bad-attr', `more than ${MAX_ATTRS} attributes in one edit`);
+  const values = entries.map(([name, v]) => [name, checked(name, v)] as const);
+  const el = svgPart(scene, id);
+  const toStyle = (name: string, v: string | null) => PAINT.has(name) && v !== null && TOKEN.test(v);
+  const style = Object.fromEntries(values.filter(([n]) => PAINT.has(n)).map(([n, v]) => [n, toStyle(n, v) ? v : null]));
+  const attrPatches = values.flatMap(([n, v]) => (toStyle(n, v) ? [] : attrEdit(scene, el, n, v).patches));
+  return makeEdit({ [scene.path]: scene.text }, joinTouching([...attrPatches, ...styleEdit(scene, el, style).patches]));
+}
+
+/** Merges touching patches (say an insertion and a removal at the tag end) so no two inverses share an offset. */
+function joinTouching(patches: readonly Patch[]): Patch[] {
+  return [...patches].sort((a, b) => a.range[0] - b.range[0]).reduce<Patch[]>((out, p) => {
+    const last = out[out.length - 1];
+    if (!last || last.range[1] < p.range[0]) return [...out, p];
+    return [...out.slice(0, -1), { file: p.file, range: [last.range[0], p.range[1]], newText: last.newText + p.newText }];
+  }, []);
+}
