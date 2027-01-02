@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { EDIT_OP_NAMES, MAX_DELETE_KEYS, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -110,6 +110,9 @@ describe('RPC fixtures', () => {
     expect(json).not.toContain('width');
     expect(JSON.stringify(editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b', hold: null } }))).toContain('"hold":null');
     expect(() => editOpSchema.parse({ op: 'setHold', args: { ref: 'a.b' } })).toThrow();
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } }).success).toBe(false);
   });
 
   it('text style keys round-trip the fixture', () => {

@@ -137,6 +137,9 @@ describe('talk.edit on a temp copy', () => {
     // #need1 is in dfb.html and #qm in layers.html: one deleteSvgParts edits one scene
     await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'qm'] } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cross-scene' } });
     await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['nl1', 'wsvg>g:0'], scene: 'scenes/dfb.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
+    // the bound holds before any scene lookup, for callers that skip the wire check
+    const many = Array.from({ length: 201 }, (_, i) => `missing${i}`);
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: many } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'too-many-keys' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {

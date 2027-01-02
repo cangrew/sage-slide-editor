@@ -337,6 +337,8 @@ export interface EditOps {
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
 }
 export type EditOpName = keyof EditOps;
+/** The most keys one deleteSvgParts takes, the same bound core enforces. */
+export const MAX_DELETE_KEYS = 200;
 export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertSvgElement', 'deleteSvgParts', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
@@ -401,7 +403,7 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
     attrs: [false, (v) => isObj(v) && Object.values(v).every((x) => x === null || isNum(x) || isStr(x)), 'an object of numbers, strings or null'],
     index: [false, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
   },
-  deleteSvgParts: { keys: [true, (v) => Array.isArray(v) && v.length > 0 && v.every(isStr), 'a non-empty array of strings'], scene: [false, isStr, 'a string'] },
+  deleteSvgParts: { keys: [true, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_DELETE_KEYS && v.every(isStr), `an array of 1 to ${MAX_DELETE_KEYS} strings`], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],

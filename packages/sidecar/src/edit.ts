@@ -14,7 +14,7 @@ import {
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, MAX_DELETE_KEYS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -127,6 +127,8 @@ function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
 
 /** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
 function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
+  // bound the scene lookups below: each one may parse every scene file
+  if (a.keys.length > MAX_DELETE_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${a.keys.length}`);
   const bases = new Set(a.keys.map((k) => parseAddress(k)?.base ?? k));
   const scenes = new Map([...bases].map((id) => sceneFor(talk, id, a.scene)).map((f) => [f.path, f]));
   if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);

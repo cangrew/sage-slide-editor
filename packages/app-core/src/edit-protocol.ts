@@ -31,6 +31,9 @@ export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
 ];
 
+/** The most keys one deleteSvgParts takes (MAX_DELETE_KEYS in the sidecar protocol). */
+export const MAX_DELETE_KEYS = 200;
+
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
@@ -53,7 +56,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
     parent: str, tag: str, attrs: opt(z.record(str, z.union([z.number(), str, z.null()]))), text: opt(str),
     index: opt(z.number().int()), scene: opt(str),
   })),
-  op('deleteSvgParts', z.object({ keys: z.array(str).min(1), scene: opt(str) })),
+  op('deleteSvgParts', z.object({ keys: z.array(str).min(1).max(MAX_DELETE_KEYS), scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
