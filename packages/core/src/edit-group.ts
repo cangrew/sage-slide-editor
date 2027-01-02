@@ -1,9 +1,10 @@
 // edit-group.ts: groupElements wraps sibling elements in an x-group div. The wrapper takes
 // the place of the last member (the topmost in paint order), so a non-member between members
 // stays below it; each member's left and top are rebased to the wrapper's box.
+// ungroupElement removes a wrapper's tags and rebases its children to the wrapper's parent.
 import { sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { patchStyle, setStyle } from './edit-html.ts';
+import { parseDecls, patchStyle, setStyle } from './edit-html.ts';
 import { applyPatches, EditError, makeEdit, type Edit } from './patch.ts';
 
 export interface GroupBox { left: number; top: number; width: number; height: number }
@@ -49,8 +50,8 @@ function wsStart(text: string, at: number): number {
 }
 
 /** The member's position in children, own keys only (a prototype key is not a position). */
-function positionOf(opts: GroupOptions, id: string): { left: number; top: number } {
-  const pos = Object.hasOwn(opts.children, id) ? opts.children[id] : undefined;
+function positionOf(children: GroupOptions['children'], id: string): { left: number; top: number } {
+  const pos = Object.hasOwn(children, id) ? children[id] : undefined;
   if (!pos || typeof pos.left !== 'number' || typeof pos.top !== 'number') {
     throw new EditError('bad-children', `no position for #${id} in children`);
   }
@@ -86,7 +87,7 @@ export function groupElements(scene: SourceFile, opts: GroupOptions, taken: Read
   const last = members[members.length - 1];
   if (!last) throw new EditError('no-members', 'groupElements needs at least one member');
   const indent = indentAt(text, last.el.loc.startOffset), eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const inner = members.map(({ id, el }) => `${eol}${indent}  ${rebased(scene, el, id, positionOf(opts, id))}`);
+  const inner = members.map(({ id, el }) => `${eol}${indent}  ${rebased(scene, el, id, positionOf(opts.children, id))}`);
   const { left, top, width, height } = opts.box;
   const style = patchStyle('', { position: 'absolute', left, top, width, height });
   const wrapper = `<div id="${opts.id}" class="x-group" data-made="${opts.made ?? 'app'}" style="${style}">${inner.join('')}${eol}${indent}</div>`;
@@ -97,4 +98,70 @@ export function groupElements(scene: SourceFile, opts: GroupOptions, taken: Read
   const edit = makeEdit({ [scene.path]: text }, [...removals, place]);
   checkReparse(text, edit, opts, els[last.el.parent]?.loc.startOffset ?? -1);
   return edit;
+}
+
+export interface UngroupOptions {
+  /** The wrapper's id. */
+  id: string;
+  /** Each child's left and top in the wrapper's parent; one entry per child, no others. */
+  children: GroupOptions['children'];
+}
+
+/** Style keys a wrapper may carry: anything else would change how its children lay out. */
+const WRAPPER_KEYS = new Set(['position', 'left', 'top', 'width', 'height']);
+const ROTATE_KEYS = new Set(['rotate', 'transform']);
+
+function checkWrapperStyle(el: SceneElement): void {
+  for (const { name } of parseDecls(el.attrs.get('style') ?? '')) {
+    if (ROTATE_KEYS.has(name)) throw new EditError('group-rotated', `#${el.id} is rotated or transformed (${name})`);
+    if (!WRAPPER_KEYS.has(name)) throw new EditError('group-styled', `#${el.id} has style ${name}, which its children would lose`);
+  }
+}
+
+/** The wrapper's direct children, each with an id. */
+function childrenOf(els: readonly SceneElement[], wrapper: SceneElement): { id: string; el: SceneElement }[] {
+  const g = els.indexOf(wrapper);
+  const kids = els.filter((e) => e.parent === g);
+  if (!kids.length) throw new EditError('no-members', `#${wrapper.id} has no child elements`);
+  return kids.map((el) => {
+    if (!el.id) throw new EditError('child-no-id', `a <${el.tag}> child of #${wrapper.id} has no id`);
+    return { id: el.id, el };
+  });
+}
+
+/** Refuse a children map whose own keys are not exactly the child ids. */
+function checkChildrenMap(children: UngroupOptions['children'], ids: readonly string[]): void {
+  const extra = Object.keys(children).filter((k) => !ids.includes(k));
+  if (extra.length) throw new EditError('bad-children', `children names non-children ${extra.map((k) => `#${k}`).join(', ')}`);
+}
+
+/**
+ * The text between the children: each gap must be whitespace (no text, no comments). A gap
+ * holding a line break becomes a break plus the wrapper's indent; an inline gap is kept.
+ */
+function gapsOf(text: string, inner: [number, number], kids: readonly { el: SceneElement }[], indent: string, eol: string): string[] {
+  const bounds = [inner[0], ...kids.flatMap(({ el }) => [el.loc.startOffset, el.loc.endOffset]), inner[1]];
+  const gaps = [];
+  for (let i = 0; i < bounds.length; i += 2) {
+    const gap = text.slice(bounds[i], bounds[i + 1]);
+    if (/\S/.test(gap)) throw new EditError('group-text', `the wrapper holds text or a comment: ${JSON.stringify(gap.trim().slice(0, 40))}`);
+    gaps.push(gap);
+  }
+  return gaps.slice(1, -1).map((g) => (/[\r\n]/.test(g) ? `${eol}${indent}` : g));
+}
+
+/** Replace the wrapper with its children, each rebased to the position given in children. */
+export function ungroupElement(scene: SourceFile, opts: UngroupOptions): Edit {
+  const text = scene.text, els = sceneElements(text);
+  const wrapper = memberOf(els, scene, opts.id);
+  checkWrapperStyle(wrapper);
+  const { startTag, endTag } = wrapper.loc;
+  if (!startTag || !endTag) throw new EditError('bad-parent', `#${opts.id} has no closing tag`);
+  const kids = childrenOf(els, wrapper);
+  const indent = indentAt(text, wrapper.loc.startOffset), eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const gaps = gapsOf(text, [startTag.endOffset, endTag.startOffset], kids, indent, eol);
+  checkChildrenMap(opts.children, kids.map((k) => k.id));
+  const moved = kids.map(({ id, el }, i) => (i ? gaps[i - 1] : '') + rebased(scene, el, id, positionOf(opts.children, id)));
+  const range: [number, number] = [wrapper.loc.startOffset, wrapper.loc.endOffset];
+  return makeEdit({ [scene.path]: text }, [{ file: scene.path, range, newText: moved.join('') }]);
 }
