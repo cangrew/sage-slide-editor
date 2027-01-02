@@ -3,7 +3,7 @@
 export { FORMAT_VERSION, SpineSchema, BeatSchema, ChapterSchema, PublicSchema, DEFAULT_HOLD_PAD, DEFAULT_TAIL, parseSpine } from './schema.ts';
 export type { TalkSpine, ChapterSpec, BeatSpec, BeatInput, PublicSpec } from './schema.ts';
 export {
-  BUILD_EFFECTS, STEP_KEYS, checkBuildStep, lowerStep, resolveAnchors,
+  BUILD_EFFECTS, STEP_KEYS, checkBuildStep, filmSpine, lowerStep, resolveAnchors, talkCatalog,
   type BuildEffect, type BuildStepCheck, type LoweredStep, type StepStart,
 } from './builds.ts';
 export { diag, formatDiagnostic, hasErrors, lineCol, type Diagnostic, type Severity } from './diagnostics.ts';

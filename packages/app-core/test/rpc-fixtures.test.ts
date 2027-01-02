@@ -159,6 +159,17 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
   });
 
+  it('fill, border, radius, opacity and zIndex round-trip the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-fill.json') as { params: unknown }).params);
+    const style = { background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'solid', borderRadius: 8, opacity: 0.5, zIndex: 3 };
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'c5-eye', style } });
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { background: 'red' } } })).toBe('Fill');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderWidth: 1 } } })).toBe('Border');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderRadius: 1 } } })).toBe('Corner Radius');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { opacity: 1 } } })).toBe('Opacity');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { zIndex: 1 } } })).toBe('Arrange');
+  });
+
   it('parse error keeps a null id', () => {
     const message = decodeMessage(fixtureText('error.parse-error.json'));
     expect(message.id).toBeUndefined();
