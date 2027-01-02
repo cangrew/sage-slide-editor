@@ -5,7 +5,7 @@ import fc from 'fast-check';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deleteBeat, duplicateBeat, insertBeat, moveBeat, setBeatProps, setChapterProps, setHold, setNotes, spineSources, type SpineSources } from '../src/edit-spine.ts';
+import { deleteBeat, duplicateBeat, insertBeat, MAX_BUILD_STEPS, moveBeat, setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setPreset, spineSources, type SpineSources } from '../src/edit-spine.ts';
 import { loadTalk, loadTalkFrom, memoryHost, talkFiles } from '../src/load.ts';
 import { applyToTexts, type Edit } from '../src/patch.ts';
 import { recordTalk } from '../src/record.ts';
@@ -201,5 +201,179 @@ describe('setBeatProps and setChapterProps', () => {
     const s = spineSources(t);
     roundTrip(tx, setBeatProps(s, 'line.title', { label: 'Opening', dark: true }));
     roundTrip(tx, setChapterProps(s, 'line', { label: 'The line, renamed', private: true }));
+  });
+});
+
+describe('setPreset (talk.json presets section)', () => {
+  const bare = '{\n  "format": "sage-talk/1",\n  "title": "T",\n  "chapters": []\n}\n';
+  const srcOf = (text: string): SpineSources => ({ spine: { path: 'talk.json', text } });
+  const presetDoc = (id: string, kf: Record<string, unknown>[]) =>
+    ({ format: 'sage-preset/1', id, name: id, category: 'entrance', dur: 0.5, calls: [{ fn: 'anim', dur: 0.5, kf }] });
+  const fly = presetDoc('fly', [{ opacity: 0 }, { opacity: 1 }]);
+  const spin = presetDoc('spin', [{ rotate: '0deg' }, { rotate: '90deg' }]);
+  const presetsOf = (t: Record<string, string>) => JSON.parse(t['talk.json']!).presets as Record<string, unknown> | undefined;
+  it('adds the presets object to a talk without one, then a second member', () => {
+    const texts = { 'talk.json': bare };
+    const out = roundTrip(texts, setPreset(srcOf(bare), 'fly', fly));
+    expect(presetsOf(out)).toEqual({ fly });
+    expect(out['talk.json']).toBe(canonical(out['talk.json']!));
+    const two = roundTrip(out, setPreset(srcOf(out['talk.json']!), 'spin', spin));
+    expect(Object.keys(presetsOf(two)!)).toEqual(['fly', 'spin']);
+  });
+  it('replaces a preset in place and removes the last one with its presets object', () => {
+    const one = applyToTexts({ 'talk.json': bare }, setPreset(srcOf(bare), 'fly', fly).patches);
+    const moved = presetDoc('fly', [{ opacity: 0 }, { opacity: 0.5 }]);
+    const out = roundTrip(one, setPreset(srcOf(one['talk.json']!), 'fly', moved));
+    expect(presetsOf(out)).toEqual({ fly: moved });
+    const gone = roundTrip(one, setPreset(srcOf(one['talk.json']!), 'fly', null));
+    expect(gone['talk.json']).toBe(bare);
+  });
+  it('removing one of two keeps the presets object; removing an absent one is a no-op', () => {
+    const one = applyToTexts({ 'talk.json': bare }, setPreset(srcOf(bare), 'fly', fly).patches);
+    const two = applyToTexts(one, setPreset(srcOf(one['talk.json']!), 'spin', spin).patches);
+    const out = roundTrip(two, setPreset(srcOf(two['talk.json']!), 'fly', null));
+    expect(presetsOf(out)).toEqual({ spin });
+    expect(setPreset(srcOf(bare), 'fly', null).patches).toEqual([]);
+    expect(setPreset(srcOf(one['talk.json']!), 'spin', null).patches).toEqual([]);
+  });
+  it('refuses a non-slug id, an invalid doc, a mismatched doc id and a non-object presets member', () => {
+    const src = srcOf(bare);
+    expect(() => setPreset(src, 'Fly In', fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
+    expect(() => setPreset(src, '__proto__', fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
+    const [call] = fly.calls;
+    const bad = [
+      [], 'fly', 3, { ...fly, format: undefined }, { ...fly, name: '' }, { ...fly, category: 'wobble' }, { ...fly, dur: 0 },
+      { ...fly, calls: 'x' }, { ...fly, calls: [] }, { ...fly, code: 'x()' }, { ...fly, lib: 'gsap' }, { ...fly, extra: 1 },
+      { ...fly, calls: [{ fn: 'anim', kf: call!.kf }] }, { ...fly, calls: [{ ...call, fn: 'eval' }] }, { ...fly, calls: [{ ...call, kf: [] }] },
+      { ...fly, calls: [{ ...call, kf: [{ filter: 'url(http://x)' }] }] }, { ...fly, calls: [{ ...call, ease: 'javascript:alert(1)' }] },
+    ];
+    for (const doc of bad) {
+      expect(() => setPreset(src, 'fly', doc as never)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
+    }
+    expect(() => setPreset(src, 'fly', spin)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
+    const garbage = bare.replace('"chapters": []', '"chapters": [],\n  "presets": []');
+    expect(() => setPreset(srcOf(garbage), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+  });
+  it('refuses unsafe keys, unsafe params, bad made, non-finite numbers and over-limit presets', () => {
+    const src = srcOf(bare);
+    const [call] = fly.calls;
+    let deep: unknown = 1;
+    for (let i = 0; i < 20000; i++) deep = [deep];
+    const bad = [
+      { ...fly, calls: [{ ...call, kf: [{ 'opacity:0;background:url(http://e/x)': 1 }, { opacity: 1 }] }] },
+      { ...fly, calls: [{ ...call, kf: [{ '</style><script>alert(1)</script>': 1 }] }] },
+      { ...fly, calls: [{ ...call, kf: [{ Opacity: 1 }] }] },
+      { ...fly, params: { c: { default: 'url(http://evil)' } } }, { ...fly, params: { 'a;b': { default: 1 } } },
+      { ...fly, made: 'evil' }, { ...fly, description: { a: 1 } },
+      { ...fly, dur: Infinity }, { ...fly, dur: 61 }, { ...fly, calls: [{ ...call, kf: [{ opacity: NaN }] }] },
+      { ...fly, calls: [{ ...call, dur: { a: 1 } }] }, { ...fly, calls: [{ ...call, dur: null }] }, { ...fly, calls: [{ ...call, dur: Infinity }] },
+      { ...fly, calls: [{ ...call, kf: [{ opacity: deep }, { opacity: 1 }] }] },
+      { ...fly, calls: Array.from({ length: 9 }, () => call) },
+      { ...fly, calls: [{ ...call, kf: Array.from({ length: 33 }, () => ({ opacity: 1 })) }] },
+      { ...fly, params: { p: { default: 'x'.repeat(70000) } } },
+    ];
+    for (const doc of bad) {
+      expect(() => setPreset(src, 'fly', doc as never)).toThrow(expect.objectContaining({ code: 'bad-preset' }));
+    }
+    expect(() => setPreset(src, 'a'.repeat(100000), fly)).toThrow(expect.objectContaining({ code: 'bad-preset-id' }));
+    const ok = { ...fly, made: 'claude', description: 'Fly in', params: { d: { default: 0.5 } }, calls: [{ ...call, dur: 'd * 2' }] };
+    expect(setPreset(src, 'fly', ok).patches).toHaveLength(1);
+  });
+  it('refuses duplicate presets members and duplicate preset ids', () => {
+    const twoRoots = '{\n  "presets": {},\n  "presets": {},\n  "chapters": []\n}\n';
+    expect(() => setPreset(srcOf(twoRoots), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+    const twoIds = '{\n  "presets": { "fly": { "a": 1 }, "fly": { "b": 2 } },\n  "chapters": []\n}\n';
+    expect(() => setPreset(srcOf(twoIds), 'fly', null)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+    expect(() => setPreset(srcOf(twoIds), 'fly', fly)).toThrow(expect.objectContaining({ code: 'bad-presets' }));
+  });
+});
+
+describe('setBuilds', () => {
+  const steps = [{ sel: '#a', effect: 'in', t: 0.5, dur: 0.3 }, { sel: '#b', preset: 'rise', t: 1 }];
+  type Beat = Record<string, unknown>;
+  const d4c = (t: Record<string, string>) => (JSON.parse(t['talk.json']!) as Spine).chapters.find((c) => c.id === 'tools')!.beats.find((b) => b.id === 'd4c')!;
+
+  it('adds builds to tools.d4c as the last member, canonically indented, and reverts exactly', () => {
+    const { t, texts } = fixture();
+    const out = roundTrip(texts, setBuilds(spineSources(t), 'tools.d4c', steps));
+    expect(Object.keys(d4c(out))).toEqual(['id', 'label', 'notes', 'hold', 'builds']);
+    expect(d4c(out).builds).toEqual(steps);
+    expect(out['talk.json']).toBe(canonical(out['talk.json']!));
+  });
+
+  it('replaces builds in place (key order kept) and null removes the member', () => {
+    const { t, texts } = fixture();
+    const added = applyToTexts(texts, setBuilds(spineSources(t), 'tools.d4c', steps).patches);
+    const src2: SpineSources = { spine: { path: 'talk.json', text: added['talk.json']! } };
+    const moved = roundTrip(added, setNotes(src2, 'tools.d4c', null));
+    const src3: SpineSources = { spine: { path: 'talk.json', text: moved['talk.json']! } };
+    const withHold = roundTrip(moved, setHold(src3, 'tools.d4c', 7));
+    const src4: SpineSources = { spine: { path: 'talk.json', text: withHold['talk.json']! } };
+    const replaced = roundTrip(withHold, setBuilds(src4, 'tools.d4c', [{ sel: '#c', effect: 'show', t: 2 }]));
+    expect(Object.keys(d4c(replaced) as Beat)).toEqual(['id', 'label', 'hold', 'builds']);
+    expect(d4c(replaced).builds).toEqual([{ sel: '#c', effect: 'show', t: 2 }]);
+    expect(replaced['talk.json']).toBe(canonical(replaced['talk.json']!));
+    const removed = roundTrip(added, setBuilds(src2, 'tools.d4c', null));
+    expect(removed['talk.json']).toBe(texts['talk.json']);
+  });
+
+  it('null on a beat without builds is an empty edit', () => {
+    const { t } = fixture();
+    expect(setBuilds(spineSources(t), 'tools.d4c', null).patches).toEqual([]);
+  });
+
+  it('edits a public-block beat and keeps a single-line beat on one line', () => {
+    const text = `{"format":"sage-talk/1","title":"T","chapters":[],
+  "public": {"label":"End","beats":[{"id":"end","label":"Paper"}]}}`;
+    const texts = { 'talk.json': text };
+    const src: SpineSources = { spine: { path: 'talk.json', text } };
+    const out = roundTrip(texts, setBuilds(src, 'public.end', [{ sel: '#q', effect: 'in', t: 0 }]));
+    expect(out['talk.json']).toBe(text.replace('"label":"Paper"}', '"label":"Paper", "builds":[{"sel":"#q","effect":"in","t":0}]}'));
+    const back = roundTrip(out, setBuilds({ spine: { path: 'talk.json', text: out['talk.json']! } }, 'public.end', null));
+    expect(back['talk.json']).toBe(text);
+  });
+
+  it('replaces builds in a minified file without adding line breaks', () => {
+    const text = '{"chapters":[{"id":"c","beats":[{"id":"b","builds":[{"sel":"#a","effect":"in","t":0}],"label":"x"}]}]}';
+    const out = roundTrip({ 'talk.json': text }, setBuilds({ spine: { path: 'talk.json', text } }, 'c.b', [{ sel: '#z', effect: 'out', t: 1 }]));
+    expect(out['talk.json']).toBe(text.replace('[{"sel":"#a","effect":"in","t":0}]', '[{"sel":"#z","effect":"out","t":1}]'));
+  });
+
+  it('writes CRLF line endings into a CRLF talk.json and reverts exactly', () => {
+    const lf = '{\n  "chapters": [\n    {\n      "id": "c",\n      "beats": [\n        {\n          "id": "b",\n          "label": "x"\n        }\n      ]\n    }\n  ]\n}\n';
+    const text = lf.replace(/\n/g, '\r\n');
+    const out = roundTrip({ 'talk.json': text }, setBuilds({ spine: { path: 'talk.json', text } }, 'c.b', steps));
+    expect(out['talk.json']!.replace(/\r\n/g, '')).not.toContain('\n');
+    const lfOut = applyToTexts({ 'talk.json': lf }, setBuilds({ spine: { path: 'talk.json', text: lf } }, 'c.b', steps).patches);
+    expect(out['talk.json']).toBe(lfOut['talk.json']!.replace(/\n/g, '\r\n'));
+  });
+
+  it('refuses a beat with duplicate builds keys', () => {
+    const text = '{"chapters":[{"id":"c","beats":[{"id":"b","label":"x","builds":[],"builds":[{"sel":"#a","effect":"in","t":0}]}]}]}';
+    const src: SpineSources = { spine: { path: 'talk.json', text } };
+    expect(() => setBuilds(src, 'c.b', null)).toThrow(expect.objectContaining({ code: 'duplicate-key' }));
+    expect(() => setBuilds(src, 'c.b', steps)).toThrow(expect.objectContaining({ code: 'duplicate-key' }));
+  });
+
+  it('refuses builds that JSON cannot write back as plain step objects', () => {
+    const { t } = fixture();
+    const src = spineSources(t);
+    const cyclic: Record<string, unknown> = { sel: '#a', effect: 'in', t: 0 };
+    cyclic.self = cyclic;
+    const bad: unknown[] = [
+      [, ], new Array(3), [new Date(0)], [{ toJSON: () => 'evil' }], [new Map()],
+      [{ sel: '#a', effect: 'in', t: NaN }], [{ sel: '#a', effect: 'in', t: 0, dur: Infinity }],
+      [{ sel: '#a', effect: 'in', t: 1n }], [cyclic], [{ sel: '#a', effect: 'in', t: 0, extra: [undefined] }],
+      Array.from({ length: MAX_BUILD_STEPS + 1 }, () => ({ sel: '#a', effect: 'in', t: 0 })),
+    ];
+    for (const b of bad) expect(() => setBuilds(src, 'tools.d4c', b as never)).toThrow(expect.objectContaining({ code: 'bad-builds' }));
+  });
+
+  it('refuses a builds value that is not an array of objects', () => {
+    const { t } = fixture();
+    const src = spineSources(t);
+    expect(() => setBuilds(src, 'tools.d4c', {} as never)).toThrow(expect.objectContaining({ code: 'bad-builds' }));
+    expect(() => setBuilds(src, 'tools.d4c', [1] as never)).toThrow(expect.objectContaining({ code: 'bad-builds' }));
+    expect(() => setBuilds(src, 'tools.nope', [])).toThrow(expect.objectContaining({ code: 'no-beat' }));
   });
 });

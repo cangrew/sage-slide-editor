@@ -2,6 +2,7 @@
 // compiler, and the source-edit API. See PLAN.md sections 3 and 4.
 export { FORMAT_VERSION, SpineSchema, BeatSchema, ChapterSchema, PublicSchema, DEFAULT_HOLD_PAD, DEFAULT_TAIL, parseSpine } from './schema.ts';
 export type { TalkSpine, ChapterSpec, BeatSpec, BeatInput, PublicSpec } from './schema.ts';
+export { BUILD_EFFECTS, STEP_KEYS, checkBuildStep, type BuildEffect, type BuildStepCheck } from './builds.ts';
 export { diag, formatDiagnostic, hasErrors, lineCol, type Diagnostic, type Severity } from './diagnostics.ts';
 export { loadTalk, loadTalkFrom, diskHost, memoryHost, motionPath, talkFiles, SPINE_FILE } from './load.ts';
 export type { LoadedTalk, SourceFile, FileHost, ChapterSources } from './load.ts';
@@ -15,6 +16,7 @@ export { publishTalk, renderPublic, publicSpine, publicCut, privateNeedles, PUBL
 export { ghostVisible, validateRendered, firstTouch, GHOST_OPACITY, type FrameProbe, type VisibleElement, type RenderValidateOptions } from './talk-render.ts';
 export * from './edit.ts';
 export { sceneElements, type SceneElement } from './html.ts';
+export { template, PRIMITIVE_KINDS, MADE_BY, type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions } from './primitives.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
 export * from './theme.ts';

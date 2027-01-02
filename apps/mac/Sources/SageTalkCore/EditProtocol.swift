@@ -229,6 +229,30 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// insertElement args: a new x-<kind> element in the .scene #root. `made` (default app) becomes data-made.
+public struct InsertElementArgs: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case text, box, ellipse, image }
+    public enum MadeBy: String, Codable, Sendable { case app, claude }
+    public struct Box: Codable, Equatable, Sendable {
+        public var x: Double
+        public var y: Double
+        public var w: Double
+        public var h: Double
+        public init(x: Double, y: Double, w: Double, h: Double) { self.x = x; self.y = y; self.w = w; self.h = h }
+    }
+    public var kind: Kind
+    public var root: String
+    public var id: String
+    public var box: Box
+    public var text: String?
+    public var src: String?
+    public var alt: String?
+    public var made: MadeBy?
+    public init(kind: Kind, root: String, id: String, box: Box, text: String? = nil, src: String? = nil, alt: String? = nil, made: MadeBy? = nil) {
+        self.kind = kind; self.root = root; self.id = id; self.box = box; self.text = text; self.src = src; self.alt = alt; self.made = made
+    }
+}
+
 /// One talk.edit operation (`{op, args}` on the wire).
 public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
@@ -240,14 +264,22 @@ public enum EditOp: Codable, Equatable, Sendable {
     case moveBeat(ref: String, chapter: String, index: Int)
     case setHold(ref: String, hold: Double?)
     case setNotes(ref: String, notes: String?)
+    /// Replaces the beat's builds array (steps as JSON objects); nil removes it, sent as an explicit null.
+    case setBuilds(ref: String, builds: [JSONValue]?)
+    /// Adds or replaces the talk-local preset `id` (a sage-preset/1 document, always a JSON object); nil removes it, sent as an explicit null.
+    case setPreset(id: String, preset: [String: JSONValue]?)
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    case insertElement(InsertElementArgs)
+    /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
+    indirect case batch(title: String, ops: [EditOp])
 
     /// The element an element op (setText, setStyle, setAttr) edits: an id or an address.
     public var elementId: String? {
         switch self {
         case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _): id
+        case .insertElement(let args): args.id
         default: nil
         }
     }
@@ -263,18 +295,29 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .moveBeat: "moveBeat"
         case .setHold: "setHold"
         case .setNotes: "setNotes"
+        case .setBuilds: "setBuilds"
+        case .setPreset: "setPreset"
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .insertElement: "insertElement"
+        case .batch: "batch"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter"]
+                                  "setHold", "setNotes", "setBuilds", "setPreset", "stretchBeat", "setBeat", "setChapter", "insertElement", "batch"]
+
+    /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
+    public static let maxBatchOps = 200
+    /// The characters JS `String.prototype.trim` strips, so a blank title means the same on every side.
+    private static let jsTrimmed = CharacterSet.whitespacesAndNewlines
+        .subtracting(CharacterSet(charactersIn: "\u{0085}"))
+        .union(CharacterSet(charactersIn: "\u{FEFF}"))
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props
+        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, preset, factor, props, title, ops, kind, root, box, text, src, alt, made
     }
 
     public init(from decoder: Decoder) throws {
@@ -291,9 +334,30 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "moveBeat": self = .moveBeat(ref: try a.decode(String.self, forKey: .ref), chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index))
         case "setHold": self = .setHold(ref: try a.decode(String.self, forKey: .ref), hold: try a.decode(Double?.self, forKey: .hold))
         case "setNotes": self = .setNotes(ref: try a.decode(String.self, forKey: .ref), notes: try a.decode(String?.self, forKey: .notes))
+        case "setBuilds": self = .setBuilds(ref: try a.decode(String.self, forKey: .ref), builds: try a.decode([JSONValue]?.self, forKey: .builds))
+        case "setPreset": self = .setPreset(id: try a.decode(String.self, forKey: .id), preset: try a.decode([String: JSONValue]?.self, forKey: .preset))
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "insertElement":
+            self = .insertElement(InsertElementArgs(
+                kind: try a.decode(InsertElementArgs.Kind.self, forKey: .kind), root: try a.decode(String.self, forKey: .root),
+                id: try a.decode(String.self, forKey: .id), box: try a.decode(InsertElementArgs.Box.self, forKey: .box),
+                text: try a.decodeIfPresent(String.self, forKey: .text), src: try a.decodeIfPresent(String.self, forKey: .src),
+                alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(InsertElementArgs.MadeBy.self, forKey: .made)))
+        case "batch":
+            let ops = try a.decode([EditOp].self, forKey: .ops)
+            if ops.contains(where: { $0.name == "batch" }) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch cannot contain a batch")
+            }
+            if !(1...EditOp.maxBatchOps).contains(ops.count) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch holds 1 to \(EditOp.maxBatchOps) ops")
+            }
+            let title = try a.decode(String.self, forKey: .title)
+            if title.trimmingCharacters(in: EditOp.jsTrimmed).isEmpty {
+                throw DecodingError.dataCorruptedError(forKey: .title, in: a, debugDescription: "a batch needs a non-empty title")
+            }
+            self = .batch(title: title, ops: ops)
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }
     }
@@ -322,12 +386,22 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(hold, forKey: .hold)
         case .setNotes(let ref, let notes):
             try a.encode(ref, forKey: .ref); try a.encode(notes, forKey: .notes)
+        case .setBuilds(let ref, let builds):
+            try a.encode(ref, forKey: .ref); try a.encode(builds, forKey: .builds)
+        case .setPreset(let id, let preset):
+            try a.encode(id, forKey: .id); try a.encode(preset, forKey: .preset)
         case .stretchBeat(let ref, let factor):
             try a.encode(ref, forKey: .ref); try a.encode(factor, forKey: .factor)
         case .setBeat(let ref, let props):
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .insertElement(let e):
+            try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id); try a.encode(e.box, forKey: .box)
+            try a.encodeIfPresent(e.text, forKey: .text); try a.encodeIfPresent(e.src, forKey: .src)
+            try a.encodeIfPresent(e.alt, forKey: .alt); try a.encodeIfPresent(e.made, forKey: .made)
+        case .batch(let title, let ops):
+            try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
     }
 
@@ -343,9 +417,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .moveBeat: "Move Beat"
         case .setHold: "Set Hold"
         case .setNotes: "Edit Notes"
+        case .setBuilds: "Timing"
+        case .setPreset: "Animation Preset"
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .insertElement: "Insert"
+        case .batch(let title, _): title
         }
     }
 }
