@@ -22,7 +22,7 @@ export function canvasScript(locator: LocatorInput): string | undefined {
 
 /**
  * What canvas.js's enable() gets on Linux: Ctrl (not Super) turns snapping off while dragging,
- * and build turns on the direct building gestures. Drop and the context menu stay off until the
- * app handles their messages.
+ * build turns on the direct building gestures, and menu the element context menu
+ * (build/context-menu.ts). Drop stays off until the app handles its message.
  */
-export const CANVAS_OPTIONS = { noSnapKey: 'ctrlKey', build: true } as const;
+export const CANVAS_OPTIONS = { noSnapKey: 'ctrlKey', build: true, menu: true } as const;

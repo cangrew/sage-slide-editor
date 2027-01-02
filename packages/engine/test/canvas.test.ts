@@ -83,16 +83,16 @@ afterAll(async () => {
 });
 
 /** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-async function open(file: string, { width = 1920, height = 1080, build = false } = {}): Promise<Page> {
+async function open(file: string, { width = 1920, height = 1080, ...flags }: { width?: number; height?: number; build?: boolean; menu?: boolean; drop?: boolean } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate((build) => {
+  await page.evaluate((flags) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(build ? { build } : {}) });
-  }, build);
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...flags });
+  }, flags);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
@@ -944,5 +944,101 @@ describe('build info (activeRoot, stack, paint)', () => {
     expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
     expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
     await p.close();
+  });
+});
+
+describe('context menu and file drop (opts.menu, opts.drop)', () => {
+  /** Dispatches a contextmenu at a stage point; true when the page's default was prevented. */
+  const rightClick = (p: Page, x: number, y: number) => p.evaluate(([x, y]) => {
+    const r = document.querySelector('.stage')!.getBoundingClientRect(), k = r.width / 1920;
+    const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + x * k, clientY: r.top + y * k });
+    document.elementFromPoint(e.clientX, e.clientY)!.dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [x, y] as const);
+  /** Drags a file of `size` bytes over a stage point and drops it; which defaults were prevented. */
+  const dropFile = (p: Page, x: number, y: number, size: number, type = 'image/png') => p.evaluate(([x, y, size, type]) => {
+    const r = document.querySelector('.stage')!.getBoundingClientRect(), k = r.width / 1920;
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(size).fill(65)], 'pic.png', { type }));
+    const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + x * k, clientY: r.top + y * k };
+    const over = new DragEvent('dragover', at), drop = new DragEvent('drop', at);
+    const target = document.elementFromPoint(at.clientX, at.clientY)!;
+    target.dispatchEvent(over);
+    target.dispatchEvent(drop);
+    return [over.defaultPrevented, drop.defaultPrevented];
+  }, [x, y, size, type] as const);
+  const settle = (p: Page) => p.waitForTimeout(100); // FileReader is asynchronous
+
+  it('with opts.menu a right-click selects what is under the pointer, then posts menu', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, menu: true });
+    expect(await rightClick(p, 750, 500)).toBe(true);
+    const m = await msgs(p);
+    expect(m.map((x) => x.type)).toEqual(['select', 'menu']);
+    expect(m[0]!.id).toBe('b');
+    expect(m[1]).toEqual({ type: 'menu', id: 'b', x: 750, y: 500 });
+    expect(await rightClick(p, 750, 500)).toBe(true); // already selected: no new select
+    expect(await msgs(p)).toEqual([{ type: 'menu', id: 'b', x: 750, y: 500 }]);
+    expect(await rightClick(p, 50, 1000)).toBe(true); // empty stage
+    expect(await msgs(p)).toEqual([{ type: 'select', id: null }, { type: 'menu', id: null, x: 50, y: 1000 }]);
+    await p.close();
+  });
+
+  it('without opts.menu, or without opts.build, the browser default is untouched', async () => {
+    for (const flags of [{ build: true }, { menu: true }]) {
+      const p = await open(path.join(tmp, 'synthetic.html'), flags);
+      expect(await rightClick(p, 750, 500)).toBe(false);
+      expect(await msgs(p)).toEqual([]);
+      await p.close();
+    }
+  });
+
+  it('with opts.drop a dropped image posts drop in stage px, as base64', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, drop: true });
+    expect(await dropFile(p, 960, 540, 3)).toEqual([true, true]);
+    await settle(p);
+    expect(await msgs(p)).toEqual([{ type: 'drop', name: 'pic.png', mime: 'image/png', data: 'QUFB', x: 960, y: 540 }]);
+    expect(await dropFile(p, 960, 540, 3, 'text/html')).toEqual([true, true]); // not an image
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('ignores an image over 20 MB', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, drop: true });
+    expect(await dropFile(p, 960, 540, 20 * 1024 * 1024 + 1)).toEqual([true, true]);
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps the text menu while editing, and leaves the letterbox and playback alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, menu: true, drop: true, height: 1200 });
+    const c = await at(p, 1545, 575);
+    await p.mouse.dblclick(c.x, c.y); // editing the card's description
+    await msgs(p);
+    expect(await rightClick(p, 1545, 575)).toBe(false); // the browser's text menu
+    expect(await rightClick(p, 960, 1100)).toBe(false); // the letterbox below the stage
+    expect(await dropFile(p, 960, 1100, 3)).toEqual([true, true]); // taken so the page stays, not posted
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+    const b = await open(path.join(tmp, 'build/index.html'), { build: true, menu: true, drop: true });
+    await b.evaluate(() => (window as any).T.play());
+    await msgs(b);
+    expect(await rightClick(b, 960, 540)).toBe(false);
+    expect(await dropFile(b, 960, 540, 3)).toEqual([false, false]);
+    await settle(b);
+    expect(await msgs(b)).toEqual([]);
+    await b.close();
+  });
+
+  it('without opts.drop, or without opts.build, the browser default is untouched', async () => {
+    for (const flags of [{ build: true }, { drop: true }]) {
+      const p = await open(path.join(tmp, 'synthetic.html'), flags);
+      expect(await dropFile(p, 960, 540, 3)).toEqual([false, false]);
+      await settle(p);
+      expect(await msgs(p)).toEqual([]);
+      await p.close();
+    }
   });
 });

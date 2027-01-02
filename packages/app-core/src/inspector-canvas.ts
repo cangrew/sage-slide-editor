@@ -129,6 +129,10 @@ export type CanvasMessage =
   | { type: 'refused'; id: string; reason: string }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
+  /** Building: a right-click at stage point (x, y) selected #id (absent: nothing); show a menu. */
+  | { type: 'menu'; id?: string; x: number; y: number }
+  /** Building: an image file dropped at stage point (x, y); data is base64, at most MAX_DROP_BYTES. */
+  | { type: 'drop'; name: string; mime: string; data: string; x: number; y: number }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -152,6 +156,15 @@ const textStateSchema = z.object({
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** The overlay's cap on a dropped image (canvas.js MAX_DROP_BYTES), and its length as base64. */
+export const MAX_DROP_BYTES = 20 * 1024 * 1024;
+const MAX_DROP_BASE64 = Math.ceil(MAX_DROP_BYTES / 3) * 4;
+const MAX_DROP_NAME = 255;
+const DROP_MIME = /^image\/[\w.+-]+$/;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** A bare file name: short, with no path separator or NUL (the page can post any string). */
+const isDropName = (s: string): boolean => s.length > 0 && s.length <= MAX_DROP_NAME && !/[/\\\0]/.test(s);
 
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
@@ -219,6 +232,17 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'menu': {
+      const x = finite(body.x), y = finite(body.y);
+      if (x === undefined || y === undefined) return undefined;
+      return id === undefined ? { type: 'menu', x, y } : { type: 'menu', id, x, y };
+    }
+    case 'drop': {
+      const name = text(body.name), mime = text(body.mime), data = text(body.data), x = finite(body.x), y = finite(body.y);
+      if (name === undefined || mime === undefined || data === undefined || x === undefined || y === undefined) return undefined;
+      if (!isDropName(name) || !DROP_MIME.test(mime) || data.length > MAX_DROP_BASE64 || !BASE64.test(data)) return undefined;
+      return { type: 'drop', name, mime, data, x, y };
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;
   }
