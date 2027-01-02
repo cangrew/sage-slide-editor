@@ -53,7 +53,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
 
@@ -145,9 +145,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -159,7 +159,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const ids = pending ? [pending.id] : this.restoreIds();
+    const ids = pending ? (pending.ids && pending.ids.length > 1 ? [...pending.ids] : [pending.id]) : this.restoreIds();
     this.patch({ textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
     const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;

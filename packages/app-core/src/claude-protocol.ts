@@ -31,6 +31,7 @@ export const AppRequest = {
 } as const;
 
 export type SendParams = W.ClaudeSendParams;
+export type SendContext = W.ClaudeSendContext;
 export type SendResult = W.ClaudeSendResult;
 export type InterruptResult = W.ClaudeInterruptResult;
 export type ClaudeState = W.ClaudeState;
@@ -52,6 +53,11 @@ export type GotoResult = W.AppGotoResult;
 /** Reasoning effort (the Agent SDK's `effort` option; the pane's footer control). */
 export type Effort = W.ClaudeEffort;
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The most element ids a claude.send context carries (the sidecar's checker refuses more). */
+export const MAX_CONTEXT_SELECTION = 64;
+/** An element id the sidecar accepts in a context selection: no whitespace and no `>`. */
+export const CONTEXT_ID_RE = /^[^\s>]+$/;
 const EFFORT_LABELS: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 export const effortLabel = (e: Effort): string => EFFORT_LABELS[e];
 
@@ -116,6 +122,13 @@ export const schemas = {
     attachments: z.array(str).exactOptional(),
     effort: effort.exactOptional(),
     model: str.exactOptional(),
+    context: z.object({
+      selection: z.array(str.regex(CONTEXT_ID_RE)).max(MAX_CONTEXT_SELECTION),
+      beat: str.exactOptional(),
+      hold: int.exactOptional(),
+      label: str.exactOptional(),
+      topic: str.exactOptional(),
+    }).exactOptional(),
   }) satisfies z.ZodType<SendParams>,
   sendResult: z.object({ turn: int }) satisfies z.ZodType<SendResult>,
   interruptResult: z.object({ interrupted: z.boolean() }) satisfies z.ZodType<InterruptResult>,

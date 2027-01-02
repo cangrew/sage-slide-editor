@@ -33,6 +33,8 @@ export const layoutCommands = [
   // additive adds the row to the selection (selectMany) instead of replacing it.
   cmd('layers.select', { id: layerId, additive: z.boolean().optional() }),
   cmd('layers.toggleHidden', { id: layerId }),
+  cmd('layout.group'),
+  cmd('layout.ungroup'),
 ] as const;
 
 /** What choosing a draw-to-place kind sends: arm it, or disarm it when it is already armed. */

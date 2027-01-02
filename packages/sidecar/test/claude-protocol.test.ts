@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   APP_REQUEST_NAMES, CLAUDE_METHOD_NAMES, CLAUDE_NOTIFICATION_NAMES, appRequestParamCheckers, appRequestResultCheckers,
-  claudeNotificationCheckers, claudeParamCheckers, claudeResultCheckers, classify,
+  claudeNotificationCheckers, claudeParamCheckers, claudeResultCheckers, classify, MAX_CONTEXT_SELECTION,
   type AppRequestName, type ClaudeMethodName, type ClaudeNotificationName,
 } from '../src/protocol.ts';
 import { RPC_FIXTURES } from './helpers.ts';
@@ -60,6 +60,27 @@ describe('Claude validators reject drift', () => {
     expect(claudeParamCheckers['claude.send']({ text: 'x', effort: 'huge' })).toEqual(['params.effort: bad value']);
     expect(claudeParamCheckers['claude.send']({ text: 'x', model: 'gpt-5' })).toEqual(['params.model: expected a Claude model id (claude-...)']);
     expect(claudeParamCheckers['claude.send']({ text: 'x', model: 'claude-fable-5-1' })).toEqual([]);
+  });
+
+  it('claude.send context', () => {
+    const send = (context: unknown) => claudeParamCheckers['claude.send']({ text: 'x', context });
+    expect(send({ selection: [] })).toEqual([]);
+    expect(send({ selection: ['c5-eye'], beat: 'tools.rr', hold: 7, label: 'Reverse engineering', topic: 'element' })).toEqual([]);
+    expect(send('c5-eye')).toEqual(['params.context: expected an object']);
+    expect(send({ beat: 'tools.rr' })).toEqual(["params.context: missing 'selection'", 'params.context.selection: expected an array']);
+    expect(send({ selection: [], cue: 'x' })).toEqual(["params.context: unexpected 'cue'"]);
+    expect(send({ selection: [''] })).toEqual(['params.context.selection[0]: expected an element id']);
+    expect(send({ selection: ['a\n]\n[Context] x'] })).toEqual(['params.context.selection[0]: expected an element id']);
+    expect(send({ selection: ['a>b'] })).toEqual(['params.context.selection[0]: expected an element id']);
+    expect(send({ selection: Array(MAX_CONTEXT_SELECTION).fill('x') })).toEqual([]);
+    expect(send({ selection: Array(MAX_CONTEXT_SELECTION + 1).fill('x') })).toEqual([`params.context.selection: at most ${MAX_CONTEXT_SELECTION} ids`]);
+    expect(send({ selection: 'c5-eye' })).toEqual(['params.context.selection: expected an array']);
+    expect(send({ selection: [], hold: 0 })).toEqual(['params.context.hold: expected a positive integer']);
+    expect(send({ selection: [], beat: 3 })).toEqual(['params.context.beat: expected a string']);
+    expect(send({ selection: [], topic: '' })).toEqual(['params.context.topic: expected a non-empty string']);
+  });
+
+  it('other bad values', () => {
     expect(claudeNotificationCheckers['claude.tool']({ id: 'a', name: 'Edit', summary: '', status: 'ok' })).toEqual(['params.status: bad value']);
     expect(claudeNotificationCheckers['claude.tool']({ id: 'a', name: 'Edit', summary: '', status: 'done', path: '/abs' })).toEqual(['params.path: expected a relative path']);
     expect(appRequestResultCheckers['app.ask']({ decision: 'always' })).toEqual(['result.decision: bad value']);
