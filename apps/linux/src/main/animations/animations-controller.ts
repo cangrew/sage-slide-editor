@@ -1,7 +1,8 @@
 // The Animation pane's edits (Direct Building B6.2, B6.3): anim.add, anim.remove, anim.move, anim.set
 // and anim.moveToBeat run the app-core edit transforms on the beats' builds, then apply one titled
 // batch through app.editing, so each is one undo step. Adding a library preset copies it into
-// talk.json first, in the same batch. Refused while the film plays or presenting.
+// talk.json first, in the same batch. Refused while the film plays, presenting or while another
+// edit is still queued (its result is not in the spine yet).
 import {
   addStep, moveStep, moveToBeat, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
@@ -31,17 +32,19 @@ export function installAnimationEdits(app: App): void {
     const { builds, ...rest } = change(read(ref));
     return { ...rest, writes: [{ ref, builds }] };
   });
+  // The sidecar rejects a setBuilds with an invalid step in it: only removing one still works.
+  const valid = (change: (builds: Builds) => BeatEdit) => (b: Builds) => change(requireValidSteps(b));
   app.commands
     .on('anim.add', (m) => edit(async (read) => {
       const { ref, type: _t, index, scope, ...step } = m;
       const copy = scope === 'library' && m.preset !== undefined ? await libraryCopy(app, m.preset) : undefined;
       const added = copy ? { ...step, preset: copy.id } : step;
-      const builds = addStep(read(ref), added, index);
+      const builds = addStep(requireValidSteps(read(ref)), added, index);
       return { title: 'Add Animation', presets: copy?.write ? [copy.write] : [], writes: [{ ref, builds }], sel: m.sel };
     }))
     .on('anim.remove', (m) => onBeat(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
-    .on('anim.move', (m) => onBeat(m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
-    .on('anim.set', (m) => onBeat(m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })))
+    .on('anim.move', (m) => onBeat(m.ref, valid((b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) }))))
+    .on('anim.set', (m) => onBeat(m.ref, valid((b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) }))))
     .on('anim.moveToBeat', (m) => edit((read) => {
       if (m.to === m.ref) throw new RefusedError(`The step is already on ${m.ref}.`);
       const from = read(m.ref);
@@ -110,11 +113,18 @@ function serialized(): (task: () => Promise<void>) => Promise<void> {
 
 /** Applies each field of anim.set in turn: preset, start, timing, then params. */
 function setStep(builds: Builds, m: SetCommand): unknown[] {
+  if (m.index >= builds.length) throw new RangeError(`no build step at index ${m.index}`); // even with no fields
   const withPreset = m.preset === undefined ? [...builds] : replacePreset(builds, m.index, m.preset);
   const withStart = m.start === undefined ? withPreset : setStart(withPreset, m.index, m.start);
   const timing = { ...(m.t === undefined ? {} : { t: m.t }), ...(m.dur === undefined ? {} : { dur: m.dur }) };
   const timed = Object.keys(timing).length > 0 ? setTiming(withStart, m.index, timing) : withStart;
   return m.params === undefined ? timed : setParams(timed, m.index, m.params);
+}
+
+function requireValidSteps(builds: Builds): Builds {
+  const isStep = (s: unknown) => !!s && typeof s === 'object' && !Array.isArray(s) && typeof (s as { sel?: unknown }).sel === 'string';
+  if (!builds.every(isStep)) throw new RefusedError('Remove the invalid step first.');
+  return builds;
 }
 
 const stepSel = (builds: Builds, index: number): unknown => (builds[index] as { sel?: unknown } | undefined)?.sel;
@@ -130,6 +140,10 @@ function beatBuilds(app: App, ref: string): Builds {
 function checkEditable(app: App): void {
   if (app.store.state.playback.playing) throw new RefusedError('Pause the film to change animations.');
   if (!app.editing.editable) throw new RefusedError('Animations cannot be changed right now.');
+  // Claude or a terminal rewrote talk.json: builds from the old spine would drop their change.
+  if (app.editing.spineStale) throw new RefusedError('The talk changed; wait for it to reload.');
+  // A queued undo or edit would change the builds this edit is computed from: it would undo it.
+  if (app.store.state.editing.busy) throw new RefusedError('Wait for the last edit to finish.');
 }
 
 /** The status line as this controller uses it: an accepted edit clears only its own refusal. */
@@ -170,7 +184,9 @@ async function editBuilds(app: App, status: RefusalStatus, change: Change): Prom
   // The edit reloads the canvas, maybe before apply resolves: the reload selects the step's element.
   const id = elementId(next.sel);
   if (id) app.editing.selectOnReload(id);
-  if (!(await app.editing.apply(op)) && id) app.editing.selectOnReload(undefined);
+  // Only a successful build reloads the canvas: otherwise cancel, or a later reload selects a stale element.
+  const r = await app.editing.apply(op);
+  if (id && !r?.ok) app.editing.selectOnReload(undefined);
 }
 
 /** The element id of a plain `#id` selector, or undefined for anything else. */
