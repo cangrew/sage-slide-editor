@@ -224,6 +224,7 @@ describe('foldEdits (batch over an overlay host)', () => {
   });
 
   it('passes a plain id and a non-element id', () => {
+    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-eye', style: { top: 100 } } }]))).toBeUndefined();
     const cue = { op: 'setCue', args: { id: 'line>title' } } as unknown as EditParams;
     const noop = (): Edit => ({ patches: [], inverse: [] });
     expect(code(() => fold([cue], noop))).toBeUndefined();
