@@ -19,6 +19,7 @@ export * from './new-talk.ts';
 export * from './onboarding.ts';
 export * from './platform.ts';
 export * from './presenter.ts';
+export * from './preset-editor.ts';
 export * as PresetProtocol from './preset-protocol.ts';
 export * from './process-transport.ts';
 export * from './publish-model.ts';
