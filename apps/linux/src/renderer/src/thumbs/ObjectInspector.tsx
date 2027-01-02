@@ -24,7 +24,7 @@ export function ObjectInspector() {
       </EmptyHint>
     );
   }
-  if (o.svg) return <ShapeInspector o={o} svg={o.svg} />;
+  if (o.svg) return <ShapeInspector key={o.id} o={o} svg={o.svg} />;
   return (
     <div className="insp-stack">
       <div className="insp-object">

@@ -6,7 +6,7 @@ import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
 import { applyPatches } from '../../../packages/core/src/patch.ts';
 import { THEME_TOKENS } from '../src/renderer/src/thumbs/inspector-model.ts';
-import { parseDash, shapePaint, shapePaintOp } from '../src/renderer/src/thumbs/shape-model.ts';
+import { dashChange, parseDash, shapePaint, shapePaintOp, wellPick } from '../src/renderer/src/thumbs/shape-model.ts';
 
 const SCENE = '<svg id="lines"><path id="nl1" d="M 905 500 L 650 420"/><rect id="r1" x="0" y="0" width="9" height="9" fill="#fff"/></svg>';
 
@@ -64,6 +64,24 @@ describe('shape paint', () => {
     expect(parseDash('-1 2')).toBeUndefined();
     expect(shapePaint(svg({ paint: { ...svg().paint, dash: '4px, 2px' } })).dash).toBe('4 2');
     expect(written('nl1', { dash: parseDash('4, 2')!, cap: 'round' })).toContain('stroke-dasharray="4 2" stroke-linecap="round"');
+  });
+
+  it('dash: keeps the digits as typed, refuses a non-finite number, and skips an equal list', () => {
+    expect(parseDash('1.1111111111111111111')).toBe('1.1111111111111111111');
+    expect(parseDash('1'.repeat(400))).toBeUndefined();
+    expect(dashChange('4,2', '4 2')).toBeUndefined();
+    expect(dashChange('4 abc', '4 2')).toBeUndefined();
+    expect(dashChange('6 3', '4 2')).toBe('6 3');
+  });
+
+  it('the last inline declaration wins, as in CSS', () => {
+    expect(shapePaint(svg({ attrs: { style: 'stroke:var(--a1);stroke:var(--a2)' } })).stroke).toBe('var(--a2)');
+  });
+
+  it('the colour well sends black from a token or none, and nothing for the same hex', () => {
+    expect(wellPick('#000000', 'var(--a1)')).toBe('#000000');
+    expect(wellPick('#000000', 'none')).toBe('#000000');
+    expect(wellPick('#ff0000', '#FF0000')).toBeUndefined();
   });
 
   it('an unknown cap reads as butt', () => {

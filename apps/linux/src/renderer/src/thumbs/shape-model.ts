@@ -26,9 +26,9 @@ const FIELDS = Object.keys(ATTR) as (keyof ShapePaint)[];
 
 const isCap = (v: string): v is LineCap => (LINE_CAPS as readonly string[]).includes(v);
 
-/** The value an inline style declares for `prop`, when it is one of the theme tokens. */
+/** The value an inline style declares for `prop` (the last declaration, as in CSS), when it is a theme token. */
 function inlineToken(style: string | undefined, prop: string): string | undefined {
-  const decl = (style ?? '').split(';').map((d) => d.split(':')).find(([k]) => k?.trim().toLowerCase() === prop);
+  const decl = (style ?? '').split(';').map((d) => d.split(':')).findLast(([k]) => k?.trim().toLowerCase() === prop);
   return decl ? tokenOf(decl.slice(1).join(':'))?.value : undefined;
 }
 
@@ -37,8 +37,19 @@ export function parseDash(text: string): string | undefined {
   const t = text.trim();
   if (t === '' || t.toLowerCase() === 'none') return 'none';
   const parts = t.split(/[\s,]+/).map((p) => p.replace(/px$/i, ''));
-  return parts.every((p) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(p)) ? parts.map((p) => String(Number(p))).join(' ') : undefined;
+  const ok = (p: string) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(p) && Number.isFinite(Number(p));
+  return parts.every(ok) ? parts.join(' ') : undefined;
 }
+
+/** The dash a typed list changes the part to: undefined when it is refused or equals `current`. */
+export function dashChange(text: string, current: string): string | undefined {
+  const dash = parseDash(text);
+  return dash === current ? undefined : dash;
+}
+
+/** The colour a well pick sends: undefined when it is the part's own colour (compared with the value, not the well's black placeholder). */
+export const wellPick = (picked: string, value: string): string | undefined =>
+  picked.toLowerCase() === value.toLowerCase() ? undefined : picked;
 
 /** The section's values: a theme token the part's own inline style names wins over the computed colour. */
 export function shapePaint(svg: CanvasSvgInfo): ShapePaint {

@@ -1,10 +1,11 @@
 // The inspector's Object tab for a selected SVG part (C2b): its paint (Fill, Stroke, width,
 // dash and cap), each change one setSvgAttrs edit and one undo.
+import { useReducer } from 'react';
 import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
-import { LINE_CAPS, parseDash, shapePaint, shapePaintOp, type ShapePaint } from './shape-model.ts';
+import { dashChange, LINE_CAPS, shapePaint, shapePaintOp, wellPick, type ShapePaint } from './shape-model.ts';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const CUSTOM = 'custom';
@@ -12,6 +13,8 @@ const CUSTOM = 'custom';
 export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
   const p = shapePaint(svg);
   const set = (change: Partial<ShapePaint>) => applyEdit(shapePaintOp(o.id, change));
+  // Bumped when a typed width or dash is refused, so the field remounts showing the part's value.
+  const [rev, reset] = useReducer((n: number) => n + 1, 0);
   return (
     <div className="insp-stack">
       <div className="insp-object">
@@ -23,12 +26,12 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         <PaintRow label="Stroke" id="stroke" value={p.stroke} onChange={(stroke) => set({ stroke })} />
         <Row label="Width">
           {typeof p.width === 'number'
-            ? <NumberField label="px" value={p.width} id="strokeWidth" onCommit={(width) => { if (width >= 0) set({ width }); }} />
+            ? <NumberField key={rev} label="px" value={p.width} id="strokeWidth" onCommit={(width) => { if (width >= 0) set({ width }); else reset(); }} />
             : <span className="insp-unit">{p.width}</span>}
         </Row>
-        <TextCommitField title="Dash" value={p.dash} id="dash" onCommit={(text) => {
-          const dash = parseDash(text);
-          if (dash !== undefined) set({ dash });
+        <TextCommitField key={rev} title="Dash" value={p.dash} id="dash" onCommit={(text) => {
+          const dash = dashChange(text, p.dash);
+          if (dash !== undefined) set({ dash }); else reset();
         }} />
         <Row label="Cap">
           <span className="insp-segmented" role="radiogroup" aria-label="Line cap">
@@ -52,7 +55,7 @@ function PaintRow({ label, id, value, onChange }: { label: string; id: string; v
   return (
     <Row label={label}>
       <input type="color" title={`${label} colour`} aria-label={`${label} colour`} data-id={`inspector.${id}`}
-        key={value} defaultValue={well} onBlur={(e) => { if (e.target.value !== well) onChange(e.target.value); }} />
+        key={value} defaultValue={well} onBlur={(e) => { const pick = wellPick(e.target.value, value); if (pick) onChange(pick); }} />
       <select aria-label={`${label} paint`} value={choice} onChange={(e) => { if (e.target.value !== CUSTOM) onChange(e.target.value); }}>
         <option value={CUSTOM}>Colour</option>
         <option value="none">None</option>
