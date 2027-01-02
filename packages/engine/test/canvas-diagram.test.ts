@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
-import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { at, drag, handle, hit, msgs, open, sel, style, tmp, useCanvasHarness } from './canvas-harness.ts';
 
 // The synthetic pages are enough here, so the ISSTA talk is not compiled.
 useCanvasHarness({ build: false });
@@ -194,6 +194,65 @@ describe('the drawing scope (C1.3a)', () => {
       return C.scope;
     });
     expect(key).toBe('d1>svg');
+    await p.close();
+  });
+});
+
+describe('an outermost positioned svg moves and resizes as a box (C2.5)', () => {
+  const press = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.click(c.x, c.y); };
+
+  it('posts a move and a resize for #bare under opts.diagram', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await press(p, 1250, 200);
+    expect(sel((await msgs(p)).filter((m) => m.type === 'select').pop())).toMatchObject({ id: 'bare', tag: 'svg', movable: true });
+    await drag(p, await at(p, 1250, 200), 40, 30, true); // Meta: no snapping
+    expect((await msgs(p)).filter((m) => m.type === 'move')).toEqual([{ type: 'move', id: 'bare', left: 1240, top: 180 }]);
+    expect(await style(p, 'bare')).toMatchObject({ left: '1240px', top: '180px' });
+    await drag(p, await handle(p, 'se'), 20, 10, true);
+    expect((await msgs(p)).filter((m) => m.type === 'resize')).toEqual([{ type: 'resize', id: 'bare', left: 1240, top: 180, width: 120, height: 110 }]);
+    await p.close();
+  });
+
+  // Resizing a turned svg waits for D8.8: D8.3 hides the handles on a turned object.
+  it('reports the CSS box of a rotated svg, and moves it by the pointer', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { document.getElementById('bare')!.style.transform = 'rotate(45deg)'; });
+    await press(p, 1250, 200);
+    expect(sel((await msgs(p)).filter((m) => m.type === 'select').pop())).toMatchObject({ id: 'bare', width: 100, height: 100 });
+    await drag(p, await at(p, 1250, 200), 40, 0, true);
+    expect((await msgs(p)).filter((m) => m.type === 'move')).toEqual([{ type: 'move', id: 'bare', left: 1240, top: 150 }]);
+    await p.close();
+  });
+
+  it('divides by the scale of an ancestor: a drag moves the svg with the pointer', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'transform:scale(2);transform-origin:0 0';
+      wrap.innerHTML = '<svg id="sc" viewBox="0 0 10 10" style="position:absolute;left:50px;top:300px;width:50px;height:50px"><rect width="10" height="10" fill="#c33"/></svg>';
+      document.getElementById('bare')!.parentElement!.append(wrap);
+    });
+    await press(p, 150, 650);
+    expect(sel((await msgs(p)).filter((m) => m.type === 'select').pop())).toMatchObject({ id: 'sc', movable: true, width: 50, height: 50 });
+    await drag(p, await at(p, 150, 650), 40, 0, true);
+    expect((await msgs(p)).filter((m) => m.type === 'move')).toEqual([{ type: 'move', id: 'sc', left: 70, top: 300 }]);
+    await drag(p, await handle(p, 'se'), 10, 10, true);
+    expect((await msgs(p)).filter((m) => m.type === 'resize')).toEqual([{ type: 'resize', id: 'sc', left: 70, top: 300, width: 55, height: 55 }]);
+    await p.close();
+  });
+
+  it('is not movable without the option, and the wire layer stays a background', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'));
+    await press(p, 1250, 200);
+    expect(sel((await msgs(p)).filter((m) => m.type === 'select').pop())).toMatchObject({ id: 'bare', movable: false });
+    await drag(p, await at(p, 1250, 200), 40, 30, true);
+    expect((await msgs(p)).some((m) => m.type === 'move')).toBe(false);
+    expect(await style(p, 'bare')).toMatchObject({ left: '1200px', top: '150px' });
+    const q = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    expect(await q.evaluate(() => (window as any).SageCanvas.movable(document.getElementById('s1-x-wires')))).toBe(false);
+    // A drawing part moves by its attributes, never as a box: the select message says not movable.
+    expect(await q.evaluate(() => (window as any).SageCanvas.info('bare>rect').movable)).toBe(false);
+    await q.close();
     await p.close();
   });
 });

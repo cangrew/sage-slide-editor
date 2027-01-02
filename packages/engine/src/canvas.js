@@ -245,9 +245,20 @@
     },
     /** Stage px per CSS px of the element's own coordinates (a scaled ancestor, e.g. a camera). */
     unit(el) {
-      const p = el.offsetParent;
+      const p = el instanceof SVGSVGElement && !el.ownerSVGElement ? this.containingBlock(el) : el.offsetParent;
       if (!p || p === this.stage || !this.stage.contains(p) || !p.offsetWidth) return 1;
       return this.rectOf(p).w / p.offsetWidth || 1;
+    },
+    /**
+     * The HTML box an outermost svg is placed in: the nearest ancestor that is positioned or transformed.
+     * An SVGElement has no offsetParent.
+     */
+    containingBlock(el) {
+      for (let n = el.parentElement; n && n !== this.stage; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.position !== 'static' || cs.transform !== 'none') return n;
+      }
+      return this.stage;
     },
     /** CSS box: left/top as the element's inline-positioning values, width/height in CSS px. */
     box(el) {
@@ -257,8 +268,10 @@
       let left = cs.position === 'static' ? NaN : parseFloat(cs.left), top = cs.position === 'static' ? NaN : parseFloat(cs.top);
       if (!Number.isFinite(left)) left = flow ? 0 : el.offsetLeft ?? 0;
       if (!Number.isFinite(top)) top = flow ? 0 : el.offsetTop ?? 0;
-      const r = this.rectOf(el), u = this.unit(el);
-      const width = el.offsetWidth ?? r.w / u, height = el.offsetHeight ?? r.h / u;
+      // An svg has no offsetWidth; its computed size is in CSS px and ignores transforms.
+      const r = this.rectOf(el), u = this.unit(el), cw = parseFloat(cs.width), ch = parseFloat(cs.height);
+      const width = el.offsetWidth ?? (Number.isFinite(cw) ? cw : r.w / u);
+      const height = el.offsetHeight ?? (Number.isFinite(ch) ? ch : r.h / u);
       return { left, top, width, height };
     },
 
@@ -316,12 +329,18 @@
     },
     /**
      * Any object outside an SVG drawing moves, except inline markup inside a line of text. One
-     * in the page flow moves by a relative offset.
+     * in the page flow moves by a relative offset. Under opts.diagram an outermost positioned
+     * svg moves and resizes as a box.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement) return this.movableSvg(el);
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
+    },
+    /** An outermost svg placed by CSS, under opts.diagram; a full-stage layer stays a background. */
+    movableSvg(el) {
+      if (!this.opts?.diagram || !(el instanceof SVGSVGElement) || el.ownerSVGElement) return false;
+      return getComputedStyle(el).position !== 'static' && !this.isBackground(el);
     },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
