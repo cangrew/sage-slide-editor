@@ -52,6 +52,7 @@ function checkNotification(method: string, params: JSONValue | undefined) {
     case ClaudeNotification.delta: return roundTrip(params, C.deltaParams);
     case ClaudeNotification.tool: return roundTrip(params, C.toolParams);
     case ClaudeNotification.result: return roundTrip(params, C.resultParams);
+    case ClaudeNotification.turn: return roundTrip(params, C.turnParams);
     default: throw new Error(`no typed schema for notification ${method}`);
   }
 }

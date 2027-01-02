@@ -340,7 +340,13 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 | `claude.delta` | `{text}`: Markdown to append to the current assistant message |
 | `claude.tool` | `{id, name, summary, status: 'running'\|'done'\|'error'\|'denied', detail?, path?, beat?}` |
 | `claude.result` | `{cost, totalCost, usage: {inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, contextTokens}, sessionId, durationMs, turns, error?: {kind: 'budget'\|'max_turns'\|'execution'\|'interrupted'\|'process', message}}` |
+| `claude.turn` | `{turn, files, beats, elements: [{id, beat?, made?}], excluded?: [{file, reason: 'mixed'\|'created'\|'tooLarge'\|'binary'\|'external'}], inverse: {patches, digests}}` |
 
+- `claude.turn` reports what one turn wrote in the talk: the talk-relative `files` the
+  `inverse` restores (apply it with `talk.revert`), the `beats` (`chapter.beat`) and `elements`
+  it changed (`made` is the element's `data-made`), and the files left out of the inverse with
+  a reason. Not sent yet: the sidecar starts emitting it with turn recording, and the chat
+  ignores it until the review card handles it.
 - `claude.tool` is sent when a call starts (`running`) and again when it ends, with the same
   `id`. `name` drops the app server prefix (`talk_frame`). `path` is talk-relative, for file
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`

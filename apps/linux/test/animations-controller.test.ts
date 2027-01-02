@@ -447,7 +447,7 @@ describe('animations controller library copy-in and moveToBeat', () => {
   it('renames the copy when a built-in has its id', async () => {
     const { app, editing } = fakeApp(async (m) => m === 'presets.get'
       ? { id: 'fade-in', scope: 'library', doc: { ...swoosh, id: 'fade-in' } } : listed, [fade]);
-    app.store.patch('animations', { catalog: [{ id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null }] });
+    app.store.patch('animations', { catalog: [{ id: 'fade-in', name: 'Fade In', category: 'entrance', scope: 'builtin', description: null, made: null }] });
     await app.commands.dispatch({ ...add, preset: 'fade-in' });
     expect((applied(editing)[0] as { args: { ops: { args: { id?: string } }[] } }).args.ops[0]!.args.id).toBe('fade-in-2');
   });
