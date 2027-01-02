@@ -131,7 +131,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const id = this.state.selection?.id ?? null;
-    this.patch({ textEditing: null, textState: null }); // a reload ends text editing
+    this.patch({ scope: null, textEditing: null, textState: null }); // a reload ends text editing and the drawing
     const obj = await bridge.enable(src, id);
     if (id !== null && !this.suspended) this.patch({ selection: obj });
   }
@@ -145,8 +145,8 @@ export class EditingController implements CanvasListener, TalkHooks {
     const s = this.state;
     switch (msg.type) {
       case 'select': {
-        const obj = msg.object ?? null;
-        this.patch(obj?.id !== s.textEditing ? { selection: obj, textEditing: null, textState: null } : { selection: obj });
+        const obj = msg.object ?? null, scope = msg.scope ?? null;
+        this.patch(obj?.id !== s.textEditing ? { selection: obj, scope, textEditing: null, textState: null } : { selection: obj, scope });
         return;
       }
       case 'rect':
@@ -304,6 +304,18 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.patch({ selection: await this.bridge.select(id, true) });
   }
 
+  /** Edit > Enter Drawing: the canvas posts the select (with its scope) when it enters. */
+  async enterDrawing(): Promise<void> {
+    if (this.editable && this.state.textEditing === null) await this.bridge?.enterDrawing();
+  }
+
+  /** Edit > Leave Drawing: a selection outside the drawing gets no select message, so clear here too. */
+  async leaveDrawing(): Promise<void> {
+    if (!this.editable || this.state.scope === null || !this.bridge) return;
+    await this.bridge.leaveDrawing();
+    this.patch({ scope: null });
+  }
+
   // --- presenting --------------------------------------------------------------------
 
   /** Presenting never shows the overlay: save text being edited, then take it away. */
@@ -314,7 +326,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     // Presenting may have ended while the text was being saved: then the overlay stays.
     if (generation !== this.suspendGeneration || !this.suspended) return;
     this.bridge?.disable();
-    this.patch({ selection: null, textEditing: null, textState: null });
+    this.patch({ selection: null, scope: null, textEditing: null, textState: null });
   }
 
   /** Presenting ended: the overlay comes back. */

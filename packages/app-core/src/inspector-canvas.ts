@@ -115,7 +115,8 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
 export type CanvasMessage =
-  | { type: 'select'; object?: CanvasObject }
+  /** `scope` (opts.diagram only): the entered drawing's key, or null outside any drawing. */
+  | { type: 'select'; object?: CanvasObject; scope?: string | null }
   /** `position` is "relative" when the object sat in the page flow. */
   | { type: 'move'; id: string; left: number; top: number; position?: string }
   | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
@@ -194,9 +195,11 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
   const withPosition = position === undefined ? {} : { position };
   switch (type) {
     case 'select': {
-      if (id === undefined) return { type: 'select' };
+      const scope = body.scope === null ? null : text(body.scope);
+      const withScope = scope === undefined ? {} : { scope };
+      if (id === undefined) return { type: 'select', ...withScope };
       const object = parseObject(body);
-      return object ? { type: 'select', object } : undefined;
+      return object ? { type: 'select', object, ...withScope } : undefined;
     }
     case 'move': {
       const left = finite(body.left), top = finite(body.top);

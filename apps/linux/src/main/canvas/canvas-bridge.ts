@@ -46,6 +46,16 @@ export class CanvasBridge {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.key(name, { shift }));', { name, shift })) === true;
   }
 
+  /** Enters the selected drawing (or descends into the selected g) at its first part; true when it did. */
+  async enterDrawing(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.opts.diagram && SageCanvas.descend());')) === true;
+  }
+
+  /** Leaves the entered drawing, selecting it when a part of it was selected. */
+  async leaveDrawing(): Promise<void> {
+    await this.safe('if (window.SageCanvas && SageCanvas.on) SageCanvas.leaveDiagram(); return null;');
+  }
+
   /** 'inline' (applied to the selected range), 'element' (posted as a style message) or null. */
   async format(f: CanvasFormat): Promise<string | null> {
     const r = await this.safe('return window.SageCanvas && SageCanvas.on ? SageCanvas.format(cmd, value) : null;',

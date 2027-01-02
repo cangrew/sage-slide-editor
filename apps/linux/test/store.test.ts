@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Store } from '../src/main/state/store.ts';
+import { initialState, type AppState } from '../src/shared/state.ts';
+import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 
 describe('Store', () => {
   it('replaces state immutably and coalesces notifications into one per microtask', async () => {
@@ -36,5 +38,48 @@ describe('Store', () => {
     s.set('n', 3);
     s.flush();
     expect(seen).toEqual([2]);
+  });
+});
+
+describe('the drawing scope in the editing state', () => {
+  function editing() {
+    const store = new Store<AppState>(initialState);
+    const opts = {
+      store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} },
+      script: () => undefined, nativeUndo: () => {},
+    } as unknown as EditingOptions;
+    return { store, ctl: new EditingController(opts) };
+  }
+  const part = { id: 'dia>svg>rect', tag: 'rect', left: 0, top: 0, width: 4, height: 2, fontSize: 16, movable: false, editable: false };
+
+  it('starts with no drawing entered', () => {
+    expect(initialState.editing.scope).toBeNull();
+  });
+
+  it('stores the scope each select reports, and null when a select has none', () => {
+    // Arrange
+    const { store, ctl } = editing();
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...part, scope: 'dia>svg' });
+    const inside = store.state.editing;
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', id: null, scope: null });
+    const left = store.state.editing;
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...part, scope: 'dia>svg' });
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...part, id: 'a' });
+    // Assert
+    expect(inside.scope).toBe('dia>svg');
+    expect(inside.selection?.id).toBe('dia>svg>rect');
+    expect(left.scope).toBeNull();
+    expect(store.state.editing.scope).toBeNull();
+  });
+
+  it('a reset clears the scope', () => {
+    // Arrange
+    const { store, ctl } = editing();
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...part, scope: 'dia>svg' });
+    // Act
+    ctl.reset();
+    // Assert
+    expect(store.state.editing.scope).toBeNull();
   });
 });

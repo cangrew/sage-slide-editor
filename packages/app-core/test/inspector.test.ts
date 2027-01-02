@@ -137,6 +137,8 @@ describe('canvas messages', () => {
     const select = { kind: 'canvas', type: 'select', id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null };
     expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100 }) });
     expect(parseCanvasMessage({ type: 'select', id: null })).toStrictEqual({ type: 'select' });
+    expect(parseCanvasMessage({ type: 'select', id: null, scope: null })).toStrictEqual({ type: 'select', scope: null }); // leaving a drawing
+    expect(parseCanvasMessage({ type: 'select', id: null, scope: 7 })).toStrictEqual({ type: 'select' });
     expect(parseCanvasMessage({ ...select, tag: undefined })).toBeUndefined();
     const withSrc = parseCanvasMessage({ ...select, html: 'Hi', src: 'a.png' });
     expect(withSrc).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, html: 'Hi', src: 'a.png' }) });
@@ -191,9 +193,9 @@ describe('canvas messages', () => {
       truncated: false, axisAligned: true, textEditable: false, connector: null,
     };
     const base = canvasObject({ id: 'dia>svg>g>rect', tag: 'rect', width: 160, height: 80, movable: false });
-    expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: base });
-    expect(parseCanvasMessage({ ...select, svg })).toStrictEqual({ type: 'select', object: { ...base, svg } });
-    expect(parseCanvasMessage({ ...select, svg: null })).toStrictEqual({ type: 'select', object: base });
+    expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: base, scope: 'dia>svg' });
+    expect(parseCanvasMessage({ ...select, svg })).toStrictEqual({ type: 'select', object: { ...base, svg }, scope: 'dia>svg' });
+    expect(parseCanvasMessage({ ...select, svg: null })).toStrictEqual({ type: 'select', object: base, scope: 'dia>svg' });
     const manyAttrs = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`data-a${i}`, 'x']));
     for (const bad of [
       { ...svg, attrs: manyAttrs },
@@ -208,10 +210,10 @@ describe('canvas messages', () => {
       { ...svg, attrs: ['x'] },
       'rect',
     ]) {
-      expect(parseCanvasMessage({ ...select, svg: bad })).toStrictEqual({ type: 'select', object: base });
+      expect(parseCanvasMessage({ ...select, svg: bad })).toStrictEqual({ type: 'select', object: base, scope: 'dia>svg' });
     }
     const percent = { ...svg, paint: { ...svg.paint, strokeWidth: '10%' } };
-    expect(parseCanvasMessage({ ...select, svg: percent })).toStrictEqual({ type: 'select', object: { ...base, svg: percent } });
+    expect(parseCanvasMessage({ ...select, svg: percent })).toStrictEqual({ type: 'select', object: { ...base, svg: percent }, scope: 'dia>svg' });
     const full = parseCanvasMessage({ ...select, svg: { ...svg, attrs: Object.fromEntries(Object.entries(manyAttrs).slice(0, 32)) } });
     expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
   });
