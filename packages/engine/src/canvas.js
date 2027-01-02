@@ -89,7 +89,7 @@
 // W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
 // disarms, so one arming places one element. setTool('arrow') draws an endpoint drag instead: the
 // press is the tail and the release the head, each snapped to target edges and centres, Shift keeps
-// the angle on ANGLE_STEP degree steps and the HUD shows length and angle. endpointDrag(e, done) is
+// the angle on LINE_ANGLE_STEP (15) degree steps and the HUD shows length and angle. endpointDrag(e, done) is
 // the reusable drag (C5.8 connectors).
 (function () {
   'use strict';
@@ -103,7 +103,7 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', ...LINE_KINDS]);
-  const ANGLE_STEP = 15; // degrees: Shift steps of a drawn line (A12.5 endpoints, D8.4 rotate)
+  const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -1136,9 +1136,9 @@
       this.drag = { ...d, done, b: d.a };
     },
 
-    /** Head b turned about tail a to the nearest ANGLE_STEP degree step, keeping its length. */
+    /** Head b turned about tail a to the nearest LINE_ANGLE_STEP degree step, keeping its length. */
     stepHead(a, b) {
-      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (ANGLE_STEP * Math.PI) / 180;
+      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (LINE_ANGLE_STEP * Math.PI) / 180;
       const t = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
       return { x: a.x + len * Math.cos(t), y: a.y + len * Math.sin(t), gx: null, gy: null };
     },
