@@ -19,8 +19,10 @@ export interface MotionLock {
   ask: { timing: MotionAsk | null; opacity: MotionAsk | null };
 }
 
-/** The JS calls that bring in or take out what they name (core's in, show, words, out and hide). */
-const JS_ENTRANCE_EXIT: ReadonlySet<string> = new Set(['in', 'show', 'words', 'out', 'hide']);
+/** The JS calls that bring in what they name (core's in, show and words), and those that take it out. */
+export const JS_ENTRANCES: ReadonlySet<string> = new Set(['in', 'show', 'words']);
+export const JS_EXITS: ReadonlySet<string> = new Set(['out', 'hide']);
+const JS_ENTRANCE_EXIT: ReadonlySet<string> = new Set([...JS_ENTRANCES, ...JS_EXITS]);
 /** claude.askAbout's cap on a cue's method and selector. */
 const ASK_TEXT_MAX = 512;
 
@@ -30,10 +32,13 @@ const ASK_TEXT_MAX = 512;
  * alone, as a dim does, since a row does not say whether an anim brings its element in.
  */
 export const isJsEntranceExit = (c: Cue): boolean =>
-  JS_ENTRANCE_EXIT.has(c.method.replace(/^T\./, '')) || (c.lock === 'helper' && c.opacity);
+  JS_ENTRANCE_EXIT.has(jsKind(c)) || (c.lock === 'helper' && c.opacity);
+
+/** The row's core method with the absolute 'T.' prefix dropped (T.in is an in). */
+export const jsKind = (c: Cue): string => c.method.replace(/^T\./, '');
 
 /** The ask names the element itself: a row's selector may list a whole group, past the schema's cap. */
-function askAboutCue(id: string, c: Cue): MotionAsk {
+export function askAboutCue(id: string, c: Cue): MotionAsk {
   const at = c.loc ? { file: c.loc.file, line: c.loc.line } : c.file ? { file: c.file } : {};
   const reason = c.lock ? { reason: c.lock } : {};
   const cue = { beat: c.beat, method: c.method.slice(0, ASK_TEXT_MAX), sel: `#${id}`, ...reason, ...at };

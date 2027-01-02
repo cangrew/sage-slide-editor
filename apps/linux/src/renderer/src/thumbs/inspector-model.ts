@@ -7,7 +7,7 @@ import type { Hold } from '@sage/app-core/talk-folder';
 import type { CanvasPaint } from '@sage/app-core/inspector-canvas';
 import type { ElementBuild } from '@sage/app-core/build-protocol';
 import { styleTitle, type EditOp } from '@sage/app-core/edit-protocol';
-import { isJsEntranceExit, jsRowsFor, lockFor } from '../../../shared/motion-lock.ts';
+import { isJsEntranceExit, JS_ENTRANCES, JS_EXITS, jsKind, jsRowsFor, lockFor } from '../../../shared/motion-lock.ts';
 import type { MotionState } from '../../../shared/state/motion.ts';
 
 export interface CurrentBeat {
@@ -285,30 +285,29 @@ export function timingLockHint(animations: { loading: boolean; status: string | 
 }
 
 // The motion lock lives in shared code, so main refuses build.timing on the same answer.
-export { lockFor, type MotionAsk, type MotionLock } from '../../../shared/motion-lock.ts';
-
-/** The JS calls that bring in what they name, and those that take it out (relative or absolute 'T.'). */
-const JS_ENTRANCES: ReadonlySet<string> = new Set(['in', 'show', 'words']);
-const JS_EXITS: ReadonlySet<string> = new Set(['out', 'hide']);
+export { askAboutCue, lockFor, type MotionAsk, type MotionLock } from '../../../shared/motion-lock.ts';
 
 /** The element's JS entrance and exit as Timing shows them (E5.6). */
 export interface JsTiming {
-  /** The first literal JS entrance and exit, edited inline through CueRow. */
+  /** The first literal JS entrance and exit naming only this element, edited inline through CueRow. */
   appears: Cue | null;
   leaves: Cue | null;
-  /** Another JS row brings the element in or out (a helper, loop or other locked call): A9.5's lock stays. */
+  /** Another JS row brings the element in or out (a helper, loop, shared or other locked call): A9.5's lock stays. */
   locked: boolean;
+  /** The first such row, which Ask Claude names; null when none (or the rows are unknown). */
+  lockedRow: Cue | null;
 }
 
 /** Which of element `id`'s JS entrance and exit rows Timing edits inline, and whether one stays locked. */
 export function jsTiming(id: string, motion: Pick<MotionState, 'cues' | 'loaded' | 'error'>): JsTiming {
   const lock = lockFor(id, motion);
-  if (lock.unknown || !lock.timing) return { appears: null, leaves: null, locked: lock.unknown };
+  if (lock.unknown || !lock.timing) return { appears: null, leaves: null, locked: lock.unknown, lockedRow: null };
   const rows = jsRowsFor(id, motion.cues);
+  // A group selector is not edited from one element's Timing: the edit would change every element it names.
   const literal = (kinds: ReadonlySet<string>) =>
-    rows.find((c) => kinds.has(c.method.replace(/^T\./, '')) && c.lock === null && c.key !== undefined) ?? null;
+    rows.find((c) => kinds.has(jsKind(c)) && c.lock === null && c.key !== undefined && c.sel === `#${id}`) ?? null;
   const appears = literal(JS_ENTRANCES);
   const leaves = literal(JS_EXITS);
-  const locked = rows.some((c) => isJsEntranceExit(c) && c !== appears && c !== leaves);
-  return { appears, leaves, locked };
+  const lockedRow = rows.find((c) => isJsEntranceExit(c) && c !== appears && c !== leaves) ?? null;
+  return { appears, leaves, locked: lockedRow !== null, lockedRow };
 }

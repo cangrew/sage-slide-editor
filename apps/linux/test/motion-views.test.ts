@@ -130,14 +130,20 @@ describe('TimingSection JS rows', () => {
     return elements(TimingSection({ id }));
   };
 
+  const hints = (tree: ReactElement<Props>[]) => tree.filter((e) => e.type === MotionLockHint).map((e) => e.props.what);
+  const askOf = (tree: ReactElement<Props>[]) => {
+    (tree.find((e) => e.type === MotionLockHint)!.props.ask as () => void)();
+    return sent.at(-1) as { cue: { method: string } };
+  };
+
   it('#c5-eye has an editable entrance', () => {
     // Act
     const js = jsTiming('c5-eye', motion);
-    const rows = section('c5-eye').filter((e) => e.type === CueRow);
+    const tree = section('c5-eye');
     // Assert
-    expect(js).toStrictEqual({ appears: eye, leaves: null, locked: false });
-    expect(rows.map((e) => e.props.cue)).toStrictEqual([eye]);
-    expect(section('c5-eye').some((e) => e.type === MotionLockHint)).toBe(false);
+    expect(js).toStrictEqual({ appears: eye, leaves: null, locked: false, lockedRow: null });
+    expect(tree.filter((e) => e.type === CueRow).map((e) => e.props.cue)).toStrictEqual([eye]);
+    expect(hints(tree)).toStrictEqual(['when it leaves']);
   });
 
   it('a B.lib.tools.tool element stays locked', () => {
@@ -145,15 +151,34 @@ describe('TimingSection JS rows', () => {
     const js = jsTiming('tc-rr', motion);
     const tree = section('tc-rr');
     // Assert
-    expect(js).toStrictEqual({ appears: null, leaves: null, locked: true });
+    expect(js).toStrictEqual({ appears: null, leaves: null, locked: true, lockedRow: helper });
     expect(tree.some((e) => e.type === CueRow)).toBe(false);
-    expect(tree.some((e) => e.type === MotionLockHint)).toBe(true);
+    expect(hints(tree)).toStrictEqual(['when it appears and leaves']);
+    expect(askOf(tree).cue.method).toBe('B.lib.tools.tool');
   });
 
-  it('edits a literal JS exit in place of the build exit', () => {
+  it('keeps a group exit locked, since an edit would change every element it names', () => {
     // Act
-    const rows = section('c4-eye').filter((e) => e.type === CueRow);
+    const tree = section('mp');
     // Assert
-    expect(rows.map((e) => e.props.cue)).toStrictEqual([out]);
+    expect(out.sel).toContain('#mp,');
+    expect(tree.some((e) => e.type === CueRow)).toBe(false);
+    expect(jsTiming('mp', motion).lockedRow).toBe(out);
+    expect(askOf(tree).cue.method).toBe('out');
+  });
+
+  it('edits a literal JS exit and asks about the locked helper, not the literal row', () => {
+    // Arrange
+    const own = { sel: '#x', targets: ['#x'] };
+    const exit = { ...eye, ...own, method: 'out' };
+    const rig = cues.find((c) => c.method === 'B.lib.device.rigShow')!;
+    const local = { ...motion, cues: [{ ...eye, ...own }, exit, { ...rig, targets: ['#x'] }] };
+    appState.current = { ...(appState.current as object), motion: local };
+    // Act
+    const tree = elements(TimingSection({ id: 'x' }));
+    // Assert
+    expect(tree.filter((e) => e.type === CueRow).map((e) => e.props.cue)).toStrictEqual(local.cues.slice(0, 2));
+    expect(hints(tree)).toStrictEqual(['its other JS entrance or exit']);
+    expect(askOf(tree).cue.method).toBe('B.lib.device.rigShow');
   });
 });
