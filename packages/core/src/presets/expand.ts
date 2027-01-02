@@ -3,7 +3,7 @@
 // Param problems fall back to defaults; any evaluation or safe-CSS failure rejects the preset.
 import { evaluate, substitute, isCssColour, PresetError, type Scope, type ScopeValue } from './expr.ts';
 import { samplePath, type PathKeyframe, type PathSource } from './path.ts';
-import { cssProblem, isPathParam, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
+import { CALL_FNS, cssProblem, isPathParam, MAX_EXPR, MAX_SECONDS, type Preset, type PresetCall, type PresetParam } from './schema.ts';
 
 /** Keyframe properties applied relative to the element's static value (A3.8, A3.9, B7.1). */
 export const RELATIVE_PROPS = ['opacity', 'rotate', 'scale'] as const;
@@ -11,7 +11,8 @@ export type RelativeProp = (typeof RELATIVE_PROPS)[number];
 export type LoweredKeyframe = Readonly<Record<string, number | string>>;
 
 /** Every fn the runtime dispatches. Presets lower to anim, draw and type; A3.6 effect steps add the rest. */
-export type LoweredFn = PresetCall['fn'] | 'in' | 'out' | 'show' | 'hide' | 'set';
+export const LOWERED_FNS = [...CALL_FNS, 'in', 'out', 'show', 'hide', 'set'] as const;
+export type LoweredFn = (typeof LOWERED_FNS)[number];
 
 export interface LoweredCall {
   fn: LoweredFn;
@@ -24,6 +25,8 @@ export interface LoweredCall {
   kind: Preset['category'];
   /** opacity is scaled by the inline opacity, rotate adds to it, scale multiplies it. */
   rel: RelativeProp[];
+  /** Effect options (x, y, scale, blur) an effect step passes to B.in or B.out. */
+  opts?: Readonly<Record<string, unknown>>;
 }
 
 export interface ExpandOptions { params?: Readonly<Record<string, unknown>>; dur?: number }

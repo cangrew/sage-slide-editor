@@ -83,6 +83,54 @@ describe('SpineSnapshot', () => {
     expect(s.chapters[1]!.beats[0]).toStrictEqual({ id: 'z', label: 'Z' });
   });
 
+  it('parses beat builds and the top-level presets map', () => {
+    const fade = { sel: '#d4c', effect: 'in', t: 0, dur: 0.4, preset: 'fade' };
+    const s = spine(`{"presets":{"fade":{"keyframes":[]},"pop":3},"chapters":[{"id":"tools","beats":[
+      {"id":"d4c","label":"D","builds":${JSON.stringify([fade])}},{"id":"none","label":"N","builds":[]}]}]}`);
+    expect(s.locate('tools.d4c')?.beat.builds).toStrictEqual([fade]);
+    expect(s.locate('tools.none')?.beat.builds).toStrictEqual([]);
+    expect({ ...s.presets }).toStrictEqual({ fade: { keyframes: [] }, pop: 3 });
+  });
+
+  it('keeps every step loose and verbatim, at its talk.json index', () => {
+    const bad = { effect: 'spin', t: 'soon', extra: [1] };
+    const step = { sel: '#a', effect: 'in', t: 0 };
+    const s = spine(`{"presets":[1],"chapters":[{"id":"a","beats":[
+      {"id":"x","label":"X","builds":${JSON.stringify([bad, 7, null, ['no']])}},
+      {"id":"z","label":"Z","builds":${JSON.stringify(['todo: fade', step])}}]}]}`);
+    expect(s.locate('a.x')?.beat.builds).toStrictEqual([bad, 7, null, ['no']]);
+    expect(s.locate('a.z')?.beat.builds?.[1]).toStrictEqual(step);
+    expect({ ...s.presets }).toStrictEqual({});
+  });
+
+  it('keeps a builds member that is not an array apart, so writers do not clobber it', () => {
+    const s = spine(`{"chapters":[{"id":"a","beats":[
+      {"id":"y","label":"Y","builds":"nope"},{"id":"o","label":"O","builds":{"sel":"#a"}}]}]}`);
+    expect(s.locate('a.y')?.beat).toStrictEqual({ id: 'y', label: 'Y', malformedBuilds: 'nope' });
+    expect(s.locate('a.o')?.beat).toStrictEqual({ id: 'o', label: 'O', malformedBuilds: { sel: '#a' } });
+  });
+
+  it('does not read inherited keys as presets', () => {
+    const s = spine('{"presets":{"fade":{}},"chapters":[]}');
+    expect(Object.hasOwn(s.presets, 'fade')).toBe(true);
+    expect('constructor' in s.presets).toBe(false);
+    expect(s.presets['toString']).toBeUndefined();
+    expect('toString' in new SpineSnapshot([]).presets).toBe(false);
+  });
+
+  it('parses old snapshots without builds or presets', () => {
+    const s = spine();
+    expect({ ...s.presets }).toStrictEqual({});
+    expect(s.locate('line.title')?.beat).toStrictEqual({ id: 'title', label: 'Title', notes: 'Hi.', hold: 5 });
+    expect({ ...new SpineSnapshot(s.chapters).presets }).toStrictEqual({});
+  });
+
+  it('reports a beat whose builds changed', () => {
+    const before = spine('{"chapters":[{"id":"a","beats":[{"id":"x","label":"X","builds":[{"sel":"#p","effect":"in","t":0}]}]}]}');
+    const after = spine('{"chapters":[{"id":"a","beats":[{"id":"x","label":"X","builds":[{"sel":"#p","effect":"in","t":1}]}]}]}');
+    expect(SpineSnapshot.changedBeats(before, after)).toStrictEqual(new Set(['a.x']));
+  });
+
   it('rejects malformed spines', () => {
     expect(() => spine('{"chapters":[{"label":"no id"}]}')).toThrow();
     expect(() => spine('not json')).toThrow();
@@ -131,6 +179,19 @@ describe('canvas messages', () => {
     expect(describeCanvasObject('g1>div.t')).toBe('div.t in #g1');
     expect(describeCanvasObject('c4>p.sub:1')).toBe('p.sub in #c4');
     expect(describeCanvasObject('g1>div.mini>div.ico')).toBe('div.ico in #g1');
+  });
+
+  it('accepts a motion path of at most 64 finite points within four stage sizes', () => {
+    const msg = { type: 'path', id: 'a', ref: 'c.b', index: 1, points: [[0, 0], [300, -120]] };
+    expect(parseCanvasMessage(msg)).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toBeUndefined(); // the animations controller writes it
+    const line = (n: number) => Array.from({ length: n }, (_, i) => [i, 0]);
+    expect(parseCanvasMessage({ ...msg, points: line(64) })).toBeDefined();
+    for (const points of [line(65), [[0, 0], [NaN, 1]], [[0, 0], [Infinity, 1]], [[0, 0]], [[0, 0], [1]], [[0, 0], [7681, 0]], [[0, 0], [0, -4321]], 'M 0 0']) {
+      expect(parseCanvasMessage({ ...msg, points })).toBeUndefined();
+    }
+    expect(parseCanvasMessage({ ...msg, index: -1 })).toBeUndefined();
+    expect(parseCanvasMessage({ ...msg, ref: undefined })).toBeUndefined();
   });
 
   it('parses select, move, resize, text and rebind', () => {

@@ -53,9 +53,13 @@ export class CanvasBridge {
     return typeof r === 'string' ? r : null;
   }
 
-  /** Draws a path preset's route from #id's centre (points relative to the first); false when refused. */
-  async showPath(id: string, points: readonly (readonly [number, number])[], closed = false): Promise<boolean> {
-    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.showPath(id, points, { closed }));', { id, points, closed })) === true;
+  /**
+   * Draws a path preset's route from #id's centre (points relative to the first); false when refused.
+   * Its edits post path messages for step index of beat ref.
+   */
+  async showPath(id: string, points: readonly (readonly [number, number])[], step: { ref: string; index: number; closed?: boolean }): Promise<boolean> {
+    const opts = { closed: step.closed === true, ref: step.ref, index: step.index };
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.showPath(id, points, opts));', { id, points, opts })) === true;
   }
 
   hidePath(): void {
