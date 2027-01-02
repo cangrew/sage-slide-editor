@@ -20,6 +20,7 @@ import { Session } from './session.ts';
 import { checkSetup, installBrowser } from './setup.ts';
 import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './protocol.ts';
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
+import { PresetLibrary } from './presets/library.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
 
 const VERSION = '0.0.0';
@@ -107,6 +108,9 @@ themeMethod('fonts.search', (p) => themer.searchFonts(p));
 themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
 
+// Preset reads for the Claude pane (built-in, the open talk's presets member, the library).
+const presets = new PresetLibrary();
+
 // --- Claude bridge (Phase 4) ---------------------------------------------------------------
 // One bridge per open talk, created on the first claude.* call and closed with the talk.
 let bridge: ClaudeBridge | null = null;
@@ -126,6 +130,7 @@ function claudeBridge(): ClaudeBridge {
     build: () => session.build(),
     edit: (p) => session.edit(p, 'claude'),
     themer,
+    presets,
     expectWrite: (rel, content, author) => session.expectWrite(rel, content, author),
     notify: (m, p) => peer.notify(m, p),
     request: (m, p, timeoutMs) => peer.request(m, p, timeoutMs),

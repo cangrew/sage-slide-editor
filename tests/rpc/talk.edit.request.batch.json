@@ -1,0 +1,38 @@
+{
+  "jsonrpc": "2.0",
+  "id": 61,
+  "method": "talk.edit",
+  "params": {
+    "op": "batch",
+    "args": {
+      "title": "Move and Hold",
+      "ops": [
+        {
+          "op": "setStyle",
+          "args": {
+            "id": "bugchip",
+            "style": {
+              "left": 900
+            }
+          }
+        },
+        {
+          "op": "setStyle",
+          "args": {
+            "id": "tin",
+            "style": {
+              "top": 40
+            }
+          }
+        },
+        {
+          "op": "setHold",
+          "args": {
+            "ref": "line.title",
+            "hold": 5.5
+          }
+        }
+      ]
+    }
+  }
+}
