@@ -52,10 +52,55 @@ function wsStart(text: string, at: number): number {
 /** The member's position in children, own keys only (a prototype key is not a position). */
 function positionOf(children: GroupOptions['children'], id: string): { left: number; top: number } {
   const pos = Object.hasOwn(children, id) ? children[id] : undefined;
-  if (!pos || typeof pos.left !== 'number' || typeof pos.top !== 'number') {
+  if (!pos || !Number.isFinite(pos.left) || !Number.isFinite(pos.top)) {
     throw new EditError('bad-children', `no position for #${id} in children`);
   }
   return pos;
+}
+
+const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+const MADE: ReadonlySet<unknown> = new Set([undefined, 'app', 'claude']);
+
+/** Refuse ids, children or made of the wrong shape (RPC params arrive as untrusted JSON). */
+function checkShapes(opts: GroupOptions): void {
+  if (!Array.isArray(opts.ids)) throw new EditError('bad-ids', 'ids must be an array of member ids');
+  const kids: unknown = opts.children;
+  if (typeof kids !== 'object' || kids === null || Array.isArray(kids)) {
+    throw new EditError('bad-children', 'children must be a map from member id to position');
+  }
+  if (!MADE.has(opts.made)) throw new EditError('bad-made', `made must be app or claude, not ${JSON.stringify(opts.made)}`);
+}
+
+/** Refuse a malformed or taken wrapper id, a non-finite box, or a children key that is not a member. */
+function checkOptions(els: readonly SceneElement[], opts: GroupOptions, taken: ReadonlySet<string>): void {
+  checkShapes(opts);
+  if (!ID_RE.test(opts.id)) throw new EditError('bad-id', `bad wrapper id "${opts.id}"`);
+  if (taken.has(opts.id) || els.some((e) => e.id === opts.id)) throw new EditError('id-taken', `#${opts.id} is already in use`);
+  const { left, top, width, height } = opts.box;
+  if (![left, top, width, height].every(Number.isFinite) || width < 0 || height < 0) {
+    throw new EditError('bad-box', 'the wrapper box needs finite numbers and a non-negative size');
+  }
+  const extra = Object.keys(opts.children).filter((k) => !opts.ids.includes(k));
+  if (extra.length) throw new EditError('bad-children', `children names non-members ${extra.map((k) => `#${k}`).join(', ')}`);
+}
+
+/** Indices of the element's ancestors, nearest first. */
+function ancestors(els: readonly SceneElement[], i: number): number[] {
+  const out: number[] = [];
+  for (let p = els[i]!.parent; p >= 0; p = els[p]!.parent) out.push(p);
+  return out;
+}
+
+/** Refuse nested members, members inside an svg, and members that do not share one parent. */
+function checkMembers(els: readonly SceneElement[], members: readonly { id: string; el: SceneElement }[]): void {
+  const idx = members.map(({ el }) => els.indexOf(el)), set = new Set(idx);
+  members.forEach(({ id }, k) => {
+    const up = ancestors(els, idx[k]!);
+    if (up.some((a) => set.has(a))) throw new EditError('nested-member', `#${id} is inside another member`);
+    if (up.some((a) => els[a]!.tag === 'svg')) throw new EditError('in-svg', `#${id} is inside an svg`);
+  });
+  if (new Set(members.map(({ el }) => el.parent)).size > 1) throw new EditError('not-siblings', 'the members do not share one parent');
 }
 
 /**
@@ -75,17 +120,18 @@ function checkReparse(text: string, edit: Edit, opts: GroupOptions, parentStart:
 
 /**
  * Wrap the members in `<div id class="x-group" data-made style>`. `taken` holds the ids
- * already in use (checked with the other refusals).
+ * already in use elsewhere in the talk; the scene's own ids are checked too.
  */
 export function groupElements(scene: SourceFile, opts: GroupOptions, taken: ReadonlySet<string>): Edit {
-  void taken;
   const text = scene.text, els = sceneElements(text);
+  checkOptions(els, opts, taken);
   if (new Set(opts.ids).size !== opts.ids.length) throw new EditError('duplicate-member', 'a member id is repeated in ids');
   const members = opts.ids
     .map((id) => ({ id, el: memberOf(els, scene, id) }))
     .sort((a, b) => a.el.loc.startOffset - b.el.loc.startOffset);
   const last = members[members.length - 1];
   if (!last) throw new EditError('no-members', 'groupElements needs at least one member');
+  checkMembers(els, members);
   const indent = indentAt(text, last.el.loc.startOffset), eol = text.includes('\r\n') ? '\r\n' : '\n';
   const inner = members.map(({ id, el }) => `${eol}${indent}  ${rebased(scene, el, id, positionOf(opts.children, id))}`);
   const { left, top, width, height } = opts.box;

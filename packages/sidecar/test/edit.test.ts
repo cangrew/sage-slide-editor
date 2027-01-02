@@ -4,11 +4,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyInverse, sha256 } from '../src/edit.ts';
+import { loadTalk, sceneElements } from '@sage/core';
+import { applyInverse, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
-import { eventually, quiet, tempTalk } from './helpers.ts';
+import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
 
 const SOURCES = (root: string) => {
   const out: Record<string, string> = {};
@@ -22,6 +23,8 @@ const SOURCES = (root: string) => {
   walk(root);
   return out;
 };
+
+const GROUP_BOX = { left: 120, top: 110, width: 960, height: 300 };
 
 describe('talk.edit on a temp copy', () => {
   let t: ReturnType<typeof tempTalk>;
@@ -65,6 +68,12 @@ describe('talk.edit on a temp copy', () => {
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
     { name: 'setChapter', p: { op: 'setChapter', args: { chapter: 'line', props: { label: 'The line (renamed)', dark: true } } },
       check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },
+    { name: 'groupElements', p: { op: 'groupElements', args: { ids: ['c1-eye', 'c1-ui'], id: 'c1-pair', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 }, 'c1-ui': { left: 0, top: 126 } } } },
+      check: (_r, root) => {
+        const text = fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8');
+        expect(text).toContain('<div id="c1-pair" class="x-group" data-made="app" style="position:absolute;left:120px;top:110px;width:960px;height:300px">');
+        expect(text).toContain('id="c1-ui" style="position:absolute;left:0px;top:126px;width:960px"');
+      } },
   ];
 
   it.each(cases)('$name: writes as the app, rebuilds, and the inverse restores every byte', async ({ p, check }) => {
@@ -119,11 +128,30 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    const group = (args: Partial<Extract<EditParams, { op: 'groupElements' }>['args']>): EditParams =>
+      ({ op: 'groupElements', args: { ids: ['c1-eye'], id: 'c1-g', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 } }, ...args } });
+    await expect(s.edit(group({ box: { ...GROUP_BOX, width: -1 } }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-box' } });
+    await expect(s.edit(group({ made: 'user' as 'app' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-made' } });
+    await expect(s.edit(group({ id: 'c1-ui' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'id-taken' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {
     expect(() => applyInverse(t.root, null, { patches: [{ file: '../x.html', range: [0, 0], newText: 'x' }], digests: { '../x.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'build/index.html', range: [0, 0], newText: 'x' }], digests: { 'build/index.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'talk.json', range: [0, 0], newText: 'x' }], digests: {} })).toThrow(/no digest/);
+  });
+});
+
+describe('takenIds', () => {
+  it('collects the ids of every scene file of issta26', () => {
+    const talk = loadTalk(FIXTURE);
+    const taken = takenIds(talk);
+    const scenes = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene].filter((f) => f !== undefined && f !== null);
+    expect(scenes.length).toBeGreaterThan(1);
+    for (const f of scenes) {
+      const ids = sceneElements(f.text).flatMap((e) => (e.id ? [e.id] : []));
+      expect(ids.length, f.path).toBeGreaterThan(0);
+      for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
+    }
   });
 });

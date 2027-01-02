@@ -77,6 +77,13 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: '#fff', textAlign: 'center', fontWeight: 700, fontStyle: null } } })).toEqual([]);
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
+    const group = { ids: ['a', 'b'], id: 'g', box: { left: 0, top: 0, width: 10, height: 10 }, children: { a: { left: 0, top: 0 }, b: { left: 5, top: 5 } } };
+    expect(check({ op: 'groupElements', args: { ...group, made: 'claude', scene: 'scenes/x.html' } })).toEqual([]);
+    expect(check({ op: 'groupElements', args: { ...group, made: 'user' } })).toEqual(['params.args.made: expected app or claude']);
+    expect(check({ op: 'groupElements', args: { ...group, box: { left: 0, top: 0, width: 10 } } })).toHaveLength(1);
+    expect(check({ op: 'groupElements', args: { ...group, box: { ...group.box, width: -1 } } })).toHaveLength(1);
+    expect(check({ op: 'groupElements', args: { ...group, ids: [] } })).toHaveLength(1);
+    expect(check({ op: 'groupElements', args: { ...group, children: { a: { left: 'x', top: 0 } } } })).toHaveLength(1);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });
