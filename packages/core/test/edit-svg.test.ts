@@ -43,6 +43,17 @@ describe('setSvgAttrs', () => {
     expect(run('nl1', { fill: null }).patches).toEqual([]);
   });
 
+  it('drops an inline declaration that would beat the attribute, and an emptied style attribute', () => {
+    const op = run('nl2', { opacity: 0.5 });
+    expect(apply(op)).toContain('<path id="nl2" style="stroke: #000" d="M0 0" opacity="0.5"/>');
+    const both = run('nl2', { stroke: '#111', opacity: null });
+    expect(apply(both)).toContain('<path id="nl2" d="M0 0" stroke="#111"/>');
+    const scene = { path: 's.html', text: '<svg><text id="p" style="font-size:10px"/><path id="q" style="str&#111;ke: red"/></svg>' };
+    expect(applyPatches(scene.text, setSvgAttrs(scene, 'p', { 'font-size': 20 }).patches)).toContain('<text id="p" font-size="20"/>');
+    expect(() => setSvgAttrs(scene, 'q', { stroke: '#000' })).toThrow(/character reference/);
+    reverts(op); reverts(both);
+  });
+
   it('accepts the value grammars', () => {
     expect(() => run('nl1', { d: 'M20 12H140a10 10 0 0 1 10 10V72Z', points: '0,0 10,10', transform: 'translate(10 20) rotate(45)',
       'stroke-dasharray': '4 2', 'stroke-linecap': 'round', 'font-size': '24px', 'font-weight': 700, 'text-anchor': 'middle',
@@ -56,9 +67,12 @@ describe('setSvgAttrs', () => {
       [{ 'xlink:href': '#a' }, /not allowed/], [{ fill: 'url(#g)' }, /url\(/], [{ 'data-route': 'javascript:alert(1)' }, /javascript:/],
       [{ filter: 'blur(2px)' }, /not allowed/], [{ x: Number.NaN }, /finite/], [{ d: 'M 0 0 L 5' }, /path/], [{ d: 'X 0 0' }, /path/], [{ d: 'M0 0a1 1 0 211 1' }, /path/],
       [{ fill: 'red"' }, /colour/], [{ 'data-made': 'user' }, /app or claude/], [{ transform: 'translate(1) evil' }, /transform/],
+      [{ x: '1e999' }, /number/], [{ opacity: '50em' }, /number/], [{ 'data-gap': '3%' }, /number/], [{ d: 'M0,,,0' }, /path/], [{ d: 'M0 0,' }, /path/],
     ];
     for (const [attrs, re] of cases) expect(() => run('nl1', attrs)).toThrow(re);
     expect(() => run('need1', { x: 1 })).toThrow(/not an SVG element/);
+    const fo = { path: 's.html', text: '<svg><foreignObject><div id="p"></div></foreignObject></svg>' };
+    expect(() => setSvgAttrs(fo, 'p', { x: 1 })).toThrow(/not an SVG element/);
   });
 });
 
