@@ -92,6 +92,16 @@ describe('talk_compose', () => {
     expect(bad).toEqual({ isError: true, text: expect.stringContaining('an existing assets/ file') });
   });
 
+  it('a refused image insert with from copies nothing', async () => {
+    const root = talk(), mats = path.join(path.dirname(root), 'paper');
+    fs.mkdirSync(mats);
+    fs.writeFileSync(path.join(mats, 'fig.png'), PNG);
+    const before = fs.existsSync(path.join(root, 'assets')) ? fs.readdirSync(path.join(root, 'assets')) : [];
+    const r = await composeTool(root, [mats])({ intent: 'insert', kind: 'image', beat: 'nope.x', from: path.join(mats, 'fig.png') });
+    expect(r.isError, r.text).toBe(true);
+    expect(fs.existsSync(path.join(root, 'assets')) ? fs.readdirSync(path.join(root, 'assets')) : []).toEqual(before);
+  });
+
   it('an unknown intent is refused', async () => {
     const root = talk(), before = read(root, 'scenes/tools.html');
     for (const intent of ['id', 'move', undefined]) {
