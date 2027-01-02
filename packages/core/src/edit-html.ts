@@ -160,14 +160,25 @@ export interface InsertElementArgs {
   index?: number;
 }
 
+/**
+ * True when a browser resolves src to a file under the talk root. URL parsing drops leading controls and
+ * spaces and any tab or newline (so ' java\tscript:' is still a script URL), and reads a backslash as a
+ * slash (so two leading backslashes make a network path). After that the ref must be local, not start at '/', and have
+ * no '..' segment, written plainly or percent-encoded.
+ */
+function isTalkFileRef(src: string): boolean {
+  const ref = src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, '').replace(/\\/g, '/');
+  if (!isLocalRef(ref) || ref.startsWith('/')) return false;
+  return !ref.split(/[?#]/)[0]!.split('/').some((seg) => /^(?:\.|%2e){2}$/i.test(seg));
+}
+
 /** Insert a primitive (template()) into the .scene element #root of this file. */
 export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
   const { kind, root, index, ...opts } = args;
   const parent = sceneRoot(scene, root, []);
   if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
   if (sceneElements(scene.text).some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
-  // URL parsing drops leading controls and spaces and any tab or newline, so ' java\tscript:' is still a script URL
-  if (kind === 'image' && opts.src && !isLocalRef(opts.src.replace(/^[\x00-\x20]+/, '').replace(/[\t\n\r]/g, ''))) {
+  if (kind === 'image' && opts.src && !isTalkFileRef(opts.src)) {
     throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
   }
   let html: string;

@@ -32,7 +32,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'pasteElement', 'batch',
+  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'pasteElement', 'insertElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -43,6 +43,11 @@ const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <=
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
+/** A JSON object kept exactly as received; z.record would rebuild it and silently drop an own __proto__ key. */
+const presetDocSchema = z.custom<Record<string, unknown>>(
+  (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__'),
+  'a preset object without a __proto__ key',
+);
 const styleValue = z.union([z.number(), z.string()]);
 const stackTo = z.union([z.enum(['front', 'back', 'forward', 'backward']), z.object({ index: z.number().int().min(0) })]) satisfies z.ZodType<StackTo>;
 
@@ -73,6 +78,10 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('moveBeat', z.object({ ref: str, chapter: str, index: z.number().int() })),
   op('setHold', z.object({ ref: str, hold: z.number().nullable() })),
   op('setNotes', z.object({ ref: str, notes: str.nullable() })),
+  // Steps keep every key; the sidecar checks their shape (checkBuildStep).
+  op('setBuilds', z.object({ ref: str, builds: z.array(z.looseObject({ sel: str, t: opt(z.number()) })).nullable() })),
+  // The document passes through as received (no rebuild, so an own __proto__ key is refused, not dropped); core setPreset checks it.
+  op('setPreset', z.object({ id: str, preset: presetDocSchema.nullable() })),
   op('stretchBeat', z.object({ ref: str, factor: z.number() })),
   op('setBeat', z.object({ ref: str, props: z.object({ label: opt(str), backup: settable(z.boolean()), dark: settable(z.boolean()) }) })),
   op('setChapter', z.object({
@@ -80,6 +89,11 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
   })),
   op('pasteElement', z.object({ id: str, root: str, html: pasteHtml, dx: z.number(), dy: z.number(), made: opt(z.enum(['app', 'claude'])) })),
+  op('insertElement', z.object({
+    kind: z.enum(['text', 'box', 'ellipse', 'image']), root: str, id: str.regex(/^[^\s>]+$/),
+    box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }),
+    text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
+  })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -151,15 +165,15 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, deleteElement, reorderElement) edits, an id or an address; pasteElement's new id. */
+/** The element an element op (setText, setStyle, setAttr, deleteElement, reorderElement, insertElement) edits or creates, an id or an address; pasteElement's new id. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' || e.op === 'insertElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
-  duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', pasteElement: 'Paste',
+  duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
+  setPreset: 'Animation Preset', stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', pasteElement: 'Paste', insertElement: 'Insert',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */

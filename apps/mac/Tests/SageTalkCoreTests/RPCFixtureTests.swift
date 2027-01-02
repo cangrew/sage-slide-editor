@@ -145,6 +145,20 @@ enum RPCFixtures {
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(json.utf8)) == op)
         let hold = String(decoding: try JSONEncoder().encode(EditOp.setHold(ref: "a.b", hold: nil)), as: UTF8.self)
         #expect(hold.contains(#""hold":null"#))
+        let clear = EditOp.setBuilds(ref: "a.b", builds: nil)
+        let builds = String(decoding: try JSONEncoder().encode(clear), as: UTF8.self)
+        #expect(builds.contains(#""builds":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
+        #expect(clear.title == "Timing")
+        let removal = EditOp.setPreset(id: "fly-in", preset: nil)
+        let preset = String(decoding: try JSONEncoder().encode(removal), as: UTF8.self)
+        #expect(preset.contains(#""preset":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(preset.utf8)) == removal)
+        let fixture = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setPreset-remove.json"))
+        #expect(try #require(fixture.params).decode(as: EditOp.self) == removal)
+        #expect(removal.title == "Animation Preset" && removal.elementId == nil)
+        let notObject = #"{"op":"setPreset","args":{"id":"fly-in","preset":[1]}}"#
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: Data(notObject.utf8)) }
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {

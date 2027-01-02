@@ -10,8 +10,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setAttr,
-  setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
@@ -146,6 +146,14 @@ function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
   return pasteElement(scene, a);
 }
 
+/** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
+function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertElement' }>['args']): Edit {
+  const scene = sceneFor(talk, args.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${args.root} is in the layers file; insert into a chapter's .scene root`);
+  if (takenIds(talk).has(args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in a scene of this talk`);
+  return insertElement(scene, args);
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -171,6 +179,8 @@ export function computeEdit(
       case 'moveBeat': return moveBeat(spine(), p.args.ref, p.args.chapter, p.args.index);
       case 'setHold': return setHold(spine(), p.args.ref, p.args.hold);
       case 'setNotes': return setNotes(spine(), p.args.ref, p.args.notes);
+      case 'setBuilds': return setBuilds(spine(), p.args.ref, p.args.builds);
+      case 'setPreset': return setPreset(spine(), p.args.id, p.args.preset);
       case 'stretchBeat': {
         const r = stretchBeat(spine(), p.args.ref, p.args.factor);
         return { patches: r.patches, inverse: r.inverse, stretch: { stretched: r.stretched, skipped: r.skipped } };
@@ -178,6 +188,7 @@ export function computeEdit(
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
       case 'pasteElement': return pasteEdit(talk, p.args);
+      case 'insertElement': return insertEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }
 }

@@ -436,6 +436,18 @@ describe('insertElement', () => {
     expect(sceneElements(out).find((x) => x.id === 'ni')!.attrs.get('src')).toBe('assets/a.png');
   });
 
+  it('refuses an image src that leaves the talk: a backslash network path, an absolute path or a parent segment', () => {
+    const scene = tools();
+    const img = (src: string) => () => insertElement(scene, { kind: 'image', root: 'c5', id: 'ni', box, src });
+    for (const src of ['\\\\evil.test/x.png', '/\\evil.test/x.png', '\\/evil.test/x.png', '/etc/passwd', '../x.png', 'assets/../../x.png', 'assets\\..\\x.png', '%2e%2E/x.png', ' /x.png']) {
+      expect(code(img(src)), src).toBe('unsafe-attr');
+    }
+    expect(code(img('./assets/a.png'))).toBe('bad-element'); // the primitive itself takes only an assets/ path
+    for (const src of ['assets/a..b.png', 'assets/a.png?v=1#..']) {
+      expect(sceneElements(applyPatches(scene.text, img(src)().patches)).find((x) => x.id === 'ni')!.attrs.get('src'), src).toBe(src);
+    }
+  });
+
   it('refuses to insert after a sibling whose end tag is implied, but not after a void or self-closed one', () => {
     const open = '<div class="scene" id="r">\n  <p id="a">a\n</div>';
     expect(code(() => insertElement(file(open), { kind: 'box', root: 'r', id: 'n', box }))).toBe('no-end-tag');
