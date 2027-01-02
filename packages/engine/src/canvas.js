@@ -64,8 +64,9 @@
 // Space is never taken from the engine unless the caret is in text.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
 // the host to delete the selected object, and preview(key, calls, {loop}) plays LoweredCall
-// anim calls on one element without touching the film (fill backwards, so a delay shows the first
-// keyframe: stopPreview, a press or a key ends it, and the element shows its own style again).
+// anim, draw and type calls on one element without touching the film (fill backwards, so a delay
+// shows the first keyframe: stopPreview, a press or a key ends it, and the element shows its own
+// style and text again).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -75,6 +76,13 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const PREVIEW_FNS = new Set(['anim', 'draw', 'type']);
+  /** An animation's progress before its easing, 0 to 1 (talk.js type is linear whatever the call's ease). */
+  const linearProgress = (anim) => {
+    const { localTime, delay, duration } = anim.effect.getComputedTiming();
+    return localTime == null ? 0 : Math.min(1, Math.max(0, (localTime - delay) / duration));
+  };
+  const GEOMETRY = 'path, line, polyline, polygon, rect, circle, ellipse';
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
   const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
@@ -137,7 +145,7 @@
     nudge: null,
     prev: null,
     lastRect: '',
-    /** The running preview: {el, anims, loop}. */
+    /** The running preview: {el, anims, loop, restores, texts, t (the film time it started at)}. */
     previewing: null,
 
     // --- lifecycle ---------------------------------------------------------------------
@@ -243,6 +251,10 @@
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
     rendered() {
+      if (this.previewing && window.T && window.T.t !== this.previewing.t) { // its snapshots are stale
+        this.stopPreview();
+        return window.T.render(window.T.t); // over the restored snapshot; renders again here
+      }
       this.update();
       if (this.suspended || window.T?.playing) return;
       clearTimeout(this._rv);
@@ -509,6 +521,7 @@
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
     select(id, { silent = false } = {}) {
       if (!this.on) return null;
+      if (this.previewing?.texts.length) this.stopPreview(); // info reads the text a type preview cut
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
@@ -604,7 +617,7 @@
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
-      if (!this.suspended && !this.previewing && !this._selecting) this.reportRect(el);
+      if (!this.suspended && !this._selecting && !this.previewing) this.reportRect(el); // not on a preview's cut text
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -1020,9 +1033,10 @@
     // --- preview ----------------------------------------------------------------------------
 
     /**
-     * Plays LoweredCall anim calls on the element `key` names (opts.build only, while paused):
-     * el.animate with fill backwards, so the film's time and the element's style are untouched.
-     * A call's sub picks descendants, staggered. loop replays the whole set. True when started.
+     * Plays LoweredCall anim, draw and type calls on the element `key` names (opts.build only,
+     * while paused): el.animate with fill backwards, so the film's time and the element's style are
+     * untouched; draw and type emulate talk.js and are undone on stop. A call's sub picks
+     * descendants, staggered. loop replays the whole set. True when started.
      */
     preview(key, calls, { loop = false } = {}) {
       // never while text is edited (committing it would write the talk files) or mid-drag
@@ -1030,16 +1044,17 @@
       this.stopPreview();
       const el = this.el(key);
       if (!el || !Array.isArray(calls)) return false;
-      const anims = [];
+      const anims = [], ctx = { restores: [], texts: [] };
       try {
-        for (const c of calls) if (c?.fn === 'anim' && Array.isArray(c.kf)) anims.push(...this.previewCall(el, c));
-      } catch { // a bad sub or easing: nothing of this preview may keep running
-        for (const a of anims) a.cancel();
+        for (const c of calls) if (PREVIEW_FNS.has(c?.fn) && Array.isArray(c.kf)) anims.push(...this.previewCall(el, c, ctx));
+      } catch { // a bad sub, easing or path: nothing of this preview may keep running
+        this.undoPreview(anims, ctx.restores);
         return false;
       }
-      if (!anims.length) return false;
-      const p = { el, anims, loop: !!loop };
+      if (!anims.length) { this.undoPreview(anims, ctx.restores); return false; }
+      const p = { el, anims, loop: !!loop, t: window.T?.t, ...ctx };
       this.previewing = p;
+      this.typeLoop(p);
       this.setHover(null);
       this.update();
       this.post({ type: 'preview', state: 'playing' });
@@ -1048,18 +1063,74 @@
     },
 
     /** One call's animations: its targets, with rel applied against each target's inline style. */
-    previewCall(el, call) {
+    previewCall(el, call, ctx) {
       // as sel + sub at runtime: a sub with no leading combinator compounds on el itself
       const targets = call.sub ? [...el.parentElement.querySelectorAll(':scope > *' + call.sub)].filter((t) => el.contains(t)) : [el];
+      const ease = call.ease ?? (call.fn === 'draw' ? 'inOut' : 'out'); // talk.js draw defaults to inOut
+      const timing = (i) => ({
+        duration: Math.max(1, (+call.dur || 0) * 1000),
+        delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
+        fill: 'backwards', // a delayed or staggered call shows its first keyframe, as the film does
+        easing: Object.hasOwn(EASE, ease) ? EASE[ease] : ease,
+      });
       // opacity is relative only for entrances and emphasis, as the runtime's isScaled
       const scaled = call.kind === 'entrance' || call.kind === 'emphasis';
       const rel = new Set((call.rel ?? []).filter((p) => p !== 'opacity' || scaled));
-      return targets.map((t, i) => t.animate(call.kf.map((k) => this.relKeyframe(k, rel, t.style)), {
-        duration: Math.max(1, (+call.dur || 0) * 1000),
-        delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
-        fill: 'backwards',
-        easing: Object.hasOwn(EASE, call.ease ?? 'out') ? EASE[call.ease ?? 'out'] : call.ease,
-      }));
+      if (call.fn === 'draw') {
+        const paths = targets.flatMap((t) => (t instanceof SVGGeometryElement ? [t] : [...t.querySelectorAll(GEOMETRY)]));
+        return paths.map((t, i) => this.previewDraw(t, call.kf, rel, timing(i), ctx.restores));
+      }
+      if (call.fn === 'type') return targets.map((t, i) => this.previewType(t, call.kf, rel, timing(i), ctx));
+      return targets.map((t, i) => t.animate(call.kf.map((k) => this.relKeyframe(k, rel, t.style)), timing(i)));
+    },
+
+    /** talk.js draw: a dash of the path's length, its offset animated by the draw fraction. */
+    previewDraw(t, kf, rel, timing, restores) {
+      const L = t.getTotalLength();
+      const style = t.getAttribute('style');
+      restores.push(() => { // set first: Chromium otherwise keeps a lazily synced empty style attribute
+        t.setAttribute('style', style ?? '');
+        if (style === null) t.removeAttribute('style');
+      });
+      t.style.strokeDasharray = `${L} ${2 * L}`; // a gap of 2L, as in talk.js (WebKit's round-cap dot)
+      const frame = ({ draw, ...rest }) => {
+        const k = this.relKeyframe(rest, rel, t.style);
+        return draw === undefined ? k : { ...k, strokeDashoffset: L * (1 - +draw) };
+      };
+      return t.animate(kf.map(frame), { ...timing, fill: 'backwards' }); // undrawn during its delay, as in talk.js
+    },
+
+    /**
+     * talk.js type: the other keyframe properties animate as an anim call does, and that
+     * animation's linear time is the clock the frame loop reads to show a prefix of the text.
+     * The text is the one talk.js registered, when the film types this element too.
+     */
+    previewType(t, kf, rel, timing, ctx) {
+      const nodes = [...t.childNodes];
+      ctx.restores.push(() => t.replaceChildren(...nodes));
+      const anim = t.animate(kf.map(({ type, ...rest }) => this.relKeyframe(rest, rel, t.style)), timing);
+      const from = +(kf[0]?.type ?? 0), to = +(kf.at(-1)?.type ?? 1);
+      const full = window.T?.typed?.get(t) ?? t.textContent;
+      ctx.texts.push({ el: t, full, anim, from: Number.isFinite(from) ? from : 0, to: Number.isFinite(to) ? to : 1 });
+      return anim;
+    },
+
+    /** Each frame of preview p, shows each typed element's text up to its clock's progress. */
+    typeLoop(p) {
+      if (this.previewing !== p || !p.texts.length) return;
+      for (const { el, full, anim, from, to } of p.texts) {
+        const q = linearProgress(anim);
+        const f = Math.min(1, Math.max(0, from + (to - from) * q));
+        const text = full.slice(0, Math.round(full.length * f));
+        if (el.textContent !== text) el.textContent = text;
+      }
+      requestAnimationFrame(() => this.typeLoop(p));
+    },
+
+    /** Cancels the animations and undoes the draw and type changes, latest first. */
+    undoPreview(anims, restores) {
+      for (const a of anims) a.cancel();
+      for (const r of [...restores].reverse()) r();
     },
 
     relKeyframe(k, rel, st) {
@@ -1081,7 +1152,7 @@
       const p = this.previewing;
       if (!p) return false;
       this.previewing = null;
-      for (const a of p.anims) a.cancel();
+      this.undoPreview(p.anims, p.restores);
       this.update();
       this.revalidate();
       this.post({ type: 'preview', state: 'stopped' });
@@ -1322,6 +1393,7 @@
     format(cmd, value) {
       const el = this.el(this.sel);
       if (!el || this.suspended) return null;
+      this.stopPreview(); // its restore would otherwise undo this edit
       if (this.editing?.el === el && INLINE_CMDS[cmd]) {
         this.syncRange();
         const r = this.restoreRange();

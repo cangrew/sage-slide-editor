@@ -1033,6 +1033,173 @@ describe('preview (opts.build)', () => {
     await p.close();
   });
 
+  it('draw sets the dash from the path length, and the inline dasharray and dashoffset are restored', async () => {
+    const p = await open(path.join(tmp, 'flow.html'), { build: true });
+    const DRAW = { fn: 'draw', at: 0, dur: 1, kf: [{ draw: 0 }, { draw: 1 }], ease: 'linear', kind: 'entrance', rel: [] };
+    const inline = () => p.evaluate(() => document.getElementById('line')!.getAttribute('style'));
+    const before = await inline();
+    expect(await preview(p, 'icon', [DRAW])).toBe(true);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('line')!).strokeDasharray)).toMatch(/^100(px)?,? 200(px)?$/);
+    expect(parseFloat(await sample(p, 'line', 'strokeDashoffset', 0))).toBeCloseTo(100);
+    expect(parseFloat(await sample(p, 'line', 'strokeDashoffset', 500))).toBeCloseTo(50);
+    expect(await stop(p)).toBe(true);
+    expect(await inline()).toBe(before);
+    await p.evaluate(() => { document.getElementById('line')!.removeAttribute('style'); });
+    expect(await inline()).toBeNull();
+    expect(await preview(p, 'line', [DRAW])).toBe(true);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('line')!).strokeDasharray)).toMatch(/^100(px)?,? 200(px)?$/);
+    expect(parseFloat(await sample(p, 'line', 'strokeDashoffset', 500))).toBeCloseTo(50);
+    await p.evaluate(() => { for (const a of (window as any).SageCanvas.previewing.anims) a.finish(); });
+    await p.waitForFunction(() => !(window as any).SageCanvas.previewing);
+    expect(await inline()).toBeNull();
+    await p.close();
+  });
+
+  it('type reveals the text in a frame loop, and the text and its markup are restored', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    const html = () => p.evaluate(() => document.getElementById('h')!.innerHTML);
+    const before = await html();
+    const text = (ms: number) => p.evaluate(async (ms) => {
+      for (const a of (window as any).SageCanvas.previewing.anims) { a.pause(); a.currentTime = ms; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return document.getElementById('h')!.textContent;
+    }, ms);
+    expect(await preview(p, 'h', [TYPE])).toBe(true);
+    expect(await text(0)).toBe('');
+    expect(await text(500)).toBe('Hello bo'); // 8 of the 16 characters, rounded like talk.js
+    expect(await stop(p)).toBe(true);
+    expect(await html()).toBe(before);
+    await preview(p, 'h', [TYPE]);
+    await p.evaluate(() => { for (const a of (window as any).SageCanvas.previewing.anims) a.finish(); });
+    await p.waitForFunction(() => !(window as any).SageCanvas.previewing);
+    expect(await html()).toBe(before);
+    await p.close();
+  });
+
+  it('select during a type preview reports the original html and editability', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    const sel = (k: string) => p.evaluate(async (k) => {
+      const C = (window as any).SageCanvas;
+      for (const a of C.previewing.anims) { a.pause(); a.currentTime = 300; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const m = C.select(k, { silent: true });
+      return [m.editable, m.html];
+    }, k);
+    await preview(p, 'h', [TYPE]);
+    expect(await sel('h')).toEqual([true, 'Hello <b>bold</b> world']);
+    await preview(p, 'blk', [{ ...TYPE, sub: '>p' }]);
+    expect(await sel('blk')).toEqual([false, null]);
+    await p.close();
+  });
+
+  it('a seek during a type preview ends it, and the text is what the film renders at the new time (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    const text = () => p.evaluate(() => document.getElementById('c5-n')!.textContent);
+    await p.evaluate(() => (window as any).T.seek(0));
+    const atZero = await text();
+    await p.evaluate(() => (window as any).T.seek((window as any).T.duration));
+    expect(await text()).not.toBe(atZero);
+    expect(await preview(p, 'c5-n', [TYPE])).toBe(true);
+    await p.evaluate(() => (window as any).T.seek(0));
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing)).toBeNull();
+    await stop(p);
+    expect(await text()).toBe(atZero);
+    await p.close();
+  });
+
+  it('draw holds the undrawn frame during its delay and defaults to the talk.js inOut ease', async () => {
+    const p = await open(path.join(tmp, 'flow.html'), { build: true });
+    const DRAW = { fn: 'draw', at: 0.5, dur: 1, kf: [{ draw: 0 }, { draw: 1 }], kind: 'entrance', rel: [] };
+    await p.evaluate(() => { document.getElementById('line')!.removeAttribute('style'); }); // drawn by default
+    expect(await preview(p, 'line', [DRAW])).toBe(true);
+    expect(parseFloat(await sample(p, 'line', 'strokeDashoffset', 200))).toBeCloseTo(100);
+    expect(parseFloat(await sample(p, 'line', 'strokeDashoffset', 1000))).toBeCloseTo(50, 0);
+    await stop(p);
+    await p.close();
+  });
+
+  it('type clamps a fraction outside 0 to 1', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: -0.5 }, { type: -0.5 }], kind: 'entrance', rel: [] };
+    await preview(p, 'h', [TYPE]);
+    expect(await p.evaluate(async () => {
+      for (const a of (window as any).SageCanvas.previewing.anims) { a.pause(); a.currentTime = 500; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return document.getElementById('h')!.textContent;
+    })).toBe('');
+    await stop(p);
+    await p.close();
+  });
+
+  it('type shows the text the film registered, not what it rendered at this time (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    const text = () => p.evaluate(() => document.getElementById('omt')!.textContent);
+    await p.evaluate(() => (window as any).T.seek(0));
+    expect(await text()).toBe(''); // the film types it later
+    expect(await preview(p, 'omt', [TYPE])).toBe(true);
+    await p.evaluate(async () => {
+      for (const a of (window as any).SageCanvas.previewing.anims) { a.pause(); a.currentTime = 1000; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const full = await text();
+    expect(full.length).toBeGreaterThan(0);
+    expect(full).not.toContain('\u258d');
+    await stop(p);
+    expect(await text()).toBe('');
+    await p.close();
+  });
+
+  it('type and draw scale their other keyframe properties by rel, and type stays linear', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('h')!.style.opacity = '0.5'; });
+    const TYPE = { fn: 'type', at: 0, dur: 1, ease: 'in', kf: [{ type: 0, opacity: 0 }, { type: 1, opacity: 1 }], kind: 'entrance', rel: ['opacity'] };
+    await preview(p, 'h', [TYPE]);
+    expect(parseFloat(await sample(p, 'h', 'opacity', 0))).toBeCloseTo(0);
+    expect(parseFloat(await sample(p, 'h', 'opacity', 999))).toBeCloseTo(0.5, 2);
+    expect(await p.evaluate(async () => {
+      for (const a of (window as any).SageCanvas.previewing.anims) { a.pause(); a.currentTime = 500; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return document.getElementById('h')!.textContent;
+    })).toBe('Hello bo');
+    await stop(p);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('h')!).opacity)).toBe('0.5');
+    await p.close();
+    const q = await open(path.join(tmp, 'flow.html'), { build: true });
+    await q.evaluate(() => { document.getElementById('line')!.style.opacity = '0.5'; });
+    const DRAW = { fn: 'draw', at: 0, dur: 1, kf: [{ draw: 0, opacity: 0 }, { draw: 1, opacity: 1 }], kind: 'entrance', rel: ['opacity'] };
+    await preview(q, 'line', [DRAW]);
+    expect(parseFloat(await sample(q, 'line', 'opacity', 999))).toBeCloseTo(0.5, 2);
+    await stop(q);
+    await q.close();
+  });
+
+  it('format ends a draw preview first, so its restore keeps the edit', async () => {
+    const p = await open(path.join(tmp, 'flow.html'), { build: true });
+    const DRAW = { fn: 'draw', at: 0, dur: 1, kf: [{ draw: 0 }, { draw: 1 }], kind: 'entrance', rel: [] };
+    await p.evaluate(() => (window as any).SageCanvas.select('line', { silent: true }));
+    await preview(p, 'line', [DRAW]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.format('color', 'red'))).toBe('element');
+    expect(await p.evaluate(() => (window as any).SageCanvas.previewing)).toBeNull();
+    expect(await p.evaluate(() => document.getElementById('line')!.style.color)).toBe('red');
+    await p.close();
+  });
+
+  it('reports no rect for the selected element while a type preview cuts its text', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const TYPE = { fn: 'type', at: 0, dur: 1, kf: [{ type: 0 }, { type: 1 }], kind: 'entrance', rel: [] };
+    await p.evaluate(() => (window as any).SageCanvas.select('h'));
+    await allMsgs(p);
+    await preview(p, 'h', [TYPE]);
+    await p.evaluate(() => dispatchEvent(new Event('resize')));
+    expect((await allMsgs(p)).filter((m) => m.type === 'rect')).toEqual([]);
+    await stop(p);
+    await p.close();
+  });
+
   it('a pointer press or a key stops it; loop restarts it; without opts.build it does nothing', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await preview(p, 'a', [FADE]);
