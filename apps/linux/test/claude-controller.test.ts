@@ -128,6 +128,7 @@ describe('last turn', () => {
     await ctl.revertTurn(3, 'talk.json');
     expect(reverts.map((r) => Object.keys(r.digests))).toEqual([['talk.json']]);
     expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: ['talk.json'] });
+    await expect(ctl.revertTurn(3, 'talk.json')).rejects.toThrow(/already reverted/);
     await ctl.revertTurn(3);
     expect(reverts.map((r) => r.patches.map((p) => p.file))).toEqual([['talk.json'], ['scenes/a.html']]);
     expect(store.state.claude.lastTurn).toMatchObject({ status: 'reverted', reverted: ['talk.json', 'scenes/a.html'] });
@@ -142,6 +143,27 @@ describe('last turn', () => {
     expect(reverts.map((r) => Object.keys(r.digests))).toEqual([['talk.json']]);
     expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: ['talk.json'], conflicts: ['scenes/a.html'] });
     await expect(ctl.revertTurn(3, 'beats/none.js')).rejects.toThrow(/not one of turn 3/);
+  });
+
+  test('a file the turn lists without an inverse is refused, not marked reverted', async () => {
+    const { ctl, store, reverts } = setup();
+    ctl.notification('claude.turn', { ...turn, inverse: { patches: [patch('talk.json')], digests: { 'talk.json': 'b'.repeat(64) } } });
+    await expect(ctl.revertTurn(3, 'scenes/a.html')).rejects.toThrow(/no inverse/);
+    await expect(ctl.revertTurn(3)).rejects.toThrow(/no inverse/);
+    expect(reverts).toEqual([]);
+    expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: [] });
+  });
+
+  test('opening another talk drops the turn under review', async () => {
+    const { ctl, store, reverts, talk } = setup();
+    const film = { path: join(talk, 'build/index.html'), root: talk, readOnly: false };
+    ctl.opened({ root: talk, kind: 'beatFormat' }, film);
+    ctl.notification('claude.turn', turn);
+    ctl.closed();
+    ctl.opened({ root: talk, kind: 'beatFormat' }, film);
+    expect(store.state.claude.lastTurn).toBeNull();
+    await expect(ctl.revertTurn(3)).rejects.toThrow(/not waiting for review/);
+    expect(reverts).toEqual([]);
   });
 });
 

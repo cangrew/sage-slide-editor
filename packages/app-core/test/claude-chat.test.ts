@@ -335,12 +335,13 @@ describe('ClaudeChat', () => {
       cost: 1, totalCost: 2, sessionId: 's', durationMs: 1, turns: 1,
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, contextTokens: 9 },
     });
+    chat.apply(ClaudeNotification.turn, turnFixture());
     const pending = chat.ask({ tool: 'Bash', title: 't', summary: 's', reason: 'r', scope: 'Bash: ls' });
     await chat.stop();
     await chat.newConversation();
     expect(calls).toStrictEqual(['interrupt', 'reset']);
     expect(await pending).toBe('deny');
-    expect(chat.state).toMatchObject({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, sessionCost: 2 });
+    expect(chat.state).toMatchObject({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, lastTurn: undefined, sessionCost: 2 });
 
     chat.toggleExpanded('t1');
     chat.toggleExpanded('t2');

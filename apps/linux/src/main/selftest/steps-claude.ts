@@ -6,7 +6,7 @@
 // window-materials.png and materials-preview.png. Both draw only the app's own window. The
 // turn step, on a temp copy, scripts a Claude write and its claude.turn: Ctrl+Z leaves it,
 // Revert restores the pre-turn bytes as one undo entry, and Ctrl+Z then re-applies Claude's.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { SidecarLocator } from '@sage/app-core/sidecar-locator';
 import { decode, type JSONValue } from '@sage/app-core/json';
@@ -155,11 +155,10 @@ async function turnStep(app: App, ctx: SelfTestContext, source: string): Promise
   const claude = claudeOf(app);
   if (!claude || !source || app.store.state.document.talk?.kind !== 'beatFormat') return;
   const { copy, remove } = tempCopy(source, 'turn');
-  const prior = app.store.state.document.talk?.root;
   try {
     await app.openPath(copy);
-    const root = () => app.store.state.document.talk?.root;
-    const opened = await waitFor(60, () => booted(app) && root() !== prior && root()?.endsWith('/talk') === true && !!app.editing.edits.service && !!app.editing.currentSpine);
+    const real = realpathSync(copy);
+    const opened = await waitFor(60, () => booted(app, real) && !!app.editing.edits.service && !!app.editing.currentSpine);
     if (!ctx.check(opened, 'turn: temp copy opened')) return;
     await revertRoundTrip(app, ctx, claude, copy);
   } finally {
@@ -179,6 +178,7 @@ async function revertRoundTrip(app: App, ctx: SelfTestContext, claude: ClaudeCon
   app.editing.edits.reset();
   const written = await edit(client, { op: 'setHold', args: { ref: beat, hold: (hold ?? 1) + 0.5 } });
   const claudes = bytes();
+  ctx.check(app.editing.edits.undoStack.length === 0, 'turn: Claude\'s write added no undo entry');
   claude.notification(ClaudeNotification.turn, { turn: SCRIPTED_TURN, files: written.changed, beats: [beat], elements: [], inverse: written.inverse });
   ctx.check(claudes !== before && app.store.state.claude.lastTurn?.status === 'review', `turn: Claude's write is under review (${written.changed.join(', ')})`);
   await app.dispatch({ type: 'edit.undo' });

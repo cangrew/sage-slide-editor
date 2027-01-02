@@ -82,6 +82,7 @@ export class ClaudeController implements TalkHooks {
   // --- talk hooks --------------------------------------------------------------------
 
   opened(talk: TalkFolder, film: OpenedFilm): void {
+    this.chat.dropTurn();
     if (talk.kind !== 'beatFormat') { this.talkRoot = undefined; this.setMaterials([]); return; }
     this.talkRoot = film.root;
     this.chat.setAttachmentBase(film.root);
@@ -89,6 +90,7 @@ export class ClaudeController implements TalkHooks {
   }
 
   closed(): void {
+    this.chat.dropTurn();
     this.talkRoot = undefined;
     this.preview = null;
     for (const id of this.previewRoots.values()) this.opts.roots.remove(id);
@@ -131,7 +133,11 @@ export class ClaudeController implements TalkHooks {
     const t = this.chat.reviewTurn;
     if (t?.turn.turn !== turn) throw new Error(`Turn ${turn} is not waiting for review.`);
     if (file !== undefined && !t.turn.files.includes(file)) throw new Error(`${file} is not one of turn ${turn}'s files.`);
-    await this.revertFiles(turn, t.turn.inverse, file !== undefined ? [file] : t.turn.files.filter((f) => !t.reverted.includes(f)));
+    if (file !== undefined && t.reverted.includes(file)) throw new Error(`${file} is already reverted.`);
+    const files = file !== undefined ? [file] : t.turn.files.filter((f) => !t.reverted.includes(f));
+    const missing = files.filter((f) => t.turn.inverse.digests[f] === undefined);
+    if (missing.length > 0) throw new Error(`Turn ${turn} has no inverse for ${missing.join(', ')}.`);
+    await this.revertFiles(turn, t.turn.inverse, files);
   }
 
   private async revertFiles(turn: number, inverse: Inverse, files: readonly string[]): Promise<void> {
