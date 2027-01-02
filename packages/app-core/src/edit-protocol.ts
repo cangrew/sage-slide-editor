@@ -173,10 +173,32 @@ const TITLES: Record<LeafOpName, string> = {
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert', pasteElement: 'Paste',
 };
 
+const ATTR_TITLES: Partial<Record<string, string>> = { src: 'Replace Image', 'data-name': 'Rename' };
+
+/** The most code points a Layers name (data-name) keeps. */
+export const MAX_LAYER_NAME = 80;
+// C0 and C1 controls, DEL, and the bidi embedding, override and isolate controls.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
+
+/** A typed Layers name made safe to store: control characters removed, trimmed, capped at MAX_LAYER_NAME. */
+export function layerName(raw: string): string {
+  const clean = raw.replace(CONTROL_CHARS, '').trim();
+  return Array.from(clean).slice(0, MAX_LAYER_NAME).join('').trimEnd();
+}
+
+/**
+ * The rename edit: setAttr with the attribute fixed to data-name, so no other attribute is
+ * reachable from a rename. A name that cleans to nothing removes data-name.
+ */
+export function renameOp(id: string, raw: string): EditOp {
+  const value = layerName(raw);
+  return { op: 'setAttr', args: { id, name: 'data-name', value: value === '' ? null : value } };
+}
+
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
 export function editOpTitle(e: EditOp): string {
   if (e.op === 'setStyle') return styleTitle(e.args.style);
-  if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
+  if (e.op === 'setAttr') return ATTR_TITLES[e.args.name] ?? 'Set Attribute';
   if (e.op === 'batch') return e.args.title;
   return TITLES[e.op];
 }

@@ -22,6 +22,9 @@ export type MatchDimension = (typeof MATCH_DIMENSIONS)[number];
 /** An element id as the talk writes it (the build protocol's pattern); Layers acts on one row. */
 const layerId = z.string().regex(ELEMENT_ID);
 
+/** The most chars a typed Layers name may carry before main cleans and caps it. */
+const MAX_RENAME_INPUT = 1000;
+
 export const layoutCommands = [
   cmd('layout.align', { edge: z.enum(ALIGN_EDGES), to: z.enum(ALIGN_TARGETS) }),
   cmd('layout.distribute', { axis: z.enum(DISTRIBUTE_AXES) }),
@@ -30,4 +33,6 @@ export const layoutCommands = [
   // additive adds the row to the selection (selectMany) instead of replacing it.
   cmd('layers.select', { id: layerId, additive: z.boolean().optional() }),
   cmd('layers.toggleHidden', { id: layerId }),
+  // The typed name only: main writes it as data-name (renameOp), so no other attribute is reachable.
+  cmd('layers.rename', { id: layerId, name: z.string().max(MAX_RENAME_INPUT) }),
 ] as const;
