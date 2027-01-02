@@ -229,33 +229,34 @@ extension KeyedDecodingContainer {
     }
 }
 
-public struct GroupBox: Codable, Equatable, Sendable {
-    public var left: Double
-    public var top: Double
-    public var width: Double
-    public var height: Double
-    public init(left: Double, top: Double, width: Double, height: Double) {
-        self.left = left; self.top = top; self.width = width; self.height = height
-    }
-}
-
-public struct GroupPoint: Codable, Equatable, Sendable {
-    public var left: Double
-    public var top: Double
-    public init(left: Double, top: Double) { self.left = left; self.top = top }
-}
-
 /// groupElements: the members, the wrapper's id and box, each member's place inside it, and
 /// who made it ("app" or "claude"; nil means app).
 public struct GroupArgs: Equatable, Sendable {
     public var ids: [String]
     public var id: String
-    public var box: GroupBox
-    public var children: [String: GroupPoint]
+    public var box: Box
+    public var children: [String: Point]
     public var made: String?
     public var scene: String?
-    public init(ids: [String], id: String, box: GroupBox, children: [String: GroupPoint], made: String? = nil, scene: String? = nil) {
+    public init(ids: [String], id: String, box: Box, children: [String: Point], made: String? = nil, scene: String? = nil) {
         self.ids = ids; self.id = id; self.box = box; self.children = children; self.made = made; self.scene = scene
+    }
+
+    /// Nested so the names never clash with SwiftUI's GroupBox in files importing both modules.
+    public struct Box: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public var width: Double
+        public var height: Double
+        public init(left: Double, top: Double, width: Double, height: Double) {
+            self.left = left; self.top = top; self.width = width; self.height = height
+        }
+    }
+
+    public struct Point: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public init(left: Double, top: Double) { self.left = left; self.top = top }
     }
 }
 
@@ -328,7 +329,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
         case "groupElements":
             self = .groupElements(GroupArgs(ids: try a.decode([String].self, forKey: .ids), id: try a.decode(String.self, forKey: .id),
-                                            box: try a.decode(GroupBox.self, forKey: .box), children: try a.decode([String: GroupPoint].self, forKey: .children),
+                                            box: try a.decode(GroupArgs.Box.self, forKey: .box), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
                                             made: try a.decodeIfPresent(String.self, forKey: .made), scene: try a.decodeIfPresent(String.self, forKey: .scene)))
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }

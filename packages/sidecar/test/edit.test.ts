@@ -67,7 +67,8 @@ describe('talk.edit on a temp copy', () => {
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
     { name: 'setChapter', p: { op: 'setChapter', args: { chapter: 'line', props: { label: 'The line (renamed)', dark: true } } },
-      check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },    { name: 'groupElements', p: { op: 'groupElements', args: { ids: ['c1-eye', 'c1-ui'], id: 'c1-pair', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 }, 'c1-ui': { left: 0, top: 126 } } } },
+      check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },
+    { name: 'groupElements', p: { op: 'groupElements', args: { ids: ['c1-eye', 'c1-ui'], id: 'c1-pair', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 }, 'c1-ui': { left: 0, top: 126 } } } },
       check: (_r, root) => {
         const text = fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8');
         expect(text).toContain('<div id="c1-pair" class="x-group" data-made="app" style="position:absolute;left:120px;top:110px;width:960px;height:300px">');

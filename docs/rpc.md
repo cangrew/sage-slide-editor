@@ -197,7 +197,7 @@ interface EditResult {
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
-| `groupElements` | `{ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}, made?: 'app' \| 'claude', scene?}`: wraps the sibling elements `ids` in `<div id class="x-group" data-made style>` at `box` (parent coordinates, px), each member moved inside in document order at its `children` place. The wrapper takes the last member's place; `made` defaults to `app`; `scene` defaults to the one holding `ids[0]`. EditFailed `bad-box`, `bad-made`, `bad-children`, `id-taken`, `not-siblings`, `nested-member`, `in-svg`, `bad-parent` |
+| `groupElements` | `{ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}, made?: 'app' \| 'claude', scene?}`: wraps the sibling elements `ids` in `<div id class="x-group" data-made style>` at `box` (parent coordinates, px), each member moved inside in document order at its `children` place. The wrapper takes the last member's place; `made` defaults to `app`; `scene` defaults to the one holding `ids[0]`. EditFailed `bad-ids`, `bad-id`, `bad-box`, `bad-made`, `bad-children`, `duplicate-member`, `no-members`, `no-element`, `duplicate-element`, `id-taken`, `not-siblings`, `nested-member`, `in-svg`, `bad-parent` |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
   `#id`. `scene` names it explicitly. An id that only exists in generated DOM is EditFailed

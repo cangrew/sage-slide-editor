@@ -65,8 +65,8 @@ export const editOpSchema = z.discriminatedUnion('op', [
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
   })),
   op('groupElements', z.object({
-    ids: z.array(str), id: str,
-    box: z.object({ left: z.number(), top: z.number(), width: z.number(), height: z.number() }),
+    ids: z.array(str).min(1), id: str,
+    box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
     children: z.record(str, z.object({ left: z.number(), top: z.number() })),
     made: opt(z.enum(['app', 'claude'])), scene: opt(str),
   })),
