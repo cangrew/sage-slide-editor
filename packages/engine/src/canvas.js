@@ -108,7 +108,7 @@
   const r2 = (v) => Math.round(v * 100) / 100;
   const TURN = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
   /** A computed rotate in degrees: a bare angle or one about z; 0 for 'none' or another axis (no 2D turn). */
-  const degrees = (v) => {
+  const turnDeg = (v) => {
     const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)$/.exec((v || '').trim());
     return m ? parseFloat(m[1]) * TURN[m[2]] : 0;
   };
@@ -121,7 +121,7 @@
   const ownAngle = (n, cs) => {
     if (!transformable(n, cs)) return 0;
     const m = matrixOf(cs);
-    return degrees(cs.rotate) + (Math.atan2(m.b, m.a) * 180) / Math.PI;
+    return turnDeg(cs.rotate) + (Math.atan2(m.b, m.a) * 180) / Math.PI;
   };
   /** An element's own x and y scale: its scale key times its transform's. */
   const ownScale = (n, cs) => {
@@ -667,7 +667,7 @@
           fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
-        root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? degrees(cs.rotate) : 0),
+        root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? turnDeg(cs.rotate) : 0),
         rotatable: this.rotatable(el),
       };
     },
@@ -1118,7 +1118,7 @@
      * on the stage and its own rotate key, and its style attribute for Escape.
      */
     startRotDrag(e, el) {
-      const f = this.frameOf(el), own = degrees(getComputedStyle(el).rotate);
+      const f = this.frameOf(el), own = turnDeg(getComputedStyle(el).rotate);
       this.startDrag(e, el, null, { was: true });
       this.drag = { ...this.drag, canMove: true, rot: { cx: f.cx, cy: f.cy, offset: f.angle - own, own, style: el.getAttribute('style') } };
     },
@@ -1139,7 +1139,7 @@
     releaseRot(d, rotate, id) {
       if (rotate === normDeg(d.rot.own)) return this.restoreStyle(d);
       if (rotate === 0) d.el.style.rotate = '';
-      const keep = rotate === 0 && degrees(getComputedStyle(d.el).rotate) !== 0;
+      const keep = rotate === 0 && turnDeg(getComputedStyle(d.el).rotate) !== 0;
       if (keep) d.el.style.rotate = '0deg';
       this.post({ type: 'rotate', id, rotate: rotate || (keep ? 0 : null) });
     },
