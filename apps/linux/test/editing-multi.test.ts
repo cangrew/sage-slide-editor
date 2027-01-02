@@ -1,0 +1,112 @@
+// EditingController with a multi-selection: the page's selection, moveMany and resizeMany
+// messages, the silent restore after a reload and the refresh after a batch.
+import { describe, expect, it } from 'vitest';
+import { editingHarness, item, settle } from './helpers/editing-harness.ts';
+
+const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
+const ids = (items: readonly { id: string }[]) => items.map((i) => i.id);
+
+describe('the selection message', () => {
+  it('sets the set and its primary from the page', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need2' });
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'selection', id: 'need2', ids: ['need1', 'need2'] }));
+    await settle();
+    // Assert
+    expect(ids(h.store.state.editing.multi)).toEqual(['need1', 'need2']);
+    expect(h.store.state.editing.selection?.id).toBe('need2');
+    expect(h.ctl.selectedIds()).toEqual(['need1', 'need2']);
+  });
+
+  it('is cleared by an empty selection and by a plain select', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need1' });
+    h.ctl.canvasMessage(canvas({ type: 'selection', ids: ['need1', 'need2'] }));
+    await settle();
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'selection', ids: [] }));
+    const afterEmpty = h.store.state.editing.multi;
+    h.ctl.canvasMessage(canvas({ type: 'selection', ids: ['need1', 'need2'] }));
+    await settle();
+    h.ctl.canvasMessage(canvas({ type: 'select', id: 'need1', tag: 'div', left: 0, top: 0, width: 1, height: 1, fontSize: 16, movable: true, editable: false }));
+    // Assert
+    expect(afterEmpty).toEqual([]);
+    expect(h.store.state.editing.multi).toEqual([]);
+    expect(h.ctl.selectedIds()).toEqual(['need1']);
+  });
+
+  it('loses to a select posted while the page was asked', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need1' });
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'selection', ids: ['need1', 'need2'] }));
+    h.ctl.canvasMessage(canvas({ type: 'select' }));
+    await settle();
+    // Assert
+    expect(h.store.state.editing.multi).toEqual([]);
+    expect(h.store.state.editing.selection).toBeNull();
+  });
+});
+
+describe('the restore after a reload', () => {
+  it('reselects the whole set silently, primary first', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need2' });
+    h.store.patch('editing', { selection: item('need2'), multi: [item('need1'), item('need2')] });
+    // Act
+    h.ctl.booted(h.bridge);
+    await settle();
+    // Assert
+    expect(h.calls).toEqual([['enable', null], ['selectMany', ['need2', 'need1'], true]]);
+    expect(ids(h.store.state.editing.multi)).toEqual(['need1', 'need2']);
+    expect(h.store.state.editing.selection?.id).toBe('need2');
+  });
+
+  it('falls back to one object when only one is left on the page', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1')], primary: 'need1' });
+    h.store.patch('editing', { selection: item('need1'), multi: [item('need1'), item('need2')] });
+    // Act
+    h.ctl.booted(h.bridge);
+    await settle();
+    // Assert
+    expect(h.store.state.editing.multi).toEqual([]);
+    expect(h.ctl.selectedIds()).toEqual(['need1']);
+  });
+});
+
+describe('moveMany and resizeMany', () => {
+  const moved = [{ id: 'need1', left: 110, top: 20 }, { id: 'need2', left: 130, top: 40 }];
+
+  it('applies a drag, then a resize, of the set as one undoable batch each', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need1' });
+    h.store.patch('editing', { selection: item('need1'), multi: [item('need1'), item('need2')] });
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'moveMany', items: moved }));
+    await settle();
+    // Assert
+    expect(h.ops).toHaveLength(1);
+    expect(h.ops[0]).toMatchObject({ op: 'batch', args: { title: 'Move 2 Objects' } });
+    expect(h.store.state.editing.undoTitle).toBe('Undo Move 2 Objects');
+    expect(h.calls).not.toContainEqual(['reload']);
+    h.ctl.canvasMessage(canvas({ type: 'resizeMany', items: moved.map((m) => ({ ...m, width: 50, height: 60 })) }));
+    await settle();
+    expect(h.ops).toHaveLength(2);
+    expect(h.store.state.editing.undoTitle).toBe('Undo Resize 2 Objects');
+  });
+
+  it('refreshes every member box through items()', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1', { left: 110 }), item('need2', { left: 130 })], primary: 'need1' });
+    h.store.patch('editing', { selection: item('need1'), multi: [item('need1'), item('need2')] });
+    // Act
+    h.ctl.canvasMessage(canvas({ type: 'moveMany', items: moved }));
+    await settle();
+    // Assert
+    expect(h.calls).toContainEqual(['items']);
+    expect(h.store.state.editing.multi.map((i) => i.left)).toEqual([110, 130]);
+    expect(h.store.state.editing.selection?.left).toBe(110);
+  });
+});
