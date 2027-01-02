@@ -2,26 +2,34 @@
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { composeAt } from '@sage/sidecar/src/build/compose.ts';
 import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
 import { menuTemplate } from '../src/main/menu.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
-import { initialState, type AppState } from '../src/shared/state.ts';
+import { canBuild, canInsert, initialState, type AppState } from '../src/shared/state.ts';
+import { BUILD_TOOLS, BuildToolbar, buildToolTestId } from '../src/renderer/src/canvas/BuildToolbar.tsx';
+import type { Command } from '../src/shared/commands.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, describeIds, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS, tooManyStatus } from '../src/main/build/controller.ts';
 import { buildFeature, installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
-import { canInsert, insertMenu } from '../src/main/build/menu.ts';
+import { insertMenu } from '../src/main/build/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
 import { ObjectClipboard } from '../src/main/build/clipboard.ts';
 import type { EditOp } from '@sage/app-core/edit-protocol';
+
+// The toolbar's renderer store: a state the tests set, and the commands it sends.
+const toolbar = vi.hoisted(() => ({ state: undefined as unknown, sent: [] as unknown[] }));
+vi.mock('../src/renderer/src/store.ts', () => ({ useAppState: () => toolbar.state, send: (c: unknown) => { toolbar.sent.push(c); } }));
 
 const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
 const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
@@ -341,11 +349,12 @@ describe('BuildController.insert', () => {
 
 describe('the Insert menu', () => {
   const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
-  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null }): AppState => ({
+  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null; presenting?: boolean }): AppState => ({
     ...initialState,
     document: { ...initialState.document, holds: [D4C] },
     editing: { ...initialState.editing, canEdit: p.canEdit ?? true },
     playback: { ...initialState.playback, playing: p.playing ?? false, selectedHold: p.hold === undefined ? 7 : p.hold },
+    present: { ...initialState.present, running: p.presenting ?? false },
   });
 
   const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
@@ -371,6 +380,7 @@ describe('the Insert menu', () => {
     [{ canEdit: false }, false],
     [{ playing: true }, false],
     [{ hold: null }, false],
+    [{ presenting: true }, false],
   ])('enablement at %j is %s', (p, enabled) => {
     // Act
     const items = insertMenu(host, at(p)).insert ?? [];
@@ -614,5 +624,127 @@ describe('canvas keys', () => {
     // Assert
     expect(offered).toEqual(['Escape', 'Delete']);
     expect(moved).toEqual([]);
+  });
+});
+
+/** The state with the three parts of the build flag set. */
+function buildState(canEdit: boolean, playing: boolean, presenting: boolean, hold: number | null = 7): AppState {
+  return {
+    ...initialState,
+    document: { ...initialState.document, holds: [D4C] },
+    editing: { ...initialState.editing, canEdit },
+    playback: { ...initialState.playback, playing, selectedHold: hold },
+    present: { ...initialState.present, running: presenting },
+  };
+}
+
+describe('canBuild', () => {
+  it.each([
+    [true, false, false, true],
+    [false, false, false, false],
+    [true, true, false, false],
+    [true, false, true, false],
+  ])('canEdit %s, playing %s, presenting %s gives %s', (canEdit, playing, presenting, expected) => {
+    // Act, Assert
+    expect(canBuild(buildState(canEdit, playing, presenting))).toBe(expected);
+  });
+
+  it('is wider than canInsert only by the selected beat', () => {
+    // Arrange
+    const noBeat = buildState(true, false, false, null);
+    // Act, Assert
+    expect(canBuild(noBeat)).toBe(true);
+    expect(canInsert(noBeat)).toBe(false);
+    expect(canInsert(buildState(true, false, false))).toBe(true);
+  });
+});
+
+/** The buttons in a rendered toolbar, by test id (the toolbar function is called with the store mocked). */
+function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; 'aria-pressed'?: boolean; onClick?: () => void }>> {
+  const found = new Map<string, ReactElement<{ disabled?: boolean; 'aria-pressed'?: boolean; onClick?: () => void }>>();
+  const walk = (n: ReactNode): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(n)) return;
+    const id = n.props['data-testid'];
+    if (n.type === 'button' && id) found.set(id, n as never);
+    walk(n.props.children);
+  };
+  walk(tree);
+  return found;
+}
+
+describe('the BuildToolbar selftest hook', () => {
+  it('names each tool by a stable test id and sends its command', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, false);
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    for (const t of BUILD_TOOLS) buttons.get(buildToolTestId(t.id))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow']);
+    expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow', 'build.tool.image']);
+    expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
+    expect(toolbar.sent).toEqual<Command[]>([
+      { type: 'layout.tool', kind: 'text' }, { type: 'layout.tool', kind: 'box' },
+      { type: 'layout.tool', kind: 'ellipse' }, { type: 'layout.tool', kind: 'arrow' }, { type: 'layout.tool', kind: 'image' },
+    ]);
+    for (const c of toolbar.sent) expect(commandSchema.safeParse(c).success).toBe(true);
+  });
+
+  it('shows the armed tool pressed, and pressing it again disarms', () => {
+    // Arrange
+    const s = buildState(true, false, false);
+    toolbar.state = { ...s, editing: { ...s.editing, tool: 'box' } };
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    buttons.get(buildToolTestId('box'))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => b.props['aria-pressed']).map(([id]) => id)).toEqual(['build.tool.box']);
+    expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('keeps the armed tool enabled while inserting is off, so pressing it still disarms', () => {
+    // Arrange
+    const s = buildState(true, true, false);
+    toolbar.state = { ...s, editing: { ...s.editing, tool: 'box' } };
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    buttons.get(buildToolTestId('box'))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.box']);
+    expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, false, null);
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+  });
+
+  it('disables every tool while presenting', () => {
+    // Arrange
+    toolbar.state = buildState(true, false, true);
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+  });
+
+  it('disables every tool while the flag is off and shows the extra tools', () => {
+    // Arrange
+    toolbar.state = buildState(true, true, false);
+    // Act
+    const html = renderToStaticMarkup(createElement(BuildToolbar, { extraTools: createElement('button', { 'data-testid': 'build.tool.extra' }) }));
+    const buttons = toolbarButtons(BuildToolbar({}));
+    // Assert
+    expect([...buttons.values()].every((b) => b.props.disabled)).toBe(true);
+    expect(html).toContain('data-testid="build.toolbar"');
+    expect(html).toContain('data-testid="build.tool.extra"');
   });
 });

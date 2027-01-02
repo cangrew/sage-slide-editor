@@ -1,5 +1,7 @@
 // Layout tools: wires the feature into the app (the layout.* command handlers, the arrange
-// controller, the group controller and the Layers panel's controller). The menu is layout/menu.ts.
+// controller, the group controller and the Layers panel's controller). layout.tool arms the
+// canvas's draw-to-place tool (its place message goes to the build feature's insert). The menu
+// is layout/menu.ts.
 import { compose } from '@sage/app-core/build-protocol';
 import type { App } from '../app.ts';
 import { ArrangeController } from './arrange-controller.ts';
@@ -48,5 +50,6 @@ export function installLayout(app: App): void {
     .on('layout.group', async () => { await groups.group(); })
     .on('layout.ungroup', async () => { await groups.ungroup(); })
     .on('layers.refresh', () => layers.refresh())
-    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false));
+    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false))
+    .on('layout.tool', (m) => app.editing.setTool(m.kind));
 }

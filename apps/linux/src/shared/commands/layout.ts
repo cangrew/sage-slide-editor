@@ -4,7 +4,7 @@
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import { z } from 'zod';
 import type { ArrangeCommand } from '@sage/app-core/arrange';
-import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
+import { CANVAS_TOOL_KINDS, isCanvasMemberIds, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import type { Command } from '../commands.ts';
 import { selectedIds, type AppState } from '../state.ts';
 import { cmd } from './common.ts';
@@ -41,6 +41,8 @@ export const layoutCommands = [
   // additive adds the row to the selection (selectMany) instead of replacing it.
   cmd('layers.select', { id: layerId, additive: z.boolean().optional() }),
   cmd('layers.toggleHidden', { id: layerId }),
+  /** Arms a draw-to-place kind on the canvas (null disarms). */
+  cmd('layout.tool', { kind: z.enum(CANVAS_TOOL_KINDS).nullable() }),
 ] as const;
 
 /** An arrange the menu and the inspector offer (a move is the inspector's X/Y fields). */
@@ -75,4 +77,9 @@ export function canGroup(s: AppState): boolean {
 export function canUngroup(s: AppState): boolean {
   const o = s.editing.selection;
   return arrangeCount(s) === 1 && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
+}
+
+/** What choosing a draw-to-place kind sends: arm it, or disarm it when it is already armed. */
+export function toolCommand(armed: CanvasToolKind | null, kind: CanvasToolKind): { type: 'layout.tool'; kind: CanvasToolKind | null } {
+  return { type: 'layout.tool', kind: armed === kind ? null : kind };
 }

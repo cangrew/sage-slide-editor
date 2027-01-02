@@ -36,7 +36,9 @@
 //   {type: 'rebind'}                                            an in-place edit replaced parts the
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
-//   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'no-scene' (id null): a tool draw
+//                                                               outside every visible .scene[id]
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
@@ -52,6 +54,15 @@
 //                                                               in degrees above -180 up to 180, null at 0
 //   {type: 'rotateMany', items: [{id, left, top, rotate[, position]}]}  (opts.build) the union rotate
 //                                                               handle drag ended; rotate as for rotate
+//   {type: 'place', tool, root, box}                            a draw with the armed tool ended; root
+//                                                               is the visible .scene under the press,
+//                                                               box {left, top, width, height} in stage
+//                                                               px (a click, or a side drawn to 0:
+//                                                               width and height 0)
+//   {type: 'place', tool: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
+//                                                               is the press, the head the release,
+//                                                               in stage px
+//   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -108,6 +119,13 @@
 // planGroup(ids) and planUngroup(id) plan core groupElements and ungroupElement by a trial
 // wrap or unwrap in the live DOM that every rect and computed style must survive (0.5 px); the
 // nodes are put back exactly, and nothing is posted.
+// Tool mode: setTool(kind) (text, box, ellipse or image; null disarms) shows a crosshair, and a
+// press on the stage draws a box instead of selecting: both corners snap like a move, a HUD shows
+// W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
+// disarms, so one arming places one element. setTool('arrow') draws an endpoint drag instead: the
+// press is the tail and the release the head, each snapped to target edges and centres, Shift keeps
+// the angle on LINE_ANGLE_STEP (15) degree steps and the HUD shows length and angle. endpointDrag(e, done) is
+// the reusable drag (C5.8 connectors).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -166,6 +184,9 @@
     const head = s.slice(0, SNIPPET_SCAN).replace(/[\uD800-\uDBFF]$/, '').replace(/\s+/g, ' ').trim();
     return Array.from(head).slice(0, SNIPPET_MAX).join('');
   }
+  const LINE_KINDS = new Set(['arrow']);
+  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', ...LINE_KINDS]);
+  const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -233,6 +254,8 @@
     overlay: null,
     drag: null,
     nudge: null,
+    /** The armed draw-to-place kind, else null. */
+    toolKind: null,
     prev: null,
     lastRect: '',
 
@@ -280,7 +303,7 @@
       this.prev = null;
       this.overlay?.remove();
       this.overlay = null;
-      this.film.classList.remove('sage-canvas-on');
+      this.film.classList.remove('sage-canvas-on', 'sc-tool');
       this.on = false;
       this.suspended = false;
       this.sel = null;
@@ -288,6 +311,7 @@
       this.scope = null;
       this.hover = null;
       this.drag = null;
+      this.toolKind = null;
       this.lastRect = '';
     },
 
@@ -327,6 +351,8 @@
         this.guides(null, null);
         this.hud(null);
         this.showMarquee(null);
+        this.drawBox(null);
+        this.drawLine(null);
         this.hover = null;
       }
       this.film.classList.toggle('sage-canvas-on', !playing);
@@ -1160,12 +1186,16 @@
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
         `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg><div class="sc-end" data-end="from"></div><div class="sc-end" data-end="to"></div><div class="sc-rot"></div>` +
-        '<div class="sc-mq"></div><div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
+        '<div class="sc-mq"></div><div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
+        `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
         .sage-canvas-overlay { --sc-accent: #0a84ff; }
-        .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover { position:absolute; display:none; box-sizing:border-box; }
+        .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover, .sage-canvas-overlay .sc-draw { position:absolute; display:none; box-sizing:border-box; }
+        .sage-canvas-overlay .sc-draw { outline:var(--sc-px) solid var(--sc-accent); background:rgba(10,132,255,0.08); }
+        .sage-canvas-overlay .sc-line { position:absolute; left:0; top:0; display:none; overflow:visible; }
+        .sage-canvas-overlay .sc-line line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 2); }
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
@@ -1187,7 +1217,8 @@
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-hud { position:absolute; display:none; white-space:pre; font:500 calc(var(--sc-px) * 11)/1.2 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric:tabular-nums; color:#fff; background:rgba(28,28,30,0.86); padding:calc(var(--sc-px) * 3) calc(var(--sc-px) * 6); border-radius:calc(var(--sc-px) * 4); }
         .film.sage-canvas-on .stage [contenteditable] { outline: none; cursor: text; user-select: text; -webkit-user-select: text; caret-color: #0a84ff; }
-        .film.sage-canvas-on .stage { cursor: default; }`;
+        .film.sage-canvas-on .stage { cursor: default; }
+        .film.sage-canvas-on.sc-tool .stage, .film.sage-canvas-on.sc-tool .stage * { cursor: crosshair; }`;
       o.appendChild(css);
       this.film.appendChild(o);
       this.overlay = o;
@@ -1337,7 +1368,7 @@
     hoverAt(cx, cy) {
       cancelAnimationFrame(this._hv);
       this._hv = requestAnimationFrame(() => {
-        if (!this.on || this.suspended || this.drag || this.editing) return this.setHover(null);
+        if (!this.on || this.suspended || this.drag || this.editing || this.toolKind) return this.setHover(null);
         const p = this.toStage(cx, cy);
         if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return this.setHover(null);
         this.setHover(this.keyOf(this.pick(this.chainFor(p)).el));
@@ -1392,7 +1423,7 @@
     /** Snap lines (stage px) from the stage and every other visible object; exclude: an element or a Set of them. */
     targets(exclude) {
       const xs = [0, W / 2, W], ys = [0, H / 2, H];
-      const ex = exclude instanceof Set ? [...exclude] : [exclude];
+      const ex = exclude instanceof Set ? [...exclude] : exclude ? [exclude] : [];
       for (const o of this.objects()) {
         if (ex.some((e) => o === e || o.contains(e) || e.contains(o))) continue;
         const r = this.rectOf(o);
@@ -1435,6 +1466,7 @@
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
+      if (this.toolKind) return this.startDraw(e);
       // the union handles scale the set; a lone x-group's scale its children too (one with an id:
       // a batch cannot carry addresses; an upright one: a turned one resizes alone, as before)
       const sel = this.sel && this.el(this.sel);
@@ -1632,6 +1664,7 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
+      if (d.draw) return this.moveDraw(d, e);
       if (!d.canMove && !d.marquee) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
@@ -1843,6 +1876,7 @@
         if (d.moved) this.selectIn(this.marqueeRect(d, e.clientX, e.clientY), d.add);
         return;
       }
+      if (d.draw) return this.endDraw(d);
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
@@ -1954,6 +1988,131 @@
       return out;
     },
 
+    // --- draw-to-place tool -------------------------------------------------------------
+
+    /** Arms a draw-to-place kind (text, box, ellipse, image, or arrow, which uses endpointDrag), or disarms with null. */
+    setTool(kind) {
+      if (kind != null && !TOOL_KINDS.has(kind)) throw new Error(`setTool: unknown kind ${kind}`);
+      if (!this.on) return;
+      if (kind) this.leaveText();
+      if (this.drag?.draw) { this.drag = null; this.guides(null, null); this.hud(null); this.drawBox(null); this.drawLine(null); }
+      this.toolKind = kind ?? null;
+      this.film.classList.toggle('sc-tool', !!kind);
+      this.setHover(null);
+    },
+    tool() { return this.toolKind; },
+
+    /** The id of the topmost visible scene containing a stage point, else null. */
+    rootAt(p) {
+      const scenes = [...this.stage.querySelectorAll('.scene[id]')].reverse();
+      const inside = (s) => { const r = this.rectOf(s); return p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h; };
+      return scenes.find((s) => this.visible(s) && inside(s))?.id ?? null;
+    },
+
+    /** A stage point with each axis snapped to the nearest smart guide (unless `snap` is off). */
+    snapPoint(p, snap) {
+      const t = snap ? this.targets(null) : null;
+      const sx = t && this.nearest([p.x], t.xs), sy = t && this.nearest([p.y], t.ys);
+      return { x: sx ? sx.line : p.x, y: sy ? sy.line : p.y, gx: sx ? sx.line : null, gy: sy ? sy.line : null };
+    },
+
+    startDraw(e) {
+      if (LINE_KINDS.has(this.toolKind)) return this.endpointDrag(e, (d) => this.placeLine(d));
+      const d = this.pressDraw(e);
+      this.drag = { ...d, result: { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } };
+    },
+
+    /** The drag state a draw press starts (its snapped point a in stage px); captures the pointer. */
+    pressDraw(e) {
+      const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
+      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false };
+    },
+
+    /** The drawn box (stage px) from press corner a to pointer b: Shift squares it, Alt centres it on a. */
+    drawRect(a, b, { shift = false, alt = false } = {}) {
+      let dx = b.x - a.x, dy = b.y - a.y, gx = b.gx, gy = b.gy;
+      if (shift) {
+        const s = Math.max(Math.abs(dx), Math.abs(dy));
+        if (Math.abs(dx) !== s) gx = null; else if (Math.abs(dy) !== s) gy = null;
+        dx = Math.sign(dx || 1) * s; dy = Math.sign(dy || 1) * s;
+      }
+      const f = alt ? 2 : 1, w = Math.abs(dx) * f, h = Math.abs(dy) * f;
+      const left = round(alt ? a.x - w / 2 : Math.min(a.x, a.x + dx)), top = round(alt ? a.y - h / 2 : Math.min(a.y, a.y + dy));
+      return { box: { left, top, width: round(left + w) - left, height: round(top + h) - top }, gx, gy };
+    },
+
+    moveDraw(d, e) {
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      d.moved = true;
+      if (d.done) return this.moveLine(d, e);
+      const b = this.snapPoint(this.toStage(e.clientX, e.clientY), !e[this.opts.noSnapKey]);
+      const r = this.drawRect(d.a, b, { shift: e.shiftKey, alt: e.altKey });
+      d.result = r.box;
+      this.guides(r.gx, r.gy);
+      this.drawBox(r.box);
+      this.hud(`W ${r.box.width}   H ${r.box.height}`, e.clientX, e.clientY);
+    },
+
+    /** Shows the box being drawn (stage px), or hides it. */
+    drawBox(b) {
+      const n = this.overlay?.querySelector('.sc-draw');
+      if (!n) return;
+      if (!b) { n.style.display = 'none'; return; }
+      Object.assign(n.style, { display: 'block', left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
+    },
+
+    /**
+     * Starts an endpoint drag: the press (snapped) is the tail a, the drag moves the head b, and
+     * the release calls done(d) with d.root, d.a and d.b in stage px after disarming the tool.
+     */
+    endpointDrag(e, done) {
+      const d = this.pressDraw(e);
+      this.drag = { ...d, done, b: d.a };
+    },
+
+    /** Head b turned about tail a to the nearest LINE_ANGLE_STEP degree step, keeping its length. */
+    stepHead(a, b) {
+      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (LINE_ANGLE_STEP * Math.PI) / 180;
+      const t = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
+      return { x: a.x + len * Math.cos(t), y: a.y + len * Math.sin(t), gx: null, gy: null };
+    },
+
+    moveLine(d, e) {
+      const p = this.toStage(e.clientX, e.clientY);
+      const b = e.shiftKey ? this.stepHead(d.a, p) : this.snapPoint(p, !e[this.opts.noSnapKey]);
+      d.b = b;
+      this.guides(b.gx, b.gy);
+      this.drawLine(d.a, b);
+      const len = Math.hypot(b.x - d.a.x, b.y - d.a.y), deg = (Math.atan2(b.y - d.a.y, b.x - d.a.x) * 180) / Math.PI;
+      this.hud(`L ${round(len)}   ${round(deg) || 0}\u00b0`, e.clientX, e.clientY);
+    },
+
+    /** Shows the line being drawn from a to b (stage px), or hides it with null. */
+    drawLine(a, b) {
+      const n = this.overlay?.querySelector('.sc-line');
+      if (!n) return;
+      n.style.display = a ? 'block' : 'none';
+      if (!a) return;
+      const l = n.querySelector('line');
+      for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) l.setAttribute(k, String(v));
+    },
+
+    placeLine(d) {
+      const { a, b } = d;
+      this.post({ type: 'place', tool: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
+    },
+
+    endDraw(d) {
+      this.drawBox(null);
+      this.drawLine(null);
+      this.setTool(null);
+      if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
+      if (d.done) return d.done(d);
+      const b = d.result, flat = !b.width || !b.height;
+      this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
+    },
+
     // --- keyboard -------------------------------------------------------------------------
 
     onKey(e) {
@@ -1983,6 +2142,7 @@
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
       if (this.drag?.rot) { if (name === 'Escape') this.cancelRot(); return true; } // keys wait for the rotate drag
+      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', tool: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -2081,6 +2241,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
+      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', tool: null }); }
       if (id !== this.sel || this.set.length) this.select(id); // text is edited in a single selection
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));

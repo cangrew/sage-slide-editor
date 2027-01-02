@@ -5,7 +5,7 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -31,6 +31,11 @@ export interface EditingOptions {
 
 const COLOR_DEBOUNCE_MS = 250;
 
+/** A draw the armed tool finished: what to insert, in which scene, in which box. */
+export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
+
+export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
+
 /** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
 
@@ -48,6 +53,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
+  private placeListener: ((place: PlaceMessage) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
   private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
@@ -85,6 +91,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears the overlay's Delete or Backspace on the selection, with every selected id (the build feature deletes them). */
   onDelete(listener: (ids: readonly string[]) => void): void {
     this.deleteListener = listener;
+  }
+
+  /** Hears a draw the armed tool finished (the build feature composes the insert). */
+  onPlace(listener: (place: PlaceMessage) => void): void {
+    this.placeListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -159,7 +170,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const ids = pending ? (pending.ids && pending.ids.length > 1 ? [...pending.ids] : [pending.id]) : onReload ? [onReload] : this.restoreIds();
-    this.patch({ textEditing: null, textState: null }); // a reload ends text editing
+    this.patch({ textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
     const obj = await bridge.enable(src, pending ? pending.id : ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;
     if (ids.length > 1) { await this.restoreSet(bridge, ids, obj); return; }
@@ -218,6 +229,19 @@ export class EditingController implements CanvasListener, TalkHooks {
         // dropped. Talk JS can still post a select first, as it can post moves and text edits:
         // the delete is one undo step, the same trust as those.
         if (s.selection?.id === msg.id) this.deleteListener?.(selectedIds(s));
+        return;
+      case 'tool':
+        this.patch({ tool: msg.tool });
+        return;
+      case 'place':
+        // Only a place with the tool armed here is believed, like delete above.
+        if (s.tool !== msg.tool) return;
+        this.patch({ tool: null }); // the overlay disarmed itself
+        this.placeListener?.(msg);
+        return;
+      case 'placeRefused':
+        this.patch({ tool: null }); // the overlay disarmed itself
+        this.opts.store.set('status', NO_SCENE_STATUS);
         return;
       case 'rebind':
         this.opts.canvas.reload();
@@ -398,6 +422,13 @@ export class EditingController implements CanvasListener, TalkHooks {
     await this.bridge.selectAll();
   }
 
+  /** Arms a draw-to-place kind on the canvas (null disarms); nothing is armed while the canvas cannot be edited. */
+  async setTool(kind: CanvasToolKind | null): Promise<void> {
+    const bridge = this.bridge;
+    if (!bridge || (kind !== null && !this.editable)) return;
+    if (await bridge.setTool(kind)) this.patch({ tool: kind });
+  }
+
   /** The ids an action on the selection acts on: the set's members, else the one selected object. */
   selectedIds(): string[] { return selectedIds(this.state); }
 
@@ -416,7 +447,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     // Presenting may have ended while the text was being saved: then the overlay stays.
     if (generation !== this.suspendGeneration || !this.suspended) return;
     this.bridge?.disable();
-    this.patch({ selection: null, multi: [], textEditing: null, textState: null });
+    this.patch({ selection: null, multi: [], textEditing: null, textState: null, tool: null });
   }
 
   /** Presenting ended: the overlay comes back. */
