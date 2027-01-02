@@ -194,13 +194,15 @@ left 12% back.
 
 ## In the SAGE app: tools, builds and made
 
-Inside the app Claude edits through the GUI's own ops, written as Claude's (one undo step each):
+Inside the app Claude edits through the GUI's own ops, written as Claude's (one undo step each;
+copying an image in is its own step):
 
 - `talk_element {id}` reads one element: its html, data-made, builds and the cues that animate it.
 - `talk_insert_element`, `talk_delete_element` and `talk_compose {intent: insert | delete |
   duplicate}` add, remove or copy scene elements exactly as the GUI does (an insert fades in at
-  its beat and out where its chapter ends; a delete takes its build steps along and lists the JS
-  that still names it).
+  its beat and out where its chapter ends, unless it is the cut's last chapter; by id a delete
+  takes its build steps along, by address it only lists them; either lists the JS that still
+  names it).
 - `talk_edit {op, args}` applies one leaf op (`setText`, `setStyle`, `setAttr`, `setArrow`,
   `deleteElement`, `reorderElement`, `insertElement`, `pasteElement`, `setHold`, `setBuilds`,
   `setCue`, `deleteCue`, `insertCue`), or `batch {title, ops}` as one undo step. It refuses beat
@@ -211,8 +213,10 @@ Inside the app Claude edits through the GUI's own ops, written as Claude's (one 
   only to this talk).
 
 **Builds** are declarative steps in a beat's `"builds"` array in talk.json, next to its
-`beats/*.js` motion: `{sel, effect: in | out | show | hide, t, dur?, ease?, stagger?, repeat?}`, or
-a preset step `{sel, preset: "<id>", t, params?}` that the preset expands. The GUI's Timing pane
+`beats/*.js` motion: `{sel, effect: in | out | show | hide, t?, start?: beat | with | after, dur?,
+ease?, stagger?, repeat?, params?}` (t required only for a beat start; `with` and `after` chain on
+the previous step), or a preset step `{sel, preset: "<id>", t?, start?, params?}` that the preset
+expands. The GUI's Timing pane
 writes them; change them with `talk_builds` or `talk_edit setBuilds`, which check every step first.
 
 **`data-made`** marks an element the GUI model made: `"app"` for the user's inserts and pastes,

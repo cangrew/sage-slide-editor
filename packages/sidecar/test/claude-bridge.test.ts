@@ -300,6 +300,21 @@ describe('tool docs drift guard', () => {
     expect(names.filter((n) => !new RegExp(`\\b${n}\\b`).test(SYSTEM_APPEND))).toEqual([]);
   });
 
+  it('SYSTEM_APPEND scopes the literal-cue rule to existing rows and keeps new motion a hand Edit', () => {
+    expect(SYSTEM_APPEND).toMatch(/existing cue through the app/);
+    expect(SYSTEM_APPEND).toMatch(/write new motion, in beats\/\*\.js with Edit/);
+    expect(SYSTEM_APPEND).not.toMatch(/change only cues talk_cues marks literal/);
+  });
+
+  it('engine-api.md documents build starts and the tools\' exceptions', () => {
+    const api = read('references/engine-api.md');
+    expect(api).toContain('start?: beat | with | after');
+    expect(api).toContain('t required only for a beat start');
+    expect(api).toContain('copying an image in is its own step');
+    expect(api).toContain('by address it only lists them');
+    expect(api).toContain("unless it is the cut's last chapter");
+  });
+
   it('SKILL.md links the references that mention talk_edit and talk_compose', () => {
     const linked = [...new Set(read('SKILL.md').match(/references\/[\w-]+\.md/g) ?? [])];
     expect(linked).toEqual(expect.arrayContaining(['references/engine-api.md', 'references/gotchas.md']));
