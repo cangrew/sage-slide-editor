@@ -1271,6 +1271,21 @@ describe('rotated frames (opts.build)', () => {
     await p.close();
   });
 
+  it('frames a plain svg under a turned parent by its own size; an SVG part keeps its bounding box', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const part = await p.evaluate(() => {
+      const geo = 'position:absolute;left:700px;top:700px;width:150px;height:50px';
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', `<div style="rotate:30deg"><svg id="sv" viewBox="0 0 150 50" style="${geo}"><rect id="sr" width="150" height="50" fill="#000"/></svg><div id="twin" style="${geo}"></div></div>`);
+      const C = (window as any).SageCanvas;
+      C.select('sv');
+      return { unit: C.unit(document.getElementById('sv')), turned: C.turned(document.getElementById('sr')) };
+    });
+    near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#twin'));
+    expect(Math.abs(part.unit - 1)).toBeLessThan(1e-6);
+    expect(part.turned).toBe(false);
+    await p.close();
+  });
+
   it('keeps a rotated x-arrow\'s two endpoint handles and gives it no rotated frame', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, ARROW);

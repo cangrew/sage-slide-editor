@@ -279,12 +279,18 @@
     },
     /** Stage px per CSS px of the element's own coordinates (a scaled ancestor, e.g. a camera). */
     unit(el) {
-      if (el instanceof SVGSVGElement) { const w = parseFloat(getComputedStyle(el).width); return (w && this.rectOf(el).w / w) || 1; }
+      if (el instanceof SVGSVGElement) {
+        const cs = getComputedStyle(el), span = this.span(el, parseFloat(cs.width), parseFloat(cs.height));
+        return (span && this.rectOf(el).w / span) || 1;
+      }
       const p = el.offsetParent;
       if (!p || p === this.stage || !this.stage.contains(p) || !p.offsetWidth) return 1;
-      // a turned parent's bounding width spans both of its sides
-      const t = (this.angleOf(p) * Math.PI) / 180, span = p.offsetWidth * Math.abs(Math.cos(t)) + p.offsetHeight * Math.abs(Math.sin(t));
-      return this.rectOf(p).w / span || 1;
+      return this.rectOf(p).w / this.span(p, p.offsetWidth, p.offsetHeight) || 1;
+    },
+    /** CSS px of a w by h box's bounding width once turned as el is (a turned box spans both sides). */
+    span(el, w, h) {
+      const t = (this.angleOf(el) * Math.PI) / 180;
+      return w * Math.abs(Math.cos(t)) + h * Math.abs(Math.sin(t));
     },
     /** Degrees the element is turned on the stage: its computed rotate and its ancestors' summed. */
     angleOf(el) {
@@ -297,11 +303,18 @@
      * transform-origin), its width and height, and its angle.
      */
     frameOf(el) {
-      const r = this.rectOf(el), u = this.unit(el), b = this.box(el);
+      const r = this.rectOf(el), u = this.unit(el), cs = getComputedStyle(el);
+      const b = el instanceof SVGSVGElement ? { width: parseFloat(cs.width), height: parseFloat(cs.height) } : this.box(el);
       return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * u, h: b.height * u, angle: this.angleOf(el) };
     },
-    /** True when the element is drawn turned (an x-arrow never is: its endpoint handles stand in). */
-    turned(el) { return !this.isArrow(el) && this.angleOf(el) % 360 !== 0; },
+    /**
+     * True when the element is drawn turned. An x-arrow never is (its endpoint handles stand in),
+     * nor an SVG part, which keeps its bounding box.
+     */
+    turned(el) {
+      if (this.isArrow(el) || (el instanceof SVGElement && !(el instanceof SVGSVGElement))) return false;
+      return this.angleOf(el) % 360 !== 0;
+    },
     /** CSS box: left/top as the element's inline-positioning values, width/height in CSS px. */
     box(el) {
       const cs = getComputedStyle(el);
