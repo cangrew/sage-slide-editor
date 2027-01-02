@@ -28,6 +28,8 @@
 //                                                               ({x, y}, {width, height}, {r}, ...,
 //                                                               or {transform}); reload true: it
 //                                                               has an inline dash, reload the film
+//   {type: 'wire', id, end, attrs, heads}                       a connector end dropped (C5.5): attrs {d, data-<end>,
+//                                                               data-<end>-anchor} (null: detached); heads [{id, d}]
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -43,6 +45,7 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'connector-attached': a body drag, both ends attached;
 //                                                               'no-scene' (id null): a tool draw
 //                                                               outside every visible .scene[id];
 //                                                               in node mode 'arc', 'smooth' (S, T)
@@ -50,10 +53,6 @@
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
-//   {type: 'menu', id, x, y}                                    (opts.build and opts.menu) a right-click at
-//                                                               stage point (x, y) selected #id (null: nothing)
-//   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
-//                                                               (data: base64, at most 20 MB) dropped at (x, y)
 //   {type: 'selection', id, ids, items}                         (opts.build) two or more objects are
 //                                                               selected; id is the primary, items
 //                                                               [{id, left, top, width, height, movable}]
@@ -77,6 +76,12 @@
 //   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
 //                                                               from and to are {x, y} in the CSS px of its left and top
+//   {type: 'convert', id, end, target, anchor}                  (opts.build and opts.diagram) an x-arrow end ('tail' or
+//                                                               'head') was dropped on #target at anchor: make it a connector
+//   {type: 'menu', id, x, y}                                    (opts.build and opts.menu) a right-click at
+//                                                               stage point (x, y) selected #id (null: nothing)
+//   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
+//                                                               (data: base64, at most 20 MB) dropped at (x, y)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -130,9 +135,6 @@
 // the host to delete the selected object, and select messages also carry cls, made (data-made or
 // null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
 // (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
-// opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
-// without them the browser's defaults are untouched.
-//
 // Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
@@ -152,6 +154,8 @@
 // A selected free arrow (svg.x-arrow) moves as a box and shows two round endpoint handles in
 // place of the box handles; dragging one previews the new shaft (Shift: 45 degree steps about
 // the other end; the noSnapKey: no smart guides).
+// opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
+// without them the browser's defaults are untouched.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -181,6 +185,11 @@
   const SVG_NUM = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?';
   const SVG_TRANSLATE = new RegExp(`^\\s*(?:translate\\(\\s*(${SVG_NUM})(?:(?:\\s*,\\s*|\\s+)(${SVG_NUM}))?\\s*\\)\\s*)?$`);
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  /** A selected connector's end handles (C5.5), at its d's first and last points. */
+  const END_HANDLES = ['from', 'to'];
+  const ANCHOR_SNAP = 10; // screen px within which a dropped end takes a named anchor
+  const WIRE_ID = /^[A-Za-z_][\w-]*$/; // the ids core's setSvgAttrs takes for data-from and data-to
+  const WIRE_MAX_HEADS = 4; // app-core's bound on a wire message's heads
   const MIN_OPACITY = 0.05;
   /** SVG containers whose contents are never drawn where they stand. */
   const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter, title, desc, metadata, style, script';
@@ -240,6 +249,7 @@
     const len = Math.hypot(p.x - o.x, p.y - o.y), a = Math.round(Math.atan2(p.y - o.y, p.x - o.x) / ANGLE_STEP) * ANGLE_STEP;
     return { x: o.x + len * Math.cos(a), y: o.y + len * Math.sin(a) };
   };
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** A computed paint string within the select schema's bound ("other" past it). */
   const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
@@ -1365,12 +1375,12 @@
      * The objects under a stage point, outermost first (a card, then its title), for the
      * topmost element there that draws something. Text is a leaf: the chain ends at the first
      * editable text. Empty when nothing selectable is there. Inside a drawing scope the chain
-     * holds only the drawing's parts: it is cut at the scope.
+     * holds only the drawing's parts: it is cut at the scope. Elements inside skip are looked beneath.
      */
-    chainAt(x, y) {
+    chainAt(x, y, skip = null) {
       const g = this.geom(), scope = this.scopeEl(), top = scope || this.stage;
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
-        if (!top.contains(e) || e === top) continue;
+        if (!top.contains(e) || e === top || skip?.contains(e)) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
         if (!this.visible(e) || !this.paints(e)) continue;
         const out = [];
@@ -1787,7 +1797,7 @@
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
         '<div class="sc-end" data-h="end1"></div><div class="sc-end" data-h="end2"></div><div class="sc-nodes"></div><div class="sc-ctl" data-c="in"></div><div class="sc-ctl" data-c="out"></div>' +
-        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg><div class="sc-end" data-end="from"></div><div class="sc-end" data-end="to"></div>` +
+        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg>` + END_HANDLES.map((h) => `<div class="sc-end" data-end="${h}"></div>`).join('') +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
         `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
       const css = document.createElement('style');
@@ -1857,8 +1867,9 @@
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
       const svgEl = el instanceof SVGElement, cornersOnly = svgEl && el.tagName.toLowerCase() === 'circle';
-      const show = !this.editing && !this.nodes && (svgEl && !this.isArrow(el) ? this.svgResizable(el) || this.svgScalable(el) : this.movable(el)), arrow = show && this.isArrow(el);
-      this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
+      const wireEnds = this.connectorEnds(el); // a connector shows its end handles, not box handles
+      const show = !wireEnds && !this.editing && !this.nodes && (svgEl && !this.isArrow(el) ? this.svgResizable(el) || this.svgScalable(el) : this.movable(el)), arrow = show && this.isArrow(el);
+      this.drawEnds(wireEnds ?? (arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null));
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -1977,14 +1988,14 @@
       if (handle?.classList.contains('sc-node') && this.nodes) return this.startNodeDrag(e, +handle.dataset.n);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
-      const p = this.toStage(e.clientX, e.clientY);
-      const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
-      const hit = this.pick(this.chainAt(p.x, p.y));
+      const p = this.toStage(e.clientX, e.clientY), locked = this.bodyLocked(e, p);
+      const left = !locked && this.scope && !this.pointInScope(p) ? this.exitScope() : null;
+      const hit = locked ? { el: this.connector(), deeper: null, was: true } : this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       // (opts.build) Shift or Ctrl: a click toggles the object in the set; a drag selects and moves it
       const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
       if ((key !== this.sel || left) && !toggle) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, toggle });
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked, toggle });
     },
 
     /**
@@ -2085,11 +2096,12 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null, toggle = false } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, locked = false, toggle = false } = {}) {
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle,
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked, toggle,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
-        svg: this.svgDragFrom(el, handle),
+        end: END_HANDLES.includes(handle) && wires.model(el) ? handle : null,
+        svg: END_HANDLES.includes(handle) ? null : this.svgDragFrom(el, handle),
       };
       if (handle && this.drag.svg && handle.startsWith('end')) this.drag.ends = this.svgEnds(el);
       // a part's handles size its stage box, whose edges map to its attributes
@@ -2097,8 +2109,9 @@
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
 
-    /** A press on an arrow's endpoint handle: `end` is 'from' or 'to'. */
+    /** A press on an end handle (`end` is 'from' or 'to'): a connector's (C5.5) or a free arrow's. */
     startEndDrag(e, el, end) {
+      if (wires.model(el)) return this.startDrag(e, el, end, { was: true });
       const ends = this.arrowEnds(el);
       if (!ends) return;
       this.startDrag(e, el, null, { was: true });
@@ -2118,9 +2131,11 @@
       e.preventDefault();
       e.stopPropagation();
       if (d.draw) return this.moveDraw(d, e);
-      if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      if (d.locked) return this.refuseBody(d);
+      if (!d.canMove && !d.end) return;
       d.moved = true;
+      if (d.end && !d.ends) return this.dragWireEnd(d, e);
       if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
@@ -2138,15 +2153,6 @@
       s.left = `${r.left}px`; s.top = `${r.top}px`;
       if (d.handle) { s.width = `${r.width}px`; s.height = `${r.height}px`; }
       this.hud(d.handle ? `W ${r.width}   H ${r.height}` : `X ${r.left}   Y ${r.top}`, e.clientX, e.clientY);
-      this.update();
-    },
-
-    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
-    dragSvg(d, dx, dy, mods, e) {
-      const m = this.moveDelta(d, dx, dy, mods);
-      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
-      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
-      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
       this.update();
     },
 
@@ -2196,15 +2202,174 @@
       return { ...d.ends, [d.end]: p };
     },
     /**
-     * An endpoint drag ended: posts the arrow's new ends in the CSS px of its left and top (stage px
-     * when nothing above it is scaled).
-     * One function, so connectors (C5.17a) can make a release over an element a convert instead.
+     * An endpoint drag ended: with opts.diagram, an end dropped over an element (the attach hit test
+     * and anchor of C5.5) posts convert; else the arrow's new ends in the CSS px of its left and top
+     * (stage px when nothing above it is scaled).
      */
     releaseEnd(d) {
-      const { from, to, origin } = d.result;
-      const at = (p) => ({ x: r2(origin.x + (p.x - origin.sx) / origin.u), y: r2(origin.y + (p.y - origin.sy) / origin.u) });
+      const { from, to, origin } = d.result, at = this.opts.diagram && this.endTarget(d.el, d.result[d.end]);
+      if (at) return this.post({ type: 'convert', id: this.keyOf(d.el), end: d.end === 'from' ? 'tail' : 'head', ...at });
+      const css = (p) => ({ x: r2(origin.x + (p.x - origin.sx) / origin.u), y: r2(origin.y + (p.y - origin.sy) / origin.u) });
       if (r2(from.x) === r2(to.x) && r2(from.y) === r2(to.y)) return; // a zero-length arrow is refused
-      this.post({ type: 'arrow', id: this.keyOf(d.el), from: at(from), to: at(to) });
+      this.post({ type: 'arrow', id: this.keyOf(d.el), from: css(from), to: css(to) });
+    },
+
+    // --- connector ends (C5.5) ------------------------------------------------------------
+
+    /** The selected element when it is a connector path, else null. */
+    connector() { const el = this.el(this.sel); return wires.model(el) ? el : null; },
+    /** A connector's ends in stage px: its d's first and last points (null when not rendered). */
+    endPoints(path) {
+      const len = path.getTotalLength();
+      return { from: fromUser(path, path.getPointAtLength(0)), to: fromUser(path, path.getPointAtLength(len)) };
+    },
+    /** A selected connector's ends for its handles (not while editing text), else null. */
+    connectorEnds(el) { return el && !this.editing && wires.model(el) ? this.endPoints(el) : null; },
+    /**
+     * True when a press at stage point p lands on the selected connector's stroke while both its
+     * ends are attached and no object sits on top there (the wires layer is below the objects).
+     */
+    bodyLocked(e, p) {
+      const path = this.connector(), m = path && wires.model(path), ctm = path?.getScreenCTM();
+      if (!m?.from || !m.to || !ctm || this.chainAt(p.x, p.y).some((n) => n !== path)) return false;
+      return path.isPointInStroke(new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()));
+    },
+    /** A drag on a locked connector body: refused once it passes DRAG_START (a click still selects). */
+    refuseBody(d) {
+      this.drag = null;
+      this.post({ type: 'refused', id: this.keyOf(d.el), reason: 'connector-attached' });
+    },
+    /**
+     * What an end dropped at stage point p attaches to: the innermost object with a usable id there
+     * and its anchor, or null. It looks beneath path (a free arrow is a stage object) and never picks
+     * path's own containers.
+     */
+    endTarget(path, p) {
+      const el = this.chainAt(p.x, p.y, path).findLast((n) => !n.contains(path) && WIRE_ID.test(n.id));
+      return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
+    },
+    /**
+     * The named anchor of el within `near` stage px of p (ANCHOR_SNAP screen px by default), else p's
+     * fraction of el's rest box ("0.25,0.5") rounded by `round`.
+     */
+    anchorAt(el, p, tol = ANCHOR_SNAP / this.geom().k, round = r2) {
+      const near = Object.keys(ANCHORS).map((name) => { const q = wires.anchorPoint(el, name); return { name, far: Math.hypot(q.x - p.x, q.y - p.y) }; })
+        .reduce((a, b) => (b.far < a.far ? b : a));
+      if (near.far <= tol) return near.name;
+      const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
+      const f = (v, len) => round(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
+      return `${f(t.x, b.w)},${f(t.y, b.h)}`;
+    },
+    /**
+     * A connector end's drag: it attaches over an object or is free at the pointer; the d and the heads follow.
+     * The last attached end stays where it was over empty stage, so the path stays a connector.
+     */
+    dragWireEnd(d, e) {
+      const path = d.el, p = this.toStage(e.clientX, e.clientY), pts = this.endPoints(path);
+      const [a, b] = (d.end === 'from' ? [p, pts.to] : [pts.from, p]).map((q) => q && wires.toLayer(path, q));
+      if (!a || !b) return;
+      d.home ??= { target: path.getAttribute(`data-${d.end}`), anchor: path.getAttribute(`data-${d.end}-anchor`) };
+      const last = !path.hasAttribute(`data-${d.end === 'from' ? 'to' : 'from'}`);
+      const at = this.endTarget(path, p) ?? (last ? d.home : null), ends = { [`data-${d.end}`]: at?.target ?? null, [`data-${d.end}-anchor`]: at?.anchor ?? null };
+      for (const [n, v] of Object.entries(ends)) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); }
+      path.setAttribute('d', `M ${a.x} ${a.y} L ${b.x} ${b.y}`); // the free end where routeOf reads it
+      const route = wires.routeOf(path) ?? path.getAttribute('d');
+      path.setAttribute('d', route);
+      d.wire = { attrs: { d: route, ...ends }, heads: this.followHeads(path, route) };
+      this.hud(at ? `${at.target}  ${at.anchor ?? 'auto'}` : null, e.clientX, e.clientY);
+      this.update();
+    },
+    /** Redraws the heads (paths with a usable id and data-head-of the connector's id, at most WIRE_MAX_HEADS) on route; their {id, d}. */
+    followHeads(path, route) {
+      const heads = path.id ? [...document.querySelectorAll('path[data-head-of][id]')]
+        .filter((h) => h.getAttribute('data-head-of') === path.id && WIRE_ID.test(h.id)).slice(0, WIRE_MAX_HEADS) : [];
+      return heads.flatMap((h) => {
+        const hd = wires.headPath(route, h.getAttribute('data-head') === 'from' ? 'from' : 'to');
+        if (!hd) return [];
+        h.setAttribute('d', hd);
+        return [{ id: h.id, d: hd }];
+      });
+    },
+    /**
+     * The connector attributes that attach plain path `key` (an id or address) where it is drawn: each
+     * end over an object takes it and the anchor its point is on (a named one within 0.5 stage px, else
+     * a fraction to 4 places), so its route keeps d. Null for a connector or when no end is over one.
+     */
+    attachGuess(key) {
+      const path = this.el(key);
+      if (!(path instanceof SVGPathElement) || wires.model(path) || path.hasAttribute('data-head-of') || !path.getClientRects().length) return null;
+      const pts = this.endPoints(path), attrs = {};
+      for (const end of END_HANDLES) {
+        const el = pts[end] && this.objectAt(path, pts[end]);
+        if (el) Object.assign(attrs, { [`data-${end}`]: el.id, [`data-${end}-anchor`]: this.anchorAt(el, pts[end], 0.5, r4) });
+      }
+      return Object.keys(attrs).length && this.routeKeeps(path, attrs) ? attrs : null;
+    },
+    /** Whether path's straight route with attrs set draws its d to within 0.5 (so a curve or elbow is refused). */
+    routeKeeps(path, attrs) {
+      const d = path.getAttribute('d'), shape = (s) => ({ cmds: s.replace(/[^MLCZ]/gi, ''), nums: s.match(/-?[\d.]+(?:e-?\d+)?/gi)?.map(Number) ?? [] });
+      const was = Object.keys(attrs).map((n) => [n, path.getAttribute(n)]);
+      for (const [n, v] of Object.entries(attrs)) path.setAttribute(n, v);
+      let route;
+      try { route = wires.routeOf(path); } finally { for (const [n, v] of was) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); } }
+      const a = shape(d ?? ''), b = shape(route ?? '');
+      return !!route && a.cmds.toUpperCase() === b.cmds.toUpperCase() && a.nums.length === b.nums.length && a.nums.every((v, i) => Math.abs(v - b.nums[i]) <= 0.5);
+    },
+    /** The innermost object with a usable id drawn at stage point p, leaving out path, what holds it, heads and connectors. */
+    objectAt(path, p) {
+      const g = this.geom();
+      for (const e of document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)) {
+        for (let n = e; n && n !== this.stage && this.stage.contains(n); n = n.parentElement) {
+          if (!n.contains(path) && !n.hasAttribute('data-head-of') && !wires.model(n) && WIRE_ID.test(n.id) && this.selectable(n)) return n;
+        }
+      }
+      return null;
+    },
+    /** The id or address of connector #id's head at end (data-head-of the id; data-head 'from', else 'to'), or null. */
+    headKey(id, end) {
+      const h = [...document.querySelectorAll('path[data-head-of]')]
+        .find((n) => n.getAttribute('data-head-of') === id && (n.getAttribute('data-head') === 'from' ? 'from' : 'to') === end);
+      return h ? this.keyOf(h) : null;
+    },
+    /**
+     * A new head for connector #id's end: {parent, attrs} for insertSvgElement, with a free id, the
+     * line's stroke colour as its fill and the head d on its d; null for no connector or a d headPath cannot read.
+     */
+    headInsert(id, end) {
+      const path = document.getElementById(id), parent = path && this.keyOf(path.parentElement);
+      if (!wires.model(path) || !parent) return null;
+      let d;
+      try { d = wires.headPath(path.getAttribute('d'), end); } catch { return null; }
+      if (!d) return null;
+      const base = `${id}-${end === 'from' ? 'tail' : 'head'}`;
+      let hid = base;
+      for (let i = 2; document.getElementById(hid); i++) hid = `${base}-${i}`;
+      return { parent, attrs: { id: hid, d, fill: this.headFill(path), 'data-head-of': id, 'data-head': end } };
+    },
+    /**
+     * A head's fill: the line's stroke as written (on it or the nearest svg ancestor) when core takes it
+     * as paint (a var(--token), hex or currentColor), so a token follows the theme; else the computed hex.
+     */
+    headFill(path) {
+      let n = path, src = '';
+      for (; !src && n instanceof SVGElement; n = n.parentElement) src = (n.style.getPropertyValue('stroke') || n.getAttribute('stroke') || '').trim();
+      if (/^var\(--[\w-]+\)$|^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$|^currentColor$/.test(src)) return src;
+      const c = toHex(getComputedStyle(path).stroke);
+      return /^#[0-9a-f]{6}$/i.test(c) ? c : 'currentColor';
+    },
+    /** Posts a dragged end's attach or detach: the connector's attrs and its heads' d. */
+    dropEnd(d) {
+      if (d.moved && d.wire) this.post({ type: 'wire', id: this.keyOf(d.el), end: d.end, ...d.wire });
+      this.update();
+    },
+
+    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
+    dragSvg(d, dx, dy, mods, e) {
+      const m = this.moveDelta(d, dx, dy, mods);
+      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
+      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
+      this.update();
     },
 
     /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
@@ -2283,6 +2448,7 @@
       this.guides(null, null);
       this.hud(null);
       if (d.draw) return this.endDraw(d);
+      if (d.end && !d.ends) return this.dropEnd(d);
       if (d.svg && d.moved) {
         if (d.attrs && this.svgMoved(d.attrs)) this.postSvg(d.el, d.attrs);
         else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back

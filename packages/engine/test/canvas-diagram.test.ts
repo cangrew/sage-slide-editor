@@ -546,6 +546,202 @@ describe('connector geometry (C5.1)', () => {
   });
 });
 
+describe('connector end handles, attach and detach (C5.5)', () => {
+  /** The DIAGRAM page with w1 (from #dia to #rot) selected and a head on each end. */
+  const opened = async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => {
+      document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+        '<path id="w1-h" data-head-of="w1" data-head="to" d="M 0 0 L 1 1 Z"/><path id="w1-t" data-head-of="w1" data-head="from" d="M 0 0 L 1 1 Z"/>');
+      (window as any).SageCanvas.select('w1');
+    });
+    await msgs(p);
+    return p;
+  };
+  /** Drags the connector's end handle to a stage point. */
+  const dragEnd = async (p: Page, end: string, x: number, y: number) => {
+    const h = await handle(p, end), c = await at(p, x, y);
+    await drag(p, h, c.x - h.x, c.y - h.y);
+  };
+  const attrOf = (p: Page, id: string, name: string) => p.evaluate(([id, name]) => document.getElementById(id)!.getAttribute(name), [id, name] as const);
+  const headOf = (p: Page, d: string, end: string) => p.evaluate(([d, end]) => (window as any).SageCanvas.wires.headPath(d, end), [d, end] as const);
+
+  it('B@e: a drop near an element\'s right edge attaches with the named anchor, heads and all', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1296, 203);
+    const d = 'M 500 200 L 1300 200';
+    expect(await msgs(p)).toEqual([{ type: 'wire', id: 'w1', end: 'to', attrs: { d, 'data-to': 'bare', 'data-to-anchor': 'right' },
+      heads: [{ id: 'w1-h', d: 'M 1300 200 L 1290 205 L 1290 195 Z' }, { id: 'w1-t', d: await headOf(p, d, 'from') }] }]);
+    expect([await attrOf(p, 'w1', 'd'), await attrOf(p, 'w1', 'data-to'), await attrOf(p, 'w1', 'data-to-anchor')]).toEqual([d, 'bare', 'right']);
+    await p.close();
+  });
+
+  it('fractional: a drop inside an element away from its named anchors attaches at the fraction of its box', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1225, 175);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 500 194.59 L 1225 175', 'data-to': 'bare', 'data-to-anchor': '0.25,0.25' } });
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.routeOf(document.getElementById('w1')))).toBe('M 500 194.59 L 1225 175');
+    await p.close();
+  });
+
+  it('detach: a drop on empty stage frees the end where it lands', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1500, 900);
+    const [m] = await msgs(p);
+    expect(m).toMatchObject({ type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 471.43 300 L 1500 900', 'data-to': null, 'data-to-anchor': null } });
+    expect(await attrOf(p, 'w1', 'data-to')).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.model(document.getElementById('w1')))).toMatchObject({ from: 'dia', to: null });
+    await p.close();
+  });
+
+  it('detach: the last attached end stays attached over empty stage, and an id core would refuse counts as empty', async () => {
+    const p = await opened();
+    await dragEnd(p, 'to', 1500, 900);
+    await msgs(p);
+    await dragEnd(p, 'from', 200, 900);
+    expect((await msgs(p))[0]).toMatchObject({ attrs: { 'data-from': 'dia', 'data-from-anchor': null } });
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.model(document.getElementById('w1')))).toMatchObject({ from: 'dia', to: null });
+    await p.evaluate(() => { document.getElementById('bare')!.id = 'a.b'; });
+    await dragEnd(p, 'to', 1296, 203);
+    expect((await msgs(p))[0]).toMatchObject({ attrs: { 'data-to': null } });
+    await p.close();
+  });
+
+  it('head follows: the heads track the dragged end live, and a from end moves its own head', async () => {
+    const p = await opened();
+    const h = await handle(p, 'from'), c = await at(p, 1500, 900);
+    await p.mouse.move(h.x, h.y); await p.mouse.down(); await p.mouse.move(c.x, c.y, { steps: 4 });
+    const live = await attrOf(p, 'w1', 'd');
+    expect(live).toMatch(/^M 1500 900 L /);
+    expect([await attrOf(p, 'w1-t', 'd'), await attrOf(p, 'w1-h', 'd')]).toEqual([await headOf(p, live!, 'from'), await headOf(p, live!, 'to')]);
+    const moved = await handle(p, 'from');
+    expect([Math.round(moved.x), Math.round(moved.y)]).toEqual([Math.round(c.x), Math.round(c.y)]);
+    await p.mouse.up();
+    expect((await msgs(p))[0]).toMatchObject({ type: 'wire', id: 'w1', end: 'from', attrs: { d: live, 'data-from': null, 'data-from-anchor': null } });
+    await p.close();
+  });
+
+  it('body refused: the body of a connector attached at both ends does not drag', async () => {
+    const p = await opened();
+    const c = await at(p, 550, 500); // on w1's drawn line
+    await drag(p, c, 100, 40);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: 'w1', reason: 'connector-attached' }]);
+    expect(await attrOf(p, 'w1', 'd')).toBe('M 300 300 L 800 700');
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('w1');
+    await dragEnd(p, 'to', 1500, 900); // one end free: a press on the body is an ordinary press again
+    await msgs(p);
+    const mid = await at(p, 985.71, 600);
+    await drag(p, mid, 20, 0);
+    expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
+    await p.close();
+  });
+
+  it('body refused: a click on the locked body is refused only once it drags, and an object over the stroke still takes the press', async () => {
+    const p = await opened();
+    await p.mouse.click((await at(p, 550, 500)).x, (await at(p, 550, 500)).y);
+    expect(await msgs(p)).toEqual([]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('w1');
+    expect(await hit(p, 780, 684)).toBe('rot'); // on w1's line, under #rot
+    await drag(p, await at(p, 780, 684), 40, 0);
+    expect((await msgs(p)).some((m) => m.type === 'refused')).toBe(false);
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('rot');
+    expect(await p.evaluate(() => document.getElementById('rot')!.style.left)).not.toBe('700px');
+    await p.close();
+  });
+
+  it('attaches to the innermost object with an id under the drop', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="card" style="position:absolute;left:1400px;top:400px;width:300px;height:300px;background:#ccc">'
+      + '<div id="chip" style="position:absolute;left:100px;top:100px;width:100px;height:100px;background:#c3c"></div></div>'));
+    await dragEnd(p, 'to', 1550, 550);
+    expect((await msgs(p))[0]).toMatchObject({ type: 'wire', attrs: { 'data-to': 'chip', 'data-to-anchor': 'center' } });
+    await p.close();
+  });
+
+  it('posts at most four heads with usable ids', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+      '<path id="a.b" data-head-of="w1" d="M 0 0 Z"/>' + [1, 2, 3, 4].map((i) => `<path id="w1-x${i}" data-head-of="w1" d="M 0 0 Z"/>`).join('')));
+    await dragEnd(p, 'to', 1296, 203);
+    expect(((await msgs(p))[0]?.heads as { id: string }[]).map((h) => h.id)).toEqual(['w1-h', 'w1-t', 'w1-x1', 'w1-x2']);
+    await p.close();
+  });
+});
+
+describe('converting a free arrow by dropping an end (C5.17a)', () => {
+  const ARROW = '<svg class="x-arrow" id="arr" data-made="app" data-head="end" viewBox="0 0 424 24" style="position:absolute;left:188px;top:488px;width:424px;height:24px;overflow:visible;color:#333"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="currentColor" stroke-width="2"/><path class="head" d="M412 12 L402 17 L402 7 Z" fill="currentColor"/></svg>';
+  const CHIP = '<div id="bugchip" style="position:absolute;left:885px;top:470px;width:150px;height:150px;background:#222"></div>';
+  /** The DIAGRAM page with a free arrow (200,500 to 600,500) and #bugchip, the arrow selected. */
+  const opened = async (diagram = true) => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram, build: true });
+    await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, ARROW + CHIP);
+    await msgs(p);
+    return p;
+  };
+  /** Drags an end handle to a stage point with smart guides off. */
+  const dropEnd = async (p: Page, end: string, x: number, y: number) => {
+    const h = await handle(p, end), c = await at(p, x, y);
+    await drag(p, h, c.x - h.x, c.y - h.y, true);
+  };
+
+  it('a release over #bugchip posts convert with the anchor there', async () => {
+    const p = await opened();
+    await dropEnd(p, 'to', 885, 545);
+    expect(await msgs(p)).toEqual([{ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' }]);
+    await dropEnd(p, 'from', 922.5, 507.5);
+    expect(await msgs(p)).toEqual([{ type: 'convert', id: 'arr', end: 'tail', target: 'bugchip', anchor: '0.25,0.25' }]);
+    await p.close();
+  });
+
+  it('a release on empty stage still posts arrow', async () => {
+    const p = await opened();
+    await dropEnd(p, 'to', 700, 950);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 500 }, to: { x: 700, y: 950 } }]);
+    await p.close();
+  });
+
+  it('no extra handles are drawn on x-arrow', async () => {
+    const p = await opened();
+    const counts = await p.evaluate(() => {
+      const o = document.querySelector('.sage-canvas-overlay')!, shown = (q: string) => Array.from(o.querySelectorAll<HTMLElement>(q)).filter((n) => n.style.display !== 'none').length;
+      return { ends: o.querySelectorAll('.sc-end').length, shownEnds: shown('.sc-end'), box: shown('.sc-h') };
+    });
+    expect(counts).toEqual({ ends: 2, shownEnds: 2, box: 0 });
+    await p.close();
+  });
+
+  it('a release over a target under the arrow\'s own box posts convert', async () => {
+    const p = await opened();
+    await p.evaluate(() => { const c = document.getElementById('bugchip')!; c.style.cssText = 'position:absolute;left:450px;top:420px;width:100px;height:160px;background:#222'; c.after(document.getElementById('arr')!); });
+    await dropEnd(p, 'to', 500, 500);
+    expect(await msgs(p)).toEqual([expect.objectContaining({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip' })]);
+    await dropEnd(p, 'to', 500, 492);
+    expect(await msgs(p)).toEqual([expect.objectContaining({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip' })]);
+    await p.close();
+  });
+
+  it('a release on the arrow\'s own container still posts arrow', async () => {
+    const p = await opened();
+    await p.evaluate(() => {
+      const card = document.createElement('div'), arr = document.getElementById('arr')!;
+      card.id = 'card'; card.style.cssText = 'position:absolute;left:100px;top:300px;width:1200px;height:700px;background:#eee';
+      document.getElementById('s1')!.append(card); card.append(arr);
+      arr.style.left = '88px'; arr.style.top = '188px';
+    });
+    await dropEnd(p, 'to', 900, 900);
+    expect(await msgs(p)).toEqual([expect.objectContaining({ type: 'arrow', id: 'arr' })]);
+    await p.close();
+  });
+
+  it('without opts.diagram only arrow is posted', async () => {
+    const p = await opened(false);
+    await dropEnd(p, 'to', 885, 545);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 500 }, to: { x: 885, y: 545 } }]);
+    await p.close();
+  });
+});
+
 describe('connector tool mode (C5.8)', () => {
   const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
   /** Arms the connect tool, presses at stage point a and drags to b holding `keys`; returns the HUD text, the hover and its outline rect before release. */
@@ -1397,6 +1593,85 @@ describe('node mode report (C2.15)', () => {
     expect(await msgs(p)).toEqual([]);
     await p.keyboard.press('Escape');
     expect(await msgs(p)).toEqual([{ type: 'nodes', active: false }]);
+    await p.close();
+  });
+});
+
+describe('attaching existing lines and arrowheads (C5.7)', () => {
+  /** The DIAGRAM page with a copy of dfb's #nl1 (a plain line from #bugchip to #need1 in an id-less g). */
+  const opened = async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="bugchip" style="position:absolute;left:885px;top:470px;width:150px;height:60px;z-index:1;background:#c33"></div>'
+      + '<svg id="needlines" viewBox="0 0 1920 1080" style="position:absolute;inset:0;width:1920px;height:1080px;pointer-events:none;z-index:0">'
+      + '<g fill="none" stroke="#c7c7cc" stroke-width="3"><path id="nl1" d="M 905 500 L 650 420"/><path data-head-of="w1" d="M 0 0 L 1 1 Z"/></g></svg>'
+      + '<div id="need1" style="position:absolute;left:420px;top:300px;width:260px;height:200px;background:#eee"></div>'));
+    return p;
+  };
+  const call = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+
+  it('attachGuess(\'nl1\') names the element under each end at the anchor its point is on', async () => {
+    const p = await opened();
+    const guess = await call(p, 'attachGuess', 'nl1');
+    expect(guess).toEqual({ 'data-from': 'bugchip', 'data-from-anchor': '0.1333,0.5', 'data-to': 'need1', 'data-to-anchor': '0.8846,0.6' });
+    expect(await call(p, 'attachGuess', 'dia>svg>path')).toBeNull(); // no end over another object
+    expect(await call(p, 'attachGuess', 'w1')).toBeNull(); // already a connector
+    await p.evaluate(() => document.getElementById('nl1')!.setAttribute('data-head-of', 'w1'));
+    expect(await call(p, 'attachGuess', 'nl1')).toBeNull(); // a head never becomes a connector
+    await p.close();
+  });
+
+  it('attachGuess skips the line\'s own id\'d head in a hit-testable svg, and refuses a two-leg d', async () => {
+    const p = await opened();
+    const guess = await p.evaluate(() => {
+      const nl1 = document.getElementById('nl1')!, C = (window as any).SageCanvas;
+      Object.assign(document.getElementById('needlines')!.style, { pointerEvents: 'auto', zIndex: '2' }); // over #need1
+      nl1.insertAdjacentHTML('afterend', `<path id="nl1-head" data-head-of="nl1" fill="#c7c7cc" stroke-width="20" d="${C.wires.headPath('M 905 500 L 650 420', 'to')}"/>`);
+      const head = C.attachGuess('nl1');
+      nl1.setAttribute('d', 'M 905 500 L 650 500 L 650 420');
+      return [head?.['data-to'], C.attachGuess('nl1')];
+    });
+    expect(guess).toEqual(['need1', null]);
+    await p.close();
+  });
+
+  it('the route of the guessed ends reproduces d within 0.5', async () => {
+    const p = await opened();
+    const route = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, path = document.getElementById('nl1')!;
+      for (const [n, v] of Object.entries(C.attachGuess('nl1') as Record<string, string>)) path.setAttribute(n, v);
+      return C.wires.routeOf(path) as string;
+    });
+    const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number);
+    expect(route).toMatch(/^M [\d.]+ [\d.]+ L [\d.]+ [\d.]+$/);
+    nums(route).forEach((v, i) => expect(Math.abs(v - nums('M 905 500 L 650 420')[i]!)).toBeLessThanOrEqual(0.5));
+    await p.close();
+  });
+
+  it('a head on is a path with a free id, the line\'s colour and the head d; a head off names an id-less head by address', async () => {
+    const p = await opened();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<i id="w1-head"></i>'));
+    const d = await p.evaluate(() => (window as any).SageCanvas.wires.headPath('M 300 300 L 800 700', 'to'));
+    expect(await call(p, 'headInsert', 'w1', 'to')).toEqual({ parent: 's1-x-wires', attrs: { id: 'w1-head-2', d, fill: '#000', 'data-head-of': 'w1', 'data-head': 'to' } });
+    expect(await call(p, 'headKey', 'w1', 'to')).toBe('needlines>g>path:1');
+    expect(await call(p, 'headKey', 'w1', 'from')).toBeNull();
+    expect(await call(p, 'headInsert', 'nl1', 'to')).toBeNull(); // not a connector
+    await p.close();
+  });
+
+  it('a head on a token-stroked connector takes the token, so it follows the theme with its line', async () => {
+    const p = await opened();
+    /** headInsert's fill after w1's stroke is written as `style`, as a `stroke` attribute, or on its layer. */
+    const fill = (on: 'style' | 'attr' | 'layer', v: string) => p.evaluate(([on, v]) => {
+      const w = document.getElementById('w1')!;
+      w.removeAttribute('stroke'); w.removeAttribute('style');
+      if (on === 'style') w.setAttribute('style', `stroke:${v}`);
+      else (on === 'attr' ? w : w.parentElement!).setAttribute('stroke', v);
+      return (window as any).SageCanvas.headInsert('w1', 'to').attrs.fill as string;
+    }, [on, v] as const);
+    expect(await fill('style', 'var(--ink)')).toBe('var(--ink)');
+    expect(await fill('attr', 'var(--accent)')).toBe('var(--accent)');
+    expect(await fill('layer', 'currentColor')).toBe('currentColor');
     await p.close();
   });
 });

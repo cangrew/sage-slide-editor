@@ -14,7 +14,9 @@ const { installDiagram } = await import('../src/main/diagram/install.ts');
 const { diagramMenu, DIAGRAM_MENU_LABELS } = await import('../src/main/diagram/menu.ts');
 const { menuTemplate } = await import('../src/main/menu.ts');
 
-const { diagramMenuKey } = await import('../src/main/diagram/menu.ts');
+const { diagramMenuKey, convertContextItems } = await import('../src/main/diagram/menu.ts');
+const { convertArrow } = await import('../src/main/diagram/install.ts');
+const { contextMenuItems, registerContextItems } = await import('../src/main/build/context-menu.ts');
 const { EDIT_POINTS_STATUS } = await import('../src/main/canvas/editing-controller.ts');
 const { editingHarness } = await import('./helpers/editing-harness.ts');
 
@@ -39,10 +41,11 @@ describe('diagram commands', () => {
     const asked: string[] = [];
     const editing = {
       enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); },
-      editPoints: async (on: boolean) => { asked.push(on ? 'points' : 'done'); }, onConnect: () => {},
+      editPoints: async (on: boolean) => { asked.push(on ? 'points' : 'done'); }, onConnect: () => {}, onConvert: () => {},
     };
     // Act
-    installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
+    const off = installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
+    off();
     // Assert
     expect(commands.has('diagram.enterDrawing')).toBe(true);
     expect(commands.has('diagram.leaveDrawing')).toBe(true);
@@ -138,5 +141,62 @@ describe('node mode messages', () => {
     // The generic refusal wording (block children, or any unknown reason), never a node mode line.
     expect(h.store.state.status).toMatch(/holds other blocks|cannot be edited in place/);
     expect(h.store.state.status).not.toMatch(/split or merged|at least two points/);
+  });
+});
+
+describe('Convert to Connector', () => {
+  const ARROW = { ...SELECTED, id: 'arr', tag: 'svg', cls: 'x-arrow' };
+  const PLAN = { to: 'bugchip', anchors: { to: 'left' }, d: 'M 600 300 L 885 500', heads: ['to' as const] };
+  const convertItem = (s: AppState) => (diagramMenu(host, s).format ?? []).find((i) => i.label === 'Convert to Connector');
+  /** Deps that record each call; the plan is PLAN, or the reason there is none. */
+  function deps(state: AppState, plan: typeof PLAN | string = PLAN) {
+    const calls: unknown[][] = [], said: string[] = [];
+    const op = { op: 'batch' as const, args: { title: 'Convert to Connector', ops: [] } };
+    const d = {
+      store: { state, set: (_: string, v: string) => { said.push(v); } } as never, editable: () => true, saveText: async () => {},
+      compose: async (p: unknown) => { calls.push(['compose', p]); return { op, ids: ['arr'] }; },
+      selectAfterReload: (id: string) => { calls.push(['select', id]); return () => {}; },
+      apply: async (o: unknown) => { calls.push(['apply', o]); return { changed: [] } as never; },
+      convertPlan: async (id: string, drop?: unknown) => { calls.push(['plan', id, drop]); return plan; },
+    };
+    return { d, calls, said };
+  }
+
+  it('the command needs an arrow selected', async () => {
+    // Assert: the menu item
+    expect(convertItem(withEditing({ selection: SELECTED }))?.enabled).toBe(false);
+    expect(convertItem(withEditing({ selection: ARROW, textEditing: 'arr' }))?.enabled).toBe(false);
+    expect(convertItem(withEditing({ selection: ARROW }))?.enabled).toBe(true);
+    // Act and assert: the handler refuses an id that is not the selected arrow, composing nothing
+    const { d, calls, said } = deps(withEditing({ selection: SELECTED }));
+    expect(await convertArrow(d, 'arr')).toBe(false);
+    expect([calls, said]).toEqual([[], ['Select a free arrow to convert it to a connector.']]);
+  });
+
+  it('attaches the selected arrow and applies the composed batch as one edit; a drop goes to the plan', async () => {
+    // Arrange
+    const { d, calls } = deps(withEditing({ selection: ARROW }));
+    const none = deps(withEditing({ selection: ARROW }), 'its plan is not valid (too long)');
+    // Act
+    const ok = await convertArrow(d, 'arr');
+    const refused = await convertArrow(none.d, 'arr', { end: 'to', target: 'bugchip', anchor: 'left' });
+    // Assert
+    expect([ok, refused]).toEqual([true, false]);
+    expect(calls.map((c) => c[0])).toEqual(['plan', 'compose', 'select', 'apply']);
+    expect(calls[1]).toEqual(['compose', { intent: 'arrowToConnector', id: 'arr', ...PLAN }]);
+    expect(none.calls).toEqual([['plan', 'arr', { end: 'to', target: 'bugchip', anchor: 'left' }]]);
+    expect(none.said[0]).toBe('#arr cannot become a connector: its plan is not valid (too long).');
+  });
+
+  it('the context menu item is present for x-arrow only', () => {
+    // Arrange
+    const off = registerContextItems(convertContextItems);
+    const labels = (s: AppState) => contextMenuItems(s, false).flatMap((i) => (i.kind === 'action' ? [[i.label, i.enabled, i.command]] : []));
+    try {
+      // Assert
+      // exactly once: installDiagram's own registration is removed, so it does not leak in here
+      expect(labels(withEditing({ selection: ARROW })).filter(([l]) => l === 'Convert to Connector')).toEqual([['Convert to Connector', true, { type: 'diagram.convertArrow', id: 'arr' }]]);
+      expect(labels(withEditing({ selection: SELECTED })).map(([l]) => l)).not.toContain('Convert to Connector');
+    } finally { off(); }
   });
 });

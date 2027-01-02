@@ -151,8 +151,9 @@ export async function drag(p: Page, from: { x: number; y: number }, dx: number, 
   await p.mouse.up();
   if (meta) await p.keyboard.up('Meta');
 }
+/** A box handle (nw, n, ...) or an end handle (from, to) of the selection. */
 export const handle = (p: Page, h: string) => p.evaluate((h) => {
-  const r = document.querySelector(`.sage-canvas-overlay .sc-h[data-h="${h}"]`)!.getBoundingClientRect();
+  const r = document.querySelector(`.sage-canvas-overlay .sc-h[data-h="${h}"], .sage-canvas-overlay .sc-end[data-end="${h}"]`)!.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }, h);
 export const style = (p: Page, id: string) => p.evaluate((id) => {

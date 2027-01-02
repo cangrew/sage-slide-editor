@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { editOpTitle, MAX_BATCH_OPS, styleArgsPx } from '../src/edit-protocol.ts';
 import {
-  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
+  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, canvasRefusalStatus, describeCanvasObject,
   InspectorFormat, MAX_CANVAS_ITEMS, MAX_DROP_BYTES, parseCanvasMessage, parseCanvasStack, pluralTitle, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
@@ -223,6 +223,18 @@ describe('canvas messages', () => {
     expect(del).toStrictEqual({ type: 'delete', id: 'b' });
     expect(canvasMessageEditOp(del)).toBeUndefined();
     expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
+    const arrow = parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } })!;
+    expect(arrow).toStrictEqual({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } });
+    expect(canvasMessageEditOp(arrow)).toBeUndefined(); // hosts ignore it until A8.10
+    expect(parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200 }, to: { x: 1, y: 2 } })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'arrow', from: { x: 1, y: 2 }, to: { x: 3, y: 4 } })).toBeUndefined();
+    const convert = parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' })!;
+    expect(convert).toStrictEqual({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' });
+    expect(canvasMessageEditOp(convert)).toBeUndefined(); // the host's convertArrow wiring is another sub-issue
+    expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'tail', target: 'need1', anchor: '0.25,0.5' })).toMatchObject({ end: 'tail' });
+    for (const bad of [{ end: 'to' }, { target: '' }, { target: 'x'.repeat(1025) }, { anchor: 'a'.repeat(65) }, { anchor: 3 }, { id: undefined }]) {
+      expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left', ...bad })).toBeUndefined();
+    }
     expect(parseCanvasMessage({ type: 'menu', id: 'b', x: 750, y: 500 })).toStrictEqual({ type: 'menu', id: 'b', x: 750, y: 500 });
     expect(parseCanvasMessage({ type: 'menu', id: null, x: 5, y: 6 })).toStrictEqual({ type: 'menu', x: 5, y: 6 });
     expect(parseCanvasMessage({ type: 'menu', id: 'b', x: Number.NaN, y: 1 })).toBeUndefined();
@@ -235,11 +247,6 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ ...drop, data: '<html>' })).toBeUndefined(); // not base64
     expect(parseCanvasMessage({ ...drop, mime: 'text/html' })).toBeUndefined();
     for (const name of ['../../.bashrc', 'a\\b.png', 'a\0.png', '', 'x'.repeat(256)]) expect(parseCanvasMessage({ ...drop, name })).toBeUndefined();
-    const arrow = parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } })!;
-    expect(arrow).toStrictEqual({ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720.5, y: 380 } });
-    expect(canvasMessageEditOp(arrow)).toBeUndefined(); // hosts ignore it until A8.10
-    expect(parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200 }, to: { x: 1, y: 2 } })).toBeUndefined();
-    expect(parseCanvasMessage({ type: 'arrow', from: { x: 1, y: 2 }, to: { x: 3, y: 4 } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -352,6 +359,23 @@ describe('canvas messages', () => {
     expect(canvasMessageNeedsReload(dashed!)).toBe(true);
     expect(canvasMessageEditOp(dashed!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: moved.attrs } });
     expect(parseCanvasMessage({ ...moved, reload: false })).toStrictEqual(moved);
+  });
+
+  it('maps a wire message to the connector\'s setSvgAttrs and its heads\' d in one batch, and drops a malformed one', () => {
+    const msg = { type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 0 0 L 9 0', 'data-to': 'b', 'data-to-anchor': null }, heads: [{ id: 'w1-h', d: 'M 9 0 Z' }] };
+    const target = { op: 'setSvgAttrs', args: { id: 'w1', attrs: msg.attrs } } as const;
+    expect(parseCanvasMessage(msg)).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toStrictEqual({ op: 'batch', args: { title: editOpTitle(target),
+      ops: [target, { op: 'setSvgAttrs', args: { id: 'w1-h', attrs: { d: 'M 9 0 Z' } } }] } });
+    expect(canvasMessageEditOp(parseCanvasMessage({ ...msg, heads: [] })!)).toStrictEqual(target);
+    for (const bad of [{ end: 'mid' }, { heads: undefined }, { heads: Array(5).fill(msg.heads[0]) }, { heads: [{ id: '', d: '' }] }, { attrs: {} }]) {
+      expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
+    }
+  });
+
+  it('words a refused press by its reason', () => {
+    expect(canvasRefusalStatus('blk', 'block-children')).toMatch(/^#blk holds other blocks/);
+    expect(canvasRefusalStatus('w1', 'connector-attached')).toBe('#w1 is attached at both ends: drag an end handle to move it.');
   });
 
   it('parses the build info and stack (opts.build)', () => {

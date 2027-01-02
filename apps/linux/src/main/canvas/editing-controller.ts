@@ -5,7 +5,7 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, canvasRefusalStatus, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -37,6 +37,7 @@ const ARROW_EDITED = 'arrow-edited';
 export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
 /** A connector the connect tool drew, with an end on an element. */
 export type ConnectMessage = Extract<CanvasMessage, { type: 'connect' }>;
+export type ConvertMessage = Extract<CanvasMessage, { type: 'convert' }>;
 
 export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
 export const BAD_CONNECT_ID_STATUS = "That element's id cannot hold a connector end.";
@@ -70,6 +71,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   private connectListener: ((connect: ConnectMessage) => void) | undefined;
   private dropListener: ((raw: Record<string, unknown>) => void) | undefined;
+  private convertListener: ((convert: ConvertMessage) => void) | undefined;
   private menuListener: ((msg: Extract<CanvasMessage, { type: 'menu' }>) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
   private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
@@ -126,6 +128,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears a connector the connect tool drew (the diagram feature composes it). */
   onConnect(listener: (connect: ConnectMessage) => void): void {
     this.connectListener = listener;
+  }
+
+  /** Hears a free arrow's end dropped on an element (the diagram feature converts it). */
+  onConvert(listener: (convert: ConvertMessage) => void): void {
+    this.convertListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -287,6 +294,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         // Like delete, only an endpoint drag of the object selected here is believed.
         if (s.selection?.id === msg.id) void this.editArrow(msg);
         return;
+      case 'convert': // like arrow, believed only for the arrow selected here
+        if (s.selection?.id === msg.id) this.convertListener?.(msg);
+        return;
       case 'rebind':
         this.opts.canvas.reload();
         return;
@@ -298,7 +308,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (msg.reason === 'bad-id') return this.opts.store.set('status', BAD_CONNECT_ID_STATUS);
         // An own key only: the reason is any string the page posts, and 'constructor' is in every object.
         if (Object.hasOwn(NODE_REFUSALS, msg.reason)) { this.opts.store.set('status', NODE_REFUSALS[msg.reason]!); return; }
-        this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
+        this.opts.store.set('status', canvasRefusalStatus(msg.id, msg.reason));
         return;
       default: {
         const op = canvasMessageEditOp(msg);

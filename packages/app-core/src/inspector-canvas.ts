@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs, type SvgAttrValue } from './edit-protocol.ts';
+import { editOpTitle, MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type LeafEditOp, type StyleArgs, type SvgAttrValue } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -155,6 +155,13 @@ export function describeCanvasObject(id: string): string {
   return `${parts[parts.length - 1]!.split(':')[0]} in #${parts[0]}`;
 }
 
+/** The status line for a refused canvas press: 'connector-attached' for a connector's body, else a block's text. */
+export function canvasRefusalStatus(id: string, reason: string): string {
+  return reason === 'connector-attached'
+    ? `${describeCanvasObject(id)} is attached at both ends: drag an end handle to move it.`
+    : `${describeCanvasObject(id)} holds other blocks: click it again to select the text inside, or double-click the text.`;
+}
+
 /** A format-bar command for SageCanvas.format(cmd, value). */
 export type CanvasFormat =
   | { kind: 'bold' } | { kind: 'italic' } | { kind: 'underline' }
@@ -201,6 +208,8 @@ export type CanvasMessage =
    * `reload`: the part carries an inline dash (B.draw's state), so the film must reload.
    */
   | { type: 'svg'; id: string; attrs: Record<string, SvgAttrValue>; reload?: true }
+  /** A connector end dropped: its d, data-<end> and data-<end>-anchor (null: detached), and its heads' new d. */
+  | { type: 'wire'; id: string; end: 'from' | 'to'; attrs: Record<string, SvgAttrValue>; heads: { id: string; d: string }[] }
   /** `rebind`: the edit replaced parts of the text the film animates, so the film must reload. */
   | { type: 'text'; id: string; html: string; rebind: boolean }
   /** An edit replaced animated parts and was then cancelled: reload the film. */
@@ -217,12 +226,14 @@ export type CanvasMessage =
   | { type: 'nodes'; active: false }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
+  /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
+  | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
+  /** Building (opts.diagram): a free arrow's tail or head was dropped on #target at anchor, to become a connector. */
+  | { type: 'convert'; id: string; end: 'tail' | 'head'; target: string; anchor: string }
   /** Building: a right-click at stage point (x, y) selected #id (absent: nothing); show a menu. */
   | { type: 'menu'; id?: string; x: number; y: number }
   /** Building: an image file dropped at stage point (x, y); data is base64, at most MAX_DROP_BYTES. */
   | { type: 'drop'; name: string; mime: string; data: string; x: number; y: number }
-  /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
-  | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean }
   /** The multi-selection changed (empty: cleared). */
@@ -298,6 +309,18 @@ const svgMessageSchema = z.object({
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))
     .refine((a) => Object.keys(a).length > 0, 'attrs is empty'),
   reload: z.boolean().optional(),
+});
+// A wire message: the svg message's bounds, an end, and a few heads with short ids and bounded d (canvas.js posts at most WIRE_MAX_HEADS).
+const WIRE_MAX_HEADS = 4;
+const wireMessageSchema = svgMessageSchema.extend({
+  end: z.enum(['from', 'to']),
+  heads: z.array(z.object({ id: z.string().min(1).max(SVG_MAX_ID), d: z.string().max(SVG_MAX_VALUE) })).max(WIRE_MAX_HEADS),
+});
+// A convert message: the arrow's and the target's ids, an end, and an anchor name or "fx,fy" fraction.
+const CONVERT_MAX_ANCHOR = 64;
+const convertMessageSchema = z.object({
+  id: z.string().min(1).max(SVG_MAX_ID), end: z.enum(['tail', 'head']),
+  target: z.string().min(1).max(SVG_MAX_ID), anchor: z.string().min(1).max(CONVERT_MAX_ANCHOR),
 });
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
@@ -427,6 +450,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       const { id: key, attrs, reload } = svg.data;
       return { type: 'svg', id: key, attrs, ...(reload ? { reload: true as const } : {}) };
     }
+    case 'wire': {
+      const wire = attrsFit(body) && Array.isArray(body.heads) && body.heads.length <= WIRE_MAX_HEADS ? wireMessageSchema.safeParse(body) : undefined;
+      return wire?.success ? { type: 'wire', ...wire.data } : undefined;
+    }
     case 'text': {
       const html = text(body.html);
       return id === undefined || html === undefined ? undefined : { type: 'text', id, html, rebind: body.rebind === true };
@@ -455,6 +482,14 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return n?.success ? { type: 'nodes', active: true, ...n.data } : undefined;
     }
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'arrow': {
+      const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
+      return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
+    }
+    case 'convert': {
+      const convert = convertMessageSchema.safeParse(body);
+      return convert.success ? { type: 'convert', ...convert.data } : undefined;
+    }
     case 'menu': {
       const x = finite(body.x), y = finite(body.y);
       if (x === undefined || y === undefined) return undefined;
@@ -465,10 +500,6 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       if (name === undefined || mime === undefined || data === undefined || x === undefined || y === undefined) return undefined;
       if (!isDropName(name) || !DROP_MIME.test(mime) || data.length > MAX_DROP_BASE64 || !BASE64.test(data)) return undefined;
       return { type: 'drop', name, mime, data, x, y };
-    }
-    case 'arrow': {
-      const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
-      return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
     }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     case 'connect': {
@@ -503,6 +534,14 @@ export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
 
 const positionOf = (m: { position?: string }): { position?: string } => (m.position === undefined ? {} : { position: m.position });
 
+/** A dropped end's connector edit, with each head's new d in one batch so one undo takes them all back. */
+function wireEditOp(m: Extract<CanvasMessage, { type: 'wire' }>): EditOp {
+  const target: LeafEditOp = { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
+  if (m.heads.length === 0) return target;
+  const heads = m.heads.map((h): LeafEditOp => ({ op: 'setSvgAttrs', args: { id: h.id, attrs: { d: h.d } } }));
+  return { op: 'batch', args: { title: editOpTitle(target), ops: [target, ...heads] } };
+}
+
 /** The undo menu's name for an edit of `count` objects: 'Move 2 Objects' (one object: 'Move'). */
 export function pluralTitle(verb: string, count: number): string {
   return count === 1 ? verb : `${verb} ${count} Objects`;
@@ -527,6 +566,7 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'resize':
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'svg': return { op: 'setSvgAttrs', args: { id: m.id, attrs: m.attrs } };
+    case 'wire': return wireEditOp(m);
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     case 'moveMany': return itemsEditOp('Move', m.items);

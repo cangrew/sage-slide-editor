@@ -52,7 +52,8 @@ function isPathData(d: string): boolean {
 }
 
 const isList = (v: string, even = false) => LIST.test(v) && (!even || v.trim().split(/[\s,]+/).length % 2 === 0);
-const paint: Check = (v) => HEX.test(v) || TOKEN.test(v) || v === 'none' || v === 'currentColor';
+/** A fill or stroke insertSvgElement accepts: hex, a bare var() token, none or currentColor. */
+export const isPaint: Check = (v) => HEX.test(v) || TOKEN.test(v) || v === 'none' || v === 'currentColor';
 
 /** The allowlist: groups of writable attributes, the check their values pass, and what it wants. */
 const GROUPS: readonly (readonly [Check, string, readonly string[]])[] = [
@@ -62,7 +63,7 @@ const GROUPS: readonly (readonly [Check, string, readonly string[]])[] = [
   [isPathData, 'path data', ['d']],
   [(v) => isList(v, true), 'a list of coordinate pairs', ['points']],
   [matches(TRANSFORM), 'a transform list', ['transform']],
-  [paint, 'a colour or var() token', ['fill', 'stroke']],
+  [isPaint, 'a colour or var() token', ['fill', 'stroke']],
   [(v) => v === 'none' || isList(v), 'a dash list', ['stroke-dasharray']],
   [oneOf('butt', 'round', 'square'), 'a line cap', ['stroke-linecap']],
   [oneOf('miter', 'round', 'bevel', 'arcs', 'miter-clip'), 'a line join', ['stroke-linejoin']],

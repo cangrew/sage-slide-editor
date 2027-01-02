@@ -158,7 +158,7 @@ export class BuildController {
   async loadElement(id: string | null, refresh = false): Promise<void> {
     const fetch = ++this.fetches;
     if (!refresh) this.setElement(null);
-    if (id === null || !this.opts.element) return;
+    if (id === null) return;
     let result: BuildProtocol.ElementResult | null = null;
     let failure: unknown;
     try { result = await this.opts.element(id); } catch (e) { failure = e; }

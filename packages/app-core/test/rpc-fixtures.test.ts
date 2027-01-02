@@ -146,6 +146,11 @@ describe('RPC fixtures', () => {
       expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, children } }).success).toBe(false);
       expect(editOpSchema.safeParse({ op: 'ungroupElement', args: { id: 'g', children } }).success).toBe(false);
     }
+    // app-core cannot import core at runtime, so tie its bound to core's here
+    expect(MAX_DELETE_KEYS).toBe(CORE_MAX_DELETE_KEYS);
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } }).success).toBe(false);
   });
 
   it('text style keys round-trip the fixture', () => {

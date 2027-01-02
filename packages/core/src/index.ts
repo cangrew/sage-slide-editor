@@ -6,7 +6,7 @@ export {
   BUILD_EFFECTS, STEP_KEYS, checkBuildStep, lowerStep, resolveAnchors,
   type BuildEffect, type BuildStepCheck, type LoweredStep, type StepStart,
 } from './builds.ts';
-export { nextChapterStart, findSteps, insertLifetimeOps, removeStepsOps, copyStepsOps, ENTRANCE_PRESET, EXIT_PRESET, LIFETIME_DUR, type BuildsEdit, type FoundStep } from './compose.ts';
+export { nextChapterStart, findSteps, insertLifetimeOps, removeStepsOps, copyStepsOps, retargetStepsOps, ENTRANCE_PRESET, EXIT_PRESET, LIFETIME_DUR, type BuildsEdit, type FoundStep } from './compose.ts';
 export { diag, formatDiagnostic, hasErrors, lineCol, type Diagnostic, type Severity } from './diagnostics.ts';
 export { loadTalk, loadTalkFrom, diskHost, memoryHost, motionPath, talkFiles, SPINE_FILE } from './load.ts';
 export type { LoadedTalk, SourceFile, FileHost, ChapterSources } from './load.ts';

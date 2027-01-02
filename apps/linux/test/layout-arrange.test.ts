@@ -44,13 +44,11 @@ describe('the layout commands', () => {
 });
 
 describe('the Format > Arrange submenu', () => {
-  it('is contributed to Format, empty and disabled', () => {
+  it('is left to the build feature, not contributed by layout', () => {
     // Act
     const format = layoutMenu(host, initialState).format ?? [];
     // Assert
-    const arrange = format.find((i) => i.label === 'Arrange');
-    expect(arrange?.enabled).toBe(false);
-    expect(arrange?.submenu).toEqual([]);
+    expect(format.find((i) => i.label === 'Arrange')).toBeUndefined();
   });
 
   it('starts its Format group with a separator', () => {
@@ -65,6 +63,8 @@ describe('the Format > Arrange submenu', () => {
     const format = menuTemplate(host, initialState).find((m) => m.label === 'F&ormat');
     // Assert
     const items = (format?.submenu ?? []) as MenuItemConstructorOptions[];
-    expect(items.find((i) => i.label === 'Arrange')?.enabled).toBe(false);
+    const arranges = items.filter((i) => i.label === 'Arrange');
+    expect(arranges).toHaveLength(1);
+    expect((arranges[0]!.submenu as MenuItemConstructorOptions[]).every((i) => i.enabled === false)).toBe(true);
   });
 });

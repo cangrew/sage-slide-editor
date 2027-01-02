@@ -13,11 +13,15 @@ import { InspectorFormat } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
-import { KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
+import { CENTER_JS, KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
+import { buildFeature } from '../build/install.ts';
 import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+/** The source files that differ between two sources() snapshots. */
+const differingFiles = (a: Map<string, Buffer>, b: Map<string, Buffer>) =>
+  [...new Set([...a.keys(), ...b.keys()])].filter((k) => !a.get(k)?.equals(b.get(k) ?? Buffer.alloc(0)) || !b.has(k)).sort();
 const num = InspectorFormat.number;
 
 class Editing {
@@ -227,7 +231,7 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   }
   await sleep(500);
   const end = sources(copy);
-  const differing = [...new Set([...start.keys(), ...end.keys()])].filter((k) => !start.get(k)?.equals(end.get(k) ?? Buffer.alloc(0)) || !end.has(k)).sort();
+  const differing = differingFiles(start, end);
   ctx.check(differing.length === 0, `edit: after ${total} undos every source file is byte-identical to the start (${differing.length ? `differ: ${differing.join(', ')}` : `${end.size} files`})`);
   ctx.check(!e.edits.canUndo && e.edits.redoStack.length === 5, `edit: undo stack empty, redo stack ${JSON.stringify(e.edits.redoStack.map((u) => u.title))}`);
 
@@ -295,4 +299,39 @@ async function editPoints(e: Editing, ctx: SelfTestContext, copy: string, log: s
     ctx.check(!!r && hash() === hashes[i], `points: undo ${3 - i} restored the bytes before that edit (d ${d()})`);
   }
   await shot(app, ctx, 'points-undone.png');
+}
+
+/** Convert to Connector (C5.17b): insert an arrow, drag its head onto #bugchip, check the connector, undo both. */
+export async function convertArrowStep(app: App, ctx: SelfTestContext, source: string): Promise<void> {
+  const { copy, remove } = tempCopy(source, 'convert');
+  const e = new Editing(app);
+  try {
+    await app.openPath(copy);
+    const opened = await waitFor(60, () => booted(app, copy) && !!app.editing.currentSpine);
+    const hold = opened ? await e.firstHoldShowing('bugchip') : undefined;
+    if (!ctx.check(!!hold, 'convert: temp copy opened at a hold showing #bugchip')) return;
+    await goToHold(app, hold!.index);
+    await waitFor(10, () => e.overlayOn());
+    const start = sources(copy), root = String(await e.call("return document.getElementById('bugchip').closest('.scene').id"));
+    const ready0 = e.film.readyCount, placing = buildFeature(app).placeArrow(root, { x1: 1400, y1: 250, x2: 1250, y2: 330 });
+    const placed = await placing && await e.waitForEdit(1, ready0) && await waitFor(5, () => (e.sel?.cls ?? '').includes('x-arrow'));
+    const id = e.sel?.id ?? '';
+    if (!ctx.check(placed, `convert: an arrow was inserted and selected (#${id})`)) return;
+    const ready1 = e.film.readyCount, chip = await e.call(CENTER_JS, { id: 'bugchip' }) as [number, number];
+    await e.press('.sage-canvas-overlay .sc-end[data-end="to"]', chip[0] - 1250, chip[1] - 330);
+    const converted = await e.waitForEdit(2, ready1);
+    const scene = [...sources(copy).values()].map(String).find((t) => t.includes('id="bugchip"')) ?? '';
+    const path = new RegExp(`<path\\b[^>]*\\bid="${id}"[^>]*>`).exec(scene)?.[0] ?? '';
+    ctx.check(converted && path.includes('data-to="bugchip"') && !scene.includes(`class="x-arrow" id="${id}"`) && e.edits.undoTitle === 'Undo Convert to Connector',
+      `convert: dropping the head on #bugchip made #${id} a connector to it, one undo step (${path || 'no path'}; undo ${e.edits.undoTitle ?? 'none'})`);
+    for (let i = 0; i < 2; i++) {
+      const ready = e.film.readyCount;
+      if (!(await e.edits.undo())) break;
+      await waitFor(30, () => e.film.readyCount > ready && !e.edits.state.busy);
+    }
+    const differ = differingFiles(start, sources(copy));
+    ctx.check(differ.length === 0, `convert: undoing the convert and the insert restored every source file (${differ.length ? `differ: ${differ.join(', ')}` : 'identical'})`);
+  } finally {
+    remove();
+  }
 }

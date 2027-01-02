@@ -1858,10 +1858,12 @@ export interface ComposeConnectIntent {
   intent: 'connect'; beat: string; root: string; from?: string; to?: string;
   anchors: { from?: string; to?: string }; d: string; heads: readonly ConnectEnd[]; route?: string;
 }
-export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent | ComposeConnectIntent;
+/** A free arrow (as insert placed it) turned into a connector keeping its id, stroke and width, in its root's wire layer. */
+export type ComposeArrowToConnectorIntent = { intent: 'arrowToConnector'; id: string } & Omit<ComposeConnectIntent, 'intent' | 'beat' | 'root'>;
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent | ComposeConnectIntent | ComposeArrowToConnectorIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
-/** op (insert, duplicate and connect) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+/** op (insert, duplicate, connect and arrowToConnector) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 /** A JS motion site that animates a deleted element; it stays in the motion file. */
 export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
@@ -1954,8 +1956,10 @@ const COMPOSE_CONNECT: ArgSpec = {
   from: [false, elementId, 'an element id'], to: [false, elementId, 'an element id'], anchors: [true, isObj, 'an object'],
   d: [true, isStr, 'a string'], heads: [true, isHeads, 'distinct ends, from or to'], route: [false, isStr, 'a string'],
 };
-const checkComposeConnect = (v: Record<string, unknown>): Problems => [
-  ...checkArgsShape(v, 'params', COMPOSE_CONNECT),
+const { beat: _beat, root: _root, ...CONNECT_WIRE } = COMPOSE_CONNECT;
+const COMPOSE_ARROW_TO_CONNECTOR: ArgSpec = { ...CONNECT_WIRE, id: [true, elementId, 'an element id'] };
+const checkComposeConnect = (v: Record<string, unknown>, spec = COMPOSE_CONNECT): Problems => [
+  ...checkArgsShape(v, 'params', spec),
   ...(isObj(v.anchors) ? shape(v.anchors, 'params.anchors', [], ['from', 'to'], (a) => strs(a, ['from', 'to'].filter((k) => k in a), 'params.anchors')) : []),
   ...want('from' in v || 'to' in v, 'params: a connector needs from or to'),
 ];
@@ -1989,7 +1993,9 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
       : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
         : p.intent === 'delete' ? checkComposeDelete(p)
           : p.intent === 'duplicate' ? checkComposeDuplicate(p)
-            : p.intent === 'connect' ? checkComposeConnect(p) : ['params.intent: expected insert, id, delete, duplicate or connect'],
+            : p.intent === 'connect' ? checkComposeConnect(p)
+              : p.intent === 'arrowToConnector' ? checkComposeConnect(p, COMPOSE_ARROW_TO_CONNECTOR)
+                : ['params.intent: expected insert, id, delete, duplicate, connect or arrowToConnector'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(isElementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),

@@ -1,6 +1,6 @@
 // The Build section of the sidecar protocol (packages/sidecar/src/protocol.ts, docs/rpc.md
 // "Build"): reading one element of the open talk, adding image bytes to its assets/, and
-// talk.compose turning an insert, id, delete, duplicate or connect intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
+// talk.compose turning an insert, id, delete, duplicate, connect or arrowToConnector intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
 
 import { z } from 'zod';
 import { leafEditOpSchema, pasteHtml } from './edit-protocol.ts';
@@ -87,8 +87,13 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     anchors: z.strictObject({ from: str.exactOptional(), to: str.exactOptional() }), d: str,
     heads: z.array(end).refine((h) => new Set(h).size === h.length, 'each end once'), route: str.exactOptional(), made,
   }),
+  z.strictObject({
+    intent: z.literal('arrowToConnector'), id: elementId, from: elementId.exactOptional(), to: elementId.exactOptional(),
+    anchors: z.strictObject({ from: str.exactOptional(), to: str.exactOptional() }), d: str,
+    heads: z.array(end).refine((h) => new Set(h).size === h.length, 'each end once'), route: str.exactOptional(), made,
+  }),
 ]).superRefine((p, ctx) => {
-  if (p.intent === 'connect' && p.from === undefined && p.to === undefined) ctx.addIssue({ code: 'custom', message: 'a connector needs from or to' });
+  if ((p.intent === 'connect' || p.intent === 'arrowToConnector') && p.from === undefined && p.to === undefined) ctx.addIssue({ code: 'custom', message: 'a connector needs from or to' });
   if (p.intent === 'duplicate' && (p.ids ? p.html !== undefined : p.html === undefined || p.root === undefined)) {
     ctx.addIssue({ code: 'custom', message: 'a duplicate takes ids or html with a root' });
   }
