@@ -15,7 +15,12 @@
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
-//    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
+//    rect, text[, scope]}         text: {bold, italic, underline, color, align, family} (computed);
+//                                 scope (opts.diagram only): the entered drawing's key, or null
+//    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
+//                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
+//                                 axisAligned, textEditable, connector}; connector: a path with
+//                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -58,12 +63,26 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
+// part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
+// data-to-anchor data-route data-gap]> whose ends name element or drawing part ids (route straight, elbow or
+// curve; gap pulls attached ends back, in the path's units); anchors follow the rest transforms
+// (scales, turns) of the element and its ancestors, not an entrance's (an opacity fade changes nothing).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
 
   const W = 1920, H = 1080;
   const INLINE = new Set(['SPAN', 'B', 'I', 'EM', 'STRONG', 'SMALL', 'CODE', 'BR', 'U', 'SUB', 'SUP', 'A', 'MARK', 'S']);
+  const SVG_KINDS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'use', 'image']);
+  /** Rotation or skew below this share of the scale counts as none (rounding in the matrix). */
+  const AXIS_EPS = 1e-4;
+  // The svg block's bounds, the same as app-core's select schema: an attribute past them (a long
+  // path d, say) is left out and a paint string past them reads "other", so the rest still arrives.
+  const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
+  /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
+  const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -72,11 +91,232 @@
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
+  /** A computed paint string within the select schema's bound ("other" past it). */
+  const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
+  /** A computed stroke-width in px, or its CSS value when it keeps another unit (a percentage). */
+  const strokeWidthOf = (v) => (/px$/.test(v) ? r2(parseFloat(v) || 0) : paintText(v || '0'));
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
   const toHex = (c) => {
     const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/.exec(String(c || '').trim());
     if (!m || (m[4] !== undefined && parseFloat(m[4]) < (m[4].endsWith('%') ? 100 : 1))) return c;
     return '#' + hex2(m[1]) + hex2(m[2]) + hex2(m[3]);
+  };
+
+  const ANCHORS = { center: [0.5, 0.5], top: [0.5, 0], right: [1, 0.5], bottom: [0.5, 1], left: [0, 0.5],
+    'top-left': [0, 0], 'top-right': [1, 0], 'bottom-left': [0, 1], 'bottom-right': [1, 1] };
+  const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+  const FRACTION_ANCHOR = new RegExp(`^(${FRACTION})\\s*,\\s*(${FRACTION})$`);
+  const ANGLE_UNIT = { deg: 1, rad: 180 / Math.PI, turn: 360, grad: 0.9 };
+  /** Degrees of a computed rotate value ("30deg", "z 0.5turn"); none, or a 3D axis, counts as 0. */
+  const rotateDeg = (v) => {
+    const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+)(deg|rad|turn|grad)$/.exec(String(v || '').trim());
+    return m ? parseFloat(m[1]) * ANGLE_UNIT[m[2]] : 0;
+  };
+  const cssMatrix = (v) => new DOMMatrix(!v || v === 'none' ? undefined : v);
+  /** Degrees of rotation in a matrix or a computed transform (an entrance's translate and scale have none). */
+  const matrixDeg = (v) => { const m = typeof v === 'string' ? cssMatrix(v) : v; return (Math.atan2(m.b, m.a) * 180) / Math.PI; };
+  /** True when every used corner radius (CSS scales overlapping ones down) spans half the box on both axes: the element draws an ellipse. */
+  const roundCorners = (cs, w, h) => {
+    const px = (v, l) => (v.endsWith('%') ? (parseFloat(v) * l) / 100 : parseFloat(v) || 0);
+    const r = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((c) => { const [x, y = x] = cs[`border${c}Radius`].split(' '); return [px(x, w), px(y, h)]; });
+    const f = Math.min(1, w / (r[0][0] + r[1][0]), w / (r[2][0] + r[3][0]), h / (r[0][1] + r[3][1]), h / (r[1][1] + r[2][1]));
+    return r.every(([x, y]) => r2(x * f) >= r2(w / 2) && r2(y * f) >= r2(h / 2));
+  };
+  /** A point in the user units of node (a connector path) in stage px; null when node is not rendered. */
+  const fromUser = (node, q) => {
+    const g = C.geom(), m = node.getScreenCTM(), c = m && new DOMPoint(q.x, q.y).matrixTransform(m);
+    return c ? { x: (c.x - g.x) / g.k, y: (c.y - g.y) / g.k } : null;
+  };
+  /** True when a running or filling animation (an entrance, say; not an opacity fade) drives n's transform. */
+  const drivesTransform = (n) => n.getAnimations().some((a) => a.effect?.getKeyframes().some((k) => 'transform' in k));
+  /** n's rest transform about its origin: the rotate property and, unless an animation drives it, the transform (only its turn when one does); whole: as drawn now. */
+  const restMatrix = (n, whole = false) => {
+    const cs = getComputedStyle(n), [ox, oy] = cs.transformOrigin.split(' ').map(parseFloat);
+    const t = !whole && drivesTransform(n) ? new DOMMatrix().rotate(matrixDeg(cs.transform)) : cssMatrix(cs.transform);
+    return new DOMMatrix().translate(ox, oy).rotate(rotateDeg(cs.rotate)).multiply(t).translate(-ox, -oy);
+  };
+  /** Where an outermost svg's box sits in its parent p, in p's CSS px: its drawn centre mapped back through p's drawn chain, less n's own transform. */
+  const svgOffset = (n, p) => {
+    const a = C.rectOf(n), o = restChain(p, true).inverse().transformPoint({ x: a.x + a.w / 2, y: a.y + a.h / 2 });
+    const c = restMatrix(n, true).transformPoint({ x: n.clientWidth / 2, y: n.clientHeight / 2 });
+    return [o.x - c.x || 0, o.y - c.y || 0]; // 0 when p is drawn flat (an entrance at scale 0)
+  };
+  /** The matrix from n's CSS box px to stage px at rest (whole: as drawn now): layout offsets and each box's transform, up to the stage. */
+  const restChain = (n, whole = false) => {
+    const stage = C.stage || document.querySelector('.stage');
+    let m = new DOMMatrix();
+    while (n && n !== stage) {
+      const svg = n instanceof SVGElement, p = svg ? n.parentElement : n.offsetParent, edge = p && p !== stage;
+      const [dx, dy] = svg ? svgOffset(n, p) : [n.offsetLeft + (edge ? p.clientLeft : 0), n.offsetTop + (edge ? p.clientTop : 0)];
+      m = new DOMMatrix().translate(dx, dy).multiply(restMatrix(n, whole)).multiply(m);
+      n = p;
+    }
+    return m;
+  };
+  /** A drawing part's CTM in root's user units at rest: getCTM, rebuilt from the transforms at rest (the attribute, for an animated node) when an animation drives one on the way. */
+  const partCTM = (el, root) => {
+    const chain = [];
+    for (let n = el; n && n !== root; n = n.parentElement) chain.unshift(n);
+    if (!chain.some(drivesTransform)) return el.getCTM() ?? new DOMMatrix();
+    const local = (n) => (drivesTransform(n) ? DOMMatrix.fromMatrix(n.transform?.baseVal.consolidate()?.matrix) : restMatrix(n, true));
+    return chain.reduce((m, n) => m.multiply(local(n)), DOMMatrix.fromMatrix(root.getCTM() ?? undefined));
+  };
+  /** The axis, in path's user units, an end at anchor a of el leaves along: its edge's outward normal (a left or right edge, else a top or bottom one) through the box's turn, snapped to 'h' or 'v'; null off the edges or at 45 degrees. */
+  const legAxis = (path, el, a) => {
+    const n = !a || a.kind === 'auto' ? null : a.fx === 0 || a.fx === 1 ? [2 * a.fx - 1, 0] : a.fy === 0 || a.fy === 1 ? [0, 2 * a.fy - 1] : null;
+    if (!n) return null;
+    const b = wires.restBox(el), at = (k) => wires.toLayer(path, b.m.transformPoint({ x: a.fx * b.w + n[0] * k, y: a.fy * b.h + n[1] * k }));
+    const p = at(0), q = at(LEG_PROBE), dx = p && q && Math.abs(q.x - p.x), dy = p && q && Math.abs(q.y - p.y);
+    return !p || !q || dx === dy ? null : dx > dy ? 'h' : 'v';
+  };
+  /** Each end's leg axis, an end with none taking the dominant axis from a to b. */
+  const legAxes = (a, b, axes) => {
+    const dom = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? 'h' : 'v';
+    return axes.map((x) => x ?? dom);
+  };
+  /** The controls of a curve: each leaves its end along that end's axis, to the midline. */
+  const controls = (a, b, axes) => {
+    const [s, t] = legAxes(a, b, axes), mx = r2((a.x + b.x) / 2), my = r2((a.y + b.y) / 2);
+    return [s === 'h' ? { x: mx, y: a.y } : { x: a.x, y: my }, t === 'h' ? { x: mx, y: b.y } : { x: b.x, y: my }];
+  };
+  /** The bends of an elbow: two on the midline when both ends share an axis, else one corner. */
+  const bends = (a, b, axes) => {
+    const [s, t] = legAxes(a, b, axes);
+    if (s === t) return controls(a, b, axes);
+    return [s === 'h' ? { x: b.x, y: a.y } : { x: a.x, y: b.y }];
+  };
+  /** Each route's points from a to b (axes: each end's leg axis or null): a polyline, or a cubic's a, c1, c2, b. */
+  const ROUTES = {
+    straight: (a, b) => ({ pts: [a, b] }),
+    elbow: (a, b, axes) => ({ pts: a.x === b.x || a.y === b.y ? [a, b] : [a, ...bends(a, b, axes), b] }),
+    curve: (a, b, axes) => ({ pts: [a, ...controls(a, b, axes), b], cubic: true }),
+  };
+  /** The shift that pulls pts[i] toward the first point from pts[j] on (step 1 or -1) apart from it, by gap, at most half their distance. */
+  const pull = (pts, i, j, gap) => {
+    while (pts[j + j - i] && pts[j].x === pts[i].x && pts[j].y === pts[i].y) j += j - i; // a control on its end
+    const dx = pts[j].x - pts[i].x, dy = pts[j].y - pts[i].y, len = Math.hypot(dx, dy), k = len && Math.min(gap, len / 2) / len;
+    return { x: dx * k, y: dy * k };
+  };
+  /** The route with its attached ends pulled back by their gaps along their first legs (a cubic's control moves with its end). */
+  const withGaps = ({ pts, cubic }, gaps) => {
+    const n = pts.length, s = [pull(pts, 0, 1, gaps[0]), pull(pts, n - 1, n - 2, gaps[1])];
+    const side = (at) => (at === 0 || (cubic && at === 1) ? 0 : at === n - 1 || (cubic && at === n - 2) ? 1 : -1);
+    return { cubic, pts: pts.map((q, at) => (side(at) < 0 ? q : { x: r2(q.x + s[side(at)].x), y: r2(q.y + s[side(at)].y) })) };
+  };
+  const dOf = ({ pts: [a, ...rest], cubic }) => {
+    const xy = (q) => `${q.x} ${q.y}`;
+    return cubic ? `M ${xy(a)} C ${rest.map(xy).join(' ')}` : `M ${xy(a)}${rest.map((q) => ` L ${xy(q)}`).join('')}`;
+  };
+  /** data-gap: a non-negative decimal number of the path's user units, else 0. */
+  const gapOf = (path) => {
+    const v = path.getAttribute('data-gap') ?? '', g = DECIMAL.test(v) ? parseFloat(v) : 0;
+    return Number.isFinite(g) && g > 0 ? g : 0;
+  };
+  const DECIMAL = /^\s*(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?\s*$/i;
+  /** How far (box px) legAxis steps along an edge's normal to see where it points. */
+  const LEG_PROBE = 100;
+  const HEAD_SIZE = 10;
+  const HEAD_D = /^[\s,MLC\d.eE+-]*$/;
+  const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+
+  const wires = {
+    /** {kind: 'auto'} (also when missing), {kind: 'named', name, fx, fy}, {kind: 'fraction', fx, fy}, or null when invalid. */
+    parseAnchor(v) {
+      const s = String(v ?? 'auto').trim();
+      if (s === 'auto') return { kind: 'auto' };
+      if (Object.hasOwn(ANCHORS, s)) return { kind: 'named', name: s, fx: ANCHORS[s][0], fy: ANCHORS[s][1] };
+      const m = FRACTION_ANCHOR.exec(s);
+      return m ? { kind: 'fraction', fx: +m[1], fy: +m[2] } : null;
+    },
+    /**
+     * The element's box at rest {w, h, m, angle, round}: w and h in box px, m from box px to stage
+     * px, composed from layout offsets and the rest transforms of the element and its ancestors
+     * (scales, and turns such as D's rotate key), so an animation's transform is left out; angle
+     * (degrees) is m's turn, round marks an ellipse. A part inside a drawing takes its bbox mapped
+     * into the outermost svg, whose offset is read in its parent's own frame.
+     */
+    restBox(el) {
+      if (el instanceof SVGElement && el.ownerSVGElement) {
+        let root = el.ownerSVGElement;
+        while (root.ownerSVGElement) root = root.ownerSVGElement;
+        const bb = el.getBBox(), cs = getComputedStyle(root); // getCTM starts at root's content box
+        const m = restChain(root).translate(parseFloat(cs.paddingLeft), parseFloat(cs.paddingTop)).multiply(partCTM(el, root)).translate(bb.x, bb.y);
+        return { w: bb.width, h: bb.height, m, angle: matrixDeg(m), round: /^(circle|ellipse)$/.test(el.localName) };
+      }
+      const cs = getComputedStyle(el), svg = el instanceof SVGElement, m = restChain(el);
+      const w = svg ? el.clientWidth : el.offsetWidth, h = svg ? el.clientHeight : el.offsetHeight;
+      return { w, h, m, angle: matrixDeg(m), round: !svg && roundCorners(cs, w, h) };
+    },
+    /** The anchor (a string or a parsed one) of el in stage px; auto, or an invalid one, faces toward (else the centre). */
+    anchorPoint(el, anchor, toward) {
+      const b = wires.restBox(el), a = typeof anchor === 'object' && anchor ? anchor : wires.parseAnchor(anchor);
+      const out = (lx, ly) => b.m.transformPoint({ x: lx, y: ly });
+      const onEdge = (dx, dy) => { // from the centre along a box-local direction to the outline
+        const k = b.round ? 1 / Math.hypot((2 * dx) / b.w, (2 * dy) / b.h) : Math.min(b.w / 2 / Math.abs(dx), b.h / 2 / Math.abs(dy));
+        return out(b.w / 2 + dx * k, b.h / 2 + dy * k);
+      };
+      let p = out(b.w / 2, b.h / 2);
+      if (!a || a.kind === 'auto') {
+        const t = toward && b.m.inverse().transformPoint(toward), vx = t ? t.x - b.w / 2 : 0, vy = t ? t.y - b.h / 2 : 0;
+        if (vx || vy) p = onEdge(vx, vy);
+      } else if (a.kind === 'named' && b.round && a.name !== 'center') p = onEdge((a.fx - 0.5) * b.w, (a.fy - 0.5) * b.h);
+      else p = out(a.fx * b.w, a.fy * b.h);
+      return { x: r2(p.x), y: r2(p.y) };
+    },
+    /** A stage point in the user units of node (a connector path or its layer), rounded to 0.01. */
+    toLayer(node, p) {
+      const g = C.geom(), m = node.getScreenCTM?.();
+      const q = m && new DOMPoint(g.x + p.x * g.k, g.y + p.y * g.k).matrixTransform(m.inverse());
+      return q ? { x: r2(q.x), y: r2(q.y) } : null;
+    },
+    /** The connector model of a path with data-from or data-to, or null. */
+    model(el) {
+      if (!(el instanceof SVGPathElement) || !(el.hasAttribute('data-from') || el.hasAttribute('data-to'))) return null;
+      const at = (n) => el.getAttribute(n), id = (n) => ((at(n)?.length ?? 0) <= SVG_MAX_VALUE && at(n)) || null;
+      // within the select schema's bounds, like paint: an over-long anchor or route reads "other"
+      return { from: id('data-from'), to: id('data-to'), fromAnchor: paintText(at('data-from-anchor') ?? 'auto'),
+        toAnchor: paintText(at('data-to-anchor') ?? 'auto'), route: paintText(at('data-route') ?? 'straight') };
+    },
+    /**
+     * The d a connector path should have now, in its own user units: each attached end at its
+     * anchor, a free end where the path ends today. Null for a missing target, no attached end,
+     * a route not drawn here, or a path not rendered (display none).
+     */
+    routeOf(path) {
+      const m = wires.model(path), draw = m && Object.hasOwn(ROUTES, m.route) && ROUTES[m.route];
+      if (!draw || !path.getClientRects().length) return null; // not rendered
+      const ends = [[m.from, m.fromAnchor, 0], [m.to, m.toAnchor, 1]].map(([id, anchor, last]) => {
+        const el = id ? document.getElementById(id) : null;
+        if (id && !el?.getClientRects().length) return null; // missing, or not rendered
+        if (el) return { el, anchor, auto: !['named', 'fraction'].includes(wires.parseAnchor(anchor)?.kind) };
+        const q = path.getTotalLength() > 0 && fromUser(path, path.getPointAtLength(last ? path.getTotalLength() : 0));
+        return q ? { free: q } : null;
+      });
+      if (ends.includes(null) || ends.every((e) => e.free)) return null; // a free end needs a drawn d
+      const ref = (e) => e.free ?? wires.anchorPoint(e.el, e.auto ? 'center' : e.anchor);
+      const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
+      const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
+      const gap = gapOf(path);
+      const axes = ends.map((e) => (e.el && !e.auto ? legAxis(path, e.el, wires.parseAnchor(e.anchor)) : null));
+      return p && q ? dOf(withGaps(draw(p, q, axes), ends.map((e) => (e.el ? gap : 0)))) : null;
+    },
+    /**
+     * A triangle head (size long and wide, in d's units) at the 'to' or 'from' end of a route's d,
+     * pointing out along its last leg (a cubic's control); null when d has no leg; throws on a size that is not a positive number, or a d with other commands.
+     */
+    headPath(d, end = 'to', size = HEAD_SIZE) {
+      if (end !== 'to' && end !== 'from') throw new Error(`headPath: end must be 'to' or 'from', not ${end}`);
+      if (!(typeof size === 'number' && Number.isFinite(size) && size > 0)) throw new Error(`headPath: size must be a positive number, not ${size}`);
+      if (!HEAD_D.test(String(d ?? ''))) throw new Error('headPath: d must use only absolute M, L and C commands');
+      const nums = String(d ?? '').match(NUMBER)?.map(Number) ?? [];
+      const pts = Array.from({ length: nums.length >> 1 }, (_, i) => ({ x: nums[2 * i], y: nums[2 * i + 1] }));
+      const ordered = end === 'to' ? pts : pts.toReversed(), tip = ordered.at(-1);
+      const back = tip && ordered.findLast((q) => q.x !== tip.x || q.y !== tip.y);
+      if (!back) return null;
+      const len = Math.hypot(tip.x - back.x, tip.y - back.y), ux = (tip.x - back.x) / len, uy = (tip.y - back.y) / len;
+      const bx = tip.x - ux * size, by = tip.y - uy * size, nx = (-uy * size) / 2, ny = (ux * size) / 2;
+      return `M ${r2(tip.x)} ${r2(tip.y)} L ${r2(bx + nx)} ${r2(by + ny)} L ${r2(bx - nx)} ${r2(by - ny)} Z`;
+    },
   };
 
   const C = {
@@ -87,6 +327,10 @@
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
+    /** The key of the drawing (an svg) whose parts a click selects, under opts.diagram; null outside one. */
+    scope: null,
+    /** Connector geometry (C5b). */
+    wires,
     opts: null,
     stage: null,
     film: null,
@@ -104,8 +348,9 @@
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
-      // snapping (Command on the Mac; the Linux app passes 'ctrlKey').
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey' }, opts);
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). diagram: a drawing's parts
+      // can be entered and selected (the drawing scope); off, a drawing is one object.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -142,6 +387,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.scope = null;
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
@@ -208,7 +454,10 @@
      * exists and shows, and report its state at the new time; otherwise clear it.
      */
     revalidate() {
-      if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (!this.on || this.suspended || this.editing || this.drag) return;
+      const s = this.scopeEl(); // an entered drawing that stopped showing is left, clearing its part
+      if (this.scope && !(s && this.visible(s))) { this.exitScope(); this.select(null); return; }
+      if (!this.sel) return;
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
       const msg = this.info(this.sel);
@@ -219,7 +468,7 @@
     // --- geometry ----------------------------------------------------------------------
 
     geom() {
-      const r = this.stage.getBoundingClientRect();
+      const r = (this.stage || document.querySelector('.stage')).getBoundingClientRect(); // wires work before enable()
       return { x: r.left, y: r.top, k: r.width / W || 1 };
     },
     toStage(cx, cy) { const g = this.geom(); return { x: (cx - g.x) / g.k, y: (cy - g.y) / g.k }; },
@@ -370,6 +619,7 @@
     candidate(el) {
       if (!el || el === this.stage || !this.stage.contains(el)) return false;
       if (el.id) return this.selectable(el);
+      if (this.inScope(el)) return this.visible(el) && this.inks(el) && !!this.addressOf(el);
       if (el.closest('#slideno') || (el.closest('svg') && el.tagName.toLowerCase() !== 'svg')) return false;
       if (el.tagName !== 'IMG' && getComputedStyle(el).display === 'inline') return false;
       if (!this.visible(el) || this.isBackground(el)) return false;
@@ -378,6 +628,43 @@
       if (el.querySelector('[id]')) return false;
       return !!this.addressOf(el);
     },
+    /** The entered drawing's element, or null. */
+    scopeEl() { return this.scope ? this.el(this.scope) : null; },
+    /** True when the element is a part inside the entered drawing (not the drawing itself). */
+    inScope(el) { const s = this.scopeEl(); return !!s && s !== el && s.contains(el); },
+
+    /**
+     * Enters the drawing #key (an svg) under opts.diagram: its parts become selectable. Only a
+     * drawing the canvas offers (itself or inside an object) is entered: never a background or
+     * one under #slideno. True when entered.
+     */
+    enterDiagram(key) {
+      const el = this.el(key);
+      if (!this.on || !this.opts.diagram || !(el instanceof SVGSVGElement) || !this.stage.contains(el)) return false;
+      if (el.closest('#slideno') || this.isBackground(el) || !this.visible(el)) return false;
+      const prev = this.scope;
+      this.scope = null; // the candidate rules outside any scope decide
+      const offered = this.candidate(el) || !!this.parentCandidate(el);
+      this.scope = offered ? this.keyOf(el) : prev;
+      return offered;
+    },
+    /**
+     * Leaves the drawing scope; a part selected in it gives way to the object holding the
+     * drawing. Returns the drawing's key, or null when none was entered.
+     */
+    leaveDiagram() {
+      const s = this.scopeEl(), part = this.sel && this.el(this.sel);
+      const key = this.exitScope();
+      if (s && part && s.contains(part)) this.select(this.keyOf(this.candidate(s) ? s : this.parentCandidate(s)));
+      return key;
+    },
+    /** Clears the scope without touching the selection; returns the drawing's key, or null. */
+    exitScope() {
+      const key = this.scope;
+      this.scope = null;
+      return key;
+    },
+
     /** The nearest enclosing candidate (Escape goes up to it), or null. */
     parentCandidate(el) {
       for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) return n;
@@ -387,16 +674,17 @@
     /**
      * The objects under a stage point, outermost first (a card, then its title), for the
      * topmost element there that draws something. Text is a leaf: the chain ends at the first
-     * editable text. Empty when nothing selectable is there.
+     * editable text. Empty when nothing selectable is there. Inside a drawing scope the chain
+     * holds only the drawing's parts: it is cut at the scope.
      */
     chainAt(x, y) {
-      const g = this.geom();
+      const g = this.geom(), scope = this.scopeEl(), top = scope || this.stage;
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
-        if (!this.stage.contains(e) || e === this.stage) continue;
+        if (!top.contains(e) || e === top) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
         if (!this.visible(e) || !this.paints(e)) continue;
         const out = [];
-        for (let n = e; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
+        for (let n = e; n && n !== top; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
         const leaf = out.findIndex((n) => this.editable(n));
         if (leaf >= 0) out.length = leaf + 1;
         if (out.length) return out;
@@ -456,21 +744,61 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
-        rect: this.clientRect(el), text: this.textInfo(el),
+        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
     },
+    /** The select message's svg field: a drawing part's info, only under opts.diagram. */
+    svgField(el) { return this.opts?.diagram && el instanceof SVGElement ? { svg: this.svgInfo(el) } : {}; },
+    /**
+     * A drawing part for the Shape inspector: its kind, its own attributes, its computed
+     * (inherited) paint, whether it maps to the stage without rotation or skew (so geometry rows
+     * apply), and whether its text can be retyped in place (a text with no tspan parts).
+     */
+    svgInfo(el) {
+      const tag = el.tagName.toLowerCase(), cs = getComputedStyle(el);
+      return {
+        kind: SVG_KINDS.has(tag) ? tag : 'other',
+        ...this.svgAttrs(el),
+        paint: {
+          fill: paintText(toHex(cs.fill)), stroke: paintText(toHex(cs.stroke)), strokeWidth: strokeWidthOf(cs.strokeWidth),
+          dash: paintText(cs.strokeDasharray || 'none'), cap: paintText(cs.strokeLinecap || 'butt'),
+        },
+        axisAligned: this.axisAligned(el),
+        textEditable: tag === 'text' && el.children.length === 0,
+        connector: wires.model(el),
+      };
+    },
+    /**
+     * The part's own attributes within the select schema's bounds: oversized and prototype-named
+     * ones are omitted, geometry and paint rank first under the count cap, and `truncated` says so.
+     */
+    svgAttrs(el) {
+      const all = [...el.attributes];
+      const fits = all.filter((a) => a.name !== '__proto__' && a.name.length <= SVG_MAX_NAME && a.value.length <= SVG_MAX_VALUE);
+      const kept = [...fits.filter((a) => SVG_KEY_ATTR.test(a.name)), ...fits.filter((a) => !SVG_KEY_ATTR.test(a.name))].slice(0, SVG_MAX_ATTRS);
+      return { attrs: Object.fromEntries(kept.map((a) => [a.name, a.value])), truncated: kept.length < all.length };
+    },
+    /** True when the element's screen matrix (CSS transforms of its ancestors included) has no rotation or skew. */
+    axisAligned(el) {
+      const m = el.getScreenCTM?.();
+      if (!m) return false;
+      return Math.abs(m.b) + Math.abs(m.c) <= AXIS_EPS * (Math.abs(m.a) + Math.abs(m.d));
+    },
+    /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
+    scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
     select(id, { silent = false } = {}) {
       if (!this.on) return null;
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
+      if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
       this.sel = id;
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
       this._selecting = false;
-      const msg = id ? this.info(id) : { type: 'select', id: null };
+      const msg = id ? this.info(id) : { type: 'select', id: null, ...this.scopeField() };
       this.lastRect = id ? this.rectKey(msg.rect) : '';
       this._lastInfo = JSON.stringify(msg);
       if (!silent) this.post(msg);
@@ -489,6 +817,7 @@
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
       if (this.hover === key) this.hover = id;
+      if (this.scope) this.scope = this.keyOf(this.scopeEl()); // its key may pass through the adopted element
       return true;
     },
 
@@ -573,7 +902,7 @@
         if (!this.on || this.suspended || this.drag || this.editing) return this.setHover(null);
         const p = this.toStage(cx, cy);
         if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return this.setHover(null);
-        this.setHover(this.keyOf(this.pick(this.chainAt(p.x, p.y)).el));
+        this.setHover(this.keyOf(this.pick(this.chainFor(p)).el));
       });
     },
 
@@ -654,10 +983,32 @@
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
+      const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
-      if (key !== this.sel) this.select(key);
+      if (key !== this.sel || left) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
+    },
+
+    /**
+     * True when a press at a stage point lands on the entered drawing: the topmost element there
+     * that is in the drawing or paints is in the drawing (so a label above it, or a corner of a
+     * rotated drawing's box, is outside).
+     */
+    pointInScope(p) {
+      const s = this.scopeEl();
+      if (!s) return false;
+      const g = this.geom();
+      const e = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((n) => this.stage.contains(n) && n !== this.stage && this.visible(n) && (s.contains(n) || this.paints(n)));
+      return !!e && s.contains(e);
+    },
+    /** The chain a press at a stage point picks from: outside the scope, as if none were entered. */
+    chainFor(p) {
+      if (!this.scope || this.pointInScope(p)) return this.chainAt(p.x, p.y);
+      const scope = this.scope;
+      this.scope = null;
+      try { return this.chainAt(p.x, p.y); } finally { this.scope = scope; }
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -826,12 +1177,38 @@
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
       const p = this.toStage(e.clientX, e.clientY);
+      if (this.diveAt(p)) return;
       const chain = this.chainAt(p.x, p.y);
       if (!chain.length) return;
       const el = [...chain].reverse().find((n) => this.editable(n)) || chain[chain.length - 1];
       const id = this.keyOf(el);
       if (id !== this.sel) this.select(id);
       if (this.beginText(id, { x: e.clientX, y: e.clientY })) this.selectWordAt(e.clientX, e.clientY);
+    },
+
+    /**
+     * Under opts.diagram a double-click on a drawing enters it (or, inside one, stays) and selects
+     * the deepest part under the pointer. True when it did.
+     */
+    diveAt(p) {
+      if (!this.opts.diagram) return false;
+      if (!this.scope || !this.pointInScope(p)) {
+        const svg = this.drawingAt(p);
+        if (!svg || !this.enterDiagram(this.keyOf(svg))) return false;
+      }
+      const chain = this.chainAt(p.x, p.y);
+      this.select(chain.length ? this.keyOf(chain[chain.length - 1]) : null);
+      return true;
+    },
+
+    /** The outermost svg of the topmost drawn element at a stage point, or null. */
+    drawingAt(p) {
+      const g = this.geom();
+      const e = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((n) => this.stage.contains(n) && n !== this.stage && this.visible(n) && this.paints(n));
+      let svg = e?.closest('svg') || null;
+      while (svg?.parentElement?.closest('svg')) svg = svg.parentElement.closest('svg');
+      return svg;
     },
 
     selectWordAt(x, y) {

@@ -16,20 +16,25 @@
 //                                            <talk>/build/public/<slug>.html (slug: talk)
 //   talkc theme <talk> <theme.talktheme>       apply a sage-theme/1 theme: its fonts into
 //                                            assets/fonts, its blocks into theme.css
+//   talkc reroute <talk> [--check]             rewrite the d of every stale connector (the
+//                                            connector-stale warning) to its route; --check
+//                                            only lists them and exits 1 when any is stale
 // Exit codes: 0 ok, 1 talk has errors (or frames could not be rendered), 2 usage.
 //
-// Commands that need a browser (shoot, validate --render) import @sage/render lazily, so build, validate and
+// Commands that need a browser (shoot, validate --render, reroute) import @sage/render lazily, so build, validate and
 // layout, and every library user of @sage/core, never load Playwright.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTalk, defaultEngineDir } from './compile.ts';
+import { setSvgAttrs } from './edit-svg.ts';
 import { formatDiagnostic, hasErrors, type Diagnostic } from './diagnostics.ts';
 import { formatCplist } from './layout.ts';
-import { loadTalk } from './load.ts';
+import { loadTalk, type LoadedTalk } from './load.ts';
+import { applyToTexts } from './patch.ts';
 import { publishTalk } from './publish.ts';
 import { recordTalk } from './record.ts';
-import { validateRendered } from './talk-render.ts';
+import { staleConnectors, validateRendered, type StaleConnector, type StaleResult } from './talk-render.ts';
 import { TALK_FONTS_DIR, applyThemeToCss, parseTheme, themeFontFaces } from './theme.ts';
 import { sortDiagnostics, validateTalk } from './validate.ts';
 
@@ -42,7 +47,8 @@ const USAGE = `usage: talkc <command> <talk> [options]
   layout <talk> [--json] [--public]
   shoot <talk|film.html> [--holds] [--around S] [--times a,b] [--beats ch.beat,...] [--no-backups] [--out <dir>]
   publish <talk> [slug] [--out <dir>]
-  theme <talk> <theme.talktheme>`;
+  theme <talk> <theme.talktheme>
+  reroute <talk> [--check]`;
 
 /** Flags per command; `true` = takes a value. */
 const FLAGS: Record<string, Record<string, boolean>> = {
@@ -51,6 +57,7 @@ const FLAGS: Record<string, Record<string, boolean>> = {
   layout: { '--json': false, '--public': false },
   publish: { '--out': true },
   theme: {},
+  reroute: { '--check': false },
   shoot: { '--holds': false, '--around': true, '--times': true, '--beats': true, '--no-backups': false, '--out': true },
 };
 
@@ -110,6 +117,7 @@ export function main(argv: readonly string[], io: Io = stdio): number | Promise<
     return 0;
   }
   const talk = loadTalk(dir);
+  if (cmd === 'reroute') return reroute(dir, talk, flags.has('--check'), io);
   if (cmd === 'validate') {
     const ds = validateTalk(talk, undefined, { public: pub });
     const report = (ds: Diagnostic[]) => {
@@ -133,6 +141,57 @@ export function main(argv: readonly string[], io: Io = stdio): number | Promise<
   for (const d of rec.diagnostics) io.err(formatDiagnostic(d));
   io.out(json ? JSON.stringify(rec.layout, null, 2) : formatCplist(rec.layout));
   return 0;
+}
+
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+const wireName = (c: StaleConnector) => (c.wire.id ? `#${c.wire.id}` : `the connector at ${c.wire.key || '(stage)'}`);
+
+/** talkc reroute: sets each stale connector's d to its route, through setSvgAttrs, one write per file. */
+async function reroute(dir: string, talk: LoadedTalk, check: boolean, io: Io): Promise<number> {
+  const errors = validateTalk(talk).filter((d) => d.severity === 'error');
+  if (errors.length) { for (const d of errors) io.err(formatDiagnostic(d)); io.err('talkc: reroute skipped: fix the errors first'); return 1; }
+  let r: StaleResult;
+  try { r = await staleConnectors(talk); } catch (e) { io.err(`talkc: reroute failed: ${(e as Error).message.split('\n')[0]}`); return 1; }
+  if (!r.ok) { for (const d of r.diagnostics) io.err(formatDiagnostic(d)); io.err('talkc: reroute failed'); return 1; }
+  const fixable = r.stale.filter((c) => c.file !== null);
+  for (const c of r.stale) if (!c.file) io.err(`talkc: cannot reroute ${wireName(c)}: ${c.wire.id ? 'no scene or layers file holds that id' : 'it has no id in a scene file'}`);
+  if (check) {
+    for (const c of fixable) io.out(`stale ${wireName(c)} in ${c.file!.path}`);
+    io.out(count(r.stale.length, 'stale connector'));
+    return r.stale.length ? 1 : 0;
+  }
+  const stuck = fixable.flatMap((c) => c.wire.heads.filter((h) => !h.id || !h.d).map((h) => `talkc: cannot reroute a head of ${wireName(c)}: ${h.id ? `#${h.id} has no head path on the route` : 'it has no id'}`));
+  for (const m of stuck) io.err(m);
+  try {
+    const patches = fixable.flatMap((c) => [
+      ...setSvgAttrs(c.file!, c.wire.id!, { d: c.wire.route }).patches,
+      ...c.wire.heads.flatMap((h) => (h.id && h.d ? setSvgAttrs(c.file!, h.id, { d: h.d }).patches : [])),
+    ]);
+    writeTexts(dir, applyToTexts(Object.fromEntries(fixable.map((c) => [c.file!.path, c.file!.text])), patches));
+  } catch (e) {
+    io.err(`talkc: reroute failed: ${(e as Error).message}`); return 1;
+  }
+  for (const c of fixable) io.out(`rerouted ${wireName(c)} in ${c.file!.path}`);
+  io.out(`rerouted ${count(fixable.length, 'connector')}`);
+  return fixable.length === r.stale.length && !stuck.length ? 0 : 1;
+}
+
+/**
+ * Writes talk-relative texts: refuses a path outside the talk, in build/ or .sage/, or a symlink,
+ * then stages each beside its file and renames them all, so a failure while staging touches nothing.
+ */
+function writeTexts(dir: string, texts: Record<string, string>): void {
+  const root = path.resolve(dir);
+  const targets = Object.entries(texts).map(([rel, text]) => {
+    const abs = path.resolve(root, rel), back = path.relative(root, abs).split(path.sep).join('/');
+    if (back.startsWith('..') || path.isAbsolute(back) || back !== rel || /^(build|\.sage)(\/|$)/.test(back) || fs.lstatSync(abs).isSymbolicLink()) throw new Error(`${rel} is not a source file of this talk`);
+    return { abs, text, tmp: `${abs}.talkc-${process.pid}.tmp` };
+  });
+  try { for (const t of targets) fs.writeFileSync(t.tmp, t.text); } catch (e) {
+    for (const t of targets) fs.rmSync(t.tmp, { force: true });
+    throw e;
+  }
+  for (const t of targets) fs.renameSync(t.tmp, t.abs);
 }
 
 /** talkc theme: the app's theme.apply without the app (no downloads: the package must hold its fonts). */
