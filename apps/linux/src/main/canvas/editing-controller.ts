@@ -31,6 +31,8 @@ export interface EditingOptions {
 
 const COLOR_DEBOUNCE_MS = 250;
 
+type PathMessage = Extract<CanvasMessage, { type: 'path' }>;
+
 export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
   private spine: SpineSnapshot | undefined;
@@ -44,6 +46,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private suspended = false;
   private suspendGeneration = 0;
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
+  private pathListener: ((msg: PathMessage) => Promise<void>) | undefined;
   /** The element the next reload selects instead of the current selection (an edit's target). */
   private selectionOnReload: string | undefined;
 
@@ -72,6 +75,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
     this.spineListener = listener;
     listener(this.spine);
+  }
+
+  /** Hears motion paths edited on the canvas (the animations controller writes them). */
+  onPath(listener: (msg: PathMessage) => Promise<void>): void {
+    this.pathListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -164,6 +172,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
+        return;
+      case 'path':
+        void this.pathListener?.(msg);
         return;
       case 'rebind':
         this.opts.canvas.reload();

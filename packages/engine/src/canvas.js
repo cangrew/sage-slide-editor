@@ -67,7 +67,10 @@
 // anim calls on one element without touching the film (fill backwards, so a delay shows the first
 // keyframe: stopPreview, a press or a key ends it, and the element shows its own style again).
 // showPath(id, points, {closed}) draws a motion path's route from the selected element's centre
-// with a ghost marker at each point; hidePath, a deselect or play removes it.
+// with a ghost marker at each point; hidePath, a deselect or play removes it. The markers after
+// the first drag (Shift keeps to one axis), an Alt-click on the stage adds a point on the nearest
+// leg, and Delete removes the clicked point; each change posts
+//   {type: 'path', id, ref, index, points}    points rounded; ref and index as showPath's opts gave them
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -79,6 +82,7 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const PATH_POINTS = 65; // core presets/path.ts: MAX_SEGMENTS + 1
   const PATH_COORD = 1e5; // core presets/path.ts: MAX_COORD
+  const EDIT_POINTS = 64; // app-core inspector-canvas.ts accepts at most this many in a path message
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
   const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
@@ -117,6 +121,12 @@
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
+  /** The distance from point p to the segment a-b. */
+  const segDist = ([px, py], [ax, ay], [bx, by]) => {
+    const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+    return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+  };
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
   const toHex = (c) => {
@@ -143,7 +153,7 @@
     lastRect: '',
     /** The running preview: {el, anims, loop}. */
     previewing: null,
-    /** The motion path shown for the selection: {key, points, closed}. */
+    /** The motion path shown for the selection: {key, points, closed, ref, index, active}. */
     path: null,
 
     // --- lifecycle ---------------------------------------------------------------------
@@ -576,7 +586,9 @@
         .sage-canvas-overlay .sc-gx { top:0; height:${H}px; width:var(--sc-px); margin-left:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-path polyline, .sage-canvas-overlay .sc-path polygon { fill:none; stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 2); stroke-dasharray:calc(var(--sc-px) * 6) calc(var(--sc-px) * 4); }
-        .sage-canvas-overlay .sc-path .sc-pm { fill:rgba(255,255,255,0.6); stroke:var(--sc-accent); stroke-width:var(--sc-px); }
+        .sage-canvas-overlay .sc-path .sc-pm { fill:rgba(255,255,255,0.6); stroke:var(--sc-accent); stroke-width:var(--sc-px); pointer-events:auto; cursor:move; }
+        .sage-canvas-overlay .sc-path .sc-pm[data-i="0"] { pointer-events:none; }
+        .sage-canvas-overlay .sc-path .sc-pm.sc-on { fill:var(--sc-accent); }
         .sage-canvas-overlay .sc-hud { position:absolute; display:none; white-space:pre; font:500 calc(var(--sc-px) * 11)/1.2 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric:tabular-nums; color:#fff; background:rgba(28,28,30,0.86); padding:calc(var(--sc-px) * 3) calc(var(--sc-px) * 6); border-radius:calc(var(--sc-px) * 4); }
         .film.sage-canvas-on .stage [contenteditable] { outline: none; cursor: text; user-select: text; -webkit-user-select: text; caret-color: #0a84ff; }
         .film.sage-canvas-on .stage { cursor: default; }`;
@@ -633,7 +645,7 @@
       if (!this.on || this.suspended || !this.el(id) || !this.validPath(points)) return false;
       if (id !== this.sel) this.select(id);
       if (!this.sel) return false;
-      this.path = { key: this.sel, points: points.map(([x, y]) => [x, y]), closed };
+      this.path = { key: this.sel, points: points.map(([x, y]) => [x, y]), closed, ref: opts?.ref, index: opts?.index, active: null };
       this.update();
       return true;
     },
@@ -668,13 +680,68 @@
       const p = this.path;
       if (!svg) return;
       if (!p || !el || p.key !== this.sel) { svg.style.display = 'none'; svg.innerHTML = ''; return; }
-      // A translate moves el in its parent's CSS px: a scaled ancestor (a camera) scales the route.
-      const r = this.restRect(el), u = this.unit(el), [x0, y0] = p.points[0];
-      const pts = p.points.map(([x, y]) => [r2(r.x + r.w / 2 + (x - x0) * u), r2(r.y + r.h / 2 + (y - y0) * u)]);
+      const o = this.pathOrigin(el);
+      const pts = p.points.map(([x, y]) => [r2(o.cx + (x - o.x0) * o.u), r2(o.cy + (y - o.y0) * o.u)]);
       const shape = p.closed ? 'polygon' : 'polyline';
       svg.innerHTML = `<${shape} points="${pts.map((q) => q.join(',')).join(' ')}"></${shape}>` +
-        pts.map(([x, y]) => `<circle class="sc-pm" cx="${x}" cy="${y}" r="${r2(5 / k)}"></circle>`).join('');
+        pts.map(([x, y], i) => `<circle class="sc-pm${i === p.active ? ' sc-on' : ''}" data-i="${i}" cx="${x}" cy="${y}" r="${r2(5 / k)}"></circle>`).join('');
       svg.style.display = 'block';
+    },
+
+    /** Where the route starts (el's rest centre, stage px) and the stage px per path unit. */
+    pathOrigin(el) {
+      // A translate moves el in its parent's CSS px: a scaled ancestor (a camera) scales the route.
+      const r = this.restRect(el), [x0, y0] = this.path.points[0];
+      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, u: this.unit(el), x0, y0 };
+    },
+
+    /** A press on a marker (not the first: it is the element) starts dragging that point. */
+    startPointDrag(e, i) {
+      this.path = { ...this.path, active: i };
+      this.drag = { point: i, x0: e.clientX, y0: e.clientY, moved: false, pts0: this.path.points, unit: this.unit(this.el(this.sel)) };
+      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+      this.update();
+    },
+
+    movePoint(d, e) {
+      if (!this.path) return;
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      d.moved = true;
+      const k = this.geom().k;
+      let dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k;
+      if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
+      const [x, y] = d.pts0[d.point], pt = [round(x + dx / d.unit), round(y + dy / d.unit)];
+      this.path = { ...this.path, points: d.pts0.map((q, j) => (j === d.point ? pt : q)) };
+      this.update();
+    },
+
+    /** An Alt-press on the stage adds a point there, on the leg nearest to it. */
+    addPoint(e) {
+      const p = this.path, el = this.el(p.key);
+      if (!el || p.points.length >= EDIT_POINTS) return;
+      const o = this.pathOrigin(el), s = this.toStage(e.clientX, e.clientY);
+      const pt = [round(o.x0 + (s.x - o.cx) / o.u), round(o.y0 + (s.y - o.cy) / o.u)];
+      const legs = p.points.slice(0, p.closed ? undefined : -1).map((a, i) => segDist(pt, a, p.points[(i + 1) % p.points.length]));
+      const at = legs.indexOf(Math.min(...legs)) + 1;
+      this.setPoints([...p.points.slice(0, at), pt, ...p.points.slice(at)], at);
+    },
+
+    /** Delete with a point clicked removes it (a route keeps at least two). */
+    removePoint() {
+      const p = this.path;
+      if (p.points.length > 2) this.setPoints(p.points.filter((_, i) => i !== p.active), null);
+      return true;
+    },
+
+    setPoints(points, active) {
+      this.path = { ...this.path, points, active };
+      this.update();
+      this.postPath();
+    },
+
+    postPath() {
+      const p = this.path;
+      this.post({ type: 'path', id: p.key, ref: p.ref, index: p.index, points: p.points.map((q) => q.map(round)) });
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -764,11 +831,15 @@
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
       }
-      if (!handle && !this.inStage(e)) return;
+      const pm = this.path && e.target?.closest?.('.sage-canvas-overlay .sc-pm');
+      if (!handle && !pm && !this.inStage(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
+      if (pm) return this.startPointDrag(e, +pm.dataset.i);
+      if (this.path && e.altKey) return this.addPoint(e);
+      if (this.path) this.path = { ...this.path, active: null };
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -829,6 +900,7 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
+      if (d.point !== undefined) return this.movePoint(d, e);
       if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
@@ -912,6 +984,7 @@
       e.preventDefault();
       e.stopPropagation();
       this.drag = null;
+      if (d.point !== undefined) return d.moved && this.path ? this.postPath() : undefined;
       this.guides(null, null);
       this.hud(null);
       if (!d.moved || !d.result) {
@@ -1041,6 +1114,7 @@
         return true;
       }
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.path?.active) return this.removePoint();
       if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;

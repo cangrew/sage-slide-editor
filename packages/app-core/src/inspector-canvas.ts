@@ -102,6 +102,8 @@ export type CanvasMessage =
   | { type: 'refused'; id: string; reason: string }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
+  /** Building: the motion path of beat ref's step index (on #id) was edited on the canvas. */
+  | { type: 'path'; id: string; ref: string; index: number; points: [number, number][] }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -117,6 +119,14 @@ const objectSchema = z.object({
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
+
+/** A path message's points: the page runs talk JS, so they are bounded to four stage sizes. */
+const STAGE = { w: 1920, h: 1080 };
+const MAX_PATH_POINTS = 64;
+const pathPointsSchema = z.array(z.tuple([
+  z.number().finite().min(-4 * STAGE.w).max(4 * STAGE.w), z.number().finite().min(-4 * STAGE.h).max(4 * STAGE.h),
+])).min(2).max(MAX_PATH_POINTS);
+const pathSchema = z.object({ id: z.string(), ref: z.string().min(1), index: z.number().int().min(0), points: pathPointsSchema });
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -177,6 +187,10 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'path': {
+      const r = pathSchema.safeParse(body);
+      return r.success ? { type: 'path', ...r.data } : undefined;
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;
   }

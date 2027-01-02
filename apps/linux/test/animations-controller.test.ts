@@ -28,6 +28,8 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
     currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
     selectOnReload: vi.fn((_id: string | undefined) => {}),
+    pathListener: undefined as ((m: unknown) => Promise<void>) | undefined,
+    onPath(fn: (m: unknown) => Promise<void>) { this.pathListener = fn; },
   };
 }
 
@@ -164,6 +166,15 @@ describe('animations controller edits', () => {
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
     expect(editing.selectOnReload.mock.calls).toEqual([['box'], [undefined], ['box'], [undefined]]);
+  });
+
+  it('writes a dragged motion path as one Edit Motion Path setBuilds', async () => {
+    const route = { sel: '#box', preset: 'path-line', start: 'with', t: 0, params: { points: [[0, 0], [100, 0]] } };
+    const { editing } = edit([fade, route]);
+    const points = [[0, 0], [120, -40], [200, 0]];
+    await editing.pathListener!({ type: 'path', id: 'box', ref: 'c.b', index: 1, points });
+    await editing.pathListener!({ type: 'path', id: 'title', ref: 'c.b', index: 1, points }); // not that step's element
+    expect(applied(editing)).toEqual([batch('Edit Motion Path', [fade, { ...route, params: { points } }])]);
   });
 
   it('skips an anim.set that changes nothing', async () => {

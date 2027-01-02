@@ -1172,3 +1172,49 @@ describe('motion-path overlay (showPath)', () => {
     await q.close();
   });
 });
+
+describe('motion-path handles', () => {
+  const ROUTE = [[0, 0], [300, 0], [300, -120]];
+  /** Opens #a (centre 200,150) with ROUTE shown for step 1 of beat c.b, at a stage scale that makes drags fractional. */
+  async function shown() {
+    const p = await open(path.join(tmp, 'synthetic.html'), { width: 1000, height: 563, build: true });
+    await p.evaluate((pts) => (window as any).SageCanvas.showPath('a', pts, { ref: 'c.b', index: 1 }), ROUTE);
+    await msgs(p);
+    return p;
+  }
+  const marker = (p: Page, i: number) => p.evaluate((i) => {
+    const r = document.querySelectorAll('.sage-canvas-overlay .sc-pm')[i]!.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, i);
+  const scale = (p: Page) => p.evaluate(() => document.querySelector('.stage')!.getBoundingClientRect().width / 1920);
+  const paths = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'path' || m.type === 'move' || m.type === 'delete');
+
+  it('drags a point and posts the route with rounded points', async () => {
+    const p = await shown(), k = await scale(p);
+    await drag(p, await marker(p, 1), 20, 10);
+    const moved = [300 + Math.round(20 / k), Math.round(10 / k)];
+    expect(await paths(p)).toEqual([{ type: 'path', id: 'a', ref: 'c.b', index: 1, points: [[0, 0], moved, [300, -120]] }]);
+    expect(20 / k % 1 !== 0).toBe(true); // the drag was fractional in stage px
+    await p.keyboard.down('Shift');
+    await drag(p, await marker(p, 2), 20, 6); // Shift keeps to the axis that moved most
+    await p.keyboard.up('Shift');
+    expect((await paths(p)).map((m) => m.points)).toEqual([[[0, 0], moved, [300 + Math.round(20 / k), -120]]]);
+    await p.close();
+  });
+
+  it('adds a point with an Alt-click and removes the clicked one with Delete', async () => {
+    const p = await shown();
+    const mid = await at(p, 350, 150); // on the first leg, 200,150 to 500,150
+    await p.keyboard.down('Alt');
+    await p.mouse.click(mid.x, mid.y);
+    await p.keyboard.up('Alt');
+    const [added] = await paths(p);
+    expect(added?.points).toEqual([[0, 0], [150, 0], [300, 0], [300, -120]]);
+    const m = await marker(p, 2);
+    await p.mouse.click(m.x, m.y);
+    await p.keyboard.press('Delete');
+    expect((await paths(p)).map((x) => x.points)).toEqual([[[0, 0], [150, 0], [300, -120]]]); // the point, not #a
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('a');
+    await p.close();
+  });
+});

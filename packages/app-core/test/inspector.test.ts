@@ -181,6 +181,19 @@ describe('canvas messages', () => {
     expect(describeCanvasObject('g1>div.mini>div.ico')).toBe('div.ico in #g1');
   });
 
+  it('accepts a motion path of at most 64 finite points within four stage sizes', () => {
+    const msg = { type: 'path', id: 'a', ref: 'c.b', index: 1, points: [[0, 0], [300, -120]] };
+    expect(parseCanvasMessage(msg)).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toBeUndefined(); // the animations controller writes it
+    const line = (n: number) => Array.from({ length: n }, (_, i) => [i, 0]);
+    expect(parseCanvasMessage({ ...msg, points: line(64) })).toBeDefined();
+    for (const points of [line(65), [[0, 0], [NaN, 1]], [[0, 0], [Infinity, 1]], [[0, 0]], [[0, 0], [1]], [[0, 0], [7681, 0]], [[0, 0], [0, -4321]], 'M 0 0']) {
+      expect(parseCanvasMessage({ ...msg, points })).toBeUndefined();
+    }
+    expect(parseCanvasMessage({ ...msg, index: -1 })).toBeUndefined();
+    expect(parseCanvasMessage({ ...msg, ref: undefined })).toBeUndefined();
+  });
+
   it('parses select, move, resize, text and rebind', () => {
     const select = { kind: 'canvas', type: 'select', id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null };
     expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100 }) });

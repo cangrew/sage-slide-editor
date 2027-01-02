@@ -30,6 +30,11 @@ export function installAnimationEdits(app: App): void {
     .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
     .on('anim.move', (m) => edit(m.ref, valid((b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) }))))
     .on('anim.set', (m) => edit(m.ref, valid((b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) }))));
+  // A motion path edited on the canvas: the step's params.points, as anim.set writes params.
+  app.editing.onPath((m) => edit(m.ref, valid((b) => {
+    if (stepSel(b, m.index) !== `#${m.id}`) throw new RefusedError('The motion path is out of date; select the step again.');
+    return { title: 'Edit Motion Path', builds: setParams(b, m.index, { points: m.points }), sel: stepSel(b, m.index) };
+  })));
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */
