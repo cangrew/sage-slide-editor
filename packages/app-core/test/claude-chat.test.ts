@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ClaudeChat, EDITING_TOOLS, MODEL_KEY, entryId, type ChatState, type ToolRow } from '../src/claude-chat.ts';
-import { ClaudeNotification, EFFORTS, type SendParams, type AskParams } from '../src/claude-protocol.ts';
+import { ClaudeNotification, EFFORTS, type SendContext, type SendParams, type AskParams } from '../src/claude-protocol.ts';
 import type { JSONValue } from '../src/json.ts';
 import { decodeMessage } from '../src/rpc.ts';
 import { memoryStore, type KeyValueStore } from '../src/platform.ts';
@@ -294,5 +294,119 @@ describe('ClaudeChat', () => {
     off();
     chat.setDraft('b');
     expect(drafts).toStrictEqual(['a']);
+  });
+  describe('context', () => {
+    const box: SendContext = { selection: ['#box'], beat: 'intro.title' };
+    const other: SendContext = { selection: ['#eye'], beat: 'tools.rr', hold: 2 };
+
+    async function say(chat: ClaudeChat, text: string): Promise<void> {
+      chat.setDraft(text);
+      await chat.send();
+    }
+
+    it('starts without a context and sends none', async () => {
+      const { chat, sent } = recordingChat();
+      expect(chat.state).toMatchObject({ context: undefined, contextPinned: false, contextDismissed: false });
+      await say(chat, 'plain');
+      expect(sent[0]).not.toHaveProperty('context');
+      expect(chat.state.entries[0]).not.toHaveProperty('context');
+    });
+
+    it('follows the selection, and a dismissal lasts until the context changes', async () => {
+      const { chat, sent } = recordingChat();
+      chat.setContext(box);
+      expect(chat.state.context).toStrictEqual(box);
+      await say(chat, 'one');
+      expect(sent[0]?.context).toStrictEqual(box);
+      expect(chat.state.entries[0]).toMatchObject({ kind: 'user', text: 'one', context: box });
+
+      chat.removeContext();
+      expect(chat.state).toMatchObject({ context: box, contextDismissed: true });
+      await say(chat, 'two');
+      expect(sent[1]).not.toHaveProperty('context');
+      expect(chat.state.entries.at(-1)).not.toHaveProperty('context');
+
+      chat.setContext({ selection: ['#box'], beat: 'intro.title' }); // the same selection again
+      expect(chat.state.contextDismissed).toBe(true);
+      chat.setContext(other); // a new selection restores the chip
+      expect(chat.state).toMatchObject({ context: other, contextDismissed: false });
+      await say(chat, 'three');
+      expect(sent[2]?.context).toStrictEqual(other);
+
+      chat.removeContext();
+      chat.setContext(undefined);
+      expect(chat.state).toMatchObject({ context: undefined, contextDismissed: false });
+      await say(chat, 'four');
+      expect(sent[3]).not.toHaveProperty('context');
+    });
+
+    it('a pinned context overrides the selection until it is sent or removed', async () => {
+      const { chat, sent } = recordingChat();
+      chat.setContext(box);
+      chat.removeContext();
+      chat.pinContext(other);
+      expect(chat.state).toMatchObject({ context: other, contextPinned: true, contextDismissed: false });
+      chat.setContext(box);
+      chat.setContext(undefined);
+      expect(chat.state.context).toStrictEqual(other);
+      await say(chat, 'about this');
+      expect(sent[0]?.context).toStrictEqual(other);
+      expect(chat.state.contextPinned).toBe(false);
+      chat.setContext(box);
+      expect(chat.state.context).toStrictEqual(box);
+
+      chat.pinContext(other);
+      chat.removeContext();
+      expect(chat.state).toMatchObject({ contextPinned: false, contextDismissed: true });
+      await say(chat, 'none');
+      expect(sent[1]).not.toHaveProperty('context');
+      chat.setContext(box);
+      expect(chat.state).toMatchObject({ context: box, contextDismissed: false });
+    });
+
+    it('sending a pin restores the selection that changed under it', async () => {
+      const { chat, sent } = recordingChat();
+      const preset: SendContext = { selection: [], topic: 'preset' };
+      chat.setContext({ selection: ['#a'] });
+      chat.pinContext(preset);
+      chat.setContext({ selection: ['#b'] });
+      expect(chat.state.context).toStrictEqual(preset);
+      await say(chat, 'one');
+      expect(sent[0]?.context).toStrictEqual(preset);
+      expect(chat.state).toMatchObject({ context: { selection: ['#b'] }, contextPinned: false, contextDismissed: false });
+      await say(chat, 'two');
+      expect(sent[1]?.context).toStrictEqual({ selection: ['#b'] });
+    });
+
+    it('drops ids the sidecar refuses and caps the selection', async () => {
+      const { chat, sent } = recordingChat();
+      const many = Array.from({ length: 65 }, (_, i) => `#e${i}`);
+      chat.setContext({ selection: ['', 'a b', 'x>y', ...many] });
+      await say(chat, 'hi');
+      expect(sent[0]?.context?.selection).toStrictEqual(many.slice(0, 64));
+      chat.pinContext({ selection: ['', '#p'], topic: 'cue' });
+      await say(chat, 'pinned');
+      expect(sent[1]?.context).toStrictEqual({ selection: ['#p'], topic: 'cue' });
+    });
+
+    it('sends a copy, so later changes do not reach the sent params', async () => {
+      const { chat, sent } = recordingChat();
+      const selection = ['#a'];
+      chat.setContext({ selection });
+      selection.push('#b');
+      await say(chat, 'x');
+      expect(sent[0]?.context).toStrictEqual({ selection: ['#a'] });
+    });
+
+    it('a new conversation and clear drop the context', async () => {
+      const { chat } = recordingChat();
+      chat.pinContext(box);
+      await chat.newConversation();
+      expect(chat.state).toMatchObject({ context: undefined, contextPinned: false, contextDismissed: false });
+      chat.setContext(box);
+      chat.removeContext();
+      chat.clear();
+      expect(chat.state).toMatchObject({ context: undefined, contextPinned: false, contextDismissed: false });
+    });
   });
 });
