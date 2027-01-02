@@ -7,12 +7,14 @@
 // The definitions are plain objects so the replay tests call the same handlers the SDK would.
 import path from 'node:path';
 import { z } from 'zod';
+import { expandPreset, isPresetStep, parsePreset, type Preset } from '@sage/core';
 import type {
   AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
 } from '../protocol.ts';
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
 import type { Themer } from '../themes/index.ts';
+import type { LibraryScope, PresetEntry, PresetLibrary } from '../presets/library.ts';
 import { RpcError } from '../protocol.ts';
 
 export interface ToolContext {
@@ -21,11 +23,13 @@ export interface ToolContext {
   build(): Promise<BuildResult>;
   materials(): Materials;
   /** talk.json's chapters (ids and beat ids), for placing a new beat. */
-  spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[] }>;
+  spine?(): Promise<{ chapters?: { id: string; beats?: { id: string; builds?: unknown }[] }[]; presets?: unknown }>;
   /** The sidecar's talk.edit, writing as Claude. Absent: the spine tools report an error. */
   edit?(p: EditParams): Promise<EditResult>;
   /** Themes and fonts; absent: the theme tools report an error. */
   themer?: Themer;
+  /** Built-in, talk and library presets (reads only); absent: the preset tools report an error. */
+  presets?: Pick<PresetLibrary, 'list' | 'get'>;
   app: {
     state(): Promise<AppStateResult>;
     goto(p: AppGotoParams): Promise<AppGotoResult>;
@@ -215,6 +219,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
       },
     },
     ...themeTools(ctx),
+    ...presetTools(ctx),
     {
       name: 'talk_materials',
       description: 'The paper materials attached to this talk (talk.json "materials"): resolved paths and a short inventory of each folder.',
@@ -318,6 +323,131 @@ function themeTools(ctx: ToolContext): TalkTool[] {
         }, 'claude');
         return [`Embedded ${r.family}: ${r.files.join(', ')}.`, `Use font-family: ${r.fontFamily};`, r.edit.ok ? 'The talk rebuilt.' : 'The rebuild failed.'].join('\n');
       }),
+    },
+  ];
+}
+
+// --- Presets (talk_preset_list, talk_preset_get, talk_preset_save) ---------------------------------------------
+
+type SavePresetEdit = Extract<EditParams, { op: 'setPreset' }>;
+export type ClaudePresetCheck = { ok: true; preset: Preset; edit: SavePresetEdit } | { ok: false; problems: string[] };
+type Spine = Awaited<ReturnType<NonNullable<ToolContext['spine']>>>;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The beats ('chapter.beat') whose build steps name preset `id`. */
+function presetUsers(spine: Spine, id: string): string[] {
+  // session.spine() is raw JSON.parse output, so check every level's shape before reading it.
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isRecord) : []);
+  return list(spine.chapters).flatMap((ch) => list(ch.beats)
+    .filter((b) => Array.isArray(b.builds) && b.builds.some((st) => isPresetStep(st) && st.preset === id))
+    .map((b) => `${String(ch.id)}.${String(b.id)}`));
+}
+
+/** The spine, or why it could not be read (no spine in this context, or talk.json failed to load). */
+async function readSpine(ctx: Pick<ToolContext, 'spine'>): Promise<Spine | string> {
+  if (!ctx.spine) return 'no talk is open';
+  try {
+    const spine = await ctx.spine();
+    return isRecord(spine) ? spine : 'it is not an object';
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
+}
+
+/** Whether saving `id` would change a preset that already exists (this talk's or a built-in). */
+function presetExists(ctx: Pick<ToolContext, 'presets'>, spine: Spine, id: string): boolean {
+  const talk = spine.presets;
+  return (isRecord(talk) && Object.hasOwn(talk, id)) || !!ctx.presets?.get(id, 'builtin', talk);
+}
+
+/**
+ * The checks every preset Claude writes goes through (talk_preset_save, and talk_edit's
+ * setPreset): made is forced to 'claude', the document must parse and expand with its defaults,
+ * and replacing a preset that build steps use needs replace. ok carries the setPreset to send.
+ */
+export async function checkClaudePreset(ctx: Pick<ToolContext, 'spine' | 'presets'>, doc: unknown, replace = false): Promise<ClaudePresetCheck> {
+  if (!isRecord(doc)) return { ok: false, problems: ['preset: must be a sage-preset/1 object'] };
+  const stamped = { ...doc, made: 'claude' };
+  const { preset, problems } = parsePreset(stamped);
+  if (!preset) return { ok: false, problems };
+  const dry = expandPreset(preset);
+  if (!dry.calls || dry.problems.length) return { ok: false, problems: dry.problems.map((p) => `expand: ${p}`) };
+  const spine = replace ? null : await readSpine(ctx);
+  if (typeof spine === 'string') {
+    return { ok: false, problems: [`talk.json could not be read to check which build steps use "${preset.id}": ${spine}; pass replace: true to save anyway`] };
+  }
+  const users = spine && presetExists(ctx, spine, preset.id) ? presetUsers(spine, preset.id) : [];
+  if (users.length) {
+    return { ok: false, problems: [`id: "${preset.id}" is used by the build steps of ${users.join(', ')}; pass replace: true to change how they play, or save it under a new id`] };
+  }
+  return { ok: true, preset, edit: { op: 'setPreset', args: { id: preset.id, preset: stamped } } };
+}
+
+async function savePreset(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolResult> {
+  if (!ctx.edit) return text('Preset edits are not available here.', true);
+  if (args.scope !== undefined && args.scope !== 'talk') {
+    return text(`talk_preset_save writes only to this talk, not to scope "${cell(String(args.scope))}". Only the user saves presets to their library.`, true);
+  }
+  const c = await checkClaudePreset(ctx, args.preset, args.replace === true);
+  if (!c.ok) return text(['The preset was not saved:', ...c.problems.slice(0, 20).map((p) => `- ${cell(p)}`)].join('\n'), true);
+  try {
+    const r = await ctx.edit(c.edit);
+    return text(editReport(`Saved the preset "${cell(c.preset.name)}" (${c.preset.id}) to this talk, made by Claude.`, r));
+  } catch (e) { return text(failure(e), true); }
+}
+
+const SCOPES = ['builtin', 'talk', 'library'] as const satisfies readonly LibraryScope[];
+/** Without a scope, get looks where a talk's own choice wins: the talk, the library, built-in. */
+const GET_ORDER: readonly LibraryScope[] = ['talk', 'library', 'builtin'];
+
+const CELL_MAX = 300;
+/** One line of untrusted text (names, descriptions, talk.json keys): no tabs or line breaks, capped. */
+const cell = (v: string) => v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').slice(0, CELL_MAX);
+const presetLine = (e: PresetEntry) =>
+  [e.id, e.scope, e.doc.name, e.doc.category, `${r3(e.doc.dur)} s`, e.doc.made === 'claude' ? 'made by Claude' : e.doc.description ?? ''].map(cell).join('\t');
+
+function presetTools(ctx: ToolContext): TalkTool[] {
+  const run = (fn: (lib: Pick<PresetLibrary, 'list' | 'get'>, talkRaw: unknown, args: Record<string, unknown>) => ToolResult) => async (args: Record<string, unknown>) => {
+    if (!ctx.presets) return text('Presets are not available here.', true);
+    // No talk, or an unreadable talk.json, still leaves the built-in and library presets.
+    const talkRaw = (await ctx.spine?.().catch(() => null))?.presets;
+    return fn(ctx.presets, talkRaw, args);
+  };
+  const scope = z.enum(SCOPES).optional();
+  return [
+    {
+      name: 'talk_preset_list',
+      description: 'The animation presets the picker offers: built-in, this talk\'s (talk.json "presets") and the user\'s library. Columns: id, scope, name, category, duration, description. An id can exist in more than one scope. Give scope to list one.',
+      shape: { scope: scope.describe('Only this scope: builtin, talk or library') },
+      handler: run((lib, talkRaw, args) => {
+        const { entries, problems, notes } = lib.list(talkRaw);
+        const shown = entries.filter((e) => !args.scope || e.scope === args.scope);
+        const lines = ['id\tscope\tname\tcategory\tdur\tdescription', ...shown.map(presetLine)];
+        if (problems.length) lines.push('', `Problems in talk.json presets (${problems.length}):`, ...problems.slice(0, 10).map(cell));
+        if (notes.length) lines.push('', `Library notes (${notes.length}):`, ...notes.slice(0, 10).map(cell));
+        return text(lines.join('\n'));
+      }),
+    },
+    {
+      name: 'talk_preset_get',
+      description: 'One preset\'s full sage-preset/1 document (params, calls, keyframes), by id. Give scope when the id is in more than one; without it the talk\'s wins, then the library\'s, then the built-in.',
+      shape: { id: z.string().describe('Preset id, as talk_preset_list shows it'), scope: scope.describe('builtin, talk or library') },
+      handler: run((lib, talkRaw, args) => {
+        const id = String(args.id ?? '').trim();
+        const want = typeof args.scope === 'string' ? args.scope as LibraryScope : undefined;
+        const hit = (want ? [want] : GET_ORDER).map((sc) => lib.get(id, sc, talkRaw)).find((e) => e);
+        if (!hit) return text(`no ${want ? `${want} ` : ''}preset "${id}". Call talk_preset_list for the list.`, true);
+        return text(`${hit.id} (${hit.scope})\n${JSON.stringify(hit.doc, null, 2)}`);
+      }),
+    },
+    {
+      name: 'talk_preset_save',
+      description: 'Saves a sage-preset/1 document (see talk_preset_get for the shape) to this talk\'s presets in talk.json, marked as made by Claude; it then shows in the picker under This talk. It writes only to the talk, never to the user\'s library. An invalid preset comes back with its problems. Replacing a preset that build steps already use needs replace: true.',
+      shape: {
+        preset: z.record(z.string(), z.unknown()).describe('The sage-preset/1 document; its id is the key in talk.json presets'),
+        replace: z.boolean().optional().describe('Allow replacing a preset that build steps use (default false)'),
+        scope: z.enum(['talk']).optional().describe('Always talk'),
+      },
+      handler: (args) => savePreset(ctx, args),
     },
   ];
 }
