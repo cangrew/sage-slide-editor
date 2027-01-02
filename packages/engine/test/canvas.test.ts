@@ -969,6 +969,257 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('drags the set as one moveMany, snapping the union box to a guide', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    const from = await at(p, 150, 150);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 247, 160); // union right edge 997, 3 px from #h's and #p's left edge 1000
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    const gx = await p.evaluate(() => (document.querySelector('.sc-gx') as HTMLElement).style);
+    expect([gx.display, gx.left]).toEqual(['block', '1000px']);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 200, top: 110 }, { id: 'b', left: 700, top: 410 }] }]);
+    expect(await style(p, 'b')).toMatchObject({ left: '700px', top: '410px' });
+    expect(await C(p, 'selection')).toBe('a');
+    expect(await C(p, 'items')).toHaveLength(2); // the set stays selected
+    await click(p, 750, 450); // a click on a member without a drag selects just that member
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'b', ids: ['b'] }]);
+    await p.close();
+  });
+
+  it('noSnapKey held from the press drags the set unsnapped, even when it is Ctrl', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { (window as any).SageCanvas.opts.noSnapKey = 'ctrlKey'; }); // the Linux app's key
+    const ctrlDrag = async (x: number, y: number, dx: number) => {
+      const from = await at(p, x, y), to = await at(p, x + dx, y + 10);
+      await p.keyboard.down('Control');
+      await p.mouse.move(from.x, from.y);
+      await p.mouse.down();
+      await p.mouse.move(to.x, to.y, { steps: 4 });
+      await p.mouse.up();
+      await p.keyboard.up('Control');
+    };
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await ctrlDrag(150, 150, 97); // on the primary: union right edge 997 stays 3 px short of 1000
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 197, top: 110 }, { id: 'b', left: 697, top: 410 }] }]);
+    await ctrlDrag(750, 450, 3); // on another member: the set still moves as one
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 200, top: 120 }, { id: 'b', left: 700, top: 420 }] }]);
+    expect(await C(p, 'items')).toHaveLength(2);
+    await p.close();
+  });
+
+  it('nudges the set with one settled moveMany', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await p.evaluate(() => { (window as any).SageCanvas.opts.nudgeDelay = 1000; });
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Shift+ArrowDown');
+    await p.waitForTimeout(1200);
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 102, top: 110 }, { id: 'b', left: 602, top: 410 }] }]);
+    expect(await style(p, 'a')).toMatchObject({ left: '102px', top: '110px' });
+    await C(p, 'selectMany', ['a', 'inner']); // a member that cannot move: the arrows go to the film
+    expect(await C(p, 'key', 'ArrowRight', {})).toBe(false);
+    await p.close();
+  });
+
+  it('nudges and drags a set member under a scaled ancestor by the same stage px', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const cam = document.createElement('div'); // a camera: every CSS px inside it is 2 stage px
+      cam.style.cssText = 'position:absolute;left:0;top:0;width:960px;height:540px;transform:scale(2);transform-origin:0 0';
+      cam.appendChild(document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(cam);
+      (window as any).SageCanvas.opts.nudgeDelay = 1000;
+    });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    for (let i = 0; i < 3; i++) await p.keyboard.press('Shift+ArrowRight'); // 30 stage px
+    await p.keyboard.press('ArrowDown');
+    await p.waitForTimeout(1200);
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 130, top: 101 }, { id: 'b', left: 615, top: 401 }] }]);
+    const from = await at(p, 150, 150); // a drag: #b moves by half the stage delta too
+    await p.keyboard.down('Meta');
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    const to = await at(p, 190, 170);
+    await p.mouse.move(to.x, to.y, { steps: 4 });
+    await p.mouse.up();
+    await p.keyboard.up('Meta');
+    expect(await msgs(p)).toEqual([{ type: 'moveMany', items: [{ id: 'a', left: 170, top: 121 }, { id: 'b', left: 635, top: 411 }] }]);
+    await p.close();
+  });
+
+  it('still posts a single move for one selected object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await drag(p, await at(p, 150, 150), 37, 3);
+    expect((await msgs(p)).map((m) => [m.type, m.id, m.left, m.top])).toEqual([['select', 'a', 100, 100], ['move', 'a', 137, 103]]);
+    await p.keyboard.press('ArrowLeft');
+    await p.waitForTimeout(200);
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'a', left: 136, top: 103 }]);
+    await p.close();
+  });
+
+  /** Drags a union handle with Cmd held (no snapping), and Shift or Alt when given. */
+  async function resizeSet(p: Page, h: string, dx: number, dy: number, key?: string) {
+    if (key) await p.keyboard.down(key);
+    await drag(p, await handle(p, h), dx, dy, true);
+    if (key) await p.keyboard.up(key);
+  }
+
+  it('a union handle scales each member about the anchor into one resizeMany; Shift keeps the aspect', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']); // union 100,100 800 x 500
+    await msgs(p);
+    await resizeSet(p, 'se', 80, 10, 'Shift'); // width +10% leads: 880 x 550
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 220, height: 110 },
+      { id: 'b', left: 650, top: 430, width: 330, height: 220 },
+    ] }]);
+    expect(await style(p, 'b')).toEqual({ left: '650px', top: '430px', width: '330px', height: '220px' });
+    expect(await C(p, 'items')).toHaveLength(2); // the set stays selected
+    await resizeSet(p, 'e', -88, 40); // only the width: 792 of 880
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 198, height: 110 },
+      { id: 'b', left: 595, top: 430, width: 297, height: 220 },
+    ] }]);
+    await p.close();
+  });
+
+  it('a width-only union drag under a fractional scaled ancestor leaves top and height alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const cam = document.createElement('div'); // 0.75 stage px per CSS px, at a fractional top
+      cam.style.cssText = 'position:absolute;left:0;top:0.4px;width:1920px;height:1080px;transform:scale(0.75);transform-origin:0 0';
+      cam.append(document.getElementById('a')!, document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(cam);
+    });
+    await C(p, 'selectMany', ['a', 'b']); // union 75,75.4 600 x 375
+    await msgs(p);
+    await resizeSet(p, 'e', 60, 40); // x 1.1 only
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 220, height: 100 },
+      { id: 'b', left: 650, top: 400, width: 330, height: 200 },
+    ] }]);
+    await p.close();
+  });
+
+  it('Alt scales the set about the centre of the union box', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await resizeSet(p, 'se', 80, 50, 'Alt'); // both sides move: 960 x 600 about (500, 350)
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 20, top: 50, width: 240, height: 120 },
+      { id: 'b', left: 620, top: 410, width: 360, height: 240 },
+    ] }]);
+    await p.close();
+  });
+
+  it('scales the children of an x-group with it, in a set and on its own', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const g = document.createElement('div');
+      g.id = 'g';
+      g.className = 'x-group';
+      g.style.cssText = 'position:absolute;left:600px;top:50px;width:400px;height:200px';
+      g.innerHTML = '<div id="c1" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>'
+        + '<div id="c2" class="x-group" style="position:absolute;left:200px;top:100px;width:200px;height:100px">'
+        + '<div id="c3" style="position:absolute;left:100px;top:0;width:100px;height:50px;background:#3cc"></div></div>';
+      document.getElementById('s1')!.appendChild(g);
+    });
+    await C(p, 'selectMany', ['a', 'g']); // union 100,50 900 x 200
+    await msgs(p);
+    await resizeSet(p, 'se', 90, 20); // x 1.1, y 1.1
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 105, width: 220, height: 110 },
+      { id: 'g', left: 650, top: 50, width: 440, height: 220 },
+      { id: 'c1', left: 0, top: 0, width: 110, height: 55 },
+      { id: 'c2', left: 220, top: 110, width: 220, height: 110 },
+      { id: 'c3', left: 110, top: 0, width: 110, height: 55 }, // a nested group's children scale too
+    ] }]);
+    expect(await style(p, 'c2')).toEqual({ left: '220px', top: '110px', width: '220px', height: '110px' });
+    await C(p, 'select', 'g'); // a lone group resizes with its children too
+    await msgs(p);
+    await resizeSet(p, 'se', 220, 110); // 660 x 330 of 440 x 220
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'g', left: 650, top: 50, width: 660, height: 330 },
+      { id: 'c1', left: 0, top: 0, width: 165, height: 83 },
+      { id: 'c2', left: 330, top: 165, width: 330, height: 165 },
+      { id: 'c3', left: 165, top: 0, width: 165, height: 83 },
+    ] }]);
+    await p.close();
+  });
+
+  it('a lone x-group without an id resizes alone with a plain resize; a rotated one shows no handles', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const key = await p.evaluate(() => {
+      const g = document.createElement('div'), r = document.createElement('div');
+      g.className = r.className = 'x-group';
+      r.id = 'rg';
+      g.style.cssText = 'position:absolute;left:1000px;top:100px;width:400px;height:200px';
+      r.style.cssText = 'position:absolute;left:1000px;top:600px;width:400px;height:200px;rotate:90deg';
+      g.innerHTML = '<div id="k1" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>';
+      r.innerHTML = '<div id="k2" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>';
+      document.getElementById('s1')!.append(g, r);
+      return (window as any).SageCanvas.keyOf(g);
+    });
+    await C(p, 'select', key);
+    await msgs(p);
+    await resizeSet(p, 'se', 40, 20);
+    expect(await msgs(p)).toEqual([{ type: 'resize', id: key, left: 1000, top: 100, width: 440, height: 220 }]);
+    // a rotated one shows no resize handles while D8.3 hides them on a turned object (D8.8 adds rotated resize)
+    await C(p, 'select', 'rg');
+    await msgs(p);
+    expect(await p.evaluate(() => getComputedStyle(document.querySelector('.sage-canvas-overlay .sc-h[data-h="e"]')!).display)).toBe('none');
+    await p.close();
+  });
+
+  it('an image in the set keeps the union aspect on a corner drag', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const img = document.createElement('img');
+      img.id = 'im';
+      img.style.cssText = 'position:absolute;left:1000px;top:100px;width:100px;height:100px';
+      document.getElementById('s1')!.appendChild(img);
+    });
+    await C(p, 'selectMany', ['a', 'im']); // union 100,100 1000 x 100
+    await msgs(p);
+    await resizeSet(p, 'se', 100, 0); // x 1.1 leads, y follows
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 220, height: 110 },
+      { id: 'im', left: 1090, top: 100, width: 110, height: 110 },
+    ] }]);
+    await p.close();
+  });
+
+  it('hides the union handles when a member has an inline rotate; the set still moves', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await p.evaluate(() => { document.getElementById('b')!.style.rotate = '0deg'; (window as any).SageCanvas.update(); });
+    expect((await chrome(p)).h).toHaveLength(8); // a zero angle keeps them
+    await p.evaluate(() => { document.getElementById('b')!.style.rotate = '30deg'; (window as any).SageCanvas.update(); });
+    expect((await chrome(p)).h).toEqual([]);
+    await p.evaluate(() => { // a member in a rotated frame hides them too
+      const f = document.createElement('div');
+      f.style.cssText = 'position:absolute;left:0;top:0;width:1920px;height:1080px;rotate:30deg';
+      document.getElementById('b')!.style.rotate = '';
+      f.append(document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(f);
+      (window as any).SageCanvas.update();
+    });
+    expect((await chrome(p)).h).toEqual([]);
+    await msgs(p);
+    await drag(p, await at(p, 150, 150), 20, 10, true);
+    expect((await msgs(p)).map((m) => m.type)).toEqual(['moveMany']);
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);
@@ -1139,6 +1390,14 @@ describe('rotated frames (opts.build)', () => {
     });
   }, sel);
   const near = (a: number[][], b: number[][]) => a.forEach((c, i) => c.forEach((v, j) => expect(Math.abs(v - b[i]![j]!)).toBeLessThan(0.5)));
+  /** Writes the synthetic stage as name with #a turned 30deg and talk.js playing entrance before the canvas script. */
+  const withTalk = async (name: string, entrance: string) => {
+    const fs = await import('node:fs'), talk = new URL('../src/talk.js', import.meta.url).href;
+    const html = fs.readFileSync(path.join(tmp, 'synthetic.html'), 'utf8').replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
+      .replace('<script>', `<script src="${talk}"></script><script>window.T = new Talk({ duration: 3 }); ${entrance}`);
+    fs.writeFileSync(path.join(tmp, name), html);
+    return path.join(tmp, name);
+  };
 
   it('draws the outline in the rotated frame (own and ancestor rotate) and hides the resize handles', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
@@ -1157,6 +1416,22 @@ describe('rotated frames (opts.build)', () => {
     await p.close();
   });
 
+  it('place keeps the bounding rect of a turned element; placeFrame turns with it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const r = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, el = document.getElementById('a')!, n = document.createElement('div');
+      el.style.rotate = '30deg';
+      C.place(n, el);
+      const b = C.rectOf(el), placed = [n.style.left, n.style.top, n.style.width, n.style.height].map(parseFloat), plain = n.style.transform;
+      C.placeFrame(n, el);
+      return { placed, bound: [b.x, b.y, b.w, b.h], plain, framed: n.style.transform };
+    });
+    near([r.placed], [r.bound]);
+    expect(r.plain).toBe('');
+    expect(r.framed).toBe('rotate(30deg)');
+    await p.close();
+  });
+
   it('frames a plain svg under a turned parent by its own size; an SVG part keeps its bounding box', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     const part = await p.evaluate(() => {
@@ -1164,7 +1439,7 @@ describe('rotated frames (opts.build)', () => {
       document.getElementById('s1')!.insertAdjacentHTML('beforeend', `<div style="rotate:30deg"><svg id="sv" viewBox="0 0 150 50" style="${geo}"><rect id="sr" width="150" height="50" fill="#000"/></svg><div id="twin" style="${geo}"></div></div>`);
       const C = (window as any).SageCanvas;
       C.select('sv');
-      return { unit: C.unit(document.getElementById('sv')), turned: C.turned(document.getElementById('sr')) };
+      return { unit: C.unit(document.getElementById('sv')), turned: C.drawnTurned(document.getElementById('sr')) };
     });
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#twin'));
     expect(Math.abs(part.unit - 1)).toBeLessThan(1e-6);
@@ -1198,10 +1473,7 @@ describe('rotated frames (opts.build)', () => {
   });
 
   it('composes with B.in: an inline rotate:30deg stays 30deg mid-entrance and at rest', async () => {
-    const html = SYNTHETIC.replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
-      .replace('<script>', `<script src="${path.join(SRC, 'talk.js')}"></script><script>window.T = new Talk({ duration: 3 }); T.in('#a', 0.5, { dur: 1 });`);
-    fs.writeFileSync(path.join(tmp, 'rotated-in.html'), html);
-    const p = await open(path.join(tmp, 'rotated-in.html'), { build: true });
+    const p = await open(await withTalk('rotated-in.html', "T.in('#a', 0.5, { dur: 1 });"), { build: true });
     const at = (t: number) => p.evaluate((t) => {
       (window as any).T.seek(t);
       const el = document.getElementById('a')!, cs = getComputedStyle(el);
@@ -1213,10 +1485,7 @@ describe('rotated frames (opts.build)', () => {
   });
 
   it('folds the element\'s own scale into the frame: mid B.in with scale, a scale key, a transform', async () => {
-    const html = SYNTHETIC.replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
-      .replace('<script>', `<script src="${path.join(SRC, 'talk.js')}"></script><script>window.T = new Talk({ duration: 3 }); T.in('#a', 0.5, { dur: 1, scale: 0.3 });`);
-    fs.writeFileSync(path.join(tmp, 'rotated-scale.html'), html);
-    const p = await open(path.join(tmp, 'rotated-scale.html'), { build: true });
+    const p = await open(await withTalk('rotated-scale.html', "T.in('#a', 0.5, { dur: 1, scale: 0.3 });"), { build: true });
     await p.evaluate(() => { (window as any).T.seek(0.8); (window as any).SageCanvas.select('a'); });
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#a'));
     for (const css of ['scale:1.5', 'transform:scale(0.5)']) {
