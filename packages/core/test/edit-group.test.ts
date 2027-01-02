@@ -129,6 +129,20 @@ describe('groupElements', () => {
   it('refuses a non-finite box', () => {
     expect(refusal(ab, { ...pair, box: { ...box, width: Infinity } })).toBe('bad-box');
     expect(refusal(ab, { ...pair, box: { ...box, left: NaN } })).toBe('bad-box');
+    expect(refusal(ab, { ...pair, box: { ...box, width: -1 } })).toBe('bad-box');
+    expect(refusal(ab, { ...pair, box: { ...box, height: -1 } })).toBe('bad-box');
+  });
+
+  it('refuses a children map or ids list of the wrong type', () => {
+    const bad = (o: object) => o as Parameters<typeof groupElements>[1];
+    expect(refusal(ab, bad({ ...pair, children: null }))).toBe('bad-children');
+    expect(refusal(ab, bad({ ...pair, children: ['a'] }))).toBe('bad-children');
+    expect(refusal(ab, bad({ ...pair, ids: 'ab' }))).toBe('bad-ids');
+  });
+
+  it('refuses a made that is not app or claude', () => {
+    expect(refusal(ab, { ...pair, made: 'x" onclick="alert(1)' as 'app' })).toBe('bad-made');
+    expect(refusal(ab, { ...pair, made: 'claude' })).toBe('accepted');
   });
 
   it('keeps CRLF line endings', () => {

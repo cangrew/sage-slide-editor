@@ -59,8 +59,21 @@ function positionOf(opts: GroupOptions, id: string): { left: number; top: number
 
 const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+const MADE: ReadonlySet<unknown> = new Set([undefined, 'app', 'claude']);
+
+/** Refuse ids, children or made of the wrong shape (RPC params arrive as untrusted JSON). */
+function checkShapes(opts: GroupOptions): void {
+  if (!Array.isArray(opts.ids)) throw new EditError('bad-ids', 'ids must be an array of member ids');
+  const kids: unknown = opts.children;
+  if (typeof kids !== 'object' || kids === null || Array.isArray(kids)) {
+    throw new EditError('bad-children', 'children must be a map from member id to position');
+  }
+  if (!MADE.has(opts.made)) throw new EditError('bad-made', `made must be app or claude, not ${JSON.stringify(opts.made)}`);
+}
+
 /** Refuse a malformed or taken wrapper id, a non-finite box, or a children key that is not a member. */
 function checkOptions(els: readonly SceneElement[], opts: GroupOptions, taken: ReadonlySet<string>): void {
+  checkShapes(opts);
   if (!ID_RE.test(opts.id)) throw new EditError('bad-id', `bad wrapper id "${opts.id}"`);
   if (taken.has(opts.id) || els.some((e) => e.id === opts.id)) throw new EditError('id-taken', `#${opts.id} is already in use`);
   const { left, top, width, height } = opts.box;
