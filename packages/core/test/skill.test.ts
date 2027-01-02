@@ -120,6 +120,16 @@ describe('skill v2 files', () => {
 
     it('SKILL.md names it', () => expect(read('SKILL.md')).toContain('`references/presets.md`'));
 
+    it('engine-api.md and gotchas.md point to it from their preset sections', () => {
+      const api = read('references/engine-api.md');
+      expect(api).toContain('## Build steps and presets');
+      expect(api.slice(api.indexOf('## Build steps and presets'))).toContain('`references/presets.md`');
+      const gotchas = read('references/gotchas.md').replace(/\s+/g, ' ');
+      expect(gotchas).toContain('`references/presets.md`');
+      expect(gotchas).toContain('shadows the built-in');
+      expect(gotchas).toContain('never animates `transform`');
+    });
+
     it('names every built-in id', () => {
       for (const b of BUILTIN_PRESETS) expect(doc, b.id).toContain('`' + b.id + '`');
     });

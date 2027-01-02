@@ -60,6 +60,25 @@ brought back with `B.in`.
 same pane, merge the two beats (move the motion into one registration, keep one spine entry,
 merge the notes) rather than deleting the motion with the beat.
 
+## Presets
+
+The full reference is `references/presets.md`.
+
+**A talk preset with a built-in's id replaces the built-in for the whole talk.** Every step
+naming that id plays the talk's version, and the preset catalog notes that it shadows the
+built-in preset. Give a new preset a new id unless replacing the built-in everywhere is the point.
+
+**Presets compose with the inspector through `rel`, so a preset never animates `transform`.**
+A preset's `opacity`, `rotate` and `scale` are relative to the element's inline values (Fade on
+a box at opacity 0.5 ends at 0.5; Spin on a box rotated 30deg starts at 30deg). A keyframe with
+`transform` is refused. In beats JS the reverse holds: animate `transform`, never the `rotate` or
+`scale` property, which would replace the inspector's value.
+
+**Motion written in beats JS is owned by the JS.** The app locks the Timing and Animation rows
+of JS calls it cannot rewrite (inside a lib helper or a loop), and a JS entrance on an element
+locks that element's Timing. Edit the JS call itself, or move the motion into a build step,
+rather than stacking a preset on top of JS motion for the same property.
+
 ## Rendering
 
 **Stray text outside its pane.** A `.scene` is full-stage; an absolutely positioned child with

@@ -117,6 +117,22 @@ or any CSS easing such as `steps(24)`.
   terminal) is a pair of steps in the beats where it opens and closes.
 - A step counts as motion ending at its time for the beat's hold seeding.
 
+## Build steps and presets
+
+A beat in `talk.json` may carry `builds`: steps that play one effect or preset on one element,
+after the beat's JS, in order, and counted toward the beat's automatic hold.
+
+```json
+{ "id": "claim", "label": "Claim", "hold": 6,
+  "builds": [ { "sel": "#c2-stat", "preset": "swing-in", "params": { "angle": 8 }, "start": "after", "t": 0.2 } ] }
+```
+
+A step names exactly one of `effect` or `preset`; `start` is `beat`, `with` or `after`. A
+`preset` id resolves to the talk's own `presets` member first, then the built-ins. In the SAGE
+app, change steps with `talk_builds` and presets with `talk_preset_save`, never by hand-editing
+`talk.json`. The preset document, the expression and property rules, the built-in ids and the
+start modes are in `references/presets.md`.
+
 ## Timing rules
 
 **Boundary rule.** Beat k+1 starts at hold k and owns [hold k, hold k+1). Motion registered at
