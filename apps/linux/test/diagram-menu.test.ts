@@ -21,7 +21,9 @@ const { editingHarness } = await import('./helpers/editing-harness.ts');
 const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} };
 const SELECTED = { id: 'dia', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false };
 const withEditing = (p: Partial<AppState['editing']>): AppState => ({ ...initialState, editing: { ...initialState.editing, canEdit: true, ...p } });
-const enabled = (s: AppState) => (diagramMenu(host, s).edit ?? []).map((i) => i.enabled);
+// Picked by label, so items other features add to the Edit menu do not shift the expected order.
+const DRAWING_ITEMS = ['Enter Drawing', 'Leave Drawing', 'Edit Points'];
+const enabled = (s: AppState) => (diagramMenu(host, s).edit ?? []).filter((i) => DRAWING_ITEMS.includes(i.label ?? '')).map((i) => i.enabled);
 
 describe('diagram commands', () => {
   it.each([{ type: 'diagram.enterDrawing' }, { type: 'diagram.leaveDrawing' }, { type: 'diagram.editPoints' }, { type: 'diagram.editPoints', done: true }])('accepts $type', (cmd) => {
@@ -133,6 +135,8 @@ describe('node mode messages', () => {
     // Act
     h.ctl.canvasMessage(canvas({ type: 'refused', id: 'dia', reason }));
     // Assert
-    expect(h.store.state.status).toMatch(/holds other blocks/);
+    // The generic refusal wording (block children, or any unknown reason), never a node mode line.
+    expect(h.store.state.status).toMatch(/holds other blocks|cannot be edited in place/);
+    expect(h.store.state.status).not.toMatch(/split or merged|at least two points/);
   });
 });
