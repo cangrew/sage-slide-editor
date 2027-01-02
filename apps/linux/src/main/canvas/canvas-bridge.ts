@@ -146,6 +146,12 @@ export class CanvasBridge {
     try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
   }
 
+  /** The layers snapshot at `times` (D6.1), parsed but unchecked: main validates it. Null when the page cannot probe. */
+  async layers(times: readonly number[]): Promise<unknown> {
+    const body = 'if (!window.SageCanvas || !SageCanvas.layers) return null; const r = SageCanvas.layers([...times]); return r ? JSON.stringify(r) : null;';
+    return parsed(await this.safe(body, { times }));
+  }
+
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
   async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;

@@ -449,6 +449,27 @@ All four methods run in the request queue, one at a time with builds and edits.
 | -32021 | NotPublished | `site.stage`: `build/public/<slug>.html` does not exist. `data.path` |
 | -32022 | SiteFailed | Not a repository's top folder, a version-control command failed, a YAML file does not parse, nothing to commit |
 
+## Motion (Direct Building E2)
+
+The single feed of JS and build motion rows for the Animation pane, Timing locks and Claude. Its
+own section of `protocol.ts` (`MotionMethods`, `Cue`, `CuesResult`); fixtures in
+`tests/rpc/motion/`, checked by `motion-protocol.test.ts`. There is no Swift
+client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, UnsupportedForKind, InvalidParams |
+
+- A `Cue` is core's `TalkCue`: `{beat, origin: 'js'|'build', build?, method, sel, key?, file?,
+  range?, count, calls, start, end, targets, loc?, beatLoc?, lock, editable, opts, t, dur,
+  opacity}`. JS rows carry `key`, `file` and `range` (the call site); build rows carry `build`,
+  the step's index. `start` and `end` are beat-relative, null when the row never ran. `lock` is
+  null or one of loop, conditional, helper, absolute, computed, unparsed.
+- `ref` keeps one beat's rows, `target` the rows that animate that element key.
+- `digests` holds the sha256 of the talk's motion files by talk-relative path, and must cover
+  every file a row's `range` points into, so a later edit can tell the rows are stale. Nothing
+  is written.
+
 ## Themes and fonts
 
 A theme (`sage-theme/1`) is the look of a whole talk: light and dark palettes, the display, body

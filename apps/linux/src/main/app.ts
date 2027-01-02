@@ -31,6 +31,7 @@ import { installPresent } from './present/install.ts';
 import { installBuild } from './build/install.ts';
 import { installLayout } from './layout/install.ts';
 import { setObjectEditHandler, TEXT_FOCUS_SELECTOR } from './build/clipboard.ts';
+import { installAnimations } from './animations/install.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -104,6 +105,7 @@ export class App {
       textFieldFocused: () => this.textFieldFocused(),
       focusedElsewhere: () => this.otherWindowFocused() !== null,
     });
+    installAnimations(this);
   }
 
   private registerCommands(): void {
