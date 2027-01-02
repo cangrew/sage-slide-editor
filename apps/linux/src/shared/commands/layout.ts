@@ -4,7 +4,8 @@
 import { z } from 'zod';
 import { cmd } from './common.ts';
 
-export const ALIGN_EDGES = ['left', 'centre', 'right', 'top', 'middle', 'bottom'] as const;
+// Wire values follow @sage/app-core's arrange vocabulary (center, size); menu labels may say Centre.
+export const ALIGN_EDGES = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const;
 export type AlignEdge = (typeof ALIGN_EDGES)[number];
 
 /** What an align lines up against: the selection's union box or the whole slide. */
@@ -14,7 +15,7 @@ export type AlignTarget = (typeof ALIGN_TARGETS)[number];
 export const DISTRIBUTE_AXES = ['horizontal', 'vertical'] as const;
 export type DistributeAxis = (typeof DISTRIBUTE_AXES)[number];
 
-export const MATCH_DIMENSIONS = ['width', 'height', 'both'] as const;
+export const MATCH_DIMENSIONS = ['width', 'height', 'size'] as const;
 export type MatchDimension = (typeof MATCH_DIMENSIONS)[number];
 
 export const layoutCommands = [
