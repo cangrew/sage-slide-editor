@@ -34,11 +34,13 @@ export interface EditSessionState {
   readonly busy: boolean;
   /** The last failure, for the status line (cleared by the next success). */
   readonly lastError: string | undefined;
+  /** The last failure's sidecar data code (e.g. 'arrow-edited'), when it had one. */
+  readonly lastErrorCode: string | undefined;
   /** Counts applied edits, undos and redos (tests, self-test). */
   readonly applied: number;
 }
 
-const INITIAL: EditSessionState = { undoStack: [], redoStack: [], busy: false, lastError: undefined, applied: 0 };
+const INITIAL: EditSessionState = { undoStack: [], redoStack: [], busy: false, lastError: undefined, lastErrorCode: undefined, applied: 0 };
 const NO_TALK_MESSAGE = 'No talk is open for editing.';
 
 export class EditSession {
@@ -57,6 +59,7 @@ export class EditSession {
   get undoStack(): readonly UndoEntry[] { return this.snapshot.undoStack; }
   get redoStack(): readonly UndoEntry[] { return this.snapshot.redoStack; }
   get lastError(): string | undefined { return this.snapshot.lastError; }
+  get lastErrorCode(): string | undefined { return this.snapshot.lastErrorCode; }
   get canUndo(): boolean { return this.snapshot.undoStack.length > 0; }
   get canRedo(): boolean { return this.snapshot.redoStack.length > 0; }
   get undoTitle(): string { return titled('Undo', this.snapshot.undoStack.at(-1)); }
@@ -77,7 +80,7 @@ export class EditSession {
     return this.serially(async () => {
       const service = this.service;
       if (!service) {
-        this.update({ lastError: NO_TALK_MESSAGE });
+        this.update({ lastError: NO_TALK_MESSAGE, lastErrorCode: undefined });
         return undefined;
       }
       try {
@@ -85,7 +88,7 @@ export class EditSession {
         this.succeeded(r, this.pushed(editOpTitle(op), r));
         return r;
       } catch (error) {
-        this.update({ lastError: EditSession.describe(error) });
+        this.failed(error);
         return undefined;
       }
     });
@@ -104,7 +107,7 @@ export class EditSession {
         this.succeeded(e, this.pushed(title, e));
         return { ok: true, value };
       } catch (error) {
-        this.update({ lastError: EditSession.describe(error) });
+        this.failed(error);
         return { ok: false, error };
       }
     });
@@ -122,7 +125,7 @@ export class EditSession {
 
   /** Forgets everything (a talk was opened or closed). */
   reset(): void {
-    this.update({ undoStack: [], redoStack: [], lastError: undefined });
+    this.update({ undoStack: [], redoStack: [], lastError: undefined, lastErrorCode: undefined });
   }
 
   /** The stacks after a new edit: its inverse on top of undo (unless a no-op), redo emptied. */
@@ -149,10 +152,11 @@ export class EditSession {
         if (EditSession.isConflict(error)) {
           this.update({
             undoStack: [], redoStack: [],
+            lastErrorCode: undefined,
             lastError: `The talk changed outside the app since that edit, so it cannot be ${undo ? 'undone' : 'redone'}. Undo history cleared.`,
           });
         } else {
-          this.update({ lastError: EditSession.describe(error) });
+          this.failed(error);
         }
         return undefined;
       }
@@ -160,8 +164,14 @@ export class EditSession {
   }
 
   private succeeded(r: EditResult, stacks: Pick<EditSessionState, 'undoStack' | 'redoStack'>): void {
-    this.update({ ...stacks, lastError: undefined, applied: this.snapshot.applied + 1 });
+    this.update({ ...stacks, lastError: undefined, lastErrorCode: undefined, applied: this.snapshot.applied + 1 });
     this.onApplied(r);
+  }
+
+  private failed(error: unknown): void {
+    const data = error instanceof SidecarError ? error.rpcError?.data : undefined;
+    const code = data && typeof data === 'object' && !Array.isArray(data) ? data.code : undefined;
+    this.update({ lastError: EditSession.describe(error), lastErrorCode: typeof code === 'string' ? code : undefined });
   }
 
   /** Runs edits one at a time in the order they were asked for. */
