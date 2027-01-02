@@ -23,6 +23,7 @@ export { staticCues, talkCues, CUE_OPTIONS, EFFECT_FAMILIES, CALLS_PER_INVOCATIO
 export { literalSource, isSafeKey, methodAllowed, assertLiteralCall, type LiteralCallOptions } from './cuewrite.ts';
 export { deleteCue, locateCue, setCue, type CueSet, type LocatedCue } from './cueedit.ts';
 export { sceneElements, type SceneElement } from './html.ts';
+export { template, PRIMITIVE_KINDS, MADE_BY, type PrimitiveKind, type MadeBy, type PrimitiveBox, type TemplateOptions } from './primitives.ts';
 export { parseJsonAst, JsonSyntaxError, type JsonNode } from './jsonast.ts';
 export { main as talkc } from './cli.ts';
 export * from './theme.ts';
