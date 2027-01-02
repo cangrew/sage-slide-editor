@@ -90,6 +90,9 @@
   const SVG_BY_TRANSFORM = new Set(['path', 'polyline', 'polygon', 'g']);
   /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
   const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+  /** A transform attribute that is one translate(tx [ty]), or empty. */
+  const SVG_NUM = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?';
+  const SVG_TRANSLATE = new RegExp(`^\\s*(?:translate\\(\\s*(${SVG_NUM})(?:(?:\\s*,\\s*|\\s+)(${SVG_NUM}))?\\s*\\)\\s*)?$`);
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -353,14 +356,15 @@
     },
     /**
      * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
-     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
-     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
-     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
-     * attributes, so it is left to a transform.
+     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) or by its transform
+     * attribute (path, polyline, polygon and g), and its screen matrix inverts, so a stage delta
+     * maps to its user units. A text whose tspans or textPath place it, a shape whose CSS x, y, cx
+     * or cy overrides the attribute, or a by-transform part whose rendered transform is not its
+     * attribute (inline, stylesheet or animated CSS, or SMIL), does not follow its own attributes.
      */
     svgMovable(el) {
       const byT = el instanceof SVGElement && SVG_BY_TRANSFORM.has(el.tagName.toLowerCase());
-      if (byT && (el.style.transform || this.animatesTransform(el))) return false; // a CSS transform overrides the attribute
+      if (byT && !this.rendersOwnTransform(el)) return false; // CSS or SMIL overrides the attribute
       const pairs = this.opts?.diagram && el instanceof SVGElement && (byT ? [] : SVG_MOVE[el.tagName.toLowerCase()]);
       const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
@@ -369,6 +373,14 @@
       const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
       const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
       return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+    },
+    /** True when what renders el is its transform attribute: no CSS or SMIL transform beats it. */
+    rendersOwnTransform(el) {
+      if (el.style.transform || this.animatesTransform(el)) return false;
+      if (el.querySelector(':scope > animateTransform, :scope > animateMotion')) return false;
+      const m = el.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix();
+      const cs = getComputedStyle(el).transform, r = cs && cs !== 'none' ? new DOMMatrix(cs) : new DOMMatrix();
+      return ['a', 'b', 'c', 'd', 'e', 'f'].every((k) => Math.abs(m[k] - r[k]) <= 1e-4 * (1 + Math.abs(m[k])));
     },
     /** True when a film animation (talk.js anim, as B.in and B.out use) drives el's CSS transform. */
     animatesTransform(el) {
@@ -403,10 +415,12 @@
      */
     svgTranslate(transform, ux, uy) {
       if (ux === 0 && uy === 0) return {};
+      const n = (v) => Number(v.toFixed(6)) || 0; // -0 writes as 0
+      const t = SVG_TRANSLATE.exec(transform ?? ''), num = (v) => parseFloat(v) || 0; // double precision, as written
+      if (t) return { transform: `translate(${n(num(t[1]) + ux)} ${n(num(t[2]) + uy)})` };
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       if (transform) g.setAttribute('transform', transform);
       const m = g.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix();
-      const n = (v) => Number(v.toFixed(6)) || 0; // -0 writes as 0
       const [a, b, c, d, e, f] = [m.a, m.b, m.c, m.d, m.e + ux, m.f + uy].map(n);
       const plain = a === 1 && b === 0 && c === 0 && d === 1;
       return { transform: plain ? `translate(${e} ${f})` : `matrix(${a} ${b} ${c} ${d} ${e} ${f})` };

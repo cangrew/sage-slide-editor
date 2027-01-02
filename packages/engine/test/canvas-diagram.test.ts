@@ -400,6 +400,23 @@ describe('dragging and nudging attribute-positioned parts (C2.3)', () => {
     await p.close();
   });
 
+  it('leaves a path unmoved when a stylesheet rule or an animateTransform decides its transform', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<style>.moved{transform:translate(7px,0)}</style><path id="ss" class="moved" d="M0 0H50" stroke="#000"/>' +
+      '<path id="smil" d="M0 0H50"><animateTransform attributeName="transform" type="translate" from="0 0" to="40 0" dur="10s" fill="freeze"/></path>'));
+    const moveAttrs = (q: string) => p.evaluate((q) => (window as any).SageCanvas.svgMoveAttrs(document.querySelector(q), 10, 0), q);
+    expect([await moveAttrs('#ss'), await moveAttrs('#smil')]).toEqual([null, null]);
+    await p.close();
+  });
+
+  it('keeps the digits of a large fractional translate it merges into', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgTranslate('translate(12345.67 3)', 1, 0))).toEqual({ transform: 'translate(12346.67 3)' });
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgTranslate(' translate( 12345.67 ) ', 0, 2))).toEqual({ transform: 'translate(12345.67 2)' });
+    await p.close();
+  });
+
   it('asks for a reload when the moved part has an inline dash, as nl1 has after B.draw', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
