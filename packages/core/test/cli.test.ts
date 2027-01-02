@@ -164,6 +164,22 @@ describe('talkc', () => {
       } finally { fs.rmSync(dir, { recursive: true }); }
     }, 60_000);
 
+    it('refuses a talk with static errors and writes nothing', async () => {
+      const dir = tmpTalk("B.in('#h', 0);");
+      try {
+        const spine = path.join(dir, 'talk.json'), layers = '<svg><path id="w" d="M 0 0 L 1 1"/></svg>';
+        fs.writeFileSync(spine, JSON.stringify({ ...JSON.parse(fs.readFileSync(spine, 'utf8')), layers: 'layers.html' }));
+        fs.writeFileSync(path.join(dir, 'layers.html'), layers);
+        fs.writeFileSync(path.join(dir, 'scenes/c.html'), WIRED(500));
+        const a = io();
+        expect(await main(['reroute', dir], a.io)).toBe(1);
+        expect(a.o.err.some((e) => e.includes('duplicate-element-id'))).toBe(true);
+        expect(a.o.err.at(-1)).toBe('talkc: reroute skipped: fix the errors first');
+        expect(fs.readFileSync(path.join(dir, 'layers.html'), 'utf8')).toBe(layers);
+        expect(scene(dir)).toBe(WIRED(500));
+      } finally { fs.rmSync(dir, { recursive: true }); }
+    });
+
     it('a no-op without connectors', async () => {
       const dir = tmpTalk("B.in('#h', 0);");
       try {

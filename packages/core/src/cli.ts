@@ -148,6 +148,8 @@ const wireName = (c: StaleConnector) => (c.wire.id ? `#${c.wire.id}` : `the conn
 
 /** talkc reroute: sets each stale connector's d to its route, through setSvgAttrs, one write per file. */
 async function reroute(dir: string, talk: LoadedTalk, check: boolean, io: Io): Promise<number> {
+  const errors = validateTalk(talk).filter((d) => d.severity === 'error');
+  if (errors.length) { for (const d of errors) io.err(formatDiagnostic(d)); io.err('talkc: reroute skipped: fix the errors first'); return 1; }
   let r: StaleResult;
   try { r = await staleConnectors(talk); } catch (e) { io.err(`talkc: reroute failed: ${(e as Error).message.split('\n')[0]}`); return 1; }
   if (!r.ok) { for (const d of r.diagnostics) io.err(formatDiagnostic(d)); io.err('talkc: reroute failed'); return 1; }
