@@ -6,6 +6,7 @@ import type { BUILD_EFFECTS, StepStart } from '../../core/src/builds.ts';
 import type { MAX_SECONDS as CORE_MAX_SECONDS, Preset } from '../../core/src/presets/schema.ts';
 import type { Cue, CuesResult } from './cues-protocol.ts';
 import type { SpineSnapshot } from './inspector.ts';
+import { jsonEqual } from './json.ts';
 
 export type PresetCategory = Preset['category'];
 export type CueLock = NonNullable<Cue['lock']>;
@@ -144,7 +145,7 @@ function checkIndex(builds: Builds, index: number, end = builds.length - 1): voi
 }
 
 /** A with step anchors at the beat when it is first, so the first row says beat (with a t, as core needs). */
-function resetFirst(builds: readonly unknown[]): unknown[] {
+export function resetFirst(builds: readonly unknown[]): unknown[] {
   const [first, ...rest] = builds;
   if (!isRecord(first) || first.start !== 'with') return [...builds];
   return [{ ...first, start: 'beat', ...(typeof first.t === 'number' ? {} : { t: 0 }) }, ...rest];
@@ -374,4 +375,56 @@ export function timelineFor(beat: string, rows: readonly AnimationRow[], cues?: 
   const builds = buildBars(own.filter((r): r is BuildRow => r.origin === 'build'), cues?.cues, jsEnd);
   const bars = [...js, ...builds].sort((a, b) => a.start - b.start);
   return { beat, bars, end: maxEnd(bars) };
+}
+
+// Animation Painter (B5.4): copies one element's build steps to others, beat by beat.
+
+export interface CopyAnimationsResult {
+  /** One new builds array per beat that changes, for setBuilds. */
+  edits: { beat: string; builds: unknown[] }[];
+  /** The source's JS rows, not copied here (B6.12 converts the editable ones). */
+  jsRows: JsRow[];
+  /** jsRows.length. Build steps that reach the source only through a non-exact sel are neither copied nor counted. */
+  skipped: number;
+}
+
+/** An id that makes a valid CSS id selector unescaped: an ident start, then ident characters. */
+const ELEMENT_ID = /^(?:--|-?(?:[A-Za-z_]|[^\0-\x7F]))(?:[\w-]|[^\0-\x7F])*$/u;
+
+function idSelector(id: string): string {
+  if (!ELEMENT_ID.test(id)) throw new RangeError(`not an element id: ${JSON.stringify(id)}`);
+  return `#${id}`;
+}
+
+/** A copy of step for sel that starts with it: a beat step keeps its t, others go 'with' it at t 0. */
+function copyStep(step: unknown, sel: string): Step {
+  const copy: Step = { ...structuredClone(asStep(step)), sel };
+  return copy.start === undefined || copy.start === 'beat' ? copy : { ...copy, start: 'with', t: 0 };
+}
+
+/**
+ * In every beat where '#fromId' has build steps, each target's exact '#id' steps are replaced by
+ * copies of the source's, in source order, each placed right after its source step so that it starts
+ * and ends with it (and the steps after it keep their timing). Steps of other elements that were
+ * anchored to a removed target step keep their start field and anchor to the step now before them.
+ * Beats the copy would not change are left out. Throws a RangeError for an id that is not an element id.
+ */
+export function copyAnimations(
+  spine: SpineSnapshot, cues: CuesResult, fromId: string, toIds: readonly string[],
+): CopyAnimationsResult {
+  const from = idSelector(fromId);
+  const targets = [...new Set(toIds.map(idSelector))].filter((sel) => sel !== from);
+  const painted = (step: unknown): unknown[] => {
+    const { sel } = asStep(step);
+    if (targets.includes(sel as string)) return [];
+    return sel === from ? [step, ...targets.map((t) => copyStep(step, t))] : [step];
+  };
+  const edits = targets.length === 0 ? [] : spine.refs.flatMap((beat) => {
+    const builds = spine.locate(beat)?.beat.builds ?? [];
+    if (!builds.some((s) => asStep(s).sel === from)) return [];
+    const next = resetFirst(builds.flatMap(painted));
+    return jsonEqual(next, builds) ? [] : [{ beat, builds: next }];
+  });
+  const jsRows = rowsForElement(spine, cues, fromId).flatMap((r) => (r.origin === 'js' ? [r] : []));
+  return { edits, jsRows, skipped: jsRows.length };
 }

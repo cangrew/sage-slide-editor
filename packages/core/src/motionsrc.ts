@@ -76,10 +76,10 @@ export function deletionRange(text: string, r: Registration): [number, number] {
   return [s, e];
 }
 
-/** Insert `block` after registration `r` (or at the end), separated by a blank line. */
-export function insertionAfter(text: string, r: Registration | undefined, block: string): { at: number; newText: string } {
-  if (r) return { at: r.blockEnd, newText: '\n' + block };
-  const at = text.length;
-  const lead = !text ? '' : text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
+/** Insert `block` after registration `r` (or at the end), separated by a blank line of `nl` endings. */
+export function insertionAfter(text: string, r: Registration | undefined, block: string, nl = '\n'): { at: number; newText: string } {
+  if (r && text.slice(0, r.blockEnd).endsWith(nl)) return { at: r.blockEnd, newText: nl + block };
+  const at = r ? r.blockEnd : text.length, head = text.slice(0, at);
+  const lead = !head ? '' : head.endsWith(nl + nl) ? '' : head.endsWith(nl) ? nl : nl + nl;
   return { at, newText: lead + block };
 }

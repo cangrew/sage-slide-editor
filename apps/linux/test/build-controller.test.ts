@@ -1,15 +1,65 @@
 // The build feature: its commands' schemas and the controller's gate.
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { composeAt } from '@sage/sidecar/src/build/compose.ts';
+import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
+import { menuTemplate } from '../src/main/menu.ts';
 import { commandSchema } from '../src/shared/commands.ts';
+import { isCanvasKey } from '../src/shared/commands/canvas.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, PLAYING_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, describeIds, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS, tooManyStatus } from '../src/main/build/controller.ts';
+import { buildFeature, installBuild } from '../src/main/build/install.ts';
+import type { App } from '../src/main/app.ts';
+import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
+import { CanvasController, type CanvasControllerOptions } from '../src/main/canvas/canvas-controller.ts';
+import { canInsert, insertMenu } from '../src/main/build/menu.ts';
+import type { MenuHost } from '../src/main/menu-types.ts';
+import type { MenuItemConstructorOptions } from 'electron';
+import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
+import type { ComposeDeleteResult, ComposeParams, ComposeResult } from '@sage/app-core/build-protocol';
+import { ObjectClipboard } from '../src/main/build/clipboard.ts';
+import type { EditOp } from '@sage/app-core/edit-protocol';
 
-function setup(editable = true) {
+const DELETE_OP: ComposeDeleteResult['op'] = { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'c5-eye' } }] } };
+const SELECTED = { id: 'c5-eye', tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: true };
+
+type Compose = ConstructorParameters<typeof BuildController>[0]['compose'];
+type ComposeInsert = ConstructorParameters<typeof BuildController>[0]['composeInsert'];
+
+const INSERT_OP: NonNullable<ComposeResult['op']> = { op: 'batch', args: { title: 'Insert Box', ops: [{ op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-box' } }] } };
+const D4C = { index: 7, at: 41, label: 'd4c', backup: false, chapter: 'tools', beat: 'tools.d4c' };
+const BACKUP = { index: 30, at: 200, label: 'b1', backup: true, chapter: 'backup', beat: 'backup.b1' };
+
+function setup(editable = true, jsRefs: ComposeDeleteResult['jsRefs'] = [], refuse?: string) {
   const store = new Store<AppState>(initialState);
-  const gate = { editable };
-  const ctl = new BuildController({ store, editable: () => gate.editable });
-  return { store, gate, ctl };
+  const gate = { editable, applyOk: true, root: 'c5' as string | null, onCompose: () => {} };
+  const calls: string[] = [];
+  const composed: ComposeParams[] = [];
+  const applied: EditOp[] = [];
+  // The fake sidecar composes the delete; the fake editing side applies it.
+  const compose: Compose = async (p) => {
+    calls.push('compose'); composed.push(p);
+    if (refuse) throw new Error(refuse);
+    return { op: DELETE_OP, jsRefs };
+  };
+  const composeInsert: ComposeInsert = async (p) => {
+    calls.push('compose'); composed.push(p); gate.onCompose();
+    if (p.beat.startsWith('backup.')) throw new Error('chapter "backup" has no scene to insert into');
+    return { op: INSERT_OP, ids: [`${p.root ?? 'c5'}-${p.kind}`] };
+  };
+  const pending: [string, boolean][] = [];
+  const apply = async (op: EditOp) => { calls.push('apply'); applied.push(op); return gate.applyOk ? { ok: true } as never : undefined; };
+  const ctl = new BuildController({
+    store, editable: () => gate.editable, compose, composeInsert, apply, clipboard: new ObjectClipboard(),
+    composeDuplicate: async () => { throw new Error('no duplicate here'); }, element: async () => { throw new Error('no element here'); },
+    activeRoot: async () => gate.root,
+    selectAfterReload: (id, text) => { calls.push('select'); pending.push([id, text]); return () => { calls.push('cancel'); }; },
+    saveText: async () => { if (store.state.editing.textEditing !== null) { calls.push('saveText'); store.patch('editing', { textEditing: null }); } },
+  });
+  return { store, gate, ctl, calls, composed, applied, pending };
 }
 
 describe('build commands', () => {
@@ -95,5 +145,474 @@ describe('BuildController', () => {
       expect(result).toBe(false);
       expect(store.state.status).toBe(PLAYING_STATUS);
     }
+  });
+});
+
+describe('BuildController.delete', () => {
+  it('composes the delete of the selection, then applies its op', async () => {
+    // Arrange
+    const { store, ctl, calls, composed, applied } = setup(true);
+    store.patch('editing', { selection: SELECTED });
+    // Act
+    const done = await ctl.delete();
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['compose', 'apply']);
+    expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye'] }]);
+    expect(applied).toEqual([DELETE_OP]);
+    expect(store.state.status).toBeNull();
+  });
+
+  it('deletes every selected object with one compose delete', async () => {
+    // Arrange
+    const { store, ctl, calls, composed } = setup(true);
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { selection: SELECTED, multi: [item('c5-eye'), item('c5-box')] });
+    // Act
+    const done = await ctl.delete();
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['compose', 'apply']);
+    expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye', 'c5-box'] }]);
+  });
+
+  it('refuses to delete more objects than one batch holds, composing nothing', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(true);
+    // Act
+    const done = await ctl.delete(Array.from({ length: 201 }, (_, i) => `o${i}`));
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(tooManyStatus('delete'));
+  });
+
+  it('names a few ids and counts the rest', () => {
+    expect(describeIds(['a'])).toBe('#a');
+    expect(describeIds(['a', 'b', 'c', 'd', 'e'])).toBe('#a, #b, #c, and 2 more');
+  });
+
+  it('lists the JS references the delete leaves in the status line', async () => {
+    // Arrange
+    const refs = [
+      { beat: 'tools.rr', file: 'beats/tools.js', range: [596, 637] as [number, number], method: 'in', sel: '#c5-eye' },
+      { beat: 'results.rq1', file: 'beats/results.js', range: [261, 359] as [number, number], method: 'out', sel: null },
+    ];
+    const { store, ctl } = setup(true, refs);
+    // Act
+    await ctl.delete(['c5-eye']);
+    // Assert
+    expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: tools.rr beats/tools.js in(#c5-eye), results.rq1 beats/results.js out');
+  });
+
+  it('refuses while text is being edited and composes nothing', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(true);
+    store.patch('editing', { selection: SELECTED, textEditing: 'c5-eye' });
+    // Act
+    const done = await ctl.delete();
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(TEXT_EDITING_STATUS);
+  });
+
+  it('names only the first JS references and counts the rest', async () => {
+    // Arrange
+    const ref = { beat: 'b', file: 'beats/b.js', range: [0, 1] as [number, number], method: 'in', sel: null };
+    const { store, ctl } = setup(true, Array.from({ length: MAX_LISTED_JS_REFS + 2 }, () => ref));
+    // Act
+    await ctl.delete(['c5-eye']);
+    // Assert
+    expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: b beats/b.js in, b beats/b.js in, b beats/b.js in, and 2 more');
+  });
+
+  it('reports a refused compose as an error and applies nothing', async () => {
+    // Arrange
+    const { store, ctl, applied } = setup(true, [], '#stage is a scene root');
+    // Act
+    const done = await ctl.delete(['stage']);
+    // Assert
+    expect(done).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.error).toBe('Could not delete #stage: #stage is a scene root');
+  });
+});
+
+describe('BuildController.insert', () => {
+  it('composes a box at the selected hold\'s beat in the active root, applies it and selects it after the reload', async () => {
+    // Arrange
+    const { store, ctl, calls, composed, applied, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['compose', 'select', 'apply']);
+    expect(composed).toEqual([{ intent: 'insert', kind: 'box', beat: 'tools.d4c', root: 'c5' }]);
+    expect(applied).toEqual([INSERT_OP]);
+    expect(pending).toEqual([['c5-box', false]]);
+  });
+
+  it('gives a text box its placeholder text and the caret after the reload', async () => {
+    // Arrange
+    const { store, ctl, composed, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    await ctl.insert('text');
+    // Assert
+    expect(composed).toEqual([{ intent: 'insert', kind: 'text', beat: 'tools.d4c', root: 'c5', text: 'Text' }]);
+    expect(pending).toEqual([['c5-text', true]]);
+  });
+
+  it('saves open text editing before it leaves the new object\'s pending selection', async () => {
+    // Arrange
+    const { store, ctl, calls, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    store.patch('editing', { selection: SELECTED, textEditing: 'c5-eye' });
+    // Act
+    const done = await ctl.insert('text');
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['saveText', 'compose', 'select', 'apply']);
+    expect(pending).toEqual([['c5-text', true]]);
+  });
+
+  it('is refused in the backup chapter (no scene) and applies nothing', async () => {
+    // Arrange
+    const { store, ctl, applied, pending } = setup(true);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] }, playback: { ...s.playback, selectedHold: 30 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(false);
+    expect(applied).toEqual([]);
+    expect(pending).toEqual([]);
+    expect(store.state.error).toBe('Could not insert a box: chapter "backup" has no scene to insert into');
+  });
+
+  it('sends no root when the canvas shows none (the sidecar picks the only one)', async () => {
+    // Arrange
+    const { store, gate, ctl, composed } = setup(true);
+    gate.root = null;
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    await ctl.insert('box');
+    // Assert
+    expect(composed).toEqual([{ intent: 'insert', kind: 'box', beat: 'tools.d4c' }]);
+  });
+
+  it('cancels the pending selection when the edit does not land', async () => {
+    // Arrange
+    const { store, gate, ctl, calls } = setup(true);
+    gate.applyOk = false;
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual(['compose', 'select', 'apply', 'cancel']);
+  });
+
+  it('applies nothing when the film starts playing during the compose', async () => {
+    // Arrange
+    const { store, gate, ctl, calls } = setup(true);
+    gate.onCompose = () => store.patch('playback', { playing: true });
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C] }, playback: { ...s.playback, selectedHold: 7 } }));
+    // Act
+    const done = await ctl.insert('box');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual(['compose']);
+    expect(store.state.status).toBe(PLAYING_STATUS);
+  });
+
+  it('asks for a hold when none with a beat is selected', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(true);
+    // Act
+    const done = await ctl.insert('ellipse');
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(NO_BEAT_STATUS);
+  });
+});
+
+describe('the Insert menu', () => {
+  const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
+  const at = (p: { canEdit?: boolean; playing?: boolean; hold?: number | null }): AppState => ({
+    ...initialState,
+    document: { ...initialState.document, holds: [D4C] },
+    editing: { ...initialState.editing, canEdit: p.canEdit ?? true },
+    playback: { ...initialState.playback, playing: p.playing ?? false, selectedHold: p.hold === undefined ? 7 : p.hold },
+  });
+
+  const shapes = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== 'separator' && i.label !== 'Image…');
+
+  it('lists Text, Box, Ellipse and Image... (disabled until the image step lands)', () => {
+    // Act
+    const items = insertMenu(host, at({})).insert ?? [];
+    // Assert
+    expect(items.filter((i) => i.type !== 'separator').map((i) => i.label)).toEqual(['Text', 'Box', 'Ellipse', 'Image…']);
+    expect(shapes(items).every((i) => i.enabled)).toBe(true);
+    expect(items.find((i) => i.label === 'Image…')?.enabled).toBe(false);
+  });
+
+  it('is the application menu\'s Insert, right after Edit', () => {
+    // Act
+    const labels = menuTemplate(host, at({})).map((m) => m.label);
+    // Assert
+    expect(labels[labels.indexOf('&Edit') + 1]).toBe('&Insert');
+  });
+
+  it.each([
+    [{}, true],
+    [{ canEdit: false }, false],
+    [{ playing: true }, false],
+    [{ hold: null }, false],
+  ])('enablement at %j is %s', (p, enabled) => {
+    // Act
+    const items = insertMenu(host, at(p)).insert ?? [];
+    // Assert
+    expect(canInsert(at(p))).toBe(enabled);
+    expect(shapes(items).every((i) => i.enabled === enabled)).toBe(true);
+  });
+});
+
+function editing() {
+  const store = new Store<AppState>(initialState);
+  const opts = {
+    store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} },
+    script: () => 'canvas.js', nativeUndo: () => {},
+  } as unknown as EditingOptions;
+  const ctl = new EditingController(opts);
+  const asked: string[] = [];
+  ctl.onDelete((ids) => { asked.push(...ids); });
+  return { store, ctl, asked };
+}
+
+describe('the canvas delete message', () => {
+  it('is routed when its id is the selection', () => {
+    // Arrange
+    const { store, ctl, asked } = editing();
+    store.patch('editing', { selection: SELECTED });
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual(['c5-eye']);
+  });
+
+  it('is ignored for an id that is not selected (the page runs talk JS)', () => {
+    // Arrange
+    const { store, ctl, asked } = editing();
+    store.patch('editing', { selection: SELECTED });
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'other' });
+    ctl.canvasMessage({ kind: 'canvas', type: 'select' });
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual([]);
+  });
+
+  it('asks for the whole set when the primary is deleted', () => {
+    // Arrange
+    const { store, ctl, asked } = editing();
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { selection: SELECTED, multi: [item('c5-box'), item('c5-eye')] });
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual(['c5-box', 'c5-eye']);
+  });
+
+  it('is believed after a select of the same id (talk JS can post both; it is one undo step)', () => {
+    // Arrange
+    const { ctl, asked } = editing();
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...SELECTED });
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual(['c5-eye']);
+  });
+});
+
+describe('the pending selection', () => {
+  it('selects the inserted object on the next boot and puts the caret in a text box', async () => {
+    // Arrange
+    const { store, ctl } = editing();
+    store.patch('editing', { canEdit: true });
+    const calls: unknown[] = [];
+    const bridge = {
+      enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return { ...SELECTED, id: id ?? '' }; },
+      beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
+    } as unknown as CanvasBridge;
+    // Act
+    ctl.selectAfterReload('c5-text', true);
+    ctl.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+    ctl.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+    // Assert: the second boot restores the selection without the caret.
+    expect(calls).toEqual([['enable', 'c5-text'], ['beginText', 'c5-text'], ['enable', 'c5-text']]);
+    expect(store.state.editing.selection?.id).toBe('c5-text');
+  });
+});
+
+describe('the pending selection after a failed insert', () => {
+  const bridgeLog = (calls: unknown[]) => ({
+    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...SELECTED, id } : null; },
+    beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
+  } as unknown as CanvasBridge);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('is cancelled, so the reload restores the previous selection', async () => {
+    // Arrange
+    const { store, ctl } = editing();
+    store.patch('editing', { canEdit: true, selection: SELECTED });
+    const calls: unknown[] = [];
+    // Act
+    ctl.selectAfterReload('c5-box', false)();
+    ctl.booted(bridgeLog(calls));
+    await settle();
+    // Assert
+    expect(calls).toEqual([['enable', 'c5-eye']]);
+    expect(store.state.editing.selection?.id).toBe('c5-eye');
+  });
+
+  it('is used up by a boot that cannot select, so a later reload does not pick it', async () => {
+    // Arrange
+    const { store, ctl } = editing();
+    const calls: unknown[] = [];
+    ctl.selectAfterReload('c5-box', false);
+    ctl.booted(bridgeLog(calls));
+    await settle();
+    store.patch('editing', { canEdit: true, selection: SELECTED });
+    // Act
+    ctl.booted(bridgeLog(calls));
+    await settle();
+    // Assert
+    expect(calls).toEqual([['enable', 'c5-eye']]);
+  });
+});
+
+describe('insert through the real talk.compose on an issta26 copy', () => {
+  function install() {
+    const base = mkdtempSync(join(tmpdir(), 'sage-insert-'));
+    const root = join(base, 'issta26');
+    cpSync(join(REPO_ROOT, 'fixtures/issta26'), root, { recursive: true });
+    const { store, ctl: editingCtl } = editing();
+    const applied: EditOp[] = [];
+    const client = { call: async (_m: string, _schema: unknown, params: never) => composeAt(root, params) };
+    Object.defineProperty(editingCtl, 'editable', { get: () => true });
+    editingCtl.apply = async (op) => { applied.push(op); return { ok: true } as never; };
+    const commands = { on() { return commands; } };
+    const canvas = { overlay: { activeRoot: async () => 'c5' } };
+    const app = { opts: {}, store, editing: editingCtl, canvas, sidecar: { current: { client } }, commands } as unknown as App;
+    installBuild(app);
+    store.update((s) => ({ ...s, document: { ...s.document, holds: [D4C, BACKUP] } }));
+    return { store, ctl: buildFeature(app), applied, cleanup: () => rmSync(base, { recursive: true, force: true }) };
+  }
+
+  it('at tools.d4c inserts into #c5, enters at d4c and leaves at the next chapter', async () => {
+    // Arrange
+    const { store, ctl, applied, cleanup } = install();
+    store.patch('playback', { selectedHold: 7 });
+    // Act
+    const done = await ctl.insert('box');
+    cleanup();
+    // Assert
+    expect(done).toBe(true);
+    const ops = (applied[0] as Extract<EditOp, { op: 'batch' }>).args.ops;
+    const id = (ops[0]?.args as { id: string }).id;
+    expect(ops.map((o) => [o.op, (o.args as { root?: string; ref?: string }).root ?? (o.args as { ref?: string }).ref])).toEqual([
+      ['insertElement', 'c5'], ['setBuilds', 'tools.d4c'], ['setBuilds', 'results.rq1'],
+    ]);
+    expect(ops[1]?.args).toMatchObject({ builds: expect.arrayContaining([expect.objectContaining({ sel: `#${id}`, preset: 'fade' })]) });
+    expect(ops[2]?.args).toMatchObject({ builds: expect.arrayContaining([expect.objectContaining({ sel: `#${id}`, preset: 'fade-out' })]) });
+  });
+
+  it('is refused in the backup chapter (no scene), with the sidecar\'s reason', async () => {
+    // Arrange
+    const { store, ctl, applied, cleanup } = install();
+    store.patch('playback', { selectedHold: 30 });
+    // Act
+    const done = await ctl.insert('box');
+    cleanup();
+    // Assert
+    expect(done).toBe(false);
+    expect(applied).toEqual([]);
+    expect(store.state.error).toBe('Could not insert a box: chapter "backup" has no scene to insert into');
+  });
+});
+
+describe('installBuild', () => {
+  function install(running: boolean) {
+    const { store, ctl: editingCtl } = editing();
+    const sent: Array<[string, unknown]> = [];
+    const applied: EditOp[] = [];
+    const client = { call: async (method: string, _schema: unknown, params: unknown) => { sent.push([method, params]); return { op: DELETE_OP, jsRefs: [] }; } };
+    Object.defineProperty(editingCtl, 'editable', { get: () => true });
+    editingCtl.apply = async (op) => { applied.push(op); return { ok: true } as never; };
+    const commands = { on() { return commands; } };
+    const app = { store, editing: editingCtl, sidecar: { current: running ? { client } : undefined }, commands, opts: {} } as unknown as App;
+    installBuild(app);
+    store.patch('editing', { selection: SELECTED });
+    return { store, editingCtl, sent, applied };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('routes the overlay delete through the sidecar compose, then applies it', async () => {
+    // Arrange
+    const { editingCtl, sent, applied } = install(true);
+    // Act
+    editingCtl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    await settle();
+    // Assert
+    expect(sent.filter(([m]) => m === 'talk.compose')).toEqual([
+      ['talk.compose', { intent: 'delete', ids: ['c5-eye'] }],
+    ]);
+    expect(applied).toEqual([DELETE_OP]);
+  });
+
+  it('shows an error when no sidecar runs', async () => {
+    // Arrange
+    const { store, editingCtl, applied } = install(false);
+    // Act
+    editingCtl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    await settle();
+    // Assert
+    expect(applied).toEqual([]);
+    expect(store.state.error).toBe('Could not delete #c5-eye: the sidecar is not running');
+  });
+});
+
+describe('canvas keys', () => {
+  it.each(['Delete', 'Backspace', 'Escape'])('accepts canvas.key %s', (name) => {
+    // Act
+    const parsed = commandSchema.safeParse({ type: 'canvas.key', name });
+    // Assert
+    expect(parsed.success).toBe(true);
+    expect(isCanvasKey(name)).toBe(true);
+    expect(isCanvasKey(name.toLowerCase())).toBe(false);
+  });
+
+  it('forwards Escape to the overlay and never moves the film for it', async () => {
+    // Arrange: an editable, paused canvas whose overlay declines the key.
+    const store = new Store<AppState>(initialState);
+    store.patch('editing', { canEdit: true });
+    const canvas = new CanvasController({ store } as unknown as CanvasControllerOptions);
+    const offered: string[] = [];
+    const moved: string[] = [];
+    Object.assign(canvas, { bridge: { key: async (name: string) => { offered.push(name); return false; } } });
+    canvas.next = () => { moved.push('next'); };
+    canvas.prev = () => { moved.push('prev'); };
+    canvas.through = () => { moved.push('through'); };
+    // Act
+    await canvas.key('Escape');
+    await canvas.key('Delete');
+    // Assert
+    expect(offered).toEqual(['Escape', 'Delete']);
+    expect(moved).toEqual([]);
   });
 });

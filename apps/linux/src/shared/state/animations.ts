@@ -36,8 +36,10 @@ export interface AnimationsState {
   shown: number;
   /** The last animations.show asked for the preset gallery (Format > Add Animation...). */
   gallery: boolean;
+  /** The Animation Painter is armed: it copies source's steps to the next selection. */
+  painter: { source: string; sticky: boolean } | null;
 }
 
 export const initialAnimations: AnimationsState = {
-  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, gallery: false,
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, gallery: false, painter: null,
 };

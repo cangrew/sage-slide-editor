@@ -59,4 +59,7 @@ export const animationsCommands = [
   cmd('preset.delete', { id, scope: z.enum(['builtin', 'library', 'talk']) }),
   cmd('preset.export', { id, scope: z.enum(['builtin', 'library', 'talk']) }),
   cmd('presets.import'),
+  // Animation Painter: copies the selected element's steps to the next selection (sticky until cancelled).
+  cmd('anim.paintArm', { sticky: z.boolean().optional() }),
+  cmd('anim.paintCancel'),
 ] as const;

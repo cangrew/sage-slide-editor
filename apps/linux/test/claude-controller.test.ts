@@ -178,6 +178,16 @@ describe('talk_state selected', () => {
     });
   });
 
+  test('a multi-selection lists and describes every member, in the set order', () => {
+    const box: CanvasObject = { id: 'c5-box', tag: 'IMG', left: 5, top: 6, width: 7, height: 8, fontSize: 16, movable: true, editable: false, root: 'c5' };
+    const s = withSelection(eye);
+    const r = canvasStateResult({ ...s, editing: { ...s.editing, multi: [box, eye] } }, true, spine);
+    expect(r.selection).toEqual(['c5-box', 'c5-eye']);
+    expect(r.selected?.map((o) => o.id)).toEqual(['c5-box', 'c5-eye']);
+    expect(r.selected?.[0]).toMatchObject({ tag: 'img', scene: 'line', root: 'c5', box: { x: 5, y: 6, w: 7, h: 8 } });
+    expect(r.selected?.[1]).toMatchObject({ text: 'An eye over the replay log', made: 'app' });
+  });
+
   test('html is stripped of tags and capped at 200 chars', () => {
     const long = { ...eye, html: `<p>${'a'.repeat(150)}<br><span class="x">${'b'.repeat(150)}</span></p>` };
     const text = canvasStateResult(withSelection(long), true, spine).selected?.[0]?.text ?? '';

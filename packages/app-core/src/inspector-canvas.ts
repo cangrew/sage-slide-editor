@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -83,6 +83,17 @@ export interface CanvasTextState {
   range: boolean;
 }
 
+/** One member of a multi-selection edit (stage px). Members are ids, never addresses. */
+export interface CanvasItem {
+  id: string;
+  left: number;
+  top: number;
+  width?: number;
+  height?: number;
+  /** "relative" when the object sat in the page flow. */
+  position?: string;
+}
+
 /** A CanvasObject with the same defaults as the Swift initializer. */
 export function canvasObject(o: Partial<CanvasObject> & { id: string }): CanvasObject {
   return { tag: 'div', left: 0, top: 0, width: 0, height: 0, fontSize: 16, movable: true, editable: false, ...o };
@@ -131,6 +142,12 @@ export type CanvasMessage =
   | { type: 'delete'; id: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean }
+  /** The multi-selection changed (empty: cleared). */
+  | { type: 'selection'; ids: string[] }
+  /** The set was dragged or nudged: one message for every member. */
+  | { type: 'moveMany'; items: CanvasItem[] }
+  /** The set was resized by its union handles; every item has width and height. */
+  | { type: 'resizeMany'; items: CanvasItem[] }
   /** An animation preview started or ended (SageCanvas.preview). */
   | { type: 'preview'; state: CanvasPreviewState };
 
@@ -155,6 +172,26 @@ const objectSchema = z.object({
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
+
+/**
+ * The most ids a selection message may carry. The page runs talk JS Claude wrote, so the parser
+ * refuses larger sets, non-finite numbers, duplicate ids, addresses (a batch cannot carry
+ * addresses) and positions setStyle refuses. A moveMany or resizeMany holds at most
+ * MAX_BATCH_OPS members, so a set that could not be written is refused rather than dropped.
+ */
+export const MAX_CANVAS_ITEMS = 500;
+const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
+const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
+const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
+const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
+/** True when `ids` could be a selected set: at most MAX_CANVAS_ITEMS distinct element ids, no addresses. */
+export const isCanvasMemberIds = (ids: unknown): ids is string[] => idsSchema.safeParse(ids).success;
+const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: itemPosition });
+const resizeItemSchema = moveItemSchema.extend({ width: z.number(), height: z.number() });
+const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
+  z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
+const moveItemsSchema = itemsSchema(moveItemSchema);
+const resizeItemsSchema = itemsSchema(resizeItemSchema);
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -230,6 +267,14 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       const state = canvasPreviewStateSchema.safeParse(body.state);
       return state.success ? { type: 'preview', state: state.data } : undefined;
     }
+    case 'selection': {
+      const ids = idsSchema.safeParse(body.ids);
+      return ids.success ? { type: 'selection', ids: ids.data } : undefined;
+    }
+    case 'moveMany': case 'resizeMany': {
+      const items = (type === 'moveMany' ? moveItemsSchema : resizeItemsSchema).safeParse(body.items);
+      return items.success ? { type, items: items.data } : undefined;
+    }
     default: return undefined;
   }
 }
@@ -241,6 +286,23 @@ export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
 
 const positionOf = (m: { position?: string }): { position?: string } => (m.position === undefined ? {} : { position: m.position });
 
+/** The undo menu's name for an edit of `count` objects: 'Move 2 Objects' (one object: 'Move'). */
+export function pluralTitle(verb: string, count: number): string {
+  return count === 1 ? verb : `${verb} ${count} Objects`;
+}
+
+/** The setStyle for one member of a moveMany or resizeMany. */
+function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
+  const { id, ...box } = i;
+  return { op: 'setStyle', args: { id, style: styleArgsPx(box) } };
+}
+
+/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
+function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+  if (items.length === 1) return itemSetStyle(items[0]!);
+  return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
+}
+
 /** The source edit a canvas change asks for. */
 export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
   switch (m.type) {
@@ -249,6 +311,8 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
+    case 'moveMany': return itemsEditOp('Move', m.items);
+    case 'resizeMany': return itemsEditOp('Resize', m.items);
     default: return undefined;
   }
 }
