@@ -143,6 +143,8 @@ public struct StyleArgs: Codable, Equatable, Sendable {
     // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
     public var opacity: Settable<StyleValue>?
     public var zIndex: Settable<StyleValue>?
+    /// Degrees from -360 to 360: a number (written with a deg unit) or a plain deg string.
+    public var rotate: Settable<StyleValue>?
     public init(left: Settable<StyleValue>? = nil, top: Settable<StyleValue>? = nil, width: Settable<StyleValue>? = nil,
                 height: Settable<StyleValue>? = nil, fontSize: Settable<StyleValue>? = nil,
                 color: Settable<StyleValue>? = nil, textAlign: Settable<StyleValue>? = nil, fontWeight: Settable<StyleValue>? = nil,
@@ -150,16 +152,17 @@ public struct StyleArgs: Codable, Equatable, Sendable {
                 position: Settable<StyleValue>? = nil,
                 background: Settable<StyleValue>? = nil, borderColor: Settable<StyleValue>? = nil, borderWidth: Settable<StyleValue>? = nil,
                 borderStyle: Settable<StyleValue>? = nil, borderRadius: Settable<StyleValue>? = nil,
-                opacity: Settable<StyleValue>? = nil, zIndex: Settable<StyleValue>? = nil) {
+                opacity: Settable<StyleValue>? = nil, zIndex: Settable<StyleValue>? = nil, rotate: Settable<StyleValue>? = nil) {
         self.left = left; self.top = top; self.width = width; self.height = height; self.fontSize = fontSize
         self.color = color; self.textAlign = textAlign; self.fontWeight = fontWeight
         self.fontStyle = fontStyle; self.fontFamily = fontFamily; self.textDecoration = textDecoration
         self.position = position
         self.background = background; self.borderColor = borderColor; self.borderWidth = borderWidth
         self.borderStyle = borderStyle; self.borderRadius = borderRadius; self.opacity = opacity; self.zIndex = zIndex
+        self.rotate = rotate
     }
     private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position,
-                                             background, borderColor, borderWidth, borderStyle, borderRadius, opacity, zIndex }
+                                             background, borderColor, borderWidth, borderStyle, borderRadius, opacity, zIndex, rotate }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func v(_ k: CodingKeys) throws -> Settable<StyleValue>? { try c.decodeSettable(StyleValue.self, forKey: k) }
@@ -169,7 +172,7 @@ public struct StyleArgs: Codable, Equatable, Sendable {
                   position: try v(.position),
                   background: try v(.background), borderColor: try v(.borderColor), borderWidth: try v(.borderWidth),
                   borderStyle: try v(.borderStyle), borderRadius: try v(.borderRadius),
-                  opacity: try v(.opacity), zIndex: try v(.zIndex))
+                  opacity: try v(.opacity), zIndex: try v(.zIndex), rotate: try v(.rotate))
     }
     /// True when only text-formatting keys are set.
     public var isTextFormat: Bool {
@@ -192,6 +195,7 @@ public struct StyleArgs: Codable, Equatable, Sendable {
         if borderRadius != nil { return "Corner Radius" }
         if opacity != nil { return "Opacity" }
         if zIndex != nil { return "Arrange" }
+        if rotate != nil { return "Rotate" }
         return "Style"
     }
     /// Pixel values; nil leaves a property alone.

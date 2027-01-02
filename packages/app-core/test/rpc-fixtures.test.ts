@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx, styleArgsSchema } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -133,6 +133,15 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderRadius: 1 } } })).toBe('Corner Radius');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { opacity: 1 } } })).toBe('Opacity');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { zIndex: 1 } } })).toBe('Arrange');
+  });
+
+  it('rotate round-trips the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-rotate.json') as { params: unknown }).params);
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: 45 } } });
+    expect(styleArgsSchema.parse({ rotate: '30deg' })).toStrictEqual({ rotate: '30deg' });
+    expect(styleArgsSchema.parse({ rotate: null })).toStrictEqual({ rotate: null });
+    expect(styleArgsSchema.safeParse({ rotate: { deg: 45 } }).success).toBe(false);
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { rotate: 30 } } })).toBe('Rotate');
   });
 
   it('parse error keeps a null id', () => {
