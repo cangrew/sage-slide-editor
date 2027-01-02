@@ -107,11 +107,11 @@ describe('CueRow', () => {
 describe('AnimationPane JS rows', () => {
   // Arrange: the canvas on tools.rr with the fixture's recorded cues, one build step beside them.
   const spine = [{ id: 'tools', label: 'Tools', beats: [{ id: 'rr', label: 'RR', builds: [{ sel: '#c5', effect: 'in', t: 0 }] }] }];
-  const pane = (mode: 'beat' | 'element', selection: { id: string } | null = null) => {
+  const pane = (mode: 'beat' | 'element', selection: { id: string } | null = null, canEdit = true) => {
     appState.current = {
       document: { holds: [{ index: 1, at: 4, label: 'RR', backup: false, beat: 'tools.rr' }] },
       playback: { selectedHold: 1 }, thumbs: { spine }, motion: { cues },
-      editing: { selection, canEdit: true }, animations: { catalog: [], loading: false, status: null },
+      editing: { selection, canEdit }, animations: { catalog: [], loading: false, status: null },
     };
     return renderToStaticMarkup(createElement(AnimationPane, { initialMode: mode }));
   };
@@ -134,6 +134,14 @@ describe('AnimationPane JS rows', () => {
     // Assert
     expect(html).toContain(`data-id="inspector.${eyeT}"`);
     expect(html).not.toContain('anim-lock-reason');
+  });
+
+  it('renders literal rows read-only when the talk cannot be edited', () => {
+    // Act
+    const html = pane('element', { id: 'c5-eye' }, false);
+    // Assert
+    expect(html).not.toContain(`data-id="inspector.${eyeT}"`);
+    expect(html).toContain('class="anim-lock-reason">Written in');
   });
 });
 
