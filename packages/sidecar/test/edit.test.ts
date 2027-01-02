@@ -24,6 +24,8 @@ const SOURCES = (root: string) => {
   return out;
 };
 
+const GROUP_BOX = { left: 120, top: 110, width: 960, height: 300 };
+
 describe('talk.edit on a temp copy', () => {
   let t: ReturnType<typeof tempTalk>;
   let s: Session;
@@ -65,7 +67,12 @@ describe('talk.edit on a temp copy', () => {
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
     { name: 'setChapter', p: { op: 'setChapter', args: { chapter: 'line', props: { label: 'The line (renamed)', dark: true } } },
-      check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },
+      check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },    { name: 'groupElements', p: { op: 'groupElements', args: { ids: ['c1-eye', 'c1-ui'], id: 'c1-pair', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 }, 'c1-ui': { left: 0, top: 126 } } } },
+      check: (_r, root) => {
+        const text = fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8');
+        expect(text).toContain('<div id="c1-pair" class="x-group" data-made="app" style="position:absolute;left:120px;top:110px;width:960px;height:300px">');
+        expect(text).toContain('id="c1-ui" style="position:absolute;left:0px;top:126px;width:960px"');
+      } },
   ];
 
   it.each(cases)('$name: writes as the app, rebuilds, and the inverse restores every byte', async ({ p, check }) => {
@@ -120,6 +127,11 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    const group = (args: Partial<Extract<EditParams, { op: 'groupElements' }>['args']>): EditParams =>
+      ({ op: 'groupElements', args: { ids: ['c1-eye'], id: 'c1-g', box: GROUP_BOX, children: { 'c1-eye': { left: 0, top: 0 } }, ...args } });
+    await expect(s.edit(group({ box: { ...GROUP_BOX, width: -1 } }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-box' } });
+    await expect(s.edit(group({ made: 'user' as 'app' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-made' } });
+    await expect(s.edit(group({ id: 'c1-ui' }))).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'id-taken' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {

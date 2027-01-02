@@ -28,7 +28,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
+  'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements',
 ];
 
 const str = z.string();
@@ -63,6 +63,12 @@ export const editOpSchema = z.discriminatedUnion('op', [
   op('setChapter', z.object({
     chapter: str,
     props: z.object({ label: opt(str), dark: settable(z.boolean()), private: settable(z.boolean()), backup: settable(z.boolean()) }),
+  })),
+  op('groupElements', z.object({
+    ids: z.array(str), id: str,
+    box: z.object({ left: z.number(), top: z.number(), width: z.number(), height: z.number() }),
+    children: z.record(str, z.object({ left: z.number(), top: z.number() })),
+    made: opt(z.enum(['app', 'claude'])), scene: opt(str),
   })),
 ]) satisfies z.ZodType<EditOp>;
 
@@ -133,7 +139,7 @@ export function editOpElementId(e: EditOp): string | undefined {
 const TITLES: Record<EditOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', groupElements: 'Group',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */
