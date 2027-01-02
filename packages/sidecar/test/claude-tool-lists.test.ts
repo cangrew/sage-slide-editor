@@ -5,9 +5,10 @@
 // silently, and a list entry that names no write tool is stale or misspelled.
 import fs from 'node:fs';
 import path from 'node:path';
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { talkTools, type TalkTool, type ToolContext } from '../src/claude/tools.ts';
-import { SPINE_TOOLS, spineToolBeat } from '../src/claude/translate.ts';
+import { SPINE_TOOLS, spineToolBeat, Translator } from '../src/claude/translate.ts';
 import { REPO_ROOT } from './helpers.ts';
 
 const CHAT = path.join(REPO_ROOT, 'packages/app-core/src/claude-chat.ts');
@@ -91,7 +92,7 @@ describe('spineToolBeat', () => {
 
   it('reads the element tool form "at beat <chapter.beat>"', () => {
     expect(spineToolBeat('Inserted #c5-box into scenes/c5.html at beat tools.d4c.\nChanged: scenes/c5.html.')).toBe('tools.d4c');
-    expect(spineToolBeat('Deleted #c5-box at beat tools.d4c; no JS refs remain.')).toBe('tools.d4c');
+    expect(spineToolBeat('Deleted #c5-box at beat tools.d4c')).toBe('tools.d4c');
   });
 
   it('finds no beat in other results or past the head line', () => {
@@ -101,8 +102,20 @@ describe('spineToolBeat', () => {
     expect(spineToolBeat('Inserted #x at beat a.b.c')).toBeUndefined();
   });
 
-  it('takes the last "at beat" of the head, not an earlier one in a path', () => {
+  it('reads "at beat" only where it ends the head, not from free text before it', () => {
     expect(spineToolBeat('Inserted #c5-box into scenes/at beat a.b.html at beat tools.d4c.')).toBe('tools.d4c');
-    expect(spineToolBeat('Inserted #x at beat a.b, then at beat c.d')).toBe('c.d');
+    expect(spineToolBeat('Inserted #c5-box at beat tools.d4c into scenes/x at beat a.b .html.')).toBeUndefined();
+    expect(spineToolBeat('Deleted #c5-box at beat tools.d4c; no JS refs remain.')).toBeUndefined();
+  });
+});
+
+describe('Translator beat of a write tool row', () => {
+  it('sets row.beat from the done result, not from the input or summary', () => {
+    const rows: { name: string; status: string; beat?: string }[] = [];
+    const t = new Translator({ talkRoot: '/nowhere', emit: (method, params) => { if (method === 'claude.tool') rows.push(params as (typeof rows)[number]); } });
+    const input = { beat: 'intro.hook', notes: 'x' };
+    t.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tu1', name: 'mcp__talk__talk_set_notes', input }] }, parent_tool_use_id: null } as unknown as SDKMessage);
+    t.handle({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: [{ type: 'text', text: 'Inserted #c5-box into scenes/c5.html at beat tools.d4c.\nChanged: scenes/c5.html.' }] }] }, parent_tool_use_id: null } as unknown as SDKMessage);
+    expect(rows.map((r) => [r.status, r.beat])).toEqual([['running', undefined], ['done', 'tools.d4c']]);
   });
 });

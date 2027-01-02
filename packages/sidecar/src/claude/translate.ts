@@ -66,7 +66,10 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
     }
     case 'talk_set_notes': return { summary: s(input.beat) };
     case 'talk_element':
-    case 'talk_delete_element': return { summary: elementLabel(s(input.id).trim().replace(/^#/, '')) };
+    case 'talk_delete_element': {
+      const key = s(input.id).trim().replace(/^#/, '');
+      return { summary: isElementId(key) ? `#${truncate(key, 40)}` : truncate(key, 40) };
+    }
     case 'talk_theme_create': {
       const t = (input.theme ?? {}) as Record<string, unknown>;
       return { summary: `"${truncate(s(t.name) || s(t.id), 40)}"${input.apply === false ? '' : ', applied'}` };
@@ -91,14 +94,12 @@ export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_
 export const elementLabel = (key: string) => (isElementId(key) ? `#${key}` : key);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
 const SPINE_HEAD = new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`);
-/** The element tools' 'at beat <chapter.beat>', ending at punctuation, a space or the line end. */
-const AT_BEAT = new RegExp(`\\bat beat ${BEAT_REF}(?=[.;,]?(?:\\s|$))`, 'g');
-/** The beat a spine head names, else the last 'at beat' ref of the head line. */
+/** The element tools' head ends with 'at beat <chapter.beat>' and an optional full stop (editReport). */
+const AT_BEAT = new RegExp(`\\bat beat ${BEAT_REF}\\.?$`);
+/** The beat a spine head names, else the 'at beat' ref that ends the head line. */
 export function spineToolBeat(result: string): string | undefined {
   const head = result.split('\n', 1)[0] ?? '';
-  const spine = SPINE_HEAD.exec(head);
-  if (spine) return spine[1];
-  return [...head.matchAll(AT_BEAT)].at(-1)?.[1];
+  return (SPINE_HEAD.exec(head) ?? AT_BEAT.exec(head))?.[1];
 }
 
 function resultText(content: unknown): string {
