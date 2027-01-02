@@ -75,6 +75,9 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setStyle', args: { id: 'x', style: { position: 'fixed' } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: 5 } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: '#fff', textAlign: 'center', fontWeight: 700, fontStyle: null } } })).toEqual([]);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: 1, stroke: '#000', fill: null } } })).toEqual([]);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: Infinity } } })).toHaveLength(1);
+    expect(check({ op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: {} } })).toHaveLength(1);
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
