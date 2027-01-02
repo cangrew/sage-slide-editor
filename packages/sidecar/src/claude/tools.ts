@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import type {
-  AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
+  AppGotoParams, AppGotoResult, AppStateResult, AssetsAddParams, AssetsAddResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
 } from '../protocol.ts';
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
@@ -26,6 +26,8 @@ export interface ToolContext {
   spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[] }>;
   /** The sidecar's talk.edit, writing as Claude. Absent: the spine tools report an error. */
   edit?(p: EditParams): Promise<EditResult>;
+  /** The checked assets.add, writing as Claude (talk_compose copies an image in). */
+  addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts; absent: the theme tools report an error. */
   themer?: Themer;
   app: {

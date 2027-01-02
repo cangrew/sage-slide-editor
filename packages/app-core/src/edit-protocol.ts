@@ -39,7 +39,7 @@ export const EDIT_OP_NAMES: readonly EditOpName[] = [
 export const MAX_BATCH_OPS = 200;
 /** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
 export const MAX_PASTE_HTML = 256 * 1024;
-const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
+export const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();

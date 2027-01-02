@@ -91,7 +91,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
  * canvas to follow). Keep it in step with app-core's EDITING_TOOLS and the Mac app's
  * ClaudeChat.editingTools: test/claude-tool-lists.test.ts.
  */
-export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_insert_element', 'talk_delete_element', 'talk_builds', 'talk_edit']);
+export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_insert_element', 'talk_delete_element', 'talk_builds', 'talk_edit', 'talk_compose']);
 /** An element key as a row or report prints it: an id as a selector, an address bare. */
 export const elementLabel = (key: string) => (isElementId(key) ? `#${key}` : key);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';

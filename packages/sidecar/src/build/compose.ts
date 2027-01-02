@@ -2,12 +2,12 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, assignId, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
-  recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
+  EditError, PASTE_OFFSET, PRIMITIVE_KINDS, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk,
+  newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
 import {
-  ErrorCode, RpcError, isElementId, type ArrowPoint, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeInsertIntent, type ComposeIntent,
+  ErrorCode, RpcError, isElementId, type ArrowPoint, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeDuplicateIntent, type ComposeInsertIntent, type ComposeIdIntent, type ComposeIntent,
   type ComposeResult, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
 } from '../protocol.ts';
 
@@ -22,6 +22,10 @@ const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Objec
 function placed<T>(fn: () => T): T {
   try { return fn(); } catch (e) { throw e instanceof EditError ? e : new EditError('bad-intent', (e as Error).message); }
 }
+
+const chapterScenes = (talk: LoadedTalk): SourceFile[] =>
+  [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].flatMap((c) => (c.scene ? [c.scene] : []));
+const classes = (e: SceneElement) => (e.attrs.get('class') ?? '').split(/\s+/);
 
 /** The scene file of the beat's chapter; a chapter with no scene (backup) is refused. */
 function beatScene(talk: LoadedTalk, beat: string): SourceFile {
@@ -60,8 +64,8 @@ function geometry(i: ComposeInsertIntent): Pick<InsertArgs, 'box' | 'arrow'> {
 }
 
 /** A fresh id under root, refused with bad-id when it is longer than the wire carries. */
-function freshId(talk: LoadedTalk, root: string, kind: ComposeInsertIntent['kind'], rand?: () => number): string {
-  const id = placed(() => newElementId(root, kind, takenIds(talk), rand));
+function freshId(talk: LoadedTalk, root: string, kind: ComposeIdIntent['kind'], rand?: () => number, taken = takenIds(talk)): string {
+  const id = placed(() => newElementId(root, kind, taken, rand));
   if (!isElementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
   return id;
 }
@@ -157,20 +161,77 @@ function remove(talk: LoadedTalk, intent: ComposeDeleteIntent): ComposeDeleteRes
   return deleteAddress(talk, ids[0]!);
 }
 
-/** An intent as exact EditParams (insert, delete) or a fresh id (id). Throws EditError for a refused intent. */
+interface Source { html: string; root: string }
+
+/** An element of a chapter scene: its outerHTML and the .scene root holding it. */
+function sourceOf(talk: LoadedTalk, id: string): Source {
+  for (const scene of chapterScenes(talk)) {
+    const els = sceneElements(scene.text);
+    const at = els.findIndex((e) => e.id === id);
+    if (at < 0) continue;
+    let up = els[at]!.parent;
+    while (up >= 0 && !classes(els[up]!).includes('scene')) up = els[up]!.parent;
+    if (up < 0) throw new EditError('no-root', `#${id} is not inside a .scene root`);
+    return { html: scene.text.slice(els[at]!.loc.startOffset, els[at]!.loc.endOffset), root: els[up]!.id! };
+  }
+  throw new EditError('no-element', `no element #${id} in a chapter scene`);
+}
+
+/** The x-<kind> of a fragment's top element, so a copy is named like its source (box for plain markup). */
+function kindOf(html: string): ComposeIdIntent['kind'] {
+  const top = sceneElements(html.trim())[0];
+  const own = top ? classes(top) : [];
+  return (['arrow', ...PRIMITIVE_KINDS] as const).find((k) => own.includes(`x-${k}`)) ?? 'box';
+}
+
+/** The chapter scene holding the .scene element #root. */
+function rootScene(talk: LoadedTalk, root: string): SourceFile {
+  const scene = chapterScenes(talk).find((f) => sceneElements(f.text).some((e) => e.id === root && classes(e).includes('scene')));
+  if (!scene) throw new EditError('no-root', `no chapter scene has a .scene element #${root}`);
+  return scene;
+}
+
+/** One pasteElement per source, with ids unused across every scene and the batch, then the copied steps
+ *  (only of an old id in the copy's scene: another chapter's beats could not show the copy). */
+function duplicate(talk: LoadedTalk, i: ComposeDuplicateIntent, made: MadeBy, rand?: () => number): ComposeResult {
+  if (i.ids ? i.ids.length === 0 || i.html !== undefined : i.html === undefined || i.root === undefined) throw new EditError('bad-intent', 'a duplicate takes ids or html with a root');
+  const sources = i.ids ? i.ids.map((id) => sourceOf(talk, id)) : [{ html: i.html ?? '', root: i.root ?? '' }];
+  const taken = takenIds(talk), seen = new Set<string>(), pairs: [string, string][] = [];
+  const pastes = sources.map((src) => {
+    const root = i.root ?? src.root, scene = rootScene(talk, root);
+    const here = new Set(sceneElements(scene.text).map((e) => e.id));
+    const id = freshId(talk, root, kindOf(src.html), rand, taken);
+    const args = { id, root, html: src.html, dx: i.dx ?? PASTE_OFFSET, dy: i.dy ?? PASTE_OFFSET, made };
+    pasteElement(scene, args); // refuses here what talk.edit would (unsafe html, more than one element)
+    for (const [old, now] of pasteIdMap(id, src.html)) {
+      if (!isElementId(now)) throw new EditError('bad-id', `"${now}" is not an id the wire can address; rename #${old} in the html`);
+      if (taken.has(now)) throw new EditError('duplicate-id', `#${now} already exists in a scene of this talk`);
+      if (old !== null && seen.has(old)) throw new EditError('bad-intent', `#${old} is duplicated twice in one intent`);
+      taken.add(now);
+      if (old !== null) seen.add(old);
+      if (old !== null && here.has(old)) pairs.push([old, now]);
+    }
+    return { op: 'pasteElement' as const, args };
+  });
+  const steps = i.steps === false ? [] : copyStepsOps(talk.raw, Object.fromEntries(pairs)) as LeafEditParams[];
+  return { op: { op: 'batch', args: { title: i.ids ? 'Duplicate' : 'Paste', ops: [...pastes, ...steps] } }, ids: pastes.map((p) => p.args.id) };
+}
+
+/** An intent as exact EditParams (insert, delete, duplicate) or a fresh id (id). Throws EditError for a refused intent. */
 export function compose(talk: LoadedTalk, intent: ComposeDeleteIntent, o?: ComposeOptions): ComposeDeleteResult;
 export function compose(talk: LoadedTalk, intent: Exclude<ComposeIntent, ComposeDeleteIntent>, o?: ComposeOptions): ComposeResult;
 export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
   if (intent.intent === 'delete') return remove(talk, intent);
+  if (intent.intent === 'duplicate') return duplicate(talk, intent, made, rand);
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
-/** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
-export function composeAt(root: string, intent: ComposeIntent): ComposeResult | ComposeDeleteResult {
+/** talk.compose against the talk on disk, with made 'app' over RPC ('claude' from Claude's tools); refusals are EditFailed. */
+export function composeAt(root: string, intent: ComposeIntent, o: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return intent.intent === 'delete' ? compose(talk, intent) : compose(talk, intent); } catch (e) {
+  try { return intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }
