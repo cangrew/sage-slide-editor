@@ -69,7 +69,9 @@
 // the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
-// object replaces the members inside it, and one inside a member is refused.
+// object replaces the members inside it, and one inside a member is refused. Each member has a
+// light outline (.sc-m), the box goes around their union and has handles only when every member
+// moves; Escape clears the set and Tab collapses it to the primary.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -603,6 +605,7 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
+        .sage-canvas-overlay .sc-m { position:absolute; display:none; box-sizing:border-box; outline:var(--sc-px) solid rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-h { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
         .sage-canvas-overlay .sc-h::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
@@ -623,7 +626,11 @@
     /** Draws a box over an element (stage px), or hides it. */
     place(node, el) {
       if (!el) { node.style.display = 'none'; return null; }
-      const r = this.rectOf(el);
+      return this.placeRect(node, this.rectOf(el));
+    },
+
+    /** Draws a box over a rect {x, y, w, h} in stage px. */
+    placeRect(node, r) {
       Object.assign(node.style, { display: 'block', left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
       return r;
     },
@@ -640,10 +647,13 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
+      const members = this.set.map((m) => this.el(m)).filter(Boolean);
+      this.placeMembers(members);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
-      const r = this.place(box, el);
+      // a set's box and handles go around the union of its members; they resize only if all move
+      const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !this.editing;
+      const show = (members.length ? members.every((m) => this.movable(m)) : this.movable(el)) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -653,6 +663,25 @@
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
+    },
+
+    /** (opts.build) Outlines each member of the set from a pool of .sc-m boxes; the rest hide. */
+    placeMembers(members) {
+      const o = this.overlay, pool = [...o.querySelectorAll('.sc-m')];
+      const added = members.slice(pool.length).map(() => {
+        const n = document.createElement('div');
+        n.className = 'sc-m';
+        o.querySelector('.sc-box').before(n);
+        return n;
+      });
+      [...pool, ...added].forEach((n, i) => this.place(n, members[i] ?? null));
+    },
+
+    /** The stage px rect {x, y, w, h} around the elements' boxes. */
+    unionRect(els) {
+      const rs = els.map((el) => this.rectOf(el));
+      const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
+      return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -746,6 +775,7 @@
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
+      if (handle && this.set.length) return; // the set's union handles resize nothing yet
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -1011,6 +1041,8 @@
         }
         return false;
       }
+      // (opts.build) Escape clears a set, and Tab collapses it to its primary
+      if (this.set.length && (name === 'Escape' || name === 'Tab')) { this.select(name === 'Tab' ? this.sel : null); return true; }
       if (name === 'Tab') {
         const objs = this.objects();
         if (!objs.length) return true;

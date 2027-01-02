@@ -1013,6 +1013,52 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  /** The shown member outlines, the selection box and the shown handles, in stage px. */
+  const chrome = (p: Page) => p.evaluate(() => {
+    const o = document.querySelector('.sage-canvas-overlay')!;
+    const shown = (s: string) => Array.from(o.querySelectorAll<HTMLElement>(s)).filter((n) => n.style.display !== 'none');
+    const px = (n: HTMLElement) => [n.style.left, n.style.top, n.style.width, n.style.height].map((v) => Math.round(parseFloat(v)));
+    return { m: shown('.sc-m').map(px), box: shown('.sc-box').map(px), h: shown('.sc-h').map((n) => n.dataset.h + ' ' + px(n).slice(0, 2).join(',')) };
+  });
+
+  it('outlines each member and puts handles on the union box only when every member moves', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    const c = await chrome(p);
+    expect(c.m).toEqual([[100, 100, 200, 100], [600, 400, 300, 200]]);
+    expect(c.box).toEqual([[100, 100, 800, 500]]);
+    expect(c.h).toContain('nw 100,100');
+    expect(c.h).toContain('se 900,600');
+    expect(c.h).toHaveLength(8);
+    await C(p, 'selectMany', ['a', 'inner']); // a span inside a line of text does not move
+    const c2 = await chrome(p);
+    expect(c2.m).toHaveLength(2);
+    expect(c2.h).toEqual([]);
+    await C(p, 'select', 'a'); // a single selection has no member outlines
+    const c3 = await chrome(p);
+    expect(c3.m).toEqual([]);
+    expect(c3.box).toEqual([[100, 100, 200, 100]]);
+    expect(c3.h).toHaveLength(8);
+    await p.close();
+  });
+
+  it('clears the set with Escape and collapses it to the primary with Tab', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await p.keyboard.press('Escape');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: null, ids: undefined }]);
+    expect(await C(p, 'items')).toEqual([]);
+    expect((await chrome(p)).m).toEqual([]);
+    await C(p, 'selectMany', ['b', 'a', 'h']);
+    await msgs(p);
+    await p.keyboard.press('Tab');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'b', ids: ['b'] }]);
+    expect((await C(p, 'items')).map((i: { id: string }) => i.id)).toEqual(['b']);
+    expect((await chrome(p)).m).toEqual([]);
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);
