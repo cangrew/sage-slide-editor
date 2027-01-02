@@ -1253,6 +1253,14 @@ describe('rotated frames (opts.build)', () => {
     });
   }, sel);
   const near = (a: number[][], b: number[][]) => a.forEach((c, i) => c.forEach((v, j) => expect(Math.abs(v - b[i]![j]!)).toBeLessThan(0.5)));
+  /** Writes the synthetic stage as name with #a turned 30deg and talk.js playing entrance before the canvas script. */
+  const withTalk = async (name: string, entrance: string) => {
+    const fs = await import('node:fs'), talk = new URL('../src/talk.js', import.meta.url).href;
+    const html = fs.readFileSync(path.join(tmp, 'synthetic.html'), 'utf8').replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
+      .replace('<script>', `<script src="${talk}"></script><script>window.T = new Talk({ duration: 3 }); ${entrance}`);
+    fs.writeFileSync(path.join(tmp, name), html);
+    return path.join(tmp, name);
+  };
 
   it('draws the outline in the rotated frame (own and ancestor rotate) and hides the resize handles', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
@@ -1271,6 +1279,22 @@ describe('rotated frames (opts.build)', () => {
     await p.close();
   });
 
+  it('place keeps the bounding rect of a turned element; placeFrame turns with it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const r = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, el = document.getElementById('a')!, n = document.createElement('div');
+      el.style.rotate = '30deg';
+      C.place(n, el);
+      const b = C.rectOf(el), placed = [n.style.left, n.style.top, n.style.width, n.style.height].map(parseFloat), plain = n.style.transform;
+      C.placeFrame(n, el);
+      return { placed, bound: [b.x, b.y, b.w, b.h], plain, framed: n.style.transform };
+    });
+    near([r.placed], [r.bound]);
+    expect(r.plain).toBe('');
+    expect(r.framed).toBe('rotate(30deg)');
+    await p.close();
+  });
+
   it('frames a plain svg under a turned parent by its own size; an SVG part keeps its bounding box', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     const part = await p.evaluate(() => {
@@ -1278,7 +1302,7 @@ describe('rotated frames (opts.build)', () => {
       document.getElementById('s1')!.insertAdjacentHTML('beforeend', `<div style="rotate:30deg"><svg id="sv" viewBox="0 0 150 50" style="${geo}"><rect id="sr" width="150" height="50" fill="#000"/></svg><div id="twin" style="${geo}"></div></div>`);
       const C = (window as any).SageCanvas;
       C.select('sv');
-      return { unit: C.unit(document.getElementById('sv')), turned: C.turned(document.getElementById('sr')) };
+      return { unit: C.unit(document.getElementById('sv')), turned: C.drawnTurned(document.getElementById('sr')) };
     });
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#twin'));
     expect(Math.abs(part.unit - 1)).toBeLessThan(1e-6);
@@ -1312,10 +1336,7 @@ describe('rotated frames (opts.build)', () => {
   });
 
   it('composes with B.in: an inline rotate:30deg stays 30deg mid-entrance and at rest', async () => {
-    const html = SYNTHETIC.replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
-      .replace('<script>', `<script src="${path.join(SRC, 'talk.js')}"></script><script>window.T = new Talk({ duration: 3 }); T.in('#a', 0.5, { dur: 1 });`);
-    fs.writeFileSync(path.join(tmp, 'rotated-in.html'), html);
-    const p = await open(path.join(tmp, 'rotated-in.html'), { build: true });
+    const p = await open(await withTalk('rotated-in.html', "T.in('#a', 0.5, { dur: 1 });"), { build: true });
     const at = (t: number) => p.evaluate((t) => {
       (window as any).T.seek(t);
       const el = document.getElementById('a')!, cs = getComputedStyle(el);
@@ -1327,10 +1348,7 @@ describe('rotated frames (opts.build)', () => {
   });
 
   it('folds the element\'s own scale into the frame: mid B.in with scale, a scale key, a transform', async () => {
-    const html = SYNTHETIC.replace('<div id="a" style="', '<div id="a" style="rotate:30deg;')
-      .replace('<script>', `<script src="${path.join(SRC, 'talk.js')}"></script><script>window.T = new Talk({ duration: 3 }); T.in('#a', 0.5, { dur: 1, scale: 0.3 });`);
-    fs.writeFileSync(path.join(tmp, 'rotated-scale.html'), html);
-    const p = await open(path.join(tmp, 'rotated-scale.html'), { build: true });
+    const p = await open(await withTalk('rotated-scale.html', "T.in('#a', 0.5, { dur: 1, scale: 0.3 });"), { build: true });
     await p.evaluate(() => { (window as any).T.seek(0.8); (window as any).SageCanvas.select('a'); });
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#a'));
     for (const css of ['scale:1.5', 'transform:scale(0.5)']) {

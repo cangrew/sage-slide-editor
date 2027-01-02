@@ -97,7 +97,7 @@
   const r2 = (v) => Math.round(v * 100) / 100;
   const TURN = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
   /** A computed rotate in degrees: a bare angle or one about z; 0 for 'none' or another axis (no 2D turn). */
-  const degrees = (v) => {
+  const turnDeg = (v) => {
     const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)$/.exec((v || '').trim());
     return m ? parseFloat(m[1]) * TURN[m[2]] : 0;
   };
@@ -110,7 +110,7 @@
   const ownAngle = (n, cs) => {
     if (!transformable(n, cs)) return 0;
     const m = matrixOf(cs);
-    return degrees(cs.rotate) + (Math.atan2(m.b, m.a) * 180) / Math.PI;
+    return turnDeg(cs.rotate) + (Math.atan2(m.b, m.a) * 180) / Math.PI;
   };
   /** An element's own x and y scale: its scale key times its transform's. */
   const ownScale = (n, cs) => {
@@ -330,7 +330,7 @@
      * True when the element is drawn turned. An x-arrow never is (its endpoint handles stand in),
      * nor an SVG part, which keeps its bounding box.
      */
-    turned(el) {
+    drawnTurned(el) {
       if (this.isArrow(el) || (el instanceof SVGElement && !(el instanceof SVGSVGElement))) return false;
       return this.angleOf(el) % 360 !== 0;
     },
@@ -588,7 +588,7 @@
           fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
-        root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? degrees(cs.rotate) : 0),
+        root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? turnDeg(cs.rotate) : 0),
       };
     },
 
@@ -765,10 +765,15 @@
       this.overlay = o;
     },
 
-    /** Draws a box over an element (stage px), turned with it, or hides it. */
+    /** Draws a box over an element's bounding rect (stage px), or hides it. */
     place(node, el) {
       if (!el) { node.style.display = 'none'; return null; }
-      if (!this.turned(el)) return this.placeRect(node, this.rectOf(el));
+      return this.placeRect(node, this.rectOf(el));
+    },
+
+    /** Draws a box over an element (stage px), turned with it, or hides it. */
+    placeFrame(node, el) {
+      if (!el || !this.drawnTurned(el)) return this.place(node, el);
       const f = this.frameOf(el), r = this.placeRect(node, { x: f.cx - f.w / 2, y: f.cy - f.h / 2, w: f.w, h: f.h });
       node.style.transform = `rotate(${f.angle}deg)`;
       return r;
@@ -791,16 +796,16 @@
       const el = this.el(this.sel), box = o.querySelector('.sc-box');
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
-      this.place(o.querySelector('.sc-hover'), hv);
+      this.placeFrame(o.querySelector('.sc-hover'), hv);
       const members = this.set.map((m) => this.el(m)).filter((m) => m && this.visible(m)); // a hidden member has no box
       this.placeMembers(members);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
       // a set's box and handles go around the union of its members; they resize only if all move
-      const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.place(box, el);
+      const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.placeFrame(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
       const show = (members.length ? members.every((m) => this.movable(m)) : this.movable(el)) && !this.editing;
       const arrow = show && !members.length && this.isArrow(el);
-      const turned = !members.length && this.turned(el); // resizing a turned object is D8.8's
+      const turned = !members.length && this.drawnTurned(el); // resizing a turned object is D8.8's
       this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
@@ -822,7 +827,7 @@
         o.querySelector('.sc-box').before(n);
         return n;
       });
-      [...pool, ...added].forEach((n, i) => this.place(n, members[i] ?? null));
+      [...pool, ...added].forEach((n, i) => this.placeFrame(n, members[i] ?? null));
     },
 
     /** The stage px rect {x, y, w, h} around the elements' boxes. */
