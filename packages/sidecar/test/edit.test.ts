@@ -171,6 +171,21 @@ describe('talk.revert rebases across logged Claude edits', () => {
     expect(back.inverse.digests['talk.json']).toBe(sha256(read()));
   }, 30_000);
 
+  it('undoes a hold across a disjoint Claude edit while the turn is still open', async () => {
+    const lisbon = original.replace('"ISSTA 2026"', '"ISSTA 2026 (Lisbon)"');
+    const r = await holdThen((text) => {
+      s.turnBegin(2);
+      s.claudeWillWrite('talk.json');
+      const claude = text.replace('"ISSTA 2026"', '"ISSTA 2026 (Lisbon)"');
+      fs.writeFileSync(spine(), claude);
+      s.expectWrite('talk.json', claude, 'claude', 'post');
+    });
+    await s.revert(r.inverse);
+    expect(read()).toBe(lisbon);
+    await s.turnEnd();
+    expect(s.writeLog('talk.json')).toEqual([]); // the app wrote it too this turn: no step to log
+  }, 30_000);
+
   it('refuses when Claude overlapped the undone bytes', async () => {
     const r = await holdThen((text) => claudeWrites(text.replace('"hold": 5.5', '"hold": 6')));
     const now = read();

@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "method": "talk.changed",
+  "params": {
+    "paths": [
+      "beats/line.js",
+      "talk.json"
+    ],
+    "source": "claude",
+    "rebasable": [
+      "talk.json"
+    ]
+  }
+}

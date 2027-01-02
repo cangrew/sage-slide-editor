@@ -8,16 +8,23 @@ import { ErrorCode } from '../src/sidecar-protocol.ts';
 class FakeEditService implements EditService {
   calls: string[] = [];
   conflicting = new Set<string>();
+  /** The EditConflict's data: undefined sends { files: [the entry's file] }, null sends none. */
+  conflictData: { files: string[] } | null | undefined;
   failNextEdit: Error | undefined;
+  /** The file a setText edit touches, by element id (default talk.json). */
+  textFiles: Record<string, string> = {};
+  /** Holds every edit until released (in-flight tests). */
+  gate: Promise<void> | undefined;
   private n = 0;
 
-  private inverse(tag: string): Inverse {
-    return { patches: [{ file: 'talk.json', range: [0, 1], newText: tag }], digests: { 'talk.json': 'a'.repeat(64) } };
+  private inverse(tag: string, file = 'talk.json'): Inverse {
+    return { patches: [{ file, range: [0, 1], newText: tag }], digests: { [file]: 'a'.repeat(64) } };
   }
 
   async edit(op: EditOp): Promise<EditResult> {
     this.calls.push(`edit ${op.op}`);
     await Promise.resolve();
+    if (this.gate) await this.gate;
     if (this.failNextEdit) {
       const e = this.failNextEdit;
       this.failNextEdit = undefined;
@@ -25,18 +32,20 @@ class FakeEditService implements EditService {
     }
     if (op.op === 'setStyle' && Object.keys(op.args.style).length === 0) return { inverse: { patches: [], digests: {} }, changed: [], ok: true, diagnostics: [] };
     this.n += 1;
-    return { inverse: this.inverse(`e${this.n}`), changed: ['talk.json'], ok: true, diagnostics: [] };
+    const file = op.op === 'setText' ? this.textFiles[op.args.id] : undefined;
+    return { inverse: this.inverse(`e${this.n}`, file), changed: [file ?? 'talk.json'], ok: true, diagnostics: [] };
   }
 
   async revert(inv: Inverse): Promise<EditResult> {
     const tag = inv.patches[0]?.newText ?? '';
     this.calls.push(`revert ${tag}`);
     await Promise.resolve();
+    const file = inv.patches[0]?.file ?? 'talk.json';
     if (this.conflicting.has(tag)) {
-      throw rpcFault(ErrorCode.editConflict, 'talk.json changed', { files: ['talk.json'] });
+      throw rpcFault(ErrorCode.editConflict, `${file} changed`, this.conflictData === null ? undefined : this.conflictData ?? { files: [file] });
     }
     this.n += 1;
-    return { inverse: this.inverse(`r${this.n}`), changed: ['talk.json'], ok: true, diagnostics: [] };
+    return { inverse: this.inverse(`r${this.n}`, file), changed: [file], ok: true, diagnostics: [] };
   }
 }
 
@@ -99,7 +108,7 @@ describe('EditSession', () => {
     await s.perform(setHold(2));
     await s.undo();
     expect(s.canUndo && s.canRedo).toBe(true);
-    s.externalChange();
+    await s.externalChange();
     expect(s.canUndo || s.canRedo).toBe(false);
     expect(await s.undo()).toBeUndefined();
     expect(await s.redo()).toBeUndefined();
@@ -129,6 +138,183 @@ describe('EditSession', () => {
     fake.conflicting = new Set(['r2']);
     expect(await s.redo()).toBeUndefined();
     expect(s.lastError).toContain('redone');
+  });
+
+  it('an external change to some files keeps the disjoint entries', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setHold(1));
+    await s.perform(setText('ear', 'y'));
+    expect(await s.externalChange(['scenes/c6.html'])).toBe(1);
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Text', 'Set Hold']);
+    expect(s.state.lastPruned).toBe(1);
+    // the kept entries still undo
+    await s.undo();
+    await s.undo();
+    expect(fake.calls.slice(-2)).toStrictEqual(['revert e2', 'revert e1']);
+    expect(await s.externalChange(['elsewhere.css'])).toBe(0);
+    expect(s.redoStack).toHaveLength(2);
+    expect(s.state.lastPruned).toBe(0);
+  });
+
+  it('rebasable entries are kept: only the paths that are not rebasable prune', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html' };
+    const s = new EditSession(fake);
+    await s.perform(setHold(1));
+    await s.perform(setText('eye', 'x'));
+    await s.undo();
+    expect(await s.externalChange(['talk.json'], ['talk.json'])).toBe(0);
+    expect(titles(s.undoStack)).toStrictEqual(['Set Hold']);
+    expect(titles(s.redoStack)).toStrictEqual(['Edit Text']);
+    expect(s.state.lastPruned).toBe(0);
+    expect(await s.externalChange(['talk.json', 'scenes/c5.html'], ['talk.json'])).toBe(1);
+    expect(titles(s.undoStack)).toStrictEqual(['Set Hold']);
+    expect(s.redoStack).toHaveLength(0);
+    // no paths still clears, whatever is rebasable
+    expect(await s.externalChange(undefined, ['talk.json'])).toBe(1);
+    expect(s.canUndo).toBe(false);
+  });
+
+  it('a rebasable path that is not in paths changes nothing', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html' };
+    const s = new EditSession(fake);
+    await s.perform(setHold(1));
+    await s.perform(setNotes('x'));
+    expect(await s.externalChange(['scenes/c5.html'], ['talk.json'])).toBe(0);
+    expect(titles(s.undoStack)).toStrictEqual(['Set Hold', 'Edit Notes']);
+  });
+
+  it('keeps only the topmost entry per stack for a rebasable path: the log rebases one step', async () => {
+    const s = new EditSession(new FakeEditService());
+    await s.perform(setHold(1));
+    await s.perform(setNotes('x'));
+    await s.perform(setHold(2));
+    await s.undo();
+    expect(await s.externalChange(['talk.json'], ['talk.json'])).toBe(1);
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Notes']);
+    expect(titles(s.redoStack)).toStrictEqual(['Set Hold']);
+    expect(s.state.lastPruned).toBe(1);
+  });
+
+  it('a kept rebasable entry that later conflicts is pruned', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setHold(1));
+    expect(await s.externalChange(['talk.json'], ['talk.json'])).toBe(0);
+    fake.conflicting = new Set(['e2']);
+    expect(await s.undo()).toBeUndefined();
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
+    expect(s.state.lastPruned).toBe(1);
+    expect(s.lastError).toContain('cannot be undone. Dropped 1 history entry.');
+    expect(await s.undo()).toBeDefined();
+  });
+
+  it('an external change waits for an in-flight edit and prunes it too', async () => {
+    const fake = new FakeEditService();
+    let release = () => {};
+    fake.gate = new Promise((r) => { release = r; });
+    const s = new EditSession(fake);
+    const edit = s.perform(setHold(1));
+    const dropped = s.externalChange(['talk.json']);
+    release();
+    await edit;
+    expect(await dropped).toBe(1);
+    expect(s.canUndo).toBe(false);
+  });
+
+  it('an external change without paths clears and counts', async () => {
+    const s = new EditSession(new FakeEditService());
+    await s.perform(setHold(1));
+    await s.perform(setHold(2));
+    await s.undo();
+    expect(await s.externalChange()).toBe(2);
+    expect(s.state.lastPruned).toBe(2);
+  });
+
+  it('a conflict with files prunes only those files', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    fake.conflicting = new Set(['e2']);
+    expect(await s.undo()).toBeUndefined();
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
+    expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
+    expect(s.state.lastPruned).toBe(1);
+    expect(s.lastError).toContain('1 history entry');
+    expect(await s.undo()).toBeDefined();
+  });
+
+  it('a conflict naming other files still drops the refused entry and its dependents', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    fake.conflictData = { files: ['other.css'] };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    await s.perform(setText('ear', 'z'));
+    fake.conflicting = new Set(['e3']);
+    expect(await s.undo()).toBeUndefined();
+    expect(titles(s.undoStack)).toStrictEqual(['Edit Text']);
+    expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
+    expect(s.state.lastPruned).toBe(2);
+    expect(s.lastError).toContain('2 history entries');
+  });
+
+  it('a refused redo drops only the redo entry and names no undo entry', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    await s.undo();
+    fake.conflicting = new Set(['r3']);
+    expect(await s.redo()).toBeUndefined();
+    expect(s.undoStack).toHaveLength(1);
+    expect(s.undoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
+    expect(s.canRedo).toBe(false);
+    expect(s.state.lastPruned).toBe(1);
+    expect(s.lastError).toBe('The talk changed outside the app since that edit, so it cannot be redone. Dropped 1 history entry.');
+  });
+
+  it('a conflict publishes the pruned stacks and its message in one snapshot', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    fake.conflicting = new Set(['e2']);
+    const seen: { pruned: number; undo: number; error: string | undefined }[] = [];
+    s.subscribe((st) => seen.push({ pruned: st.lastPruned, undo: st.undoStack.length, error: st.lastError }));
+    await s.undo();
+    const changed = seen.filter((v) => v.pruned === 1 || v.undo === 1 || v.error !== undefined);
+    expect(changed.length).toBeGreaterThan(0);
+    for (const v of changed) {
+      expect(v.pruned).toBe(1);
+      expect(v.undo).toBe(1);
+      expect(v.error).toContain('1 history entry');
+    }
+  });
+
+  it('a conflict without data clears history', async () => {
+    const fake = new FakeEditService();
+    fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+    fake.conflictData = null;
+    const s = new EditSession(fake);
+    await s.perform(setText('eye', 'x'));
+    await s.perform(setText('ear', 'y'));
+    fake.conflicting = new Set(['e2']);
+    expect(await s.undo()).toBeUndefined();
+    expect(s.canUndo || s.canRedo).toBe(false);
+    expect(s.state.lastPruned).toBe(2);
+    expect(s.lastError).toContain('history cleared');
   });
 
   it('edit failures keep the stack and report the core message', async () => {
