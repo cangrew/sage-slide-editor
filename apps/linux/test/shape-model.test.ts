@@ -1,0 +1,72 @@
+// The Shape inspector's paint model: what the inspector shows for an SVG part, and the
+// setSvgAttrs op a Fill, Stroke, width, dash or cap change sends (applied here by core's
+// setSvgAttrs, so paint precedence is checked on the written source).
+import { describe, expect, it } from 'vitest';
+import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
+import { setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
+import { applyPatches } from '../../../packages/core/src/patch.ts';
+import { THEME_TOKENS } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { parseDash, shapePaint, shapePaintOp } from '../src/renderer/src/thumbs/shape-model.ts';
+
+const SCENE = '<svg id="lines"><path id="nl1" d="M 905 500 L 650 420"/><rect id="r1" x="0" y="0" width="9" height="9" fill="#fff"/></svg>';
+
+/** The scene after the op for `change` on `id`, as core's setSvgAttrs writes it. */
+function written(id: string, change: Parameters<typeof shapePaintOp>[1]): string {
+  const op = shapePaintOp(id, change);
+  return applyPatches(SCENE, setSvgAttrs({ path: 'scenes/s.html', text: SCENE }, op.args.id, op.args.attrs).patches);
+}
+
+const svg = (over: Partial<CanvasSvgInfo> = {}): CanvasSvgInfo => ({
+  kind: 'path', attrs: {}, truncated: false, axisAligned: true, textEditable: false, connector: null,
+  paint: { fill: '#000000', stroke: '#d93b2b', strokeWidth: 4, dash: 'none', cap: 'butt' },
+  ...over,
+});
+
+describe('shape paint', () => {
+  it('hex gives an attribute', () => {
+    // Act
+    const op = shapePaintOp('nl1', { stroke: '#d93b2b', width: 3 });
+
+    // Assert
+    expect(op).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 3 } } });
+    expect(written('nl1', { stroke: '#d93b2b' })).toContain('<path id="nl1" d="M 905 500 L 650 420" stroke="#d93b2b"/>');
+  });
+
+  it('var gives inline style, and the inspector reads the token back', () => {
+    // Arrange
+    const a1 = THEME_TOKENS.find((t) => t.name === '--a1')!;
+
+    // Act
+    const out = written('nl1', { stroke: a1.value });
+
+    // Assert
+    expect(out).toContain('<path id="nl1" d="M 905 500 L 650 420" style="stroke:var(--a1)"/>');
+    expect(shapePaint(svg({ attrs: { style: 'stroke: var(--a1); opacity: 1' } })).stroke).toBe('var(--a1)');
+    expect(shapePaint(svg({ attrs: { style: 'stroke: var(--nope)' } })).stroke).toBe('#d93b2b');
+  });
+
+  it('None writes fill="none" and reads back as none', () => {
+    // Act
+    const out = written('r1', { fill: 'none' });
+
+    // Assert
+    expect(out).toContain('<rect id="r1" x="0" y="0" width="9" height="9" fill="none"/>');
+    expect(shapePaint(svg({ paint: { ...svg().paint, fill: 'none' } })).fill).toBe('none');
+  });
+
+  it('dash: a list is normalised, blank is none, and text that is not a list is refused', () => {
+    // Assert
+    expect(parseDash('4, 2')).toBe('4 2');
+    expect(parseDash(' 6px 3px ')).toBe('6 3');
+    expect(parseDash('')).toBe('none');
+    expect(parseDash('None')).toBe('none');
+    expect(parseDash('4 abc')).toBeUndefined();
+    expect(parseDash('-1 2')).toBeUndefined();
+    expect(shapePaint(svg({ paint: { ...svg().paint, dash: '4px, 2px' } })).dash).toBe('4 2');
+    expect(written('nl1', { dash: parseDash('4, 2')!, cap: 'round' })).toContain('stroke-dasharray="4 2" stroke-linecap="round"');
+  });
+
+  it('an unknown cap reads as butt', () => {
+    expect(shapePaint(svg({ paint: { ...svg().paint, cap: 'weird' } })).cap).toBe('butt');
+  });
+});
