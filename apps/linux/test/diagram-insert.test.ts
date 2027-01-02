@@ -98,6 +98,21 @@ describe('diagram.insertShape', () => {
     expect(await insertShape({ ...r.deps, apply: async () => ({ ok: false }) as Awaited<ReturnType<Deps['apply']>> }, 'rect')).toBe(true);
     expect(r.selected).toEqual([]);
   });
+
+  it('places a drawn shape at its user-unit box in the parent the canvas chose (C4.7)', async () => {
+    const geometry = async (kind: 'rect' | 'line', box: { x: number; y: number; width: number; height: number }) => {
+      const r = rig();
+      await insertShape(r.deps, kind, { parent: 'need1>svg', box });
+      const { parent, attrs } = (r.applied[0] as { args: { parent: string; attrs: Record<string, unknown> } }).args;
+      const keys = kind === 'rect' ? ['x', 'y', 'width', 'height'] : ['x1', 'y1', 'x2', 'y2'];
+      return [parent, ...keys.map((k) => attrs[k])];
+    };
+    expect(await geometry('rect', { x: 10, y: 5, width: 50, height: 25 })).toEqual(['need1>svg', 10, 5, 50, 25]);
+    expect(await geometry('line', { x: 60, y: 30, width: -50, height: -25 })).toEqual(['need1>svg', 60, 30, 10, 5]);
+    // a click draws nothing: the default size (160 x 100 stage px at half a unit each) from the press
+    expect(await geometry('rect', { x: 10, y: 5, width: 0, height: 0 })).toEqual(['need1>svg', 10, 5, 80, 50]);
+    expect(await geometry('line', { x: 10, y: 5, width: 0, height: 0 })).toEqual(['need1>svg', 10, 5, 90, 5]);
+  });
 });
 
 const part = { id: 'need1-x-text-00aa', tag: 'text', left: 0, top: 0, width: 4, height: 2, fontSize: 16, movable: false, editable: true };

@@ -458,3 +458,48 @@ describe('the drawing insert context, edge cases (C4.4 review)', () => {
     await p.close();
   });
 });
+
+describe('draw-to-place inside a drawing (C4.7)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** Draws with the armed tool from one stage point to another, snapping off. */
+  async function draw(p: Page, from: [number, number], to: [number, number]) {
+    await p.evaluate(() => { (window as any).SageCanvas.opts.snap = 0; });
+    const s = await at(p, ...from), e = await at(p, ...to);
+    await p.mouse.move(s.x, s.y);
+    await p.mouse.down();
+    await p.mouse.move(e.x, e.y, { steps: 4 });
+    await p.mouse.up();
+    return (await msgs(p)).filter((m) => m.type === 'place');
+  }
+
+  it('a user-unit box in a scaled svg, in the g that holds the selected part', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { width: 960, height: 540, diagram: true });
+    await C(p, 'enterDiagram', 'dia>svg');
+    await C(p, 'setTool', 'box');
+    // 200x100 stage px from (140, 120): a quarter unit per stage px from the drawing's (100, 100)
+    expect(await draw(p, [140, 120], [340, 220])).toEqual([{
+      type: 'place', tool: 'box', root: 's1', box: { left: 140, top: 120, width: 200, height: 100 },
+      scope: 'dia>svg', parent: 'dia>svg', user: { x: 10, y: 5, width: 50, height: 25 },
+    }]);
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe('dia>svg'); // the draw stays in the drawing
+    await p.evaluate(() => document.querySelector('#dia svg > g')!.setAttribute('transform', 'translate(10 5) scale(2)'));
+    await C(p, 'select', 'dia>svg>g>rect');
+    await C(p, 'setTool', 'ellipse');
+    const [m] = await draw(p, [140, 120], [340, 220]);
+    expect(m).toMatchObject({ tool: 'ellipse', parent: 'dia>svg>g', user: { x: 0, y: 0, width: 25, height: 12.5 } });
+    await p.close();
+  });
+
+  it('user-unit line endpoints in a scaled svg, keeping the drag\'s direction', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await C(p, 'enterDiagram', 'dia>svg');
+    await C(p, 'setTool', 'arrow');
+    // from (340, 220) up and left to (140, 120): the head is the release, so the box runs backwards
+    expect(await draw(p, [340, 220], [140, 120])).toEqual([{
+      type: 'place', tool: 'arrow', root: 's1', x1: 340, y1: 220, x2: 140, y2: 120,
+      scope: 'dia>svg', parent: 'dia>svg', user: { x: 60, y: 30, width: -50, height: -25 },
+    }]);
+    await p.close();
+  });
+});
