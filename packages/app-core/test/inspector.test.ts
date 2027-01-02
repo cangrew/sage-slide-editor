@@ -179,6 +179,39 @@ describe('canvas messages', () => {
     expect(canvasMessageNeedsReload(move)).toBe(false);
   });
 
+  it('parses a select with and without svg info, and drops an oversized or malformed svg block', () => {
+    const select = { type: 'select', id: 'dia>svg>g>rect', tag: 'rect', left: 0, top: 0, width: 160, height: 80, fontSize: 16, movable: false, editable: false, html: null, src: null, scope: 'dia>svg' };
+    const svg = {
+      kind: 'rect', attrs: { x: '0', y: '0', width: '40', height: '20', fill: '#c33' },
+      paint: { fill: '#cc3333', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
+      truncated: false, axisAligned: true, textEditable: false, connector: null,
+    };
+    const base = canvasObject({ id: 'dia>svg>g>rect', tag: 'rect', width: 160, height: 80, movable: false });
+    expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: base });
+    expect(parseCanvasMessage({ ...select, svg })).toStrictEqual({ type: 'select', object: { ...base, svg } });
+    expect(parseCanvasMessage({ ...select, svg: null })).toStrictEqual({ type: 'select', object: base });
+    const manyAttrs = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`data-a${i}`, 'x']));
+    for (const bad of [
+      { ...svg, attrs: manyAttrs },
+      { ...svg, attrs: { d: 'M 0 0 '.repeat(1000) } },
+      { ...svg, attrs: { ['x'.repeat(65)]: '1' } },
+      { ...svg, kind: 'k'.repeat(33) },
+      { ...svg, paint: { ...svg.paint, fill: 'f'.repeat(257) } },
+      { ...svg, axisAligned: 'yes' },
+      { ...svg, truncated: 'no' },
+      { ...svg, paint: { ...svg.paint, strokeWidth: true } },
+      { ...svg, attrs: Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`a${i}`, 'x'])) },
+      { ...svg, attrs: ['x'] },
+      'rect',
+    ]) {
+      expect(parseCanvasMessage({ ...select, svg: bad })).toStrictEqual({ type: 'select', object: base });
+    }
+    const percent = { ...svg, paint: { ...svg.paint, strokeWidth: '10%' } };
+    expect(parseCanvasMessage({ ...select, svg: percent })).toStrictEqual({ type: 'select', object: { ...base, svg: percent } });
+    const full = parseCanvasMessage({ ...select, svg: { ...svg, attrs: Object.fromEntries(Object.entries(manyAttrs).slice(0, 32)) } });
+    expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
+  });
+
   it('parses the format-bar messages', () => {
     const select = {
       type: 'select', id: 't', tag: 'h1', left: 0, top: 0, width: 900, height: 120, fontSize: 104, movable: false, editable: true, html: 'Hi', src: null,
