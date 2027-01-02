@@ -1,11 +1,13 @@
 // canvas.js drawing scope (C1b) on the DIAGRAM page: a scaled drawing with a g wrapper, shapes,
 // text and a Bezier path, a wire layer, an outermost svg and a CSS-rotated box.
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
 import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
-useCanvasHarness();
+// The synthetic pages are enough here, so the ISSTA talk is not compiled.
+useCanvasHarness({ build: false });
 
 describe('the DIAGRAM page', () => {
   it('loads, and the drawing scope is off unless enable() asks for it', async () => {
@@ -17,6 +19,13 @@ describe('the DIAGRAM page', () => {
     expect(await hit(p, 470, 150)).toBe('dia');
     expect(await hit(p, 180, 140)).toBe('dia'); // inside the rect
     expect(await hit(p, 382, 235)).toBe('dia'); // on the Bezier path
+    // the rect and the path really are under those points, and the wire layer takes no hits
+    const under = async (x: number, y: number) => { const c = await at(p, x, y); return p.evaluate(([x, y]) => document.elementsFromPoint(x, y).map((e) => e.localName), [c.x, c.y] as const); };
+    expect(await under(180, 140)).toContain('rect');
+    expect(await under(382, 235)).toContain('path');
+    expect(await under(550, 500)).not.toContain('path');
+    expect(await hit(p, 550, 500)).toBeNull();
+    expect(fs.existsSync(path.join(tmp, 'build'))).toBe(false);
     expect(await hit(p, 1250, 200)).toBe('bare');
     expect(await hit(p, 800, 800)).toBe('rot');
     expect(await p.evaluate(() => getComputedStyle(document.getElementById('rot')!).transform)).not.toBe('none');
@@ -107,6 +116,24 @@ describe('the drawing scope (C1.3a)', () => {
     await p.close();
   });
 
+  it('a drawing that stops showing is left when the film is rechecked, with or without a part selected', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const hideAndRecheck = (shown: string) => p.evaluate((d) => {
+      document.getElementById('dia')!.style.display = d;
+      (window as any).SageCanvas.revalidate();
+    }, shown);
+    await dbl(p, 180, 140);
+    await hideAndRecheck('none');
+    expect(await lastSelect(p)).toEqual({ type: 'select', id: null, scope: null });
+    await hideAndRecheck('');
+    await dbl(p, 180, 140);
+    await click(p, 300, 270); // nothing painted, inside the drawing
+    await hideAndRecheck('none');
+    expect(await lastSelect(p)).toEqual({ type: 'select', id: null, scope: null });
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe(null);
+    await p.close();
+  });
+
   it('hover outside the scope predicts the click, and adopt renames the scope', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await dbl(p, 180, 140);
@@ -132,6 +159,41 @@ describe('the drawing scope (C1.3a)', () => {
     expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('bare'))).toBe(true);
     await click(p, 1185, 160);
     expect(sel(await lastSelect(p))).toMatchObject({ id: 'dot', scope: null });
+    await p.close();
+  });
+
+  it('leaveDiagram with a part selected selects the drawing\'s object, and revalidate keeps it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    expect(await p.evaluate(() => (window as any).SageCanvas.leaveDiagram())).toBe('dia>svg');
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'dia', scope: null });
+    await p.evaluate(() => (window as any).SageCanvas.revalidate());
+    expect((await msgs(p)).some((m) => String(m.id).startsWith('dia>'))).toBe(false);
+    await p.close();
+  });
+
+  it('refuses a drawing that does not show', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { (document.querySelector('#dia svg') as SVGElement).style.opacity = '0'; });
+    expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('dia>svg'))).toBe(false);
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe(null);
+    await p.close();
+  });
+
+  it('a selection outside the drawing leaves the scope, and adopt on an ancestor rekeys it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await dbl(p, 180, 140);
+    await p.evaluate(() => (window as any).SageCanvas.select('rot'));
+    expect(sel(await lastSelect(p))).toMatchObject({ id: 'rot', scope: null });
+    const key = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, div = document.getElementById('dia')!;
+      div.removeAttribute('id');
+      div.style.background = '#eee'; // a painting wrapper, offered by address
+      C.enterDiagram(C.keyOf(div.querySelector('svg')));
+      C.adopt(C.keyOf(div), 'd1');
+      return C.scope;
+    });
+    expect(key).toBe('d1>svg');
     await p.close();
   });
 });
