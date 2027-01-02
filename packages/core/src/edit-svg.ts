@@ -177,7 +177,7 @@ function svgMarkup(scene: SourceFile, tag: string, attrs: InsertSvgArgs['attrs']
   if (SHAPES.has(tag)) return `<${tag}${list}/>`;
   if (text !== undefined && (typeof text !== 'string' || text.length > MAX_VALUE)) throw new EditError('bad-value', `text: expected a string of at most ${MAX_VALUE} characters`);
   const eol = scene.text.includes('\r\n') ? '\r\n' : '\n';
-  const body = (text ?? '').replace(/\r\n?/g, eol).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const body = (text ?? '').replace(/\r\n|\r|\n/g, eol).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return `<${tag}${list}>${body}</${tag}>`;
 }
 
