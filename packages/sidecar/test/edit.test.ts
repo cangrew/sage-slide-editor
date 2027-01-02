@@ -4,11 +4,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyInverse, sha256 } from '../src/edit.ts';
+import { loadTalk, sceneElements } from '@sage/core';
+import { applyInverse, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
-import { eventually, quiet, tempTalk } from './helpers.ts';
+import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
 
 const SOURCES = (root: string) => {
   const out: Record<string, string> = {};
@@ -128,5 +129,19 @@ describe('talk.edit on a temp copy', () => {
     expect(() => applyInverse(t.root, null, { patches: [{ file: '../x.html', range: [0, 0], newText: 'x' }], digests: { '../x.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'build/index.html', range: [0, 0], newText: 'x' }], digests: { 'build/index.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'talk.json', range: [0, 0], newText: 'x' }], digests: {} })).toThrow(/no digest/);
+  });
+});
+
+describe('takenIds', () => {
+  it('collects the ids of every scene file of issta26', () => {
+    const talk = loadTalk(FIXTURE);
+    const taken = takenIds(talk);
+    const scenes = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene].filter((f) => f !== undefined && f !== null);
+    expect(scenes.length).toBeGreaterThan(1);
+    for (const f of scenes) {
+      const ids = sceneElements(f.text).flatMap((e) => (e.id ? [e.id] : []));
+      expect(ids.length, f.path).toBeGreaterThan(0);
+      for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
+    }
   });
 });

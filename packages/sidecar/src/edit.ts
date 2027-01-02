@@ -41,6 +41,13 @@ function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   return files;
 }
 
+/** Every element id across the talk's scene files, so a new id never collides with one in another scene. */
+export function takenIds(talk: LoadedTalk): Set<string> {
+  const taken = new Set<string>();
+  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
+  return taken;
+}
+
 /** The scene file that holds #id. */
 function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
   const files = sceneFiles(talk);
@@ -96,9 +103,7 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
-  const taken = new Set<string>();
-  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
-  const r = assignId(scene, p.args.id, taken);
+  const r = assignId(scene, p.args.id, takenIds(talk));
   let op: Edit;
   switch (p.op) {
     case 'setText':
