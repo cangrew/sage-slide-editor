@@ -197,7 +197,8 @@ describe('setAttr', () => {
   });
   it('refuses unsafe style and paint CSS and data script URLs', () => {
     for (const [n, v] of [['style', 'background:url(https://evil.example/x)'], ['style', 'color:\\72ed'], ['data', 'javascript:x'],
-      ['fill', '\\75rl(https://evil.example/#a)'], ['stroke', 'u\\rl(https://e/#a)'], ['mask', 'image-set("https://e/x.png")']] as const) {
+      ['fill', '\\75rl(https://evil.example/#a)'], ['stroke', 'u\\rl(https://e/#a)'], ['mask', 'image-set("https://e/x.png")'],
+      ['style', 'background:url("assets/a/*"),url(https://evil.example/x),url("*/")']] as const) {
       expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, v), `${n}=${v}`).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
     }
     expect(setAttr(file('<rect id="a"/>'), 'a', 'fill', 'url(#g)').patches).toHaveLength(1);

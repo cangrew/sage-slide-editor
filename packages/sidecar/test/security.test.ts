@@ -121,7 +121,8 @@ describe('security: the build surface over RPC', () => {
     it.each([['onclick', 'x()'], ['ONLOAD', 'x()'], ['srcdoc', '<script>x()</script>'], ['href', ' JaVaScript:alert(1)'], ['src', 'data:text/html,<script>x()</script>'],
       ['data', 'javascript:alert(1)'], ['DATA', 'data:text/html,<script>x()</script>'], ['style', 'background:url(https://evil.example/x)'],
       ['style', 'background:url(javascript:alert(1))'], ['fill', 'url(https://evil.example/#a)'],
-      ['fill', '\\75rl(https://evil.example/#a)'], ['mask', 'image-set("https://evil.example/x.png")']])(
+      ['fill', '\\75rl(https://evil.example/#a)'], ['mask', 'image-set("https://evil.example/x.png")'],
+      ['style', 'background:url("assets/a/*"),url(https://evil.example/x),url("*/")']])(
       'refuses %s', async (name, value) => { await refused('talk.edit', { op: 'setAttr', args: { id: 'c1-eye', name, value } }, ErrorCode.EditFailed, 'unsafe-attr'); });
     it.each([['src', 'https://evil.example/x.png'], ['filter', 'url(https://evil.example/f.svg#f)'], ['marker-end', 'url(https://evil.example/m.svg#m)']])(
       'accepts a remote load through %s (open gap)', async (name, value) => {

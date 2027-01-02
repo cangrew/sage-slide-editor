@@ -141,6 +141,12 @@ describe('checkFragment refuses unsafe markup', () => {
     expect(checkFragment('<svg><rect mask="image-set(&quot;https://e/x.png&quot;)"></rect></svg>', 'element')).toMatchObject({ code: 'unsafe-html' });
   });
 
+  it('refuses a CSS comment marker, which a quoted url can use to hide a remote url()', () => {
+    const style = 'background:url(&quot;assets/a/*&quot;),url(https://evil.example/x),url(&quot;*/&quot;)';
+    expect(checkFragment(`<div style="${style}"></div>`, 'element')).toEqual({ code: 'unsafe-html', detail: 'style with a CSS comment on <div>' });
+    expect(checkFragment(`<svg xmlns="http://www.w3.org/2000/svg"><rect style="${style}"/></svg>`, 'svg-file')).toMatchObject({ code: 'unsafe-html' });
+  });
+
   it('accepts url() targets that are fragments or assets', () => {
     const ok = '<svg><rect fill="url(#g1)" clip-path="url( \'#c\' )"></rect></svg><div style="background:url(assets/bg.png)"></div>';
     expect(checkFragment(ok, 'element')).toEqual({ ok: true });
