@@ -182,9 +182,20 @@ describe('timelineFor', () => {
     expect(after(jsCue({ method: 'set', start: 3, end: 3, targets: [] }))).toStrictEqual([0, 3, 4, false, false]);
   });
 
-  it('drops a preset step with dur 0, which preset expansion rejects', () => {
+  it("keeps a preset step with dur 0, which core plays for the preset's own dur", () => {
     const s = spine({}, { x: [{ sel: '#p', preset: 'glow', t: 0, dur: 0 }, { sel: '#q', effect: 'in', start: 'after', t: 0 }] });
+    expect(bars(s, cuesOf(), false)).toStrictEqual([[0, 0, 1, false, false], [1, 1, 2, false, false]]);
+  });
+
+  it('drops a preset step whose params is not an object, as lowerPresetStep does', () => {
+    const s = spine({}, { x: [{ sel: '#p', preset: 'glow', t: 0, params: 5 }, { sel: '#q', effect: 'in', start: 'after', t: 0 }] });
     expect(bars(s, cuesOf(), false)).toStrictEqual([[1, 0, 1, false, false]]);
+  });
+
+  it('ignores a step-level stagger on a preset step, as core does', () => {
+    const s = spine({}, { x: [{ sel: '.i', preset: 'glow', t: 0, stagger: 0.5 }, { sel: '#q', effect: 'in', start: 'after', t: 0 }] });
+    const cues = cuesOf({ ...buildCue(0, 0, 1), sel: '.i', targets: ['#a', '#b', '#c', '#d', '#e'] });
+    expect(bars(s, cues, false)).toStrictEqual([[0, 0, 1, false, false], [1, 1, 2, false, false]]);
   });
 
   it("keeps a bar exactly when core's checkBuildStep accepts the step", () => {

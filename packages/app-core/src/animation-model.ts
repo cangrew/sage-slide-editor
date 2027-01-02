@@ -143,10 +143,10 @@ type Span = { start: number; end: number };
 const recordedSpan = (cue: Cue | null | undefined): Span | null =>
   cue && cue.start != null && cue.end != null ? { start: cue.start, end: cue.end } : null;
 
-/** Whether the step's effect reads key (show and hide read none); a preset step counts as reading it. */
+/** Whether the step's effect reads key (show and hide read none); a preset step reads only dur. */
 function reads(fields: Record<string, unknown>, key: string): boolean {
   const { effect } = fields;
-  if (typeof effect !== 'string' || !Object.hasOwn(EFFECT_KEYS, effect)) return true;
+  if (typeof effect !== 'string' || !Object.hasOwn(EFFECT_KEYS, effect)) return key === 'dur';
   return (EFFECT_KEYS[effect as keyof typeof EFFECT_KEYS] as readonly string[]).includes(key);
 }
 
@@ -154,7 +154,9 @@ function reads(fields: Record<string, unknown>, key: string): boolean {
 function approxDur(fields: Record<string, unknown>, targets: number): number {
   const { effect, dur, stagger } = fields;
   const fallback = typeof effect === 'string' && Object.hasOwn(EFFECT_DURS, effect) ? EFFECT_DURS[effect as keyof typeof EFFECT_DURS] : DEFAULT_DUR;
-  const base = reads(fields, 'dur') && typeof dur === 'number' ? dur : fallback;
+  // Preset expansion replaces a dur of 0 with the preset's own dur, which is not known here.
+  const isDur = typeof dur === 'number' && (dur > 0 || effect !== undefined);
+  const base = reads(fields, 'dur') && isDur ? dur : fallback;
   const spread = reads(fields, 'stagger') && typeof stagger === 'number' ? stagger * Math.max(targets - 1, 0) : 0;
   return base + spread;
 }
@@ -173,7 +175,11 @@ function jsBar(row: JsRow): TimelineBar | null {
   return span && { row, ...span, exact: true, locked: true, lock: row.lock };
 }
 
-/** Core's recorder notes the end of a set or tween always, of any other call only when it matched elements. */
+/**
+ * Core's recorder notes the end of a set or tween always, of any other call only when it matched elements.
+ * Known approximation: a row groups every call of one source site and its end is the latest call end, so a
+ * loop iteration that matched nothing can still push jsEnd past core's (the cue carries only the aggregate).
+ */
 const movesJsEnd = ({ row }: TimelineBar): boolean =>
   row.origin === 'js' && (row.cue.targets.length > 0 || /(^|\.)(set|tween)$/.test(row.method));
 
@@ -206,7 +212,7 @@ function passesStepCheck(step: Record<string, unknown>): boolean {
 /** Core's recorder drops a step lowerStep rejects, so it neither plays nor anchors the next step. */
 const isPlayable = (row: BuildRow): boolean =>
   !row.invalid && !row.unknownPreset && row.sel !== null && isRecord(row.step) && passesStepCheck(row.step)
-  && !(row.preset !== undefined && row.step.dur === 0);
+  && (row.preset === undefined || row.step.params === undefined || isRecord(row.step.params));
 
 /**
  * Build bars in builds-array order, each anchored to the bar before it (the first after at jsEnd).
@@ -233,8 +239,8 @@ function buildBars(rows: readonly BuildRow[], cues: readonly Cue[] | undefined, 
  * The bars of one beat: exact from talk.cues when cues are given (build cues and JS rows), else
  * approximated from the step anchors with each effect's dur. JS rows are always locked, and one that
  * did not run has no bar, nor does an unrecorded build step core would drop (any checkBuildStep error, unknown preset,
- * no sel or a preset dur of 0). A selector that is not valid CSS is not checked here, so such a step still gets a bar,
- * and a preset step without a dur approximates to 1 s. Bars are in start order; end is the latest bar end.
+ * no sel or preset params that are not an object). A selector that is not valid CSS is not checked here, so such a step still gets a bar,
+ * and a preset step without a dur (or with dur 0) approximates to 1 s. Bars are in start order; end is the latest bar end.
  */
 export function timelineFor(beat: string, rows: readonly AnimationRow[], cues?: CuesResult): Timeline {
   const own = rows.filter((r) => r.beat === beat);
