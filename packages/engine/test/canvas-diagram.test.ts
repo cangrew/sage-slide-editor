@@ -762,6 +762,29 @@ describe('converting a free arrow by dropping an end (C5.17a)', () => {
     await p.close();
   });
 
+  it('a release over a target under the arrow\'s own box posts convert', async () => {
+    const p = await opened();
+    await p.evaluate(() => { const c = document.getElementById('bugchip')!; c.style.cssText = 'position:absolute;left:450px;top:420px;width:100px;height:160px;background:#222'; c.after(document.getElementById('arr')!); });
+    await dropEnd(p, 'to', 500, 500);
+    expect(await msgs(p)).toEqual([expect.objectContaining({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip' })]);
+    await dropEnd(p, 'to', 500, 492);
+    expect(await msgs(p)).toEqual([expect.objectContaining({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip' })]);
+    await p.close();
+  });
+
+  it('a release on the arrow\'s own container still posts arrow', async () => {
+    const p = await opened();
+    await p.evaluate(() => {
+      const card = document.createElement('div'), arr = document.getElementById('arr')!;
+      card.id = 'card'; card.style.cssText = 'position:absolute;left:100px;top:300px;width:1200px;height:700px;background:#eee';
+      document.getElementById('s1')!.append(card); card.append(arr);
+      arr.style.left = '88px'; arr.style.top = '188px';
+    });
+    await dropEnd(p, 'to', 900, 900);
+    expect(await msgs(p)).toEqual([expect.objectContaining({ type: 'arrow', id: 'arr' })]);
+    await p.close();
+  });
+
   it('without opts.diagram only arrow is posted', async () => {
     const p = await opened(false);
     await dropEnd(p, 'to', 885, 545);

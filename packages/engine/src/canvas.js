@@ -781,12 +781,12 @@
      * The objects under a stage point, outermost first (a card, then its title), for the
      * topmost element there that draws something. Text is a leaf: the chain ends at the first
      * editable text. Empty when nothing selectable is there. Inside a drawing scope the chain
-     * holds only the drawing's parts: it is cut at the scope.
+     * holds only the drawing's parts: it is cut at the scope. Elements inside skip are looked beneath.
      */
-    chainAt(x, y) {
+    chainAt(x, y, skip = null) {
       const g = this.geom(), scope = this.scopeEl(), top = scope || this.stage;
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
-        if (!top.contains(e) || e === top) continue;
+        if (!top.contains(e) || e === top || skip?.contains(e)) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
         if (!this.visible(e) || !this.paints(e)) continue;
         const out = [];
@@ -1276,9 +1276,13 @@
       this.drag = null;
       this.post({ type: 'refused', id: this.keyOf(d.el), reason: 'connector-attached' });
     },
-    /** What an end dropped at stage point p attaches to: the innermost object with a usable id there and its anchor, or null. */
+    /**
+     * What an end dropped at stage point p attaches to: the innermost object with a usable id there
+     * and its anchor, or null. It looks beneath path (a free arrow is a stage object) and never picks
+     * path's own containers.
+     */
     endTarget(path, p) {
-      const el = this.chainAt(p.x, p.y).findLast((n) => n !== path && WIRE_ID.test(n.id));
+      const el = this.chainAt(p.x, p.y, path).findLast((n) => !n.contains(path) && WIRE_ID.test(n.id));
       return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
     },
     /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
