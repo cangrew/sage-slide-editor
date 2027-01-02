@@ -163,21 +163,35 @@
       return { U, rel, pts };
     });
   };
-  /** Rewrites an H or V segment as an L to (x, y), given relative when it is. */
-  const pdToL = (p, texts, i, x, y) => {
+  /** Rewrites an H or V segment as an L to (x, y), given relative when it is. An implicit
+   *  repeat after a converted one continues its L run; a kept repeat gets its letter back. */
+  const pdToL = (p, texts, conv, i, x, y) => {
     const sg = p.segs[i], ti = sg.nums[0], old = p.tokens[ti].text, L = sg.cmd === sg.cmd.toUpperCase() ? 'L' : 'l';
-    const more = p.segs[i + 1]?.letter === -1 && p.segs[i + 1].cmd === sg.cmd, next = p.tokens[ti + 1];
+    const rep = (j) => p.segs[j]?.letter === -1 && p.segs[j].cmd === sg.cmd;
+    const more = rep(i + 1) && !conv.has(i + 1), joins = rep(i + 1) && conv.has(i + 1), cont = rep(i) && conv.has(i - 1);
+    const prev = cont && p.tokens[ti - 1]?.t === 'num' ? texts[ti - 1].split(' ').pop() : null, next = p.tokens[ti + 1];
     if (sg.letter >= 0) texts[sg.letter] = L;
-    texts[ti] = (sg.letter >= 0 ? '' : L) + pdNum(x, old) + ' ' + pdNum(y, old, null, !more && next?.t === 'num' ? next.text : null) + (more ? ' ' + sg.cmd : '');
+    texts[ti] = (sg.letter >= 0 || cont ? '' : L) + pdNum(x, old, prev) + ' '
+      + pdNum(y, old, null, !more && !joins && next?.t === 'num' ? next.text : null) + (more ? ' ' + sg.cmd : '');
+  };
+  /** The indices of the H and V segments whose vertex g moves off their axis. */
+  const pdOffAxis = (g) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return new Set(g.flatMap(({ U, pts }, i) => {
+      const end = U === 'Z' ? start : pts[pts.length - 1];
+      const off = (U === 'H' && Math.abs(end.y - cur.y) > PD_EPS) || (U === 'V' && Math.abs(end.x - cur.x) > PD_EPS);
+      cur = end, start = U === 'M' ? end : start;
+      return off ? [i] : [];
+    }));
   };
   /** The text of p with geometry g, rewriting only the numbers whose values change. */
   const pdWrite = (p, g) => {
-    const texts = p.tokens.map((t) => t.text);
+    const texts = p.tokens.map((t) => t.text), conv = pdOffAxis(g);
     let cur = { x: 0, y: 0 }, start = cur;
     p.segs.forEach((sg, i) => {
       const { U, rel, pts } = g[i], end = U === 'Z' ? start : pts[pts.length - 1];
       const d = (q) => (rel ? [q.x - cur.x, q.y - cur.y] : [q.x, q.y]);
-      if ((U === 'H' && Math.abs(end.y - cur.y) > PD_EPS) || (U === 'V' && Math.abs(end.x - cur.x) > PD_EPS)) pdToL(p, texts, i, ...d(end));
+      if (conv.has(i)) pdToL(p, texts, conv, i, ...d(end));
       else {
         const want = U === 'H' ? [d(end)[0]] : U === 'V' ? [d(end)[1]]
           : U === 'A' ? [...sg.nums.slice(0, 5).map((ti) => p.tokens[ti].v), ...d(end)] : pts.flatMap(d);

@@ -64,6 +64,21 @@ describe('SageCanvas.pathd', () => {
     expect(P.setNode('M 0 0 H 10 20', 2, 20, 4)).toBe('M 0 0 H 10 L20 4');
     expect(P.setNode('M 0 0 V 10', 1, 0, 12)).toBe('M 0 0 V 12');
   });
+  it('keeps implicit H and V repeats readable when they turn into an L run', () => {
+    const cases: [string, number, number, number, string, number[][]][] = [
+      ['M0 0 H10 20 30', 2, 20, 5, 'M0 0 H10 L20 5 30 0', [[0, 0], [10, 0], [20, 5], [30, 0]]],
+      ['M0 0 H10 20 30', 1, 10, 5, 'M0 0 L10 5 20 0 H 30', [[0, 0], [10, 5], [20, 0], [30, 0]]],
+      ['M0 0H10-5', 1, 10, 5, 'M0 0L10 5-5 0', [[0, 0], [10, 5], [-5, 0]]],
+      ['M0,0 H10,20', 1, 10, 5, 'M0,0 L10 5,20 0', [[0, 0], [10, 5], [20, 0]]],
+      ['M0 0H.5.7', 1, 0.5, 3, 'M0 0L.5 3 .7 0', [[0, 0], [0.5, 3], [0.7, 0]]],
+      ['M0 0 v10 20', 1, 5, 10, 'M0 0 l5 10 -5 20', [[0, 0], [5, 10], [0, 30]]],
+      ['M0 0 h10 20 30', 2, 20, 5, 'M0 0 h10 l10 5 40 -5', [[0, 0], [10, 0], [20, 5], [60, 0]]],
+    ];
+    for (const [d, n, x, y, out, pts] of cases) {
+      expect(P.setNode(d, n, x, y)).toBe(out);
+      expect(P.nodes(out).map((v: any) => [v.x, v.y])).toEqual(pts);
+    }
+  });
   it('keeps an arc\'s radii and flags when its endpoint moves', () => {
     const d = 'M 3400 620 A 40 40 0 1 1 3440 660 L 3440 700', out = P.setNode(d, 1, 3450, 665);
     expect(out).toBe('M 3400 620 A 40 40 0 1 1 3450 665 L 3440 700');
