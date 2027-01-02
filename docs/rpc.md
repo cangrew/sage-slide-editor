@@ -188,6 +188,7 @@ interface EditResult {
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `setSvgAttrs` | `{id, attrs: {[name]: number \| string \| null}, scene?}`: allowlisted attributes of one SVG part (geometry, `d`, `points`, `transform`, paint, dash, cap, join, opacity, font, text anchor, connector `data-*`, `data-made`), each value checked against its grammar (else EditFailed `bad-attr` or `bad-value`; a non-SVG element is `not-svg`). `attrs` must not be empty. A `var()` token for `fill` or `stroke` goes to inline style; any other value is written as the attribute and drops the inline declaration that would beat it. `null` removes both. One edit, so one undo |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |
@@ -197,6 +198,7 @@ interface EditResult {
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
+| `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
   `#id`. `scene` names it explicitly. An id that only exists in generated DOM is EditFailed
@@ -226,8 +228,29 @@ interface EditResult {
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
+| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, `bad-style`, `bad-attr`, `bad-value`, `not-svg`, `overlap`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
+
+### Batch
+
+`batch` applies its `ops` in order, each against the talk as the earlier steps left it (in
+memory: nothing is written until every step succeeds), across scene files, `talk.json` and
+motion files. It returns one inverse over every touched file, so one undo takes the whole batch
+back; `title` is the undo menu's name for it and must not be empty or whitespace only
+(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too, and
+all three count blank by JS `String.prototype.trim`). The params checker reports a bad step at
+`params.args.ops[i]`. A step that fails is EditFailed with its message prefixed `step i` (from
+1) and the step's own `data.code`; these are refused with codes:
+
+- `batch-nested`: a step is itself a batch (also InvalidParams at the checker)
+- `batch-op`: a `stretchBeat` step
+- `batch-address`: a step whose element `id` is an element address (give it an id first);
+  steps without an element id, or whose id is not an address, pass
+- `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
+  schema and the Swift decoder refuse it too)
+
+The runtime-text guard records the talk once per batch, and again only after a step changed a
+motion file.
 
 Fixtures: `talk.edit.request.<op>[-variant].json` (one per op), `talk.edit.response[.variant].json`,
 `talk.revert.{request,response}.json`, `talk.built.notification.edit.json`,
@@ -482,6 +505,29 @@ interface FontInfo { id: string /* Fontsource id */; family: string; category: s
 |---|---|---|
 | -32030 | ThemeInvalid | The theme does not validate. `data.problems`: `field.path: message` |
 | -32031 | FontFailed | A font is not in the catalog (or not embeddable), lacks the weight/style/subset, could not be downloaded, or is not woff2. `data.code`: `unknown-font`, `variant`, `network`, `not-woff2` |
+
+## Build
+
+Direct building: reading one element of the open talk and adding image bytes to its
+`assets/` (`talk.compose` joins later). Its own section of `protocol.ts` (`BuildMethods`,
+`buildParamCheckers`, `buildResultCheckers`), not in `METHOD_NAMES`; fixtures in
+`tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
+`data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.element` | `{id}` (no `#`) | `{scene, root, html, ids: string[], made: 'app'\|'claude'\|null, builds: {beat, index, step}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+
+- **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
+  `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
+  `made` is its `data-made` value (null for hand-written markup); `builds` are the talk.json
+  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names the
+  element or a descendant.
+- **assets.add.** The app reads the file the person chose and sends its bytes; the params have
+  no path, so the sidecar never reads a path taken from RPC. `name` is used for the slug only
+  and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
+  natural size in CSS pixels; the same bytes again return `existed: true` and write nothing.
 
 ## Setup (Phase 6)
 
