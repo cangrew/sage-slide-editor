@@ -25,6 +25,7 @@ export function ObjectInspector() {
   return (
     <div className="insp-stack">
       <div className="insp-object">
+        {o.name && <span className="insp-object-name" title={o.name}>{o.name}</span>}
         <span className="insp-object-id" title={o.id}>{describeCanvasObject(o.id)}</span>
         <span className="insp-tag">{o.tag}</span>
       </div>

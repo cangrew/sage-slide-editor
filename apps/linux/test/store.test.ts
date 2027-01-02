@@ -111,6 +111,13 @@ describe('layers commands', () => {
     expect(commandSchema.safeParse(cmd).success).toBe(false);
   });
 
+  it('layers.rename carries an id and a name, and no attribute name', () => {
+    const r = commandSchema.safeParse({ type: 'layers.rename', id: 'fifty-n', name: 'Fifty', attr: 'onclick' });
+    expect(r.success && r.data).toStrictEqual({ type: 'layers.rename', id: 'fifty-n', name: 'Fifty' });
+    expect(commandSchema.safeParse({ type: 'layers.rename', id: 'fifty-n' }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'layers.rename', id: 'fifty-n', name: 'x'.repeat(1001) }).success).toBe(false);
+  });
+
   it.each(['a', 'x'.repeat(128), 'x'.repeat(129), '_a-1', '1a', 'g1>div.t'])(
     'follows the build protocol element id rule for %s',
     (id) => {

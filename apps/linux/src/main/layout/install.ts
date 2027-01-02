@@ -1,5 +1,6 @@
 // Layout tools: wires the feature into the app. The align, distribute and match size handlers
 // arrive with D3.2b; the menu is layout/menu.ts. The Layers panel's controller is wired here.
+import { renameOp } from '@sage/app-core/edit-protocol';
 import type { App } from '../app.ts';
 import { LayersController } from './layers-controller.ts';
 
@@ -19,5 +20,6 @@ export function installLayout(app: App): void {
   app.talk.addHooks({ rebuilt: (b) => { if (!b.holds) void layers.refresh(); } });
   app.commands
     .on('layers.refresh', () => layers.refresh())
-    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false));
+    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false))
+    .on('layers.rename', async (m) => { await app.editing.apply(renameOp(m.id, m.name)); });
 }
