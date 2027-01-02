@@ -1,0 +1,70 @@
+// groupElements: wraps sibling members in an x-group div, rebases their left and top, and
+// the inverse restores the source byte for byte.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { groupElements } from '../src/edit.ts';
+import { sceneElements } from '../src/html.ts';
+import { applyPatches } from '../src/patch.ts';
+
+const DFB = path.join(import.meta.dirname, '../../../fixtures/issta26/scenes/dfb.html');
+const file = (text: string) => ({ path: 'scenes/s.html', text });
+
+function groupAndCheck(text: string, opts: Parameters<typeof groupElements>[1]) {
+  const e = groupElements(file(text), opts, new Set());
+  const out = applyPatches(text, e.patches);
+  expect(applyPatches(out, e.inverse)).toBe(text);
+  const els = sceneElements(out);
+  const at = (id: string) => els.findIndex((x) => x.id === id);
+  return { out, els, at, wrapper: els[at(opts.id)]! };
+}
+
+describe('groupElements', () => {
+  it('groups #need1 and #need2 in dfb.html and round trips', () => {
+    const text = fs.readFileSync(DFB, 'utf8');
+    const { els, at, wrapper } = groupAndCheck(text, {
+      ids: ['need2', 'need1'], id: 'needs', box: { left: 420, top: 300, width: 920, height: 260 },
+      children: { need1: { left: 0, top: 0 }, need2: { left: 760, top: 0 } },
+    });
+    expect(wrapper.attrs.get('class')).toBe('x-group');
+    expect(wrapper.attrs.get('data-made')).toBe('app');
+    expect(wrapper.attrs.get('style')).toBe('position:absolute;left:420px;top:300px;width:920px;height:260px');
+    expect(wrapper.parent).toBe(at('c4'));
+    const kids = els.filter((x) => x.parent === at('needs')).map((x) => x.id);
+    expect(kids).toEqual(['need1', 'need2']);
+    expect(els[at('need1')]!.attrs.get('style')).toBe('left:0px;top:0px');
+    expect(els[at('need2')]!.attrs.get('style')).toBe('left:760px;top:0px');
+    expect(els[at('need1')]!.attrs.has('data-a')).toBe(true);
+  });
+
+  it('leaves a node between members below the wrapper', () => {
+    const text = '<div id="s">\n  <p id="a" style="left:10px;top:10px">a</p>\n  <p id="mid">m</p>\n  <p id="b" style="left:50px;top:10px">b</p>\n</div>\n';
+    const { els, at } = groupAndCheck(text, {
+      ids: ['a', 'b'], id: 'g', box: { left: 10, top: 10, width: 60, height: 20 },
+      children: { a: { left: 0, top: 0 }, b: { left: 40, top: 0 } },
+    });
+    const top = els.filter((x) => x.parent === at('s')).map((x) => x.id);
+    expect(top).toEqual(['mid', 'g']);
+    expect(els[at('mid')]!.parent).toBe(at('s'));
+  });
+
+  it('adds a style attribute to a member that has none', () => {
+    const text = '<div id="s"><p id="a">a</p><p id="b" style="top:4px;color:red">b</p></div>';
+    const { els, at } = groupAndCheck(text, {
+      ids: ['a', 'b'], id: 'g', box: { left: 0, top: 0, width: 10, height: 10 },
+      children: { a: { left: 1, top: 2 }, b: { left: 3, top: 0.5 } },
+    });
+    expect(els[at('a')]!.attrs.get('style')).toBe('left:1px;top:2px');
+    expect(els[at('b')]!.attrs.get('style')).toBe('top:0.5px;color:red;left:3px');
+    expect(els[at('a')]!.parent).toBe(at('g'));
+  });
+
+  it('writes data-made="claude" when made is claude', () => {
+    const text = '<div id="s"><p id="a">a</p><p id="b">b</p></div>';
+    const { wrapper } = groupAndCheck(text, {
+      ids: ['a', 'b'], id: 'g', box: { left: 0, top: 0, width: 10, height: 10 },
+      children: { a: { left: 0, top: 0 }, b: { left: 0, top: 5 } }, made: 'claude',
+    });
+    expect(wrapper.attrs.get('data-made')).toBe('claude');
+  });
+});
