@@ -2,7 +2,8 @@
 // GUI's own, through the same sidecar checks and core edits, so Claude's bytes match the app's.
 // The table is deny by default: presets go through talk_preset_save, beat timing and structure
 // through the beat tools, and anything else not listed here is refused before any write. A batch
-// (F5.10) runs listed ops as one Claude edit, under caps checked before any write.
+// (F5.10) runs listed ops as one Claude edit, under caps checked before any write. Group and SVG
+// part ops (F5.12) take the GUI's sidecar path too, so the motion guard refuses the same cases.
 import { checkFragment, sceneElements } from '@sage/core';
 import { z } from 'zod';
 import { editParamCheckers, RpcError, type EditParams, type LeafOpName } from '../protocol.ts';
@@ -13,10 +14,11 @@ import { text, type TalkTool, type ToolContext, type ToolResult } from './tools.
 export const CLAUDE_EDIT_OPS: ReadonlySet<LeafOpName> = new Set<LeafOpName>([
   'setText', 'setStyle', 'setAttr', 'deleteElement', 'reorderElement', 'insertElement', 'pasteElement',
   'setArrow', 'setHold', 'setBuilds', 'setCue', 'deleteCue', 'insertCue',
+  'groupElements', 'ungroupElement', 'setSvgAttrs', 'insertSvgElement', 'deleteSvgParts',
 ]);
 
-/** Ops that write a new element, whose data-made is always Claude's. */
-const MADE_OPS: ReadonlySet<string> = new Set(['insertElement', 'pasteElement']);
+/** Ops that write a new element, whose made arg is always Claude's. */
+const MADE_OPS: ReadonlySet<string> = new Set(['insertElement', 'pasteElement', 'groupElements']);
 const BEAT_OPS: ReadonlySet<string> = new Set(['insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter']);
 
 /** Why `op` is not in the table, pointing at the tool that does it when there is one. */
@@ -45,9 +47,25 @@ function textProblem(html: string): string | null {
   return isBalanced ? null : 'the html is not balanced: every element closes inside it, with no stray end tag (unsafe-html)';
 }
 
+// SVG tags and attributes that run script or embed HTML; core's allowlist refuses them too.
+const SVG_TAGS_REFUSED: ReadonlySet<string> = new Set(['script', 'foreignobject']);
+const isHandlerOrLink = (name: string) => /^on/i.test(name) || /(^|:)href$/i.test(name);
+const isScriptUrl = (v: unknown) => typeof v === 'string' && /^\s*javascript:/i.test(v);
+
+/** Why an SVG part write is refused: script or foreignObject, on* or href attributes, javascript: values. */
+function svgProblem(op: string, args: Record<string, unknown>): string | null {
+  if (op === 'insertSvgElement' && SVG_TAGS_REFUSED.has(String(args.tag).toLowerCase())) return `<${String(args.tag)}> is never inserted (bad-tag)`;
+  const attrs = Object.entries(record(args.attrs) ?? {});
+  const bad = attrs.find(([n, v]) => isHandlerOrLink(n) || isScriptUrl(v));
+  if (bad) return `${bad[0]} is not written on an SVG part (unsafe-attr)`;
+  const isMade = op === 'setSvgAttrs' && attrs.some(([n]) => n.toLowerCase() === 'data-made');
+  return isMade ? 'data-made is set only when Claude inserts a part (unsafe-attr)' : null;
+}
+
 /** Why Claude's args for `op` are refused before the sidecar sees them, or null. */
 function claudeProblem(op: string, args: Record<string, unknown>): string | null {
   if (op === 'setText' && typeof args.html === 'string') return textProblem(args.html);
+  if (op === 'setSvgAttrs' || op === 'insertSvgElement') return svgProblem(op, args);
   const isMade = op === 'setAttr' && typeof args.name === 'string' && args.name.toLowerCase() === 'data-made';
   return isMade ? 'data-made is set only by insertElement and pasteElement (unsafe-attr)' : null;
 }
@@ -76,19 +94,26 @@ function batchHead(title: string, steps: readonly EditParams[]): { head: string;
   return { head: `Applied batch "${shown}".` };
 }
 
-/** Batch caps: every step costs a compute, and setText and the cue ops each record the talk. */
+/** Batch caps: every step costs a compute; setText, the cue ops and the group ops (D4.5's guard) each record the talk. */
 export const MAX_CLAUDE_BATCH = 50;
 export const MAX_CLAUDE_RECORDING_OPS = 20;
-const RECORDING_OPS: ReadonlySet<string> = new Set(['setText', 'setCue', 'deleteCue', 'insertCue']);
+const RECORDING_OPS: ReadonlySet<string> = new Set(['setText', 'setCue', 'deleteCue', 'insertCue', 'groupElements', 'ungroupElement']);
 
 const record = (v: unknown): Record<string, unknown> | null =>
   (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 
+/** The args with made forced to Claude's: the made arg, or an inserted SVG part's data-made. */
+function claudeMade(op: string, given: Record<string, unknown>): Record<string, unknown> {
+  if (MADE_OPS.has(op)) return { ...given, made: 'claude' };
+  // A malformed attrs passes through unchanged, so the protocol checker refuses it.
+  if (op !== 'insertSvgElement' || (given.attrs !== undefined && !record(given.attrs))) return given;
+  return { ...given, attrs: { ...record(given.attrs), 'data-made': 'claude' } };
+}
+
 /** One leaf op made ready for the sidecar (made forced to Claude's), or why Claude may not send it. */
 function prepareLeaf(op: string, raw: unknown): { params: EditParams } | { error: string } {
   if (!(CLAUDE_EDIT_OPS as ReadonlySet<string>).has(op)) return { error: refusal(op) };
-  const given = record(raw) ?? {};
-  const args = MADE_OPS.has(op) ? { ...given, made: 'claude' } : given;
+  const args = claudeMade(op, record(raw) ?? {});
   const refused = claudeProblem(op, args);
   return refused ? { error: `talk_edit refused ${op}: ${refused}` } : { params: { op, args } as EditParams };
 }
@@ -103,7 +128,7 @@ function prepareBatch(raw: unknown): { params: EditParams } | { error: string } 
   }
   const recording = ops.filter((o) => RECORDING_OPS.has(String(record(o)?.op))).length;
   if (recording > MAX_CLAUDE_RECORDING_OPS) {
-    return { error: `A batch holds at most ${MAX_CLAUDE_RECORDING_OPS} setText and cue ops (each records the talk), not ${recording}. Split it.` };
+    return { error: `A batch holds at most ${MAX_CLAUDE_RECORDING_OPS} setText, cue and group ops (each records the talk), not ${recording}. Split it.` };
   }
   const steps: EditParams[] = [];
   for (const [i, o] of ops.entries()) {
@@ -142,9 +167,11 @@ export function editTools(ctx: ToolContext): TalkTool[] {
         'insertElement {kind: text | box | ellipse | image | arrow, root, id, box: {x, y, w, h} (arrow: arrow: {from, to, head?, width?} instead), text?, src?, alt?},',
         'pasteElement {id, root, html, dx, dy}, setArrow {id, from: {x, y}, to: {x, y}, head?: end | both | none, width?: 1 to 24},',
         'setHold {ref, hold}, setBuilds {ref, builds: [{sel, t?, effect | preset, ...}] | null},',
-        'setCue {ref, key: {method, sel, nth, text}, set: {t?, dur?, method?, opts?}}, deleteCue {ref, key}, insertCue {ref, cue: {method, sel, t, dur?, opts?}}.',
-        'ref is a beat as chapter.beat; root is a .scene element id; cue keys come from talk_element. Elements you insert or paste are marked made by Claude.',
-        `batch {title, ops: [{op, args}, ...]} applies up to ${MAX_CLAUDE_BATCH} of these ops (at most ${MAX_CLAUDE_RECORDING_OPS} setText and cue ops) as one undo step; a refused step refuses the whole batch.`,
+        'setCue {ref, key: {method, sel, nth, text}, set: {t?, dur?, method?, opts?}}, deleteCue {ref, key}, insertCue {ref, cue: {method, sel, t, dur?, opts?}},',
+        'groupElements {ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}}, ungroupElement {id, children: {[id]: {left, top}}},',
+        'setSvgAttrs {id, attrs: {[name]: number | string | null}}, insertSvgElement {parent, tag, attrs?, text?, index?}, deleteSvgParts {keys} (ids or addresses, one scene).',
+        'ref is a beat as chapter.beat; root is a .scene element id; cue keys come from talk_element. Elements, groups and SVG parts you insert, paste or group are marked made by Claude.',
+        `batch {title, ops: [{op, args}, ...]} applies up to ${MAX_CLAUDE_BATCH} of these ops (at most ${MAX_CLAUDE_RECORDING_OPS} setText, cue and group ops) as one undo step; a refused step refuses the whole batch.`,
         'Presets go through talk_preset_save; beats and notes through talk_insert_beat and talk_set_notes.',
       ].join(' '),
       shape: {

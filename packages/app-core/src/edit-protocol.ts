@@ -27,12 +27,14 @@ export type ChapterProps = W.EditOps['setChapter']['props'];
 export type AttrValue = W.EditOps['setAttr']['value'];
 /** reorderElement's target: a direction, or the sibling index to take. */
 export type StackTo = W.StackTo;
+/** setSvgAttrs' value: a number, a string, or removal (null). */
+export type SvgAttrValue = W.EditOps['setSvgAttrs']['attrs'][string];
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'batch',
+  'setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'insertSvgElement', 'deleteSvgParts', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'groupElements', 'ungroupElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -40,6 +42,10 @@ export const MAX_BATCH_OPS = 200;
 /** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
 export const MAX_PASTE_HTML = 256 * 1024;
 const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
+
+/** The most keys one deleteSvgParts takes: core's MAX_DELETE_KEYS (rpc-fixtures.test ties the two). */
+export const MAX_DELETE_KEYS = 200;
+
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
@@ -74,6 +80,11 @@ const cueOpts = optsOf(z.union([z.number(), str, z.boolean(), z.null()]));
 export const CUE_METHODS: readonly string[] = ['anim', 'in', 'out', 'show', 'hide', 'tween', 'count', 'type', 'words', 'draw'];
 /** insertCue's option values: literals only, so no null (there is no key to remove). */
 const newCueOpts = optsOf(z.union([z.number(), str, z.boolean()]));
+// zod's record drops a "__proto__" key silently, so refuse prototype keys before it, as the
+// sidecar checker does (a member whose id is one of them cannot be grouped or ungrouped).
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const noProtoKeys = (v: unknown) => typeof v !== 'object' || v === null || !PROTO_KEYS.some((k) => Object.hasOwn(v, k));
+const childMap = z.unknown().refine(noProtoKeys, 'prototype key').pipe(z.record(str, z.object({ left: z.number(), top: z.number() })));
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
@@ -92,6 +103,12 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setArrow', z.object({
     id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
   })),
+  op('setSvgAttrs', z.object({ id: str, attrs: z.record(str, z.union([z.number(), str, z.null()])).refine((a) => Object.keys(a).length > 0, 'attrs is empty'), scene: opt(str) })),
+  op('insertSvgElement', z.object({
+    parent: str, tag: str, attrs: opt(z.record(str, z.union([z.number(), str, z.null()]))), text: opt(str),
+    index: opt(z.number().int()), scene: opt(str),
+  })),
+  op('deleteSvgParts', z.object({ keys: z.array(str).min(1).max(MAX_DELETE_KEYS), scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -135,6 +152,13 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
   }).refine((a) => (a.kind === 'arrow' ? a.arrow !== undefined && a.box === undefined : a.box !== undefined && a.arrow === undefined),
     'an arrow takes arrow {from, to} and no box; every other kind a box and no arrow')),
+  op('groupElements', z.object({
+    ids: z.array(str).min(1), id: str,
+    box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
+    children: childMap,
+    made: opt(z.enum(['app', 'claude'])), scene: opt(str),
+  })),
+  op('ungroupElement', z.object({ id: str, children: childMap, scene: opt(str) })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -206,16 +230,27 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement) edits or creates, an id or an address; pasteElement's new id. */
+/** The element an element op (setText, setStyle, setAttr, setSvgAttrs, setArrow, deleteElement, reorderElement, insertElement) edits or creates, an id or an address; pasteElement's new id. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' || e.op === 'insertElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setSvgAttrs' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'pasteElement' || e.op === 'insertElement' ? e.args.id : undefined;
+}
+
+const SVG_RESIZE = ['width', 'height', 'r', 'rx', 'ry'];
+const SVG_MOVE = ['x', 'y', 'cx', 'cy', 'x1', 'y1', 'x2', 'y2', 'transform'];
+
+/** The undo menu's name for an SVG attribute change. It looks only at key names (Swift: svgAttrsTitle), so a
+ *  merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape. */
+export function svgAttrsTitle(attrs: Readonly<Record<string, SvgAttrValue>>): string {
+  if (SVG_RESIZE.some((k) => k in attrs)) return 'Resize';
+  if (SVG_MOVE.some((k) => k in attrs)) return 'Move';
+  return 'Edit Shape';
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setSvgAttrs: 'Edit Shape', insertSvgElement: 'Insert Shape', deleteSvgParts: 'Delete Shapes', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
   setPreset: 'Animation Preset', stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
-  deleteCue: 'Delete Animation', insertCue: 'Add Animation', pasteElement: 'Paste', insertElement: 'Insert',
+  deleteCue: 'Delete Animation', insertCue: 'Add Animation', pasteElement: 'Paste', insertElement: 'Insert', groupElements: 'Group', ungroupElement: 'Ungroup',
 };
 
 /** A setCue that changes only t or dur (at least one of them). */
@@ -230,6 +265,7 @@ export function editOpTitle(e: EditOp): string {
   if (e.op === 'setAttr') return e.args.name === 'src' ? 'Replace Image' : 'Set Attribute';
   if (e.op === 'batch') return e.args.title;
   if (e.op === 'setCue' && isRetime(e.args.set)) return 'Retime Animation';
+  if (e.op === 'setSvgAttrs') return svgAttrsTitle(e.args.attrs);
   return TITLES[e.op];
 }
 

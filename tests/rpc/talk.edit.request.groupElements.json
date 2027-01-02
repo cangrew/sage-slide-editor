@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": 60,
+  "method": "talk.edit",
+  "params": {
+    "op": "groupElements",
+    "args": {
+      "ids": ["need1", "need2"],
+      "id": "needs",
+      "box": { "left": 120, "top": 300, "width": 800, "height": 240 },
+      "children": {
+        "need1": { "left": 0, "top": 0 },
+        "need2": { "left": 0, "top": 140 }
+      },
+      "made": "app"
+    }
+  }
+}
