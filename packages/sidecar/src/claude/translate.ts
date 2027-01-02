@@ -6,6 +6,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ClaudeErrorKind, ClaudeNotificationName, ClaudeNotifications, ClaudeResultParams, ClaudeToolParams, ClaudeUsage,
 } from '../protocol.ts';
+import { isElementId } from '../protocol.ts';
 import { absFrom, relInside, truncate } from './paths.ts';
 import { APP_TOOL_PREFIX, WRITE_TOOLS } from './policy.ts';
 
@@ -64,7 +65,11 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
       return { summary: [`${s(input.id)} "${truncate(s(input.label), 40)}"`, where].filter(Boolean).join(' ') };
     }
     case 'talk_set_notes': return { summary: s(input.beat) };
-    case 'talk_element': return { summary: `#${truncate(s(input.id).trim().replace(/^#/, ''), 40)}` };
+    case 'talk_element':
+    case 'talk_delete_element': {
+      const key = s(input.id).trim().replace(/^#/, '');
+      return { summary: isElementId(key) ? `#${truncate(key, 40)}` : truncate(key, 40) };
+    }
     case 'talk_insert_element': return { summary: `${s(input.kind)} at beat ${s(input.beat)}` };
     case 'talk_theme_create': {
       const t = (input.theme ?? {}) as Record<string, unknown>;
@@ -85,7 +90,9 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
  * canvas to follow). Keep it in step with app-core's EDITING_TOOLS and the Mac app's
  * ClaudeChat.editingTools: test/claude-tool-lists.test.ts.
  */
-export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_insert_element']);
+export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_insert_element', 'talk_delete_element']);
+/** An element key as a row or report prints it: an id as a selector, an address bare. */
+export const elementLabel = (key: string) => (isElementId(key) ? `#${key}` : key);
 const BEAT_REF = '([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)';
 const SPINE_HEAD = new RegExp(`^(?:Inserted beat|Set the notes of) ${BEAT_REF}`);
 /** The element tools' head ends with 'at beat <chapter.beat>' and an optional full stop (editReport). */

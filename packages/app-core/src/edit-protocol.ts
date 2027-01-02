@@ -25,11 +25,13 @@ export type BeatProps = W.EditOps['setBeat']['props'];
 export type ChapterProps = W.EditOps['setChapter']['props'];
 /** setAttr's value: a string, a bare attribute (true), or removal (null). */
 export type AttrValue = W.EditOps['setAttr']['value'];
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = W.StackTo;
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
   'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
 ];
 
@@ -42,6 +44,7 @@ const styleValue = z.union([z.number(), z.string()]);
 const arrowPoint = z.object({ x: z.number(), y: z.number() });
 const arrowHead = z.enum(['end', 'both', 'none']);
 const arrowWidth = z.number().min(1).max(24);
+const stackTo = z.union([z.enum(['front', 'back', 'forward', 'backward']), z.object({ index: z.number().int().min(0) })]) satisfies z.ZodType<StackTo>;
 
 export const styleArgsSchema = z.object({
   left: settable(styleValue), top: settable(styleValue), width: settable(styleValue), height: settable(styleValue),
@@ -60,6 +63,8 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setArrow', z.object({
     id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
   })),
+  op('deleteElement', z.object({ id: str, scene: opt(str) })),
+  op('reorderElement', z.object({ id: str, to: stackTo, scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -153,13 +158,13 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, setArrow, insertElement) edits or creates: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement) edits or creates: an id or an address. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'insertElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'insertElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
 };

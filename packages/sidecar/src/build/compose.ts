@@ -2,12 +2,13 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, defaultArrow, defaultBox, fitImage, insertElement, insertLifetimeOps, loadTalk, newElementId, sceneElements,
-  type LoadedTalk, type MadeBy, type PrimitiveBox, type SourceFile,
+  EditError, assignId, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
+  recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
-import { takenIds } from '../edit.ts';
+import { sceneFor, takenIds } from '../edit.ts';
 import {
-  ErrorCode, RpcError, isElementId, type ArrowPoint, type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type LeafEditOps, type LeafEditParams,
+  ErrorCode, RpcError, isElementId, type ArrowPoint, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeInsertIntent, type ComposeIntent,
+  type ComposeResult, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
 } from '../protocol.ts';
 
 /** made is written as data-made (default 'app'); rand, in [0, 1), picks where the id search starts. */
@@ -59,7 +60,7 @@ function geometry(i: ComposeInsertIntent): Pick<InsertArgs, 'box' | 'arrow'> {
 }
 
 /** A fresh id under root, refused with bad-id when it is longer than the wire carries. */
-function freshId(talk: LoadedTalk, root: string, kind: ComposeIntent['kind'], rand?: () => number): string {
+function freshId(talk: LoadedTalk, root: string, kind: ComposeInsertIntent['kind'], rand?: () => number): string {
   const id = placed(() => newElementId(root, kind, takenIds(talk), rand));
   if (!isElementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
   return id;
@@ -76,17 +77,100 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
-/** An intent as exact EditParams (insert) or a fresh id (id). Throws EditError for a refused intent. */
-export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult {
+/** The elements inside el (itself included), which a delete takes with it. */
+function subtree(scene: SourceFile, el: SceneElement): SceneElement[] {
+  const { startOffset: s, endOffset: e } = el.loc;
+  return sceneElements(scene.text).filter((x) => x.loc.startOffset >= s && x.loc.endOffset <= e);
+}
+const idsOf = (els: readonly SceneElement[]) => els.flatMap((x) => (x.id ? [x.id] : []));
+
+/** The scene file that holds #id, refused as EditError like every other compose refusal. */
+function sceneOf(talk: LoadedTalk, id: string): SourceFile {
+  try { return sceneFor(talk, id); } catch (e) {
+    const code = e instanceof RpcError ? (e.data as { code?: unknown } | undefined)?.code : undefined;
+    throw typeof code === 'string' ? new EditError(code, (e as Error).message) : e;
+  }
+}
+
+/** The JS sites whose recorded calls animate one of the recording keys or an element with one of the ids. */
+function jsRefs(talk: LoadedTalk, keys: readonly string[], ids: ReadonlySet<string>): JsRef[] {
+  const hit = (k: string) => keys.some((key) => k === key || k.startsWith(`${key}/`)) || ids.has(/^#([^/]+)/.exec(k)?.[1] ?? '');
+  return talkCues(talk, recordTalk(talk)).filter((r) => r.origin === 'js' && r.targets.some(hit))
+    .map((r) => ({ beat: r.beat, file: r.file!, range: r.range!, method: r.method, sel: r.sel }));
+}
+
+/** The beats setBuilds can reach (the first of a repeated chapter or beat id), with their chapter. */
+function spineBeats(talk: LoadedTalk): { chapter: string; ref: string; builds: readonly { sel: string }[] }[] {
+  const { chapters, public: pub } = talk.spine!;
+  const all = [...chapters, ...(pub ? [{ ...pub, id: pub.id ?? 'public' }] : [])];
+  const first = <T>(xs: T[], id: (x: T) => string) => xs.filter((x, i) => xs.findIndex((y) => id(y) === id(x)) === i);
+  return first(all, (c) => c.id).flatMap((c) => first(c.beats, (b) => b.id).map((b) => ({ chapter: c.id, ref: `${c.id}.${b.id}`, builds: b.builds ?? [] })));
+}
+
+/**
+ * The build steps a plain address delete leaves behind: those targeting an id inside the subtree
+ * (in any beat), and those in the scene's own beats whose selector names a class in the subtree.
+ */
+function addressStepRefs(talk: LoadedTalk, scene: SourceFile, els: readonly SceneElement[]): StepRef[] {
+  const byId = new Set(findSteps(talk.raw, idsOf(els)).map((f) => `${f.ref}:${f.index}`));
+  const classes = [...new Set(els.flatMap((e) => (e.attrs.get('class') ?? '').split(/\s+/)).filter((c) => /^[A-Za-z_][\w-]*$/.test(c)))];
+  const names = classes.length ? new RegExp(`\\.(?:${classes.join('|')})(?![\\w-])`) : null;
+  const inScene = new Set([...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].filter((c) => c.scene?.path === scene.path).map((c) => c.id));
+  return spineBeats(talk).flatMap(({ chapter, ref, builds }) => builds.flatMap((step, index) => (
+    byId.has(`${ref}:${index}`) || (inScene.has(chapter) && names?.test(step.sel)) ? [{ beat: ref, index, sel: step.sel }] : [])));
+}
+
+/** One id-less element by address: a plain deleteElement (a batch cannot hold an address). */
+function deleteAddress(talk: LoadedTalk, address: string): ComposeDeleteResult {
+  const parsed = parseAddress(address);
+  if (!parsed) throw new EditError('bad-address', `"${address}" is not an element address`);
+  const scene = sceneOf(talk, parsed.base);
+  const { el, key } = resolveAddress(scene, address);
+  const named = assignId(scene, address, takenIds(talk));
+  deleteElement(named.scene, named.id); // refuses here what talk.edit would (the scene root)
+  const els = subtree(scene, el);
+  const op = { op: 'deleteElement' as const, args: { id: address } };
+  return { op, jsRefs: jsRefs(talk, [key], new Set(idsOf(els))), stepRefs: addressStepRefs(talk, scene, els) };
+}
+
+/** Elements by id: one batch deleting each (an id inside another one's subtree goes with it) and removing their steps. */
+function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResult {
+  const trees = keys.map((id) => {
+    const scene = sceneOf(talk, id);
+    deleteElement(scene, id);
+    return { id, inside: idsOf(subtree(scene, sceneElements(scene.text).find((e) => e.id === id)!)) };
+  });
+  const roots = trees.filter((t) => !trees.some((o) => o !== t && o.inside.includes(t.id)));
+  const gone = new Set(roots.flatMap((t) => t.inside));
+  const ops = [
+    ...roots.map((t) => ({ op: 'deleteElement' as const, args: { id: t.id } })),
+    ...removeStepsOps(talk.raw, [...gone]) as LeafEditParams[],
+  ];
+  return { op: { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: jsRefs(talk, [], gone) };
+}
+
+function remove(talk: LoadedTalk, intent: ComposeDeleteIntent): ComposeDeleteResult {
+  const ids = [...new Set(intent.ids)];
+  if (!ids.length) throw new EditError('bad-intent', 'delete needs at least one id');
+  if (!ids.some(isAddress)) return deleteIds(talk, ids);
+  if (ids.length > 1) throw new EditError('compose-address-multi', 'an element address is deleted alone; give the elements ids to delete them together');
+  return deleteAddress(talk, ids[0]!);
+}
+
+/** An intent as exact EditParams (insert, delete) or a fresh id (id). Throws EditError for a refused intent. */
+export function compose(talk: LoadedTalk, intent: ComposeDeleteIntent, o?: ComposeOptions): ComposeDeleteResult;
+export function compose(talk: LoadedTalk, intent: Exclude<ComposeIntent, ComposeDeleteIntent>, o?: ComposeOptions): ComposeResult;
+export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
+  if (intent.intent === 'delete') return remove(talk, intent);
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
 /** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
-export function composeAt(root: string, intent: ComposeIntent): ComposeResult {
+export function composeAt(root: string, intent: ComposeIntent): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return compose(talk, intent); } catch (e) {
+  try { return intent.intent === 'delete' ? compose(talk, intent) : compose(talk, intent); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }

@@ -74,7 +74,7 @@ describe('compose insert', () => {
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'app' })).toEqual([]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'claude' })).toEqual(["params.made: expected 'app' (only in-process callers pass 'claude')"]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', from: { x: 0, y: 0 }, to: { x: 1, y: 1 } })).toEqual(['params: only an arrow takes from, to and head']);
-    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert or id']);
+    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id or delete']);
   });
 
   it('refuses an image intent talk.edit would refuse', () => {
@@ -100,5 +100,97 @@ describe('compose id', () => {
     const root = 'a'.repeat(128);
     expect(buildParamCheckers['talk.compose']({ intent: 'id', root, kind: 'ellipse' })).toEqual([]);
     expect(() => compose(talk, { intent: 'id', root, kind: 'ellipse' })).toThrow(expect.objectContaining({ code: 'bad-id' }));
+  });
+});
+
+describe('compose delete', () => {
+  const tools = () => read('scenes/tools.html');
+  const eyeStep = { sel: '#c5-eye', preset: 'fade', t: 0 };
+
+  it('deleting #c5-eye removes its steps, reports its JS refs and reverts identically', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [eyeStep] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['c5-eye'] });
+    expect(r.op).toEqual({ op: 'batch', args: { title: 'Delete', ops: [
+      { op: 'deleteElement', args: { id: 'c5-eye' } }, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: null } },
+    ] } });
+    expect(r.jsRefs.map((j) => [j.beat, j.file, j.method])).toEqual([['tools.rr', 'beats/tools.js', 'in'], ['results.rq1', 'beats/results.js', 'out']]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(tools()).not.toContain('id="c5-eye"');
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
+  it('removes the steps of an id\'d descendant too', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#m-rr', preset: 'fade', t: 0 }] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tc-rr'] });
+    expect((r.op.args as { ops: EditParams[] }).ops).toEqual([
+      { op: 'deleteElement', args: { id: 'tc-rr' } }, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: null } },
+    ]);
+    const files = ['talk.json', 'scenes/tools.html'], original = files.map(read);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(read('talk.json')).not.toContain('#m-rr');
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
+  });
+
+  it('two ids give one batch', () => {
+    const r = compose(talk, { intent: 'delete', ids: ['c5-eye', 'tin'] });
+    expect(r.op.op).toBe('batch');
+    expect((r.op.args as { ops: EditParams[] }).ops).toEqual([
+      { op: 'deleteElement', args: { id: 'c5-eye' } }, { op: 'deleteElement', args: { id: 'tin' } },
+    ]);
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(tools()).not.toMatch(/id="(c5-eye|tin)"/);
+  });
+
+  it('one address gives a plain deleteElement, which applies to an id-less element and reverts identically', () => {
+    const r = compose(talk, { intent: 'delete', ids: ['tin>div.issue'] });
+    expect(r.op).toEqual({ op: 'deleteElement', args: { id: 'tin>div.issue' } });
+    expect(r.stepRefs).toEqual([]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const original = tools();
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    expect(tools()).not.toContain('class="issue"');
+    applyInverse(t.root, null, applied.inverse);
+    expect(tools()).toBe(original);
+  });
+
+  it('reports the class-selector steps of an address', () => {
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#tin .issue', preset: 'fade', t: 0 }, eyeStep] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tin>div.issue'] });
+    expect(r.stepRefs).toEqual([{ beat: 'tools.d4c', index: 0, sel: '#tin .issue' }]);
+  });
+
+  it('reports the steps of an address\'s id\'d descendants and descendant classes, in its own scene only', () => {
+    fs.writeFileSync(path.join(t.root, 'scenes/tools.html'), tools().replace('<div class="it">', '<div class="it" id="qq">'));
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#qq', preset: 'fade', t: 0 }, { sel: '#tin .ilab', preset: 'fade', t: 0 }] } });
+    applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'line.title', builds: [{ sel: '.issue', preset: 'fade', t: 0 }] } });
+    const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['tin>div.issue', 'tin>div.issue'] });
+    expect(r.stepRefs).toEqual([{ beat: 'tools.d4c', index: 0, sel: '#qq' }, { beat: 'tools.d4c', index: 1, sel: '#tin .ilab' }]);
+  });
+
+  it('refuses an unknown id or a bad address with EditError', () => {
+    expect(() => compose(talk, { intent: 'delete', ids: ['zzz'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'no-element' }));
+    expect(() => compose(talk, { intent: 'delete', ids: ['tin>Div!'] })).toThrow(expect.objectContaining({ name: 'EditError', code: 'bad-address' }));
+  });
+
+  it('the result checker refuses what a delete never gives', () => {
+    const check = buildResultCheckers['talk.compose'];
+    expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'deleteElement', args: { id: 'a>div' } }] } }, jsRefs: [] })).not.toEqual([]);
+    expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'setText', args: { id: 'a', html: 'x' } }] } }, jsRefs: [] })).not.toEqual([]);
+    const ref = { beat: 'a.b', file: 'f.js', range: [5, 1], method: 'in', sel: null };
+    expect(check({ op: { op: 'deleteElement', args: { id: 'a>div' } }, jsRefs: [ref] })).toEqual(['result.jsRefs[0].range: expected [start, end]']);
+  });
+
+  it('refuses a set that mixes an address with other keys', () => {
+    for (const ids of [['tin>div.issue', 'c5-eye'], ['tin>div.issue', 'tin>h4']]) {
+      expect(() => compose(talk, { intent: 'delete', ids })).toThrow(expect.objectContaining({ code: 'compose-address-multi' }));
+    }
+    const check = buildParamCheckers['talk.compose'];
+    expect(check({ intent: 'delete', ids: ['c5-eye', 'tin>h4'] })).toEqual([]);
+    expect(check({ intent: 'delete', ids: [] })).toEqual(['params.ids: expected at least one element id or address']);
+    expect(check({ intent: 'delete', ids: ['#c5-eye'] })).toEqual(['params.ids[0]: expected an element id or address']);
   });
 });

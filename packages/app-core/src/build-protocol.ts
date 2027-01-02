@@ -14,6 +14,7 @@ export type AssetsAddParams = W.AssetsAddParams;
 export type AssetsAddResult = W.AssetsAddResult;
 export type ComposeParams = W.ComposeParams;
 export type ComposeResult = W.ComposeResult;
+export type ComposeDeleteResult = W.ComposeDeleteResult;
 
 export const Method = {
   element: 'talk.element',
@@ -56,6 +57,9 @@ const kind = z.enum(['text', 'box', 'ellipse', 'image', 'arrow']);
 const made = z.literal('app').exactOptional();
 /** The sidecar's element id rule: at most 128 chars. */
 const elementId = str.regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+/** An id-less element's address, as core parseAddress reads it. */
+const address = str.regex(/^[^>]+(?:>[a-z][a-z0-9-]*(?:\.[A-Za-z_][\w-]*)?(?::\d+)?)+$/);
+const index = z.number().int().nonnegative();
 /** Fields only some kinds take, as the sidecar checker rules them. */
 const ONLY: readonly [readonly string[], (k: string) => boolean, string][] = [
   [['from', 'to', 'head'], (k) => k === 'arrow', 'only an arrow takes from, to and head'],
@@ -72,17 +76,23 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
   z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({ intent: z.literal('delete'), ids: z.array(z.union([elementId, address])).min(1), made }),
 ]).superRefine((p, ctx) => {
   if (p.intent !== 'insert') return;
   for (const [keys, ok, message] of ONLY) if (!ok(p.kind) && keys.some((k) => k in p)) ctx.addIssue({ code: 'custom', message });
   if (p.kind === 'image' && p.src === undefined) ctx.addIssue({ code: 'custom', path: ['src'], message: 'an image needs a src' });
 }) satisfies z.ZodType<ComposeParams>;
 
+const composedBatch = z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) });
+const jsRef = z.object({ beat: str, file: str, range: z.tuple([index, index]).refine(([a, b]) => a <= b, 'expected [start, end]'), method: str, sel: str.nullable() });
+const stepRef = z.object({ beat: str, index, sel: str });
 /** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
-export const composeResultSchema = z.object({
-  op: z.object({ op: z.literal('batch'), args: z.object({ title: str, ops: z.array(leafEditOpSchema) }) }).exactOptional(),
-  ids: z.array(elementId),
-}) satisfies z.ZodType<ComposeResult>;
+export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }) satisfies z.ZodType<ComposeResult>;
+/** A delete's op (a batch, or one deleteElement on an address) and the references it leaves. */
+export const composeDeleteResultSchema = z.object({
+  op: z.union([composedBatch, z.object({ op: z.literal('deleteElement'), args: z.object({ id: str }) })]),
+  jsRefs: z.array(jsRef), stepRefs: z.array(stepRef).exactOptional(),
+}) satisfies z.ZodType<ComposeDeleteResult>;
 
 // Client calls.
 
@@ -98,7 +108,9 @@ export function addAsset(client: BuildClient, p: AssetsAddParams): Promise<Asset
   return client.call(Method.addAsset, assetsAddResultSchema, p);
 }
 
-/** Turns an insert or id intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. */
-export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult> {
-  return client.call(Method.compose, composeResultSchema, p);
+/** Turns an intent into EditParams (apply with talk.edit) or a fresh id; made is always 'app'. A delete answers with its op and refs. */
+export function compose(client: BuildClient, p: Extract<ComposeParams, { intent: 'delete' }>): Promise<ComposeDeleteResult>;
+export function compose(client: BuildClient, p: Exclude<ComposeParams, { intent: 'delete' }>): Promise<ComposeResult>;
+export function compose(client: BuildClient, p: ComposeParams): Promise<ComposeResult | ComposeDeleteResult> {
+  return p.intent === 'delete' ? client.call(Method.compose, composeDeleteResultSchema, p) : client.call(Method.compose, composeResultSchema, p);
 }

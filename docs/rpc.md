@@ -189,6 +189,8 @@ interface EditResult {
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
 | `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
+| `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
+| `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |
@@ -211,7 +213,7 @@ interface EditResult {
   (0-based) sibling with that tag and class: `g1>div.t`, `c4>p.sub:1`, `g1>div.mini>div.ico`.
   The edit gives the element a readable id unique across the talk's scenes (`g1-t`, then
   `g1-t-2`, ...) inserted right after its tag name, applies the op to it, and returns the id
-  as `assigned`; one patch, so one undo removes both. An address the source does not have
+  as `assigned` (`deleteElement` returns none: the element is gone); one patch, so one undo removes both. An address the source does not have
   (the film generated the element, or the source changed) is EditFailed `stale-path`; one
   whose element has an id is `stale-path` too (use the id). The runtime-text guard applies.
 - The edit is computed against the files as they are on disk. Every touched file is announced
@@ -516,7 +518,9 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
-`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`.
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `compose-address-multi`,
+and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, `duplicate-element`,
+`stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
@@ -524,6 +528,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
@@ -546,7 +551,14 @@ Direct building: reading one element of the open talk, adding image bytes to its
   else the kind's default size; a default box or arrow is centred on `at` (default: the stage
   centre). Only an arrow takes `from`, `to` (both or neither) and `head`; only an image `src`
   (required) and `alt`; only a text `text`. The id intent returns a
-  fresh id only. Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
+  fresh id only. A delete of ids gives one `batch[deleteElement..., setBuilds...]`: each element
+  (an id inside another one's subtree goes with it) and the steps that target it or a descendant.
+  One address (an id-less element, which a batch cannot hold) gives a plain `deleteElement` on the
+  address, and `stepRefs` lists the build steps it leaves: those targeting an id inside it, and in
+  its scene's beats those naming a class of it or of a descendant; they stay. Repeated keys count
+  once; an address with any other key is refused with `compose-address-multi`. `jsRefs` are the motion
+  file sites (`range` in `file`) whose recorded calls animate a deleted element; they stay too.
+  Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
   process with `'claude'`.
 
 ## Setup (Phase 6)

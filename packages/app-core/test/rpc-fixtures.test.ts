@@ -160,6 +160,14 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse({ op: 'insertElement', args: noBox })).toThrow();
   });
 
+  it('element ops decode, carry their titles and refuse an unknown direction', () => {
+    const reorder = editOpSchema.parse((fixtureJSON('talk.edit.request.reorderElement.json') as { params: unknown }).params);
+    expect(reorder).toStrictEqual({ op: 'reorderElement', args: { id: 'tc-rr', to: { index: 0 }, scene: 'scenes/tools.html' } });
+    expect(editOpTitle(reorder)).toBe('Arrange');
+    expect(editOpTitle({ op: 'deleteElement', args: { id: 'c5-eye' } })).toBe('Delete');
+    expect(() => editOpSchema.parse({ op: 'reorderElement', args: { id: 'a', to: 'top' } })).toThrow();
+  });
+
   it('parse error keeps a null id', () => {
     const message = decodeMessage(fixtureText('error.parse-error.json'));
     expect(message.id).toBeUndefined();
