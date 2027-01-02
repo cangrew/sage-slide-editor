@@ -197,3 +197,43 @@ describe('the drawing scope (C1.3a)', () => {
     await p.close();
   });
 });
+
+describe('the drawing insert context (C4.4)', () => {
+  const info = (p: Page) => p.evaluate(() => (window as any).SageCanvas.diagramInfo());
+
+  it('is null outside a drawing, and the entered drawing\'s centre is in its user units at any window size', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { width: 960, height: 540, diagram: true });
+    expect(await info(p)).toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.enterDiagram('dia>svg'))).toBe(true);
+    // a 100x50 viewBox drawn 400x200 stage px: the centre is (50, 25), a quarter unit per stage px
+    expect(await info(p)).toEqual({ scope: 'dia>svg', parent: 'dia>svg', centre: { x: 50, y: 25 }, scale: 0.25 });
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>text'));
+    expect((await info(p)).parent).toBe('dia>svg'); // a part's own parent holds the insert
+    await p.close();
+  });
+
+  it('a g becomes the parent, selected or holding the selected part, with the centre in its coordinates', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg > g')!.setAttribute('transform', 'translate(10 5) scale(2)'));
+    await p.evaluate(() => { const C = (window as any).SageCanvas; C.enterDiagram('dia>svg'); C.select('dia>svg>g'); });
+    expect(await info(p)).toEqual({ scope: 'dia>svg', parent: 'dia>svg>g', centre: { x: 20, y: 10 }, scale: 0.125 });
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>g>rect'));
+    expect((await info(p)).parent).toBe('dia>svg>g');
+    await p.close();
+  });
+
+  it('select with a scope re-enters the drawing after a reload, and a refused scope selects as before', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const m = await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>g>rect', { silent: true, scope: 'dia>svg' }));
+    expect(m).toMatchObject({ id: 'dia>svg>g>rect', scope: 'dia>svg' });
+    expect(await msgs(p)).toEqual([]);
+    expect((await info(p)).parent).toBe('dia>svg>g');
+    expect(await hit(p, 380, 140)).toBe('dia>svg>g');
+    // the inserted part got an id in the reloaded page: the scope still takes it
+    await p.evaluate(() => document.querySelector('#dia svg > g > rect')!.setAttribute('id', 'r9'));
+    expect(await p.evaluate(() => (window as any).SageCanvas.select('r9', { scope: 'dia>svg' }))).toMatchObject({ id: 'r9', scope: 'dia>svg' });
+    expect(await p.evaluate(() => (window as any).SageCanvas.select('rot', { scope: 'rot' }))).toMatchObject({ id: 'rot', scope: null });
+    expect(await p.evaluate(() => (window as any).SageCanvas.select(null, { scope: 'bare' }))).toEqual({ type: 'select', id: null, scope: 'bare' });
+    await p.close();
+  });
+});

@@ -511,9 +511,14 @@
     /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
     scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
 
-    /** Selects #id (null clears). `silent` restores a selection without telling the host. */
-    select(id, { silent = false } = {}) {
+    /**
+     * Selects #id (null clears). `silent` restores a selection without telling the host. `scope`
+     * (a drawing's key, or null) first leaves any drawing and enters that one: after a reload the
+     * host passes the scope it had, so the part is selected inside it again.
+     */
+    select(id, { silent = false, scope } = {}) {
       if (!this.on) return null;
+      if (scope !== undefined) { this.exitScope(); if (scope) this.enterDiagram(scope); }
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
@@ -530,6 +535,24 @@
     },
 
     selection() { return this.sel; },
+
+    /**
+     * Where a new part goes in the entered drawing, or null outside one: the parent (the g that
+     * is or holds the selected part, else the drawing), the drawing's visible centre in the
+     * parent's user units and the parent's user units per stage px (a default size).
+     */
+    diagramInfo() {
+      const s = this.on && this.scopeEl();
+      if (!s) return null;
+      const part = this.sel && this.el(this.sel), g = this.inScope(part) ? part.closest('g') : null;
+      const parent = g && s.contains(g) ? g : s;
+      const ctm = parent.getScreenCTM();
+      if (!ctm) return null;
+      const b = s.getBoundingClientRect();
+      const c = new DOMPoint(b.left + b.width / 2, b.top + b.height / 2).matrixTransform(ctm.inverse());
+      const scale = Math.round((this.geom().k / Math.hypot(ctm.a, ctm.b)) * 1e4) / 1e4;
+      return { scope: this.scope, parent: this.keyOf(parent), centre: { x: r2(c.x), y: r2(c.y) }, scale };
+    },
 
     /**
      * The host's edit gave an addressed element an id (talk.edit's `assigned`): the element
