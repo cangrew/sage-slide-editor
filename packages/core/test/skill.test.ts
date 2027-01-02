@@ -15,6 +15,7 @@ import { publishTalk } from '../src/publish.ts';
 import { validateTalk } from '../src/validate.ts';
 import { validateRendered } from '../src/talk-render.ts';
 import { BUILTIN_PRESETS, expandPreset, parsePreset } from '../src/presets/index.ts';
+import { isCssColour } from '../src/presets/expr.ts';
 import { REPO } from './helpers.ts';
 
 const SKILL = path.join(REPO, 'skill/academic-talk-film');
@@ -135,6 +136,21 @@ describe('skill v2 files', () => {
 
     it('no preset example animates transform', () => {
       for (const p of presets) for (const k of keyframes(p)) expect(Object.keys(k), String(p.id)).not.toContain('transform');
+    });
+
+    it('states the rules the expander enforces', () => {
+      const flat = doc.replace(/\s+/g, ' ');
+      const swing = presets.find((p) => p.id === 'swing-in')!;
+      const withDur = (dur: string) => expandPreset(parsePreset({ ...swing, calls: [{ ...(swing.calls as object[])[0], dur }] }).preset!).problems;
+      expect(withDur('dur * 0.5')).toEqual([]);
+      expect(withDur('{dur * 0.5}')).not.toEqual([]);
+      expect(flat).toContain('never `"{dur * 0.5}"`');
+      for (const p of presets) for (const name of Object.keys(p.params as object)) expect(name).toMatch(/^[a-z][a-z0-9]*$/);
+      expect(flat).toContain('lowercase letters and digits only');
+      expect([isCssColour('rgb(1 2 3)'), isCssColour('oklch(0.5 0.1 20)')]).toEqual([true, false]);
+      expect(flat).toContain('not `oklch` or `color-mix`');
+      expect(flat).toContain('never the `rotate` or `scale` property');
+      expect(flat).toContain('`talk_builds`');
     });
   });
 

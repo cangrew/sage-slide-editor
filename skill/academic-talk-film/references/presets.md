@@ -21,8 +21,8 @@ retime or restyle it in the Timing and Animation tabs. Keep hand-written `B.*` c
 
 Saves are **talk only**. Claude never writes to Kevin's library; only Kevin saves a preset to
 My library. A saved preset is part of the turn, so Revert on the turn review card removes it.
-In the gallery it shows under This talk as New from Claude. Then put it on an element with the
-builds tool, not by hand-editing `talk.json`.
+In the gallery it shows under This talk as New from Claude. Then put it on an element with
+`talk_builds` (add a step with `preset: "<id>"`), not by hand-editing `talk.json`.
 
 ## The document
 
@@ -56,7 +56,10 @@ builds tool, not by hand-editing `talk.json`.
 - `dur` is the default length in seconds (at most 60); a step's `dur` overrides it.
 - `params` (at most 16): `number` (`default`, optional `min`, `max`, `step`; values are clamped),
   `enum` (`values` maps a slug to an object of numbers, read as `direction.x`) and `color`
-  (a CSS colour). A bad step param falls back to its default with a warning.
+  (hex, `rgb()`, `hsl()`, a colour keyword or `var(--token)`; not `oklch` or `color-mix`). Name
+  params with lowercase letters and digits only (`distance`, `angle2`): a hyphenated name such as
+  `drop-px` reads as `drop - px` in an expression. A bad step param falls back to its default
+  with a warning.
 - `calls` (1 to 8): `fn` is `anim`, `draw` (a stroke, `draw` 0 to 1) or `type` (text, `type`
   0 to 1); `at`, `dur` and `stagger` are seconds or expressions; `ease` is `out`, `in`, `inOut`,
   `spring`, `linear` or a CSS easing; `sub` is a class suffix such as `" .w"` for per-word calls;
@@ -67,10 +70,11 @@ builds tool, not by hand-editing `talk.json`.
 
 ## Expressions
 
-A string value may hold `{expr}` slots: numbers, params, `enum.field`, `+ - * / %`, unary minus
-and parentheses, as in `"{direction.x * distance}px 0px"`. `dur` is always in scope. A whole
-time field may be a bare expression (`"dur"`, `"dur * 0.5"`). There are no functions, no
-strings and no other names; division by zero and non-finite results are errors.
+Keyframe and CSS strings may hold `{expr}` slots: numbers, params, `enum.field`, `+ - * / %`,
+unary minus and parentheses, as in `"{direction.x * distance}px 0px"`. `dur` is always in scope.
+The time fields `at`, `dur` and `stagger` take a number or a bare expression with no braces
+(`"dur * 0.5"`, never `"{dur * 0.5}"`). There are no functions, no strings and no other names;
+division by zero and non-finite results are errors.
 
 ## Whitelist
 
@@ -87,7 +91,9 @@ relative (`rel`) to the element's own inline values: opacity is multiplied by th
 opacity, rotate is added to the inline rotate, scale multiplies the inline scale. So Spin on a
 box rotated 30deg starts at 30deg, and Fade on a box at opacity 0.5 ends at 0.5. `translate` is
 absolute. Only hand-written JS in `beats/<chapter>.js` animates `transform`; a preset never
-does, so it never fights the element's position, rotation or size set in the inspector.
+does, so it never fights the element's position, rotation or size set in the inspector. In beats
+JS, animate `transform` for rotation or scale, never the `rotate` or `scale` property, which
+would replace the inspector's static value.
 
 ## Build steps and start modes
 
