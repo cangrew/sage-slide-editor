@@ -3,12 +3,13 @@
 // process (editor-controller.ts); the sheet keeps a local copy so typing never waits on a round trip.
 import { useEffect, useState } from 'react';
 import {
-  addCall, moveCall, removeCall, removeParam, setMeta, setParam, updateCall, type PresetDraft,
+  type Keyframe, addCall, moveCall, removeCall, removeParam, setMeta, setParam, updateCall, type PresetDraft,
 } from '@sage/app-core/preset-editor';
 import type { Preset } from '@sage/app-core/preset-protocol';
 import type { PresetEditorView } from '../../../shared/state/animations.ts';
 import { Note, Sheet } from '../publish/Sheet.tsx';
 import { numOrText } from './editor-model.ts';
+import { KeyframeTable } from './KeyframeTable.tsx';
 import { send } from '../store.ts';
 import './animations.css';
 
@@ -144,6 +145,7 @@ function Calls({ calls, edit }: { calls: readonly Call[]; edit: (e: Edit) => voi
             <button type="button" aria-label="Move up" disabled={i === 0} onClick={() => edit((d) => moveCall(d, i, i - 1))}>↑</button>
             <button type="button" aria-label="Move down" disabled={i === calls.length - 1} onClick={() => edit((d) => moveCall(d, i, i + 1))}>↓</button>
             <button type="button" aria-label="Remove call" disabled={calls.length === 1} onClick={() => edit((d) => removeCall(d, i))}>Remove</button>
+            <KeyframeTable call={i} kf={c.kf as Keyframe[]} edit={edit} />
           </li>
         ))}
       </ol>
