@@ -38,6 +38,17 @@ in another beat, so validate after every structural edit.
 **A hold before the motion ends is allowed, and only a warning.** Use it on purpose (a heat
 map still filling while Kevin talks) and say so in a comment; otherwise move the hold.
 
+**Inline opacity beats `.stage [data-a] { opacity: 0; }`.** An app-made element can carry an
+inline `opacity` (the inspector offers it only when a build brings the element in), and an
+inline style wins over talk.css, so without an entrance the element shows from t = 0 on every
+hold. Never remove the last entrance step of an app-made element: replace it, or delete the
+element. Keep the `data-a` and the entrance together.
+
+**A JS entrance on an app-made element locks its Timing.** Once `beats/*.js` brings an
+app-made element in (`B.in`, `B.show`, a lib helper), the app's Timing and Opacity controls go
+read-only for it and the person can only ask Claude. Animate app-made elements with build steps
+(`setBuilds`), and keep JS for the elements Claude wrote into scenes.
+
 **Element ids are unique across all scenes and layers** (`duplicate-element-id`). Prefix them
 by chapter (`c4-h`, `c4-s`).
 
