@@ -4,6 +4,7 @@
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
+import { ArrangeButtons } from '../layout/ArrangeButtons.tsx';
 import { MultiInspector } from '../layout/MultiInspector.tsx';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
@@ -40,6 +41,7 @@ export function ObjectInspector() {
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />
         </Row>
+        <ArrangeButtons count={o.movable ? 1 : 0} multi={false} />
         {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       <TextSection o={o} />

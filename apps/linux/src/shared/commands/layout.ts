@@ -2,11 +2,18 @@
 // This feature's commands (validated by the main process before they run); each acts on the
 // current editing selection, which main owns.
 import { z } from 'zod';
+import type { ArrangeCommand } from '@sage/app-core/arrange';
+import type { Command } from '../commands.ts';
 import { cmd } from './common.ts';
 
 // Wire values follow @sage/app-core's arrange vocabulary (center, size); menu labels may say Centre.
 export const ALIGN_EDGES = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const;
 export type AlignEdge = (typeof ALIGN_EDGES)[number];
+
+/** Each edge's name in the menu and the inspector. */
+export const ALIGN_EDGE_LABELS: Record<AlignEdge, string> = {
+  left: 'Left', center: 'Centre', right: 'Right', top: 'Top', middle: 'Middle', bottom: 'Bottom',
+};
 
 /** What an align lines up against: the selection's union box or the whole slide. */
 export const ALIGN_TARGETS = ['selection', 'slide'] as const;
@@ -23,3 +30,17 @@ export const layoutCommands = [
   cmd('layout.distribute', { axis: z.enum(DISTRIBUTE_AXES) }),
   cmd('layout.matchSize', { dimension: z.enum(MATCH_DIMENSIONS) }),
 ] as const;
+
+/** An arrange the menu and the inspector offer (a move is the inspector's X/Y fields). */
+export type LayoutCommand = Exclude<ArrangeCommand, { kind: 'move' }>;
+
+/** The fewest selected objects each command acts on. */
+export function minObjects(c: LayoutCommand): number {
+  if (c.kind === 'distribute') return 3;
+  return c.kind === 'align' && c.to === 'slide' ? 1 : 2;
+}
+
+/** The layout.* command that runs `c`. */
+export const layoutCommand = (c: LayoutCommand): Command =>
+  c.kind === 'align' ? { type: 'layout.align', edge: c.edge, to: c.to }
+    : c.kind === 'distribute' ? { type: 'layout.distribute', axis: c.axis } : { type: 'layout.matchSize', dimension: c.dimension };
