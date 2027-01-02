@@ -1,0 +1,76 @@
+[
+  {
+    "format": "sage-preset/1", "id": "path-line", "name": "Line", "category": "path",
+    "description": "Moves the element along a straight line. A step's return: true brings it back.",
+    "dur": 1,
+    "params": {
+      "dx": { "type": "number", "label": "Across (px)", "default": 200, "min": -2000, "max": 2000, "step": 10 },
+      "dy": { "type": "number", "label": "Down (px)", "default": 0, "min": -2000, "max": 2000, "step": 10 }
+    },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "inOut", "path": true, "kf": [{ "translate": "0px 0px" }, { "translate": "{dx}px {dy}px" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "path-arc", "name": "Arc", "category": "path",
+    "description": "Moves the element along an arc. A step's return: true brings it back.",
+    "dur": 1,
+    "params": {
+      "dx": { "type": "number", "label": "Across (px)", "default": 300, "min": -2000, "max": 2000, "step": 10 },
+      "height": { "type": "number", "label": "Height (px)", "default": 120, "min": -1000, "max": 1000, "step": 10 }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "inOut", "path": true,
+      "kf": [
+        { "offset": 0, "translate": "0px 0px" },
+        { "offset": 0.25, "translate": "{dx * 0.25}px {-height * 0.75}px" },
+        { "offset": 0.5, "translate": "{dx * 0.5}px {-height}px" },
+        { "offset": 0.75, "translate": "{dx * 0.75}px {-height * 0.75}px" },
+        { "offset": 1, "translate": "{dx}px 0px" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "path-loop", "name": "Loop", "category": "path",
+    "description": "Moves the element once around a circle and back to where it stood.",
+    "dur": 1.2,
+    "params": { "radius": { "type": "number", "label": "Radius (px)", "default": 80, "min": 0, "max": 1000, "step": 5 } },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "linear", "path": true,
+      "kf": [
+        { "offset": 0, "translate": "0px 0px" },
+        { "offset": 0.125, "translate": "{radius * 0.7071}px {radius * -0.2929}px" },
+        { "offset": 0.25, "translate": "{radius}px {-radius}px" },
+        { "offset": 0.375, "translate": "{radius * 0.7071}px {radius * -1.7071}px" },
+        { "offset": 0.5, "translate": "0px {radius * -2}px" },
+        { "offset": 0.625, "translate": "{radius * -0.7071}px {radius * -1.7071}px" },
+        { "offset": 0.75, "translate": "{-radius}px {-radius}px" },
+        { "offset": 0.875, "translate": "{radius * -0.7071}px {radius * -0.2929}px" },
+        { "offset": 1, "translate": "0px 0px" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "path-zigzag", "name": "Zigzag", "category": "path",
+    "description": "Moves the element in a zigzag. A step's return: true brings it back.",
+    "dur": 1,
+    "params": {
+      "dx": { "type": "number", "label": "Across (px)", "default": 300, "min": -2000, "max": 2000, "step": 10 },
+      "height": { "type": "number", "label": "Height (px)", "default": 60, "min": -1000, "max": 1000, "step": 5 }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "linear", "path": true,
+      "kf": [
+        { "offset": 0, "translate": "0px 0px" },
+        { "offset": 0.25, "translate": "{dx * 0.25}px {-height}px" },
+        { "offset": 0.5, "translate": "{dx * 0.5}px 0px" },
+        { "offset": 0.75, "translate": "{dx * 0.75}px {-height}px" },
+        { "offset": 1, "translate": "{dx}px 0px" }
+      ]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "path-custom", "name": "Custom Path", "category": "path",
+    "description": "Moves the element along the step's own points or d path, with return: true to come back. Stays put until a path is given.",
+    "dur": 1,
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "inOut", "path": true, "kf": [{ "translate": "0px 0px" }, { "translate": "0px 0px" }] }]
+  }
+]
