@@ -2,7 +2,7 @@
 // stage px and every delta goes back to the member's own CSS px through unit, as canvas.js does.
 
 import { MAX_BATCH_OPS, type EditOp } from './edit-protocol.ts';
-import { type CanvasItem, type CanvasRect, itemsEditOp } from './inspector-canvas.ts';
+import { type CanvasItem, canvasItemsValid, type CanvasRect, itemsEditOp } from './inspector-canvas.ts';
 
 /**
  * One member of the set, as the canvas reports it: left, top, width and height in its own CSS px
@@ -29,8 +29,10 @@ export function arrangeItem(o: Omit<ArrangeItem, 'unit' | 'movable'> & Partial<A
   return { unit: 1, movable: true, ...o };
 }
 
-/** The members an arrange command may change: movable, with a usable unit. */
-const movers = (items: ArrangeItem[]) => items.filter((i) => i.movable && Number.isFinite(i.unit) && i.unit > 0);
+/** Every number the canvas reported is finite (the page runs talk JS, so it may not be). */
+const allFinite = (i: ArrangeItem) => [i.left, i.top, i.width, i.height, i.unit, i.rect.x, i.rect.y, i.rect.w, i.rect.h].every(Number.isFinite);
+/** The members an arrange command may change: movable, all numbers finite, with a usable unit. */
+const movers = (items: ArrangeItem[]) => items.filter((i) => i.movable && allFinite(i) && i.unit > 0);
 const withPosition = (i: ArrangeItem) => (i.position === undefined ? {} : { position: i.position });
 /** The union of the members' stage boxes. */
 function union(items: ArrangeItem[]): CanvasRect {
@@ -81,8 +83,8 @@ export function matchSize(items: ArrangeItem[], dimension: 'width' | 'height' | 
   if (ref === undefined) return [];
   const w = ref.width * ref.unit, h = ref.height * ref.unit;
   return changed(rest.map((i) => {
-    const width = dimension === 'height' ? i.width : Math.round(w / i.unit);
-    const height = dimension === 'width' ? i.height : Math.round(h / i.unit);
+    const width = dimension === 'height' ? i.width : Math.max(1, Math.round(w / i.unit));
+    const height = dimension === 'width' ? i.height : Math.max(1, Math.round(h / i.unit));
     if (width === i.width && height === i.height) return undefined;
     return { id: i.id, left: i.left, top: i.top, width, height, ...withPosition(i) };
   }));
@@ -90,6 +92,7 @@ export function matchSize(items: ArrangeItem[], dimension: 'width' | 'height' | 
 
 /** Moves the movable members together so their union starts at x and or y (stage px). */
 export function unionMove(items: ArrangeItem[], to: { x?: number; y?: number }): CanvasItem[] {
+  if (![to.x ?? 0, to.y ?? 0].every(Number.isFinite)) throw new Error('a move target must be a finite number');
   const set = movers(items);
   const u = union(set);
   const dx = to.x === undefined ? 0 : to.x - u.x, dy = to.y === undefined ? 0 : to.y - u.y;
@@ -104,11 +107,13 @@ const arrangeItems = (items: ArrangeItem[], c: ArrangeCommand, stage: StageSize)
 
 /**
  * One undo step for an arrange command: a plain setStyle for one changed member, one batch for
- * more, undefined when nothing changes. Throws when more members change than one batch holds.
+ * more, undefined when nothing changes. Throws when more members change than one batch holds, or the
+ * members break the moveMany rules (addresses, duplicate ids, unknown positions).
  */
 export function arrangeOp(items: ArrangeItem[], c: ArrangeCommand, stage: StageSize): EditOp | undefined {
   const out = arrangeItems(items, c, stage);
   if (out.length === 0) return undefined;
   if (out.length > MAX_BATCH_OPS) throw new Error(`arrange changes ${out.length} objects; at most ${MAX_BATCH_OPS} fit in one edit`);
+  if (!canvasItemsValid(out)) throw new Error('arrange cannot write these objects: unique element ids and known positions only');
   return itemsEditOp(VERBS[c.kind], out);
 }

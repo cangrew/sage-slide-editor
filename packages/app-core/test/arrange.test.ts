@@ -98,3 +98,27 @@ describe('matchSize, unionMove and arrangeOp', () => {
     expect(() => arrangeOp(many, { kind: 'move', x: 0 }, STAGE)).toThrow(/at most 200/);
   });
 });
+
+describe('untrusted input', () => {
+  const styles = (op: unknown) => JSON.parse(JSON.stringify(op)) as unknown;
+  it('skips a member with a non-finite number and refuses a non-finite move target', () => {
+    const bad = at('n', 10, 10, 10, 10, { rect: { x: NaN, y: 0, w: 10, h: 10 } });
+    expect(moved(align([bad, B], 'left', 'slide', STAGE))).toEqual({ b: [0, 300] });
+    expect(JSON.stringify(styles(arrangeOp([bad, B], { kind: 'align', edge: 'left', to: 'slide' }, STAGE)))).not.toContain('null');
+    expect(() => unionMove([B], { x: Infinity })).toThrow(/finite/);
+    expect(() => arrangeOp([B], { kind: 'move', y: NaN }, STAGE)).toThrow(/finite/);
+  });
+
+  it('refuses addresses, duplicate ids and positions setStyle refuses', () => {
+    const cmd = { kind: 'move', x: 0 } as const;
+    expect(() => arrangeOp([at('g1>div.t', 10, 0, 5, 5), at('g1>div.t', 20, 0, 5, 5)], cmd, STAGE)).toThrow(/cannot/);
+    expect(() => arrangeOp([at('a', 10, 0, 5, 5), at('a', 20, 0, 5, 5)], cmd, STAGE)).toThrow(/cannot/);
+    expect(() => arrangeOp([at('a', 10, 0, 5, 5, { position: 'fixed' })], cmd, STAGE)).toThrow(/cannot/);
+  });
+
+  it('never matches a size below 1 CSS px', () => {
+    const ref = arrangeItem({ id: 'r', left: 0, top: 0, width: 1, height: 1, rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, unit: 0.5 });
+    const big = arrangeItem({ id: 't', left: 0, top: 0, width: 5, height: 5, rect: { x: 0, y: 0, w: 10, h: 10 }, unit: 2 });
+    expect(matchSize([ref, big], 'size')).toEqual([{ id: 't', left: 0, top: 0, width: 1, height: 1 }]);
+  });
+});

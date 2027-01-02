@@ -150,6 +150,9 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
+/** Whether members obey the moveMany and resizeMany rules: finite numbers, unique element ids, known positions. */
+export const canvasItemsValid = (items: CanvasItem[]): boolean =>
+  (items.some((i) => i.width !== undefined) ? resizeItemsSchema : moveItemsSchema).safeParse(items).success;
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
