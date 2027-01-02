@@ -6,7 +6,7 @@
 import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
 import type { CanvasPlaceBox, CanvasToolKind } from '@sage/app-core/inspector-canvas';
-import { selectedIds, type AppState } from '../../shared/state.ts';
+import { selectedBeat, selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
@@ -66,11 +66,6 @@ function insertShape(kind: InsertKind): Pick<InsertParams, 'kind' | 'head' | 'te
 
 /** `a box`, `an ellipse`: the kind with its article, for error lines. */
 const aKind = (kind: string): string => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
-
-/** The beat of the selected hold, where an insert lands (undefined when no hold with a beat is selected). */
-export function selectedBeat(s: AppState): string | undefined {
-  return s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
-}
 
 /** The refs named in the status line; the rest are counted. */
 export const MAX_LISTED_JS_REFS = 3;

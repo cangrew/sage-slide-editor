@@ -2,14 +2,9 @@
 // and Edit > Duplicate.
 // Arrow and Line join it with the arrow endpoint edits.
 import type { MenuItemConstructorOptions } from 'electron';
-import type { AppState } from '../../shared/state.ts';
+import { canInsert, type AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
-import { isElementId, selectedBeat } from './controller.ts';
-
-/** An insert can run now: an editable, paused canvas at a hold with a beat. */
-export function canInsert(s: AppState): boolean {
-  return s.editing.canEdit && !s.playback.playing && !!selectedBeat(s);
-}
+import { isElementId } from './controller.ts';
 
 /** A duplicate can run now: an editable, paused canvas with an object that has an id selected, no text being edited. */
 export function canDuplicate(s: AppState): boolean {
