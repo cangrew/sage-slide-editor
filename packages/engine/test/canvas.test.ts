@@ -1117,4 +1117,40 @@ describe('draw-to-place tool mode', () => {
     expect((await msgs(p)).map((m) => [m.type, m.root])).toEqual([['place', 's2']]);
     await p.close();
   });
+
+  it('posts a zero box for a draw that snaps one side to nothing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 542], [1400, 538]); // both corners snap to the y=540 centre guide
+    const [m] = await msgs(p);
+    expect([m?.type, m?.box]).toEqual(['place', expect.objectContaining({ top: 540, width: 0, height: 0 })]);
+    await p.close();
+  });
+
+  it('refuses a draw outside every visible scene and disarms', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('s1')!.style.display = 'none'; });
+    await C(p, 'setTool', 'box');
+    await draw(p, [1200, 150], [1300, 230]);
+    expect(await msgs(p)).toEqual([{ type: 'refused', id: null, reason: 'no-scene' }]);
+    expect(await C(p, 'tool')).toBeNull();
+    await p.close();
+  });
+
+  it('disarms when text editing begins and on disable', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'h');
+    await C(p, 'setTool', 'box');
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await msgs(p)).toEqual([{ type: 'tool', kind: null }]);
+    await p.keyboard.press('Escape'); // commits the edit
+    expect(await p.evaluate(() => !!(window as any).SageCanvas.editing)).toBe(false);
+    await C(p, 'setTool', 'box');
+    await p.evaluate(() => { const w = window as any; w.SageCanvas.disable(); w.SageCanvas.enable({ build: true, post: (m: unknown) => w.__msgs.push(m) }); });
+    expect(await C(p, 'tool')).toBeNull();
+    expect(await cursor(p)).not.toBe('crosshair');
+    await p.close();
+  });
 });

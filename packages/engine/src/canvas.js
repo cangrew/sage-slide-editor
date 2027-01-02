@@ -31,7 +31,9 @@
 //   {type: 'rebind'}                                            an in-place edit replaced parts the
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
-//   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'refused', id, reason}                               'block-children': text edit refused;
+//                                                               'no-scene' (id null): a tool draw
+//                                                               outside every visible .scene[id]
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
@@ -42,8 +44,9 @@
 //   {type: 'place', kind, root, box}                            a draw with the armed tool ended; root
 //                                                               is the visible .scene under the press,
 //                                                               box {left, top, width, height} in stage
-//                                                               px (a click: width and height 0)
-//   {type: 'tool', kind: null}                                  Escape disarmed the tool
+//                                                               px (a click, or a side drawn to 0:
+//                                                               width and height 0)
+//   {type: 'tool', kind: null}                                  Escape or a text edit disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -164,7 +167,7 @@
       this.prev = null;
       this.overlay?.remove();
       this.overlay = null;
-      this.film.classList.remove('sage-canvas-on');
+      this.film.classList.remove('sage-canvas-on', 'sc-tool');
       this.on = false;
       this.suspended = false;
       this.sel = null;
@@ -1061,7 +1064,9 @@
     endDraw(d) {
       this.drawBox(null);
       this.setTool(null);
-      this.post({ type: 'place', kind: d.kind, root: d.root, box: d.result });
+      if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
+      const b = d.result, flat = !b.width || !b.height;
+      this.post({ type: 'place', kind: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
     },
 
     // --- keyboard -------------------------------------------------------------------------
@@ -1170,6 +1175,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
+      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', kind: null }); }
       if (id !== this.sel) this.select(id);
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));
