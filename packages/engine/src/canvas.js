@@ -299,11 +299,11 @@
      * True when an SVG element shows ink. A shape shows ink with a visible fill, or with a
      * stroke that is not dashed away: B.draw hides a line it has not drawn yet behind a dash
      * offset, so an undrawn icon is there and opaque but shows nothing. An <svg> or a group
-     * shows ink when a shape inside it does.
+     * shows ink when a shape inside it does; a tspan or textPath shows ink as its text does.
      */
     inks(el) {
       const tag = el.tagName.toLowerCase();
-      if (tag === 'image' || tag === 'use' || tag === 'text' || tag === 'foreignobject') return true;
+      if (/^(image|use|text|tspan|textpath|foreignobject)$/.test(tag)) return true;
       if (!(el instanceof SVGGeometryElement)) {
         return [...el.querySelectorAll('path, line, polyline, polygon, rect, circle, ellipse, text, image, use, foreignObject')]
           .some((n) => this.visible(n) && this.inks(n));

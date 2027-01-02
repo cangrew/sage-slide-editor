@@ -397,6 +397,23 @@ describe('SVG text in the canvas (C3.3)', () => {
     await p.close();
   });
 
+  it('a double-click in scope on a tspan retypes that tspan', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend',
+      '<text id="tt" x="5" y="48" font-size="4"><tspan>one</tspan><tspan> two</tspan></text>'));
+    const c = await p.evaluate(() => {
+      const r = document.querySelectorAll('#tt tspan')[1]!.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await p.mouse.dblclick(c.x, c.y);
+    expect(await input(p)).toBe(' two');
+    await p.keyboard.type(' three');
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    expect((await msgs(p)).find((m) => m.type === 'text')).toEqual({ type: 'text', id: 'tt>tspan:1', html: ' three' });
+    await p.close();
+  });
+
   it('a double-click on the issta26 .loopring text retypes it: the file has >fix< and undo is identical', async () => {
     const p = await open(path.join(tmp, 'build/index.html'), { diagram: true });
     await p.evaluate(() => (window as any).T.seek(157)); // tools.cr: the ChatRepair card shows
