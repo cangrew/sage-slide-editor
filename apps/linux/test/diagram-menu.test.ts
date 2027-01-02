@@ -32,7 +32,7 @@ describe('diagram commands', () => {
     // Arrange
     const commands = new CommandRegistry();
     const asked: string[] = [];
-    const editing = { enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); } };
+    const editing = { enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); }, onConnect: () => {} };
     // Act
     installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
     // Assert

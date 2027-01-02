@@ -552,7 +552,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
 `bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `unsafe-html`, `duplicate-id`,
-`compose-address-multi`, and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
+`compose-address-multi`, `no-target`, and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
 `duplicate-element`, `stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |
@@ -563,6 +563,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `talk.compose` (id) | `{intent: 'id', root, kind (an insert kind or `group`), made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (connect) | `{intent: 'connect', beat, root, from?, to?, anchors: {from?, to?}, d, heads: ('from' \| 'to')[], route?, made?: 'app'}` (`from` or `to`) | `{op: {op: 'batch', args: {title, ops}}, ids: [path, ...heads]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
@@ -603,7 +604,15 @@ Direct building: reading one element of the open talk, adding image bytes to its
   found in the scene the copy is pasted into, since another chapter's beats cannot show the copy.
   The fragments are checked as `pasteElement` checks them (`unsafe-html` first), every new id,
   descendants included, must be a wire id (`bad-id`), no new id may already be in a
-  scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
+  scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`.
+  A connect gives `batch[insertSvgElement..., setBuilds...]`, titled `Insert Connector`: the
+  `<root>-x-wires` svg layer first when the scene has none, then the path (id
+  `<root>-x-wire-<4hex>`, `d` in stage px, `data-from`, `data-to`, their anchors and `data-route`,
+  default `straight`) and one head path per end in `heads` (`<path>-head-<end>`), entering at
+  `beat` and leaving like an insert. `ids` are the path and its heads, never the layer, and the
+  result checker holds them to the batch's `insertSvgElement` ids. A connect with no attached end,
+  a self loop, bad heads or anchors, or an end on the root, the layer or a wire is `bad-intent`;
+  a missing end is `no-target`. The Linux app applies the batch and selects the path inside the layer. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
 
 ## Setup (Phase 6)

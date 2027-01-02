@@ -71,4 +71,16 @@ describe('build validators reject drift', () => {
     expect(buildResultCheckers['assets.add'](noWidth)).toEqual(["result: missing 'width'", 'result.width: expected a positive number']);
     expect(buildResultCheckers['assets.add']({ ...add, path: 'assets/../x.png' })).toEqual(['result.path: expected assets/<file>']);
   });
+  it('connect: accepts the fixture, holds ids to the path and its heads, refuses a bad intent', () => {
+    const r = (load('talk.compose.response.connect.json') as { result: { op: { args: { ops: unknown[] } }; ids: string[] } }).result;
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    expect(buildResultCheckers['talk.compose']({ ...r, ids: ['c4-x-wires', ...r.ids] })).toEqual(['result.ids: expected the ids of the new elements']);
+    expect(buildResultCheckers['talk.compose']({ ...r, ids: r.ids.slice(0, 1) })).toEqual(['result.ids: expected the ids of the new elements']);
+    const p = (load('talk.compose.request.connect.json') as { params: Record<string, unknown> }).params;
+    const { from: _f, to: _t, anchors: _a, ...free } = p;
+    expect(buildParamCheckers['talk.compose']({ ...free, anchors: {} })).toEqual(['params: a connector needs from or to']);
+    expect(buildParamCheckers['talk.compose']({ ...p, heads: ['to', 'to'] })).toEqual(['params.heads: expected distinct ends, from or to']);
+    expect(buildParamCheckers['talk.compose']({ ...p, anchors: { from: 'auto', to: 'auto', via: 'x' } })).toEqual(["params.anchors: unexpected 'via'"]);
+    expect(buildParamCheckers['talk.compose']({ ...p, to: 'a b' })).toEqual(['params.to: expected an element id']);
+  });
 });

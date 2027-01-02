@@ -1755,10 +1755,19 @@ export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
  * copies the talk.json steps naming the source ids, remapped to the new ids.
  */
 export interface ComposeDuplicateIntent { intent: 'duplicate'; ids?: string[]; html?: string; root?: string; dx?: number; dy?: number; steps?: boolean }
-export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent;
+export type ConnectEnd = 'from' | 'to';
+/**
+ * A connector drawn between elements (the canvas connect message plus its beat): at least one end attached,
+ * d in stage px. It goes in the <root>-x-wires layer and enters at `beat` like an insert; route defaults to straight.
+ */
+export interface ComposeConnectIntent {
+  intent: 'connect'; beat: string; root: string; from?: string; to?: string;
+  anchors: { from?: string; to?: string }; d: string; heads: readonly ConnectEnd[]; route?: string;
+}
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent | ComposeConnectIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
-/** op (insert and duplicate) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+/** op (insert, duplicate and connect) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 /** A JS motion site that animates a deleted element; it stays in the motion file. */
 export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
@@ -1843,6 +1852,17 @@ const checkComposeDuplicate = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_DUPLICATE),
   ...want('ids' in v ? !('html' in v) : 'html' in v && 'root' in v, 'params: a duplicate takes ids or html with a root'),
 ];
+const isHeads = (v: unknown) => Array.isArray(v) && v.every((e) => e === 'from' || e === 'to') && new Set(v).size === v.length;
+const COMPOSE_CONNECT: ArgSpec = {
+  intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, beat: [true, isStr, 'a beat ref'], root: [true, elementId, 'an element id'],
+  from: [false, elementId, 'an element id'], to: [false, elementId, 'an element id'], anchors: [true, isObj, 'an object'],
+  d: [true, isStr, 'a string'], heads: [true, isHeads, 'distinct ends, from or to'], route: [false, isStr, 'a string'],
+};
+const checkComposeConnect = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_CONNECT),
+  ...(isObj(v.anchors) ? shape(v.anchors, 'params.anchors', [], ['from', 'to'], (a) => strs(a, ['from', 'to'].filter((k) => k in a), 'params.anchors')) : []),
+  ...want('from' in v || 'to' in v, 'params: a connector needs from or to'),
+];
 const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
   ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
@@ -1851,11 +1871,16 @@ const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
   ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
 ];
-/** The ids of the elements a composed batch creates, in order. */
-const createdIds = (op: unknown): unknown[] => {
-  const ops = isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops : [];
-  return ops.filter((o) => isObj(o) && (o.op === 'insertElement' || o.op === 'pasteElement') && isObj(o.args)).map((o) => (o.args as { id: unknown }).id);
+/** The id an insert, paste or SVG insert creates; none for a connector's wire layer, which only holds them. */
+const createdId = (o: unknown): unknown[] => {
+  if (!isObj(o) || !isObj(o.args)) return [];
+  if (o.op === 'insertElement' || o.op === 'pasteElement') return [o.args.id];
+  const attrs = o.op === 'insertSvgElement' && isObj(o.args.attrs) ? o.args.attrs : undefined;
+  return attrs && attrs.class !== 'x-wires' ? [attrs.id] : [];
 };
+/** The ids of the elements a composed batch creates, in order. */
+const createdIds = (op: unknown): unknown[] =>
+  isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops.flatMap(createdId) : [];
 /** The composed op exactly as talk.edit checks it, a batch, and `ids` naming the elements it creates. */
 const checkComposedBatch = (v: unknown, ids: unknown): Problems => [
   ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
@@ -1867,7 +1892,8 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
     : p.intent === 'insert' ? checkComposeInsert(p)
       : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
         : p.intent === 'delete' ? checkComposeDelete(p)
-          : p.intent === 'duplicate' ? checkComposeDuplicate(p) : ['params.intent: expected insert, id, delete or duplicate'],
+          : p.intent === 'duplicate' ? checkComposeDuplicate(p)
+            : p.intent === 'connect' ? checkComposeConnect(p) : ['params.intent: expected insert, id, delete, duplicate or connect'],
   'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),

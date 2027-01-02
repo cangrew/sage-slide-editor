@@ -8,8 +8,8 @@ import {
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
 import {
-  ErrorCode, RpcError, elementId, type ArrowPoint, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeDuplicateIntent, type ComposeIdIntent,
-  type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
+  ErrorCode, RpcError, elementId, type ArrowPoint, type ComposeConnectIntent, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeDuplicateIntent, type ComposeIdIntent,
+  type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type ConnectEnd, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
 } from '../protocol.ts';
 
 /** made is written as data-made (default 'app'); rand, in [0, 1), picks where the id search starts. */
@@ -82,15 +82,7 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
-type End = 'from' | 'to';
-/**
- * A connector drawn between elements (C5.8's connect message plus its beat): at least one end attached, d in
- * stage px. It goes in the <root>-x-wires layer and enters at `beat` like an insert; route defaults to straight.
- */
-export interface ComposeConnectIntent {
-  intent: 'connect'; beat: string; root: string; from?: string; to?: string;
-  anchors: { from?: string; to?: string }; d: string; heads: readonly End[]; route?: string;
-}
+type End = ConnectEnd;
 
 const LAYER_STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
 const WIRE_STROKE = 2, HEAD_LEN = 12, WIRE_IDS = 0x10000;
@@ -325,8 +317,8 @@ function duplicate(talk: LoadedTalk, i: ComposeDuplicateIntent, made: MadeBy, ra
 
 /** An intent as exact EditParams (insert, connect, delete, duplicate) or a fresh id (id). Throws EditError for a refused intent. */
 export function compose(talk: LoadedTalk, intent: ComposeDeleteIntent, o?: ComposeOptions): ComposeDeleteResult;
-export function compose(talk: LoadedTalk, intent: Exclude<ComposeIntent, ComposeDeleteIntent> | ComposeConnectIntent, o?: ComposeOptions): ComposeResult;
-export function compose(talk: LoadedTalk, intent: ComposeIntent | ComposeConnectIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
+export function compose(talk: LoadedTalk, intent: Exclude<ComposeIntent, ComposeDeleteIntent>, o?: ComposeOptions): ComposeResult;
+export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
   if (intent.intent === 'connect') return connect(talk, intent, made, rand);
   if (intent.intent === 'delete') return remove(talk, intent);

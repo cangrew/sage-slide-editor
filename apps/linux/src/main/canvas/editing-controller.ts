@@ -35,6 +35,8 @@ const ARROW_EDITED = 'arrow-edited';
 
 /** A draw the armed tool finished: what to insert, in which scene, in which box. */
 export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
+/** A connector the connect tool drew, with an end on an element. */
+export type ConnectMessage = Extract<CanvasMessage, { type: 'connect' }>;
 
 export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
 
@@ -56,8 +58,9 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   private placeListener: ((place: PlaceMessage) => void) | undefined;
+  private connectListener: ((connect: ConnectMessage) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[]; scope?: string } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
 
@@ -96,6 +99,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Hears a draw the armed tool finished (the build feature composes the insert). */
   onPlace(listener: (place: PlaceMessage) => void): void {
     this.placeListener = listener;
+  }
+
+  /** Hears a connector the connect tool drew (the diagram feature composes it). */
+  onConnect(listener: (connect: ConnectMessage) => void): void {
+    this.connectListener = listener;
   }
 
   private setSpine(spine: SpineSnapshot | undefined): void {
@@ -152,9 +160,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
-    const pending = { id, text, ids };
+  /** Selects `id` (or the set `ids`, `id` first; in the drawing `scope`) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[], scope?: string): () => void {
+    const pending = { id, text, ids, scope };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -167,7 +175,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const ids = pending ? [pending.id] : this.restoreIds();
-    const scope = this.state.scope;
+    const scope = pending?.scope ?? this.state.scope;
     this.patch({ scope: null, textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
     const picked = await bridge.enable(src, ids.length === 1 ? ids[0]! : null, scope); // and re-enters the drawing
     const obj = picked?.object ?? null;
@@ -239,6 +247,10 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (s.tool !== msg.tool) return;
         this.patch({ tool: null }); // the overlay disarmed itself
         this.placeListener?.(msg);
+        return;
+      case 'connect':
+        // A connect is one undoable edit, the same trust as a move; only the tool's draw posts it.
+        this.connectListener?.(msg);
         return;
       case 'placeRefused':
         this.patch({ tool: null }); // the overlay disarmed itself

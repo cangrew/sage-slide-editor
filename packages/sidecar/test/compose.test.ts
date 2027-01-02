@@ -74,7 +74,7 @@ describe('compose insert', () => {
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'app' })).toEqual([]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'claude' })).toEqual(["params.made: expected 'app' (only in-process callers pass 'claude')"]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', from: { x: 0, y: 0 }, to: { x: 1, y: 1 } })).toEqual(['params: only an arrow takes from, to and head']);
-    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete or duplicate']);
+    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete, duplicate or connect']);
   });
 
   it('refuses an image intent talk.edit would refuse', () => {
