@@ -88,4 +88,18 @@ import Testing
         #expect(args["ref"] as? String == "tools.rr")
         #expect((args["key"] as? [String: Any])?["sel"] is NSNull)
     }
+
+    @Test func insertCueDecodesTitleAndRoundTrips() throws {
+        let wire = ##"{"op":"insertCue","args":{"ref":"tools.oh","cue":{"method":"in","sel":null,"t":1,"dur":0.5,"opts":{"ease":"inOut","fade":false}}}}"##
+        let op = try JSONDecoder().decode(EditOp.self, from: Data(wire.utf8))
+        let cue = NewCue(method: "in", sel: nil, t: 1, dur: 0.5, opts: ["ease": .string("inOut"), "fade": .bool(false)])
+        #expect(op == .insertCue(ref: "tools.oh", cue: cue))
+        #expect(op.name == "insertCue" && op.elementId == nil && op.title == "Add Animation")
+        #expect(try roundTrip(op) == op)
+        let args = try #require(try json(op)["args"] as? [String: Any])
+        let c = try #require(args["cue"] as? [String: Any])
+        #expect(c["sel"] is NSNull && c["method"] as? String == "in")
+        let bare = try json(NewCue(method: "show", sel: "#p", t: 0))
+        #expect(bare["dur"] == nil && bare["opts"] == nil)
+    }
 }

@@ -30,7 +30,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertElement', 'batch',
+  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'insertElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -54,6 +54,13 @@ const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
 const cueOpts = z.unknown()
   .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
   .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean(), z.null()])));
+
+/** core CUE_OPTIONS' methods, the calls insertCue may write (the test pins this to core). */
+export const CUE_METHODS: readonly string[] = ['anim', 'in', 'out', 'show', 'hide', 'tween', 'count', 'type', 'words', 'draw'];
+/** insertCue's option values: literals only, so no null (there is no key to remove). */
+const newCueOpts = z.unknown()
+  .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
+  .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean()])));
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
@@ -96,6 +103,13 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     }),
   })),
   op('deleteCue', z.object({ ref: str, key: cueKey })),
+  op('insertCue', z.object({
+    ref: str,
+    cue: z.object({
+      method: str.refine((m) => CUE_METHODS.includes(m), 'not a CUE_OPTIONS method'), sel: str.nullable(), t: z.number(),
+      dur: opt(z.number()), opts: opt(newCueOpts),
+    }),
+  })),
   op('insertElement', z.object({
     kind: z.enum(['text', 'box', 'ellipse', 'image', 'arrow']), root: str, id: str.regex(/^[^\s>]+$/),
     box: opt(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })),
@@ -181,7 +195,7 @@ const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
-  deleteCue: 'Delete Animation', insertElement: 'Insert',
+  deleteCue: 'Delete Animation', insertCue: 'Add Animation', insertElement: 'Insert',
 };
 
 /** A setCue that changes only t or dur (at least one of them). */

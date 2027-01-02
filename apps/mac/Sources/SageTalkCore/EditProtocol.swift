@@ -296,6 +296,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setCue(ref: String, key: CueKey, set: CueSet)
     /// Removes one motion cue from beat `ref`: its whole statement, or an expression body that is exactly the call.
     case deleteCue(ref: String, key: CueKey)
+    /// Appends one literal motion cue to beat `ref`, adding its registration when the beat has none.
+    case insertCue(ref: String, cue: NewCue)
     case insertElement(InsertElementArgs)
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
@@ -327,6 +329,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setChapter: "setChapter"
         case .setCue: "setCue"
         case .deleteCue: "deleteCue"
+        case .insertCue: "insertCue"
         case .insertElement: "insertElement"
         case .batch: "batch"
         }
@@ -334,7 +337,7 @@ public enum EditOp: Codable, Equatable, Sendable {
 
     public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
                                   "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "setCue", "deleteCue",
-                                  "insertElement", "batch"]
+                                  "insertCue", "insertElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -345,7 +348,7 @@ public enum EditOp: Codable, Equatable, Sendable {
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops, key, set
+        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops, key, set, cue
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
     }
@@ -374,6 +377,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
         case "setCue": self = .setCue(ref: try a.decode(String.self, forKey: .ref), key: try a.decode(CueKey.self, forKey: .key), set: try a.decode(CueSet.self, forKey: .set))
         case "deleteCue": self = .deleteCue(ref: try a.decode(String.self, forKey: .ref), key: try a.decode(CueKey.self, forKey: .key))
+        case "insertCue": self = .insertCue(ref: try a.decode(String.self, forKey: .ref), cue: try a.decode(NewCue.self, forKey: .cue))
         case "insertElement":
             self = .insertElement(InsertElementArgs(
                 kind: try a.decode(InsertElementArgs.Kind.self, forKey: .kind), root: try a.decode(String.self, forKey: .root),
@@ -437,6 +441,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(key, forKey: .key); try a.encode(set, forKey: .set)
         case .deleteCue(let ref, let key):
             try a.encode(ref, forKey: .ref); try a.encode(key, forKey: .key)
+        case .insertCue(let ref, let cue):
+            try a.encode(ref, forKey: .ref); try a.encode(cue, forKey: .cue)
         case .insertElement(let e):
             try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id)
             try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
@@ -466,6 +472,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setChapter: "Chapter Settings"
         case .setCue(_, _, let set): set.method == nil && set.opts == nil && (set.t != nil || set.dur != nil) ? "Retime Animation" : "Animation Options"
         case .deleteCue: "Delete Animation"
+        case .insertCue: "Add Animation"
         case .insertElement: "Insert"
         case .batch(let title, _): title
         }

@@ -12,7 +12,7 @@
 // tests/rpc/*.json.
 
 import {
-  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
+  CATEGORIES, CUE_OPTIONS, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
   checkBuildStep, cssProblem, parsePreset, parseTheme,
   type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
 } from '@sage/core';
@@ -325,6 +325,8 @@ export interface StyleArgs {
 export interface CueKeyArgs { method: string; sel: string | null; nth: number; text: string }
 /** setCue's changes (core CueSet): absent fields are left alone, a null opts value removes the key. */
 export interface CueSetArgs { t?: number; dur?: number; method?: string; opts?: Record<string, number | string | boolean | null> }
+/** insertCue's new call (core NewCue): a CUE_OPTIONS method, literal values only. */
+export interface NewCueArgs { method: string; sel: string | null; t: number; dur?: number; opts?: Record<string, number | string | boolean> }
 
 /**
  * talk.edit ops and their args. Element ops find the scene holding #id unless `scene` names it.
@@ -350,6 +352,7 @@ export interface LeafEditOps {
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
   setCue: { ref: string; key: CueKeyArgs; set: CueSetArgs };
   deleteCue: { ref: string; key: CueKeyArgs };
+  insertCue: { ref: string; cue: NewCueArgs };
   /**
    * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
    * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
@@ -360,7 +363,7 @@ export interface LeafEditOps {
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'insertElement'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -444,6 +447,10 @@ const isCueSet = (v: unknown) => isObj(v) && keys(v, 'set', [], ['t', 'dur', 'me
   && optNum(v.t) && optNum(v.dur) && optStr(v.method)
   && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => isOptKey(k) && cueOptValue(x))));
 
+const isNewCue = (v: unknown) => isObj(v) && keys(v, 'cue', ['method', 'sel', 't'], ['dur', 'opts']).length === 0
+  && isStr(v.method) && Object.hasOwn(CUE_OPTIONS, v.method) && (v.sel === null || isStr(v.sel)) && isNum(v.t) && optNum(v.dur)
+  && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => isOptKey(k) && (isNum(x) || isStr(x) || isBool(x)))));
+
 const CUE_KEY_ARG: [boolean, (v: unknown) => boolean, string] = [true, isCueKey, '{method, sel: string or null, nth, text}'];
 
 /** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
@@ -480,6 +487,7 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
   setCue: { ref: [true, isStr, 'a string'], key: CUE_KEY_ARG, set: [true, isCueSet, '{t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys'] },
   deleteCue: { ref: [true, isStr, 'a string'], key: CUE_KEY_ARG },
+  insertCue: { ref: [true, isStr, 'a string'], cue: [true, isNewCue, '{method, sel, t, dur?, opts?}: method a CUE_OPTIONS method, opts values number, string or boolean under identifier keys'] },
   insertElement: {
     kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],

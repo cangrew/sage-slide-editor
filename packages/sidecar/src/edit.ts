@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   EditError, applyPatches, assignId, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
+  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
@@ -164,6 +164,7 @@ export function computeEdit(
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
       case 'setCue': return setCue(spine(), p.args.ref, p.args.key, p.args.set);
       case 'deleteCue': return deleteCue(spine(), p.args.ref, p.args.key);
+      case 'insertCue': return insertCue(spine(), p.args.ref, p.args.cue);
       case 'insertElement': return insertEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }

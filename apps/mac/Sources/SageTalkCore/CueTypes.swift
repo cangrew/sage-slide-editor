@@ -73,6 +73,35 @@ public struct CueSet: Codable, Equatable, Sendable {
     }
 }
 
+/// insertCue's new call: a CUE_OPTIONS method, its selector (always sent, nil as null), time,
+/// and optional duration and literal options. The sidecar refuses a `.remove` option value.
+public struct NewCue: Codable, Equatable, Sendable {
+    public var method: String
+    public var sel: String?
+    public var t: Double
+    public var dur: Double?
+    public var opts: [String: CueOptValue]?
+    public init(method: String, sel: String?, t: Double, dur: Double? = nil, opts: [String: CueOptValue]? = nil) {
+        self.method = method; self.sel = sel; self.t = t; self.dur = dur; self.opts = opts
+    }
+    private enum CodingKeys: String, CodingKey { case method, sel, t, dur, opts }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(method: try c.decode(String.self, forKey: .method), sel: try c.decodeIfPresent(String.self, forKey: .sel),
+                  t: try c.decode(Double.self, forKey: .t), dur: try c.decodeNonNull(Double.self, forKey: .dur),
+                  opts: try c.decodeNonNull([String: CueOptValue].self, forKey: .opts))
+    }
+    /// `sel` goes out explicitly (null when nil); absent `dur` and `opts` stay off the wire.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(method, forKey: .method)
+        try c.encode(sel, forKey: .sel)
+        try c.encode(t, forKey: .t)
+        try c.encodeIfPresent(dur, forKey: .dur)
+        try c.encodeIfPresent(opts, forKey: .opts)
+    }
+}
+
 // decodeIfPresent reads an explicit null as absent; setCue's top-level fields reject it instead.
 extension KeyedDecodingContainer {
     func decodeNonNull<V: Decodable>(_ type: V.Type, forKey key: Key) throws -> V? {

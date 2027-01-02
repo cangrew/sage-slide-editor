@@ -1,6 +1,7 @@
-// setCue and deleteCue through the app-core edit schema: decode, the undo title, and no element id.
+// setCue, deleteCue and insertCue through the app-core edit schema: decode, the undo title, and no element id.
 import { describe, expect, it } from 'vitest';
-import { EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, type EditOp } from '../src/edit-protocol.ts';
+import { CUE_OPTIONS } from '../../core/src/cues.ts';
+import { CUE_METHODS, EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, type EditOp } from '../src/edit-protocol.ts';
 
 const key = { method: 'in', sel: '#c5-eye', nth: 0, text: "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })" };
 const cue = (set: object): EditOp => editOpSchema.parse({ op: 'setCue', args: { ref: 'tools.rr', key, set } });
@@ -47,5 +48,27 @@ describe('deleteCue', () => {
     for (const args of [{ ref: 'a.b' }, { ref: 'a.b', key: { ...key, nth: -1 } }]) {
       expect(() => editOpSchema.parse({ op: 'deleteCue', args })).toThrow();
     }
+  });
+});
+
+describe('insertCue', () => {
+  const wire = { op: 'insertCue', args: { ref: 'tools.oh', cue: { method: 'in', sel: '#tin', t: 1, dur: 0.5, opts: { ease: 'inOut', fade: false } } } };
+
+  it('decodes, titles Add Animation, and has no element id', () => {
+    const e = editOpSchema.parse(wire);
+    expect(e).toStrictEqual(wire);
+    expect(EDIT_OP_NAMES).toContain('insertCue');
+    expect(editOpTitle(e)).toBe('Add Animation');
+    expect(editOpElementId(e)).toBeUndefined();
+    expect(editOpSchema.parse({ op: 'insertCue', args: { ref: 'a.b', cue: { method: 'show', sel: null, t: 0 } } }).op).toBe('insertCue');
+  });
+
+  it('allows exactly the core CUE_OPTIONS methods', () => {
+    expect(CUE_METHODS).toEqual(Object.keys(CUE_OPTIONS));
+  });
+
+  it('refuses an unknown method, a null or object option value, and a prototype key', () => {
+    const bad = [{ method: 'nope' }, { method: 'toString' }, { opts: { y: null } }, { opts: { ease: { a: 1 } } }, { opts: JSON.parse('{"__proto__":1}') }, { dur: null }];
+    for (const b of bad) expect(() => editOpSchema.parse({ ...wire, args: { ...wire.args, cue: { ...wire.args.cue, ...b } } })).toThrow();
   });
 });

@@ -94,6 +94,25 @@ Note on the gap: the op shape itself must keep `'claude'`, because Claude's in-p
 insertElement `made` and for setAttr `data-made`, with the fixture, docs/rpc.md and the app-core
 schema updated, plus a security.test.ts case for each.
 
+## Cue ops
+
+Source: `literalSource` and `assertLiteralCall` in `packages/core/src/cuewrite.ts` (E3.6),
+`setCue`, `deleteCue` and `insertCue` in `packages/core/src/cueedit.ts`, and their `EDIT_ARGS`
+rows in `packages/sidecar/src/protocol.ts`; E4.1b, E4.2a, E4.2b.
+
+Why it matters: beats/*.js is talk JS. The canvas page runs it, and the published film inlines it
+in a `<script>` block, so a cue op that wrote anything but a literal would run code in both, and
+a string that ended the string, a line or the `</script>` block would do the same.
+
+| Threat | Mitigation | Test |
+|---|---|---|
+| A cue value is written as code (an identifier, a call, a template) | `literalSource` is the only writer: a finite number, a boolean, or a string through JSON.stringify; anything else is `cue-unsafe-value`; `assertLiteralCall` re-parses the patched call and refuses any written argument that is not a literal or an object of literals | core cuewrite.test.ts "literalSource", "assertLiteralCall"; cueedit.test.ts "refuses non-literal values and unknown fields" |
+| A string value ends the string, the line or the inlined `<script>` block (a quote, `</script>`, U+2028, U+2029) | `literalSource` escapes `<` as `\u003c` and U+2028 and U+2029 as escapes, after JSON.stringify escapes quotes | cueedit.test.ts "writes a selector containing quotes and a script end as a safe string literal"; sidecar edit.test.ts "insertCue (hostile strings)" and "insertCue creates a registration for a beat with none", which revert byte for byte |
+| An option key reaches the prototype or names code | `EDIT_ARGS` accepts only identifier keys and refuses `__proto__`, `constructor` and `prototype` for setCue `set.opts` and insertCue `cue.opts`; core `isSafeKey` also requires a key of the method's CUE_OPTIONS defaults (`cue-bad-key`) | protocol.test.ts "check setCue keys and set values", "check insertCue methods and option values"; app-core edit-protocol.test.ts |
+| A value of an unexpected type on the wire (object, array, non-finite number) | `EDIT_ARGS`: setCue `set.opts` values are number, string, boolean or null (null removes the key); insertCue `cue.opts` values are number, string or boolean; `t` and `dur` finite numbers | protocol.test.ts "check setCue keys and set values", "check insertCue methods and option values" |
+| An op writes a method that is not an authoring call (a `B.lib` helper, a prototype name) | insertCue's `cue.method` must be a CUE_OPTIONS method in `EDIT_ARGS` and in core `methodAllowed`; setCue's `method` may only swap within EFFECT_FAMILIES; deleteCue writes nothing, it only removes a located statement (`cue-locked`, `cue-not-statement`) | protocol.test.ts "check insertCue methods and option values"; cueedit.test.ts "refuses a method outside CUE_OPTIONS, an unknown option key and a non-literal value"; sidecar edit.test.ts "reports core errors as EditFailed with the core code" |
+| A stale key rewrites or removes the wrong call | setCue and deleteCue take a CueKey whose `text` must match the call (`cue-stale`) | cueedit.test.ts "refuses a stale text guard with cue-stale and an unknown key with cue-not-found" |
+
 ## Canvas page messages
 
 Placeholder: the messages the canvas page (which runs talk JS) sends to the app are reviewed in
