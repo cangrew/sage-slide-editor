@@ -59,6 +59,11 @@ describe('talk.edit on a temp copy', () => {
         expect(text).toContain('<svg viewBox="0 0 160 110"><rect x="24" y="14" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/><rect x="26" y="20"');
         expect(text).not.toContain('<rect x="34" y="22"');
       } },
+    { name: 'setSvgAttrs (x and y on an address)', p: { op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: { x: 20, y: 7.5 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="20" y="7.5" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/>'),
+      assigned: 'need1-rect' },
+    { name: 'setSvgAttrs (nl1 stroke)', p: { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<path id="nl1" d="M 905 500 L 650 420" stroke="#d93b2b" stroke-width="4"/>') },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },

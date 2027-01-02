@@ -15,8 +15,15 @@
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
-//    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
+//    rect, text[, scope]}         text: {bold, italic, underline, color, align, family} (computed);
+//                                 scope (opts.diagram only): the entered drawing's key, or null
+//    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
+//                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
+//                                 axisAligned, textEditable, connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
+//   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
+//                                                               settled (opts.diagram): setSvgAttrs
+//                                                               attrs in its user units ({x, y}, ...)
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -58,12 +65,27 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
+// part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
 
   const W = 1920, H = 1080;
   const INLINE = new Set(['SPAN', 'B', 'I', 'EM', 'STRONG', 'SMALL', 'CODE', 'BR', 'U', 'SUB', 'SUP', 'A', 'MARK', 'S']);
+  const SVG_KINDS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'use', 'image']);
+  /** Rotation or skew below this share of the scale counts as none (rounding in the matrix). */
+  const AXIS_EPS = 1e-4;
+  // The svg block's bounds, the same as app-core's select schema: an attribute past them (a long
+  // path d, say) is left out and a paint string past them reads "other", so the rest still arrives.
+  const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
+  /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
+  const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
+  /** The attribute pairs that place a part, by tag: a move shifts each pair (C2.3). */
+  const SVG_MOVE = { rect: [['x', 'y']], image: [['x', 'y']], use: [['x', 'y']], text: [['x', 'y']],
+    circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
+  /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
+  const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -72,6 +94,10 @@
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
+  /** A computed paint string within the select schema's bound ("other" past it). */
+  const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
+  /** A computed stroke-width in px, or its CSS value when it keeps another unit (a percentage). */
+  const strokeWidthOf = (v) => (/px$/.test(v) ? r2(parseFloat(v) || 0) : paintText(v || '0'));
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
   const toHex = (c) => {
     const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/.exec(String(c || '').trim());
@@ -87,6 +113,8 @@
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
+    /** The key of the drawing (an svg) whose parts a click selects, under opts.diagram; null outside one. */
+    scope: null,
     opts: null,
     stage: null,
     film: null,
@@ -104,8 +132,9 @@
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
-      // snapping (Command on the Mac; the Linux app passes 'ctrlKey').
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey' }, opts);
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). diagram: a drawing's parts
+      // can be entered and selected (the drawing scope); off, a drawing is one object.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -142,6 +171,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.scope = null;
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
@@ -178,6 +208,7 @@
       this.suspended = playing;
       if (playing) {
         this.leaveText();
+        if (this.drag?.svg) this.applySvgAttrs(this.drag.el, {}, this.drag.svg);
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
@@ -208,7 +239,10 @@
      * exists and shows, and report its state at the new time; otherwise clear it.
      */
     revalidate() {
-      if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (!this.on || this.suspended || this.editing || this.drag) return;
+      const s = this.scopeEl(); // an entered drawing that stopped showing is left, clearing its part
+      if (this.scope && !(s && this.visible(s))) { this.exitScope(); this.select(null); return; }
+      if (!this.sel) return;
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
       const msg = this.info(this.sel);
@@ -309,10 +343,58 @@
      * in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement) return this.svgMovable(el);
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
     },
+    /**
+     * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
+     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
+     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
+     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
+     * attributes, so it is left to a transform.
+     */
+    svgMovable(el) {
+      const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
+      const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
+      const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
+      const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
+      const tspansPlaced = text && !!el.querySelector('[x],[y],[dx],[dy],textPath');
+      const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
+      const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+    },
+    /** A movable part's placing attributes as numbers (an absent one is 0). */
+    svgPos(el) {
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flat().map((n) => [n, parseFloat(el.getAttribute(n)) || 0]));
+    },
+    /**
+     * The setSvgAttrs attrs that move a part by (dx, dy) stage px from `from` (its svgPos; now by
+     * default), through the inverse of its screen matrix; null when it cannot move. An axis that does
+     * not move is left out, and a moved one keeps its source precision. The delta rounds to what
+     * resolves 0.01 stage px (2 to 6 decimals), so small user units still move. D's align uses it.
+     */
+    svgMoveAttrs(el, dx, dy, from = null) {
+      if (!this.svgMovable(el)) return null;
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
+      const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
+      const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
+      const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
+      const q = (u) => Number(u.toFixed(dp));
+      return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
+    },
+    /**
+     * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
+     * axis left out of attrs goes back to `from`, in case an earlier step of the gesture moved it.
+     */
+    applySvgAttrs(el, attrs, from) {
+      for (const [n, v] of Object.entries(from)) {
+        if (n in attrs) el.setAttribute(n, String(attrs[n]));
+        else if (el.hasAttribute(n)) el.setAttribute(n, String(v));
+      }
+    },
+    /** True when a move changes any attribute (svgMoveAttrs leaves out the unmoved ones). */
+    svgMoved(attrs) { return Object.keys(attrs).length > 0; },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
     editable(el) {
@@ -370,6 +452,7 @@
     candidate(el) {
       if (!el || el === this.stage || !this.stage.contains(el)) return false;
       if (el.id) return this.selectable(el);
+      if (this.inScope(el)) return this.visible(el) && this.inks(el) && !!this.addressOf(el);
       if (el.closest('#slideno') || (el.closest('svg') && el.tagName.toLowerCase() !== 'svg')) return false;
       if (el.tagName !== 'IMG' && getComputedStyle(el).display === 'inline') return false;
       if (!this.visible(el) || this.isBackground(el)) return false;
@@ -378,6 +461,43 @@
       if (el.querySelector('[id]')) return false;
       return !!this.addressOf(el);
     },
+    /** The entered drawing's element, or null. */
+    scopeEl() { return this.scope ? this.el(this.scope) : null; },
+    /** True when the element is a part inside the entered drawing (not the drawing itself). */
+    inScope(el) { const s = this.scopeEl(); return !!s && s !== el && s.contains(el); },
+
+    /**
+     * Enters the drawing #key (an svg) under opts.diagram: its parts become selectable. Only a
+     * drawing the canvas offers (itself or inside an object) is entered: never a background or
+     * one under #slideno. True when entered.
+     */
+    enterDiagram(key) {
+      const el = this.el(key);
+      if (!this.on || !this.opts.diagram || !(el instanceof SVGSVGElement) || !this.stage.contains(el)) return false;
+      if (el.closest('#slideno') || this.isBackground(el) || !this.visible(el)) return false;
+      const prev = this.scope;
+      this.scope = null; // the candidate rules outside any scope decide
+      const offered = this.candidate(el) || !!this.parentCandidate(el);
+      this.scope = offered ? this.keyOf(el) : prev;
+      return offered;
+    },
+    /**
+     * Leaves the drawing scope; a part selected in it gives way to the object holding the
+     * drawing. Returns the drawing's key, or null when none was entered.
+     */
+    leaveDiagram() {
+      const s = this.scopeEl(), part = this.sel && this.el(this.sel);
+      const key = this.exitScope();
+      if (s && part && s.contains(part)) this.select(this.keyOf(this.candidate(s) ? s : this.parentCandidate(s)));
+      return key;
+    },
+    /** Clears the scope without touching the selection; returns the drawing's key, or null. */
+    exitScope() {
+      const key = this.scope;
+      this.scope = null;
+      return key;
+    },
+
     /** The nearest enclosing candidate (Escape goes up to it), or null. */
     parentCandidate(el) {
       for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) return n;
@@ -387,16 +507,17 @@
     /**
      * The objects under a stage point, outermost first (a card, then its title), for the
      * topmost element there that draws something. Text is a leaf: the chain ends at the first
-     * editable text. Empty when nothing selectable is there.
+     * editable text. Empty when nothing selectable is there. Inside a drawing scope the chain
+     * holds only the drawing's parts: it is cut at the scope.
      */
     chainAt(x, y) {
-      const g = this.geom();
+      const g = this.geom(), scope = this.scopeEl(), top = scope || this.stage;
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
-        if (!this.stage.contains(e) || e === this.stage) continue;
+        if (!top.contains(e) || e === top) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
         if (!this.visible(e) || !this.paints(e)) continue;
         const out = [];
-        for (let n = e; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
+        for (let n = e; n && n !== top; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
         const leaf = out.findIndex((n) => this.editable(n));
         if (leaf >= 0) out.length = leaf + 1;
         if (out.length) return out;
@@ -454,23 +575,65 @@
       return {
         type: 'select', id, tag: el.tagName.toLowerCase(),
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
-        fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
+        fontSize: r2(parseFloat(cs.fontSize) || 0), editable,
+        // a drawing part moves by its attributes, not by the hosts' left/top and width/height rows
+        movable: this.movable(el) && !(el instanceof SVGElement),
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
-        rect: this.clientRect(el), text: this.textInfo(el),
+        rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
       };
     },
+    /** The select message's svg field: a drawing part's info, only under opts.diagram. */
+    svgField(el) { return this.opts?.diagram && el instanceof SVGElement ? { svg: this.svgInfo(el) } : {}; },
+    /**
+     * A drawing part for the Shape inspector: its kind, its own attributes, its computed
+     * (inherited) paint, whether it maps to the stage without rotation or skew (so geometry rows
+     * apply), and whether its text can be retyped in place (a text with no tspan parts).
+     */
+    svgInfo(el) {
+      const tag = el.tagName.toLowerCase(), cs = getComputedStyle(el);
+      return {
+        kind: SVG_KINDS.has(tag) ? tag : 'other',
+        ...this.svgAttrs(el),
+        paint: {
+          fill: paintText(toHex(cs.fill)), stroke: paintText(toHex(cs.stroke)), strokeWidth: strokeWidthOf(cs.strokeWidth),
+          dash: paintText(cs.strokeDasharray || 'none'), cap: paintText(cs.strokeLinecap || 'butt'),
+        },
+        axisAligned: this.axisAligned(el),
+        textEditable: tag === 'text' && el.children.length === 0,
+        connector: null,
+      };
+    },
+    /**
+     * The part's own attributes within the select schema's bounds: oversized and prototype-named
+     * ones are omitted, geometry and paint rank first under the count cap, and `truncated` says so.
+     */
+    svgAttrs(el) {
+      const all = [...el.attributes];
+      const fits = all.filter((a) => a.name !== '__proto__' && a.name.length <= SVG_MAX_NAME && a.value.length <= SVG_MAX_VALUE);
+      const kept = [...fits.filter((a) => SVG_KEY_ATTR.test(a.name)), ...fits.filter((a) => !SVG_KEY_ATTR.test(a.name))].slice(0, SVG_MAX_ATTRS);
+      return { attrs: Object.fromEntries(kept.map((a) => [a.name, a.value])), truncated: kept.length < all.length };
+    },
+    /** True when the element's screen matrix (CSS transforms of its ancestors included) has no rotation or skew. */
+    axisAligned(el) {
+      const m = el.getScreenCTM?.();
+      if (!m) return false;
+      return Math.abs(m.b) + Math.abs(m.c) <= AXIS_EPS * (Math.abs(m.a) + Math.abs(m.d));
+    },
+    /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
+    scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
     select(id, { silent = false } = {}) {
       if (!this.on) return null;
       if (id && !this.el(id)) id = null;
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
+      if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
       this.sel = id;
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
       this._selecting = false;
-      const msg = id ? this.info(id) : { type: 'select', id: null };
+      const msg = id ? this.info(id) : { type: 'select', id: null, ...this.scopeField() };
       this.lastRect = id ? this.rectKey(msg.rect) : '';
       this._lastInfo = JSON.stringify(msg);
       if (!silent) this.post(msg);
@@ -489,6 +652,7 @@
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
       if (this.hover === key) this.hover = id;
+      if (this.scope) this.scope = this.keyOf(this.scopeEl()); // its key may pass through the adopted element
       return true;
     },
 
@@ -549,7 +713,7 @@
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !this.editing;
+      const show = this.movable(el) && !(el instanceof SVGElement) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -573,7 +737,7 @@
         if (!this.on || this.suspended || this.drag || this.editing) return this.setHover(null);
         const p = this.toStage(cx, cy);
         if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return this.setHover(null);
-        this.setHover(this.keyOf(this.pick(this.chainAt(p.x, p.y)).el));
+        this.setHover(this.keyOf(this.pick(this.chainFor(p)).el));
       });
     },
 
@@ -654,10 +818,32 @@
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
+      const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
-      if (key !== this.sel) this.select(key);
+      if (key !== this.sel || left) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
+    },
+
+    /**
+     * True when a press at a stage point lands on the entered drawing: the topmost element there
+     * that is in the drawing or paints is in the drawing (so a label above it, or a corner of a
+     * rotated drawing's box, is outside).
+     */
+    pointInScope(p) {
+      const s = this.scopeEl();
+      if (!s) return false;
+      const g = this.geom();
+      const e = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((n) => this.stage.contains(n) && n !== this.stage && this.visible(n) && (s.contains(n) || this.paints(n)));
+      return !!e && s.contains(e);
+    },
+    /** The chain a press at a stage point picks from: outside the scope, as if none were entered. */
+    chainFor(p) {
+      if (!this.scope || this.pointInScope(p)) return this.chainAt(p.x, p.y);
+      const scope = this.scope;
+      this.scope = null;
+      try { return this.chainAt(p.x, p.y); } finally { this.scope = scope; }
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -696,6 +882,7 @@
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
+        svg: this.svgMovable(el) ? this.svgPos(el) : null,
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
@@ -718,6 +905,7 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -728,9 +916,23 @@
       this.update();
     },
 
+    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
+    dragSvg(d, dx, dy, mods, e) {
+      const m = this.moveDelta(d, dx, dy, mods);
+      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
+      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
+      this.update();
+    },
+
     /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
-    moveTo(d, dx, dy, { snap = true, shift = false } = {}) {
-      const u = d.unit, R = d.rect;
+    moveTo(d, dx, dy, mods = {}) {
+      const m = this.moveDelta(d, dx, dy, mods), u = d.unit;
+      return { left: round(d.box.left + m.dx / u), top: round(d.box.top + m.dy / u), width: round(d.box.width), height: round(d.box.height) };
+    },
+    /** A move's (dx, dy) stage px after Shift (one axis) and the smart guides; shows the guides. */
+    moveDelta(d, dx, dy, { snap = true, shift = false } = {}) {
+      const R = d.rect;
       if (shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
       let gx = null, gy = null;
       if (snap) {
@@ -741,7 +943,7 @@
         if (sy) { dy += sy.d; gy = sy.line; }
       }
       this.guides(gx, gy);
-      return { left: round(d.box.left + dx / u), top: round(d.box.top + dy / u), width: round(d.box.width), height: round(d.box.height) };
+      return { dx, dy };
     },
 
     /**
@@ -797,6 +999,12 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
+      if (d.svg && d.moved && !d.handle) {
+        if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+        else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
+        this.update();
+        return;
+      }
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
@@ -826,12 +1034,38 @@
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
       const p = this.toStage(e.clientX, e.clientY);
+      if (this.diveAt(p)) return;
       const chain = this.chainAt(p.x, p.y);
       if (!chain.length) return;
       const el = [...chain].reverse().find((n) => this.editable(n)) || chain[chain.length - 1];
       const id = this.keyOf(el);
       if (id !== this.sel) this.select(id);
       if (this.beginText(id, { x: e.clientX, y: e.clientY })) this.selectWordAt(e.clientX, e.clientY);
+    },
+
+    /**
+     * Under opts.diagram a double-click on a drawing enters it (or, inside one, stays) and selects
+     * the deepest part under the pointer. True when it did.
+     */
+    diveAt(p) {
+      if (!this.opts.diagram) return false;
+      if (!this.scope || !this.pointInScope(p)) {
+        const svg = this.drawingAt(p);
+        if (!svg || !this.enterDiagram(this.keyOf(svg))) return false;
+      }
+      const chain = this.chainAt(p.x, p.y);
+      this.select(chain.length ? this.keyOf(chain[chain.length - 1]) : null);
+      return true;
+    },
+
+    /** The outermost svg of the topmost drawn element at a stage point, or null. */
+    drawingAt(p) {
+      const g = this.geom();
+      const e = document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)
+        .find((n) => this.stage.contains(n) && n !== this.stage && this.visible(n) && this.paints(n));
+      let svg = e?.closest('svg') || null;
+      while (svg?.parentElement?.closest('svg')) svg = svg.parentElement.closest('svg');
+      return svg;
     },
 
     selectWordAt(x, y) {
@@ -934,6 +1168,7 @@
     nudgeBy(dx, dy) {
       const el = this.el(this.sel);
       if (!el || !this.movable(el)) return;
+      if (this.svgMovable(el)) return this.nudgeSvg(el, dx, dy);
       const n = this.nudge && this.nudge.el === el ? this.nudge : { el, from: this.box(el), flow: this.inFlow(el) };
       n.left = (n.left ?? round(n.from.left)) + dx;
       n.top = (n.top ?? round(n.from.top)) + dy;
@@ -946,11 +1181,27 @@
       this.update();
     },
 
+    /** nudgeBy for a drawing part: the stage px add up, and one svg message follows once they settle. */
+    nudgeSvg(el, dx, dy) {
+      const n = this.nudge && this.nudge.el === el ? this.nudge : { el, svg: this.svgPos(el), dx: 0, dy: 0 };
+      n.dx += dx; n.dy += dy;
+      n.attrs = this.svgMoveAttrs(el, n.dx, n.dy, n.svg);
+      if (n.attrs) this.applySvgAttrs(el, n.attrs, n.svg);
+      clearTimeout(n.timer);
+      n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
+      this.nudge = n;
+      this.update();
+    },
+
     flushNudge() {
       const n = this.nudge;
       if (!n) return;
       clearTimeout(n.timer);
       this.nudge = null;
+      if (n.svg) {
+        if (n.attrs && this.svgMoved(n.attrs)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
+        return;
+      }
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
         this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
       }

@@ -190,6 +190,7 @@ interface EditResult {
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
 | `insertSvgElement` | `{parent, tag, attrs?, text?, index?, scene?}`: one `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `path`, `g`, `text` or `tspan` inside the `svg` or `g` `parent` (an id or an address; a `tspan` goes in a `text`) at `index` among its element children (default last). `attrs` are the allowlisted SVG attributes (numbers, strings) plus `id` and `class`; any other tag is EditFailed `bad-tag`, and an `id` already used in any scene of the talk is `duplicate-id`. `text` is for `text` and `tspan` only |
 | `deleteSvgParts` | `{keys, scene?}`: removes 1 to 200 SVG parts or `x-wires` layers (ids or addresses) in one edit, every key resolved against the same source; a key inside another key is dropped, and a part's line goes too when nothing else is on it. All keys must be in one scene (else EditFailed `cross-scene`); an HTML element or a plain `svg` is `not-svg` (use deleteElement), and the scene root is `scene-root` |
+| `setSvgAttrs` | `{id, attrs: {[name]: number \| string \| null}, scene?}`: allowlisted attributes of one SVG part (geometry, `d`, `points`, `transform`, paint, dash, cap, join, opacity, font, text anchor, connector `data-*`, `data-made`), each value checked against its grammar (else EditFailed `bad-attr` or `bad-value`; a non-SVG element is `not-svg`). `attrs` must not be empty. A `var()` token for `fill` or `stroke` goes to inline style; any other value is written as the attribute and drops the inline declaration that would beat it. `null` removes both. One edit, so one undo |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |
@@ -228,7 +229,7 @@ interface EditResult {
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
+| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, `bad-style`, `bad-attr`, `bad-value`, `not-svg`, `overlap`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
 
 Fixtures: `talk.edit.request.<op>[-variant].json` (one per op), `talk.edit.response[.variant].json`,
