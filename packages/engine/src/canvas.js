@@ -1205,7 +1205,7 @@
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
       if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
-      this.update();
+      this.checkStale(); // a hand edit renders nothing, so its stale connectors are found here
     },
 
     onClick(e) {
@@ -1374,6 +1374,7 @@
       this.nudge = null;
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
         this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
+        this.checkStale();
       }
     },
 
