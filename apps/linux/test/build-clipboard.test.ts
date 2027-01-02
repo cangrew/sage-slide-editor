@@ -10,7 +10,7 @@ import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 
 function contents() {
-  return { cut: vi.fn(), copy: vi.fn(), paste: vi.fn() };
+  return { cut: vi.fn(), copy: vi.fn(), paste: vi.fn(), selectAll: vi.fn() };
 }
 
 function handler(fieldFocused = false, elsewhere = false) {

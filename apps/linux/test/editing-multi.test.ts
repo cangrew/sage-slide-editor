@@ -1,6 +1,7 @@
 // EditingController with a multi-selection: the page's selection, moveMany and resizeMany
 // messages, the silent restore after a reload and the refresh after a batch.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { routeEditCommand, setObjectEditHandler, TEXT_FOCUS_SELECTOR } from '../src/main/build/clipboard.ts';
 import { editingHarness, item, settle } from './helpers/editing-harness.ts';
 
 const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
@@ -125,5 +126,58 @@ describe('moveMany and resizeMany', () => {
     expect(h.calls).toContainEqual(['items']);
     expect(h.store.state.editing.multi.map((i) => i.left)).toEqual([110, 130]);
     expect(h.store.state.editing.selection?.left).toBe(110);
+  });
+});
+
+describe('Edit > Select All', () => {
+  afterEach(() => setObjectEditHandler(null));
+  const contents = () => ({ cut: vi.fn(), copy: vi.fn(), paste: vi.fn(), selectAll: vi.fn() });
+  /** Routes Select All as the menu does, with the App's handler sending it to the controller. */
+  function selectAll(h: ReturnType<typeof editingHarness>, fieldFocused: boolean, canvasText = false) {
+    setObjectEditHandler({ run: () => h.ctl.selectAll(), textFieldFocused: async () => fieldFocused, focusedElsewhere: () => false });
+    const wc = contents();
+    return { wc, to: routeEditCommand('selectAll', { canvasText, contents: () => wc }) };
+  }
+  const bridged = (h: ReturnType<typeof editingHarness>) => h.calls.filter((c) => c[0] === 'selectAll');
+
+  it('selects the text of a focused field and does not call the bridge', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: null });
+    // Act
+    const { wc, to } = selectAll(h, true);
+    // Assert
+    expect(await to).toBe('contents');
+    expect(wc.selectAll).toHaveBeenCalledOnce();
+    expect(bridged(h)).toEqual([]);
+  });
+
+  it('leaves canvas text editing to the canvas web contents', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1')], primary: 'need1' });
+    // Act
+    const { wc, to } = selectAll(h, false, true);
+    // Assert
+    expect(await to).toBe('contents');
+    expect(wc.selectAll).toHaveBeenCalledOnce();
+    expect(bridged(h)).toEqual([]);
+  });
+
+  it('with nothing focused asks the bridge to select every object', async () => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: null });
+    // Act
+    const { wc, to } = selectAll(h, false);
+    // Assert
+    expect(await to).toBe('object');
+    expect(bridged(h)).toEqual([['selectAll']]);
+    expect(wc.selectAll).not.toHaveBeenCalled();
+  });
+
+  it('keeps the native command for a focused iframe but not for the canvas webview', () => {
+    // Arrange
+    const focusable = TEXT_FOCUS_SELECTOR.split(',').map((x) => x.trim());
+    // Assert
+    expect(focusable).toContain('iframe');
+    expect(focusable).not.toContain('webview');
   });
 });

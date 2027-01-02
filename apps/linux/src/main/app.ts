@@ -29,7 +29,7 @@ import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
 import { installBuild } from './build/install.ts';
-import { setObjectEditHandler } from './build/clipboard.ts';
+import { setObjectEditHandler, TEXT_FOCUS_SELECTOR } from './build/clipboard.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -126,6 +126,7 @@ export class App {
       .on('canvas.selectObject', (m) => editing.selectObject(m.id))
       .on('canvas.selectMany', (m) => editing.selectMany(m.ids))
       .on('edit.apply', async (m) => { await editing.apply(m.op); })
+      .on('edit.selectAll', () => editing.selectAll())
       // Ctrl+Z in another app window (Themes, Settings, the presenter) undoes typing there; only
       // the talk window undoes the talk's edits.
       .on('edit.undo', () => (this.undoElsewhere(false) ? undefined : editing.undo()))
@@ -215,7 +216,7 @@ export class App {
     if (!wc) return false;
     try {
       return (await wc.executeJavaScript(`(() => { const a = document.activeElement;
-        return !!a && a.isConnected && a.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]'); })()`)) === true;
+        return !!a && a.isConnected && a.matches(${JSON.stringify(TEXT_FOCUS_SELECTOR)}); })()`)) === true;
     } catch {
       return false;
     }
