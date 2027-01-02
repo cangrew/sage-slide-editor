@@ -4,6 +4,7 @@
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import { MAX_BATCH_OPS } from '@sage/app-core/edit-protocol';
 import { z } from 'zod';
+import { selectedIds, type AppState } from '../state.ts';
 import { cmd } from './common.ts';
 
 // Wire values follow @sage/app-core's arrange vocabulary (center, size); menu labels may say Centre.
@@ -47,3 +48,14 @@ export const layoutCommands = [
   cmd('layers.menu', { id: layerId }),
   cmd('layers.beginRename', { id: layerId }),
 ] as const;
+
+/** Group can run: an editable, paused canvas with two or more objects selected. */
+export function canGroup(s: AppState): boolean {
+  return s.editing.canEdit && !s.playback.playing && selectedIds(s.editing).length >= 2;
+}
+
+/** Ungroup can run: an editable, paused canvas with one div selected. */
+export function canUngroup(s: AppState): boolean {
+  const o = s.editing.selection;
+  return s.editing.canEdit && !s.playback.playing && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
+}

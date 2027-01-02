@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { EditOp } from '@sage/app-core/edit-protocol';
-import { GroupController, canGroup, canUngroup, type GroupControllerOptions } from '../src/main/layout/group-controller.ts';
+import { GroupController, type GroupControllerOptions } from '../src/main/layout/group-controller.ts';
+import { canGroup, canUngroup } from '../src/shared/commands/layout.ts';
 import { layoutMenu } from '../src/main/layout/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema } from '../src/shared/commands.ts';

@@ -5,12 +5,11 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
 import type { Command } from '../../shared/commands.ts';
-import type { AlignEdge, AlignTarget } from '../../shared/commands/layout.ts';
+import { canGroup, canUngroup, type AlignEdge, type AlignTarget } from '../../shared/commands/layout.ts';
 import { selectedIds, selectedItems, type AppState } from '../../shared/state.ts';
 import { isOwnLocked } from '../../shared/state/layers.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 import { minObjects, type LayoutCommand } from './arrange-controller.ts';
-import { canGroup, canUngroup } from './group-controller.ts';
 
 /** The Format submenu holding Align, Distribute and Match. */
 export const LAYOUT_SUBMENU = 'Align and Distribute';

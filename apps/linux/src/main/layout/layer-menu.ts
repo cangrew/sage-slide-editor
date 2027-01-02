@@ -3,10 +3,10 @@
 // selection commands (and stay off when the row could not be selected at this hold); Lock,
 // Rename, Hide and Ask Claude name the row's id.
 import type { MenuItemConstructorOptions } from 'electron';
+import { canGroup, canUngroup } from '../../shared/commands/layout.ts';
 import { selectedIds, type AppState } from '../../shared/state.ts';
 import { arrangeMenu, canArrange } from '../build/menu.ts';
 import { run, type MenuHost } from '../menu-types.ts';
-import { canGroup, canUngroup } from './group-controller.ts';
 
 /** An edit can run now: an editable, paused canvas with no text being edited. */
 const canEditRow = (s: AppState): boolean => s.editing.canEdit && !s.playback.playing && s.editing.textEditing === null;
