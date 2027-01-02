@@ -13,6 +13,8 @@ export interface PlatformDirs {
   caches: string;
   /** The user's theme library (user content, never a cache). */
   themeLibrary: string;
+  /** The user's personal preset library (user content, next to the themes). */
+  presetLibrary: string;
   /** Playwright's own default download cache (development browser lookup). */
   playwrightCache: string;
 }
@@ -31,6 +33,7 @@ export function platformDirs(env: Env = process.env, home: string = os.homedir()
       appSupport: path.join(home, 'Library', 'Application Support', BUNDLE_ID),
       caches: path.join(home, 'Library', 'Caches', BUNDLE_ID),
       themeLibrary: path.join(home, 'Library', 'Application Support', 'SAGE Talk', 'Themes'),
+      presetLibrary: path.join(home, 'Library', 'Application Support', 'SAGE Talk', 'Presets'),
       playwrightCache: path.join(home, 'Library', 'Caches', 'ms-playwright'),
     };
   }
@@ -40,6 +43,7 @@ export function platformDirs(env: Env = process.env, home: string = os.homedir()
     appSupport: path.join(data, BUNDLE_ID),
     caches: path.join(cache, BUNDLE_ID),
     themeLibrary: path.join(data, 'sage-talk', 'themes'),
+    presetLibrary: path.join(data, 'sage-talk', 'presets'),
     playwrightCache: path.join(cache, 'ms-playwright'),
   };
 }

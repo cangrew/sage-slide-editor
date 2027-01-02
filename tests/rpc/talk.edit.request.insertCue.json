@@ -1,0 +1,21 @@
+{
+  "jsonrpc": "2.0",
+  "id": 65,
+  "method": "talk.edit",
+  "params": {
+    "op": "insertCue",
+    "args": {
+      "ref": "tools.rr",
+      "cue": {
+        "method": "in",
+        "sel": "#tin",
+        "t": 1.5,
+        "dur": 0.5,
+        "opts": {
+          "ease": "inOut",
+          "y": 10
+        }
+      }
+    }
+  }
+}
