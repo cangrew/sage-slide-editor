@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import {
-  capitalized, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
+  capitalized, contextChipHelp, contextChipLabel, contextChipTestId, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
 } from '../src/renderer/src/claude/pane-text.ts';
 import { allFiles, materialRows } from '../src/renderer/src/claude/material-tree.ts';
 import { entryKey } from '../src/renderer/src/claude/drag.ts';
-import type { MaterialEntryView } from '../src/shared/state/claude.ts';
+import { claudeCommands } from '../src/shared/commands/claude.ts';
+import { initialClaude, type MaterialEntryView } from '../src/shared/state/claude.ts';
 
 describe('tool rows', () => {
   test('the app tools get friendly titles and SDK tools keep their names', () => {
@@ -111,5 +112,53 @@ describe('material tree', () => {
 
   test('every file is listed for stepping through previews, folders left out', () => {
     expect(allFiles(entries)).toEqual(['/p/fig/a.png', '/p/main.tex', '/p/main.pdf']);
+  });
+});
+
+describe('context chip', () => {
+  test('one element names its id and the beat', () => {
+    expect(contextChipLabel({ selection: ['c5-eye'], beat: 'tools.rr', hold: 3, label: 'Retype' })).toBe('#c5-eye · tools.rr');
+  });
+
+  test('several elements are counted after the first id', () => {
+    expect(contextChipLabel({ selection: ['a', 'b', 'c'], beat: 'dfb.needs' })).toBe('#a +2 · dfb.needs');
+  });
+
+  test('without a beat the hold label or number places it', () => {
+    expect(contextChipLabel({ selection: ['a'], label: 'Intro' })).toBe('#a · Intro');
+    expect(contextChipLabel({ selection: [], hold: 4 })).toBe('Hold 4');
+  });
+
+  test('a context with nothing to name falls back to its topic, then to Context', () => {
+    expect(contextChipLabel({ selection: [], topic: 'preset' })).toBe('Preset');
+    expect(contextChipLabel({ selection: [] })).toBe('Context');
+  });
+
+  test('the composer chip and the chips on sent messages have distinct test ids', () => {
+    expect(contextChipTestId(true)).toBe('claude.context');
+    expect(contextChipTestId(false)).toBe('claude.entryContext');
+  });
+
+  test('the tooltip says it goes with the next message and notes a pin', () => {
+    const ctx = { selection: ['a'], beat: 'b' };
+    expect(contextChipHelp(ctx, false)).toBe('Sent with the next message as context: #a · b. Click x to remove it.');
+    expect(contextChipHelp(ctx, true)).toContain('Pinned by Ask Claude');
+  });
+});
+
+describe('no chip without context', () => {
+  test('no context gives no label and no tooltip', () => {
+    expect(contextChipLabel(undefined)).toBeUndefined();
+    expect(contextChipHelp(undefined, true)).toBeUndefined();
+  });
+
+  test('the initial state has no context and no pin', () => {
+    expect(initialClaude.context).toBeUndefined();
+    expect(initialClaude.contextPinned).toBeFalsy();
+  });
+
+  test('claude.removeContext is a declared command without arguments', () => {
+    const removeContext = claudeCommands.find((c) => c.shape.type.value === 'claude.removeContext');
+    expect(removeContext?.safeParse({ type: 'claude.removeContext' }).success).toBe(true);
   });
 });

@@ -30,7 +30,8 @@ export function ClaudePane() {
       <TranscriptView c={c} />
       <ClaudeFooter c={c} />
       {c.attachments.length > 0 && <Chips attachments={c.attachments} />}
-      <Prompt c={c} />
+      {/* An ask re-seeds the composer with its draft, even while the pane is showing. */}
+      <Prompt key={c.focusRequest} c={c} />
     </div>
   );
 }
