@@ -79,21 +79,24 @@ export class CanvasBridge {
 
   /**
    * The edit that writes `attrs` (null removes) on connector `id` with its d, and its heads' d,
-   * redrawn for them (one batch, so one undo); null when it cannot be routed. The page is put
-   * back as it was: the rebuild redraws it.
+   * redrawn for them (one batch, so one undo); 'off' while the overlay is off, null when it
+   * cannot be routed. The page is put back as it was: the rebuild redraws it.
    */
-  async route(id: string, attrs: Record<string, string | number | null>): Promise<EditOp | null> {
+  async route(id: string, attrs: Record<string, string | number | null>): Promise<EditOp | 'off' | null> {
     const body = `
-      const C = window.SageCanvas, path = C && C.on ? C.el(id) : null;
+      const C = window.SageCanvas;
+      if (!C || !C.on) return 'off';
+      const path = C.el(id);
       if (!path || !C.wires.model(path)) return null;
       const put = (el, a) => { for (const [n, v] of Object.entries(a)) v === null ? el.removeAttribute(n) : el.setAttribute(n, String(v)); };
       const old = Object.fromEntries(Object.keys(attrs).map((n) => [n, path.getAttribute(n)]));
       const heads = [...document.querySelectorAll('path[data-head-of]')].map((h) => [h, { d: h.getAttribute('d') }]);
-      put(path, attrs);
-      const d = C.wires.routeOf(path), moved = d ? C.followHeads(path, d) : [];
-      put(path, old); heads.forEach(([h, a]) => put(h, a));
+      let d, moved;
+      try { put(path, attrs); d = C.wires.routeOf(path); moved = d ? C.followHeads(path, d) : []; }
+      finally { put(path, old); heads.forEach(([h, a]) => put(h, a)); }
       return d ? JSON.stringify({ d, heads: moved }) : null;`;
     const r = await this.safe(body, { id, attrs });
+    if (r === 'off') return 'off';
     if (typeof r !== 'string') return null;
     try {
       // checked as a wire message, since the page runs talk JS (end only names a dragged end; the edit does not use it)

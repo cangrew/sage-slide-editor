@@ -5,7 +5,7 @@ import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { setSvgAttrs } from '../../../packages/core/src/edit-svg.ts';
 import { applyPatches } from '../../../packages/core/src/patch.ts';
 import {
-  anchorChange, anchorChoices, connectorView, detachChange, gapChange, NAMED_ANCHORS, routeChange, type ConnectorChange,
+  anchorChange, anchorChoices, canDetach, connectorView, detachChange, gapChange, NAMED_ANCHORS, routeChange, type ConnectorChange,
 } from '../src/renderer/src/thumbs/connector-model.ts';
 
 const D = 'M 905 500 L 650 420';
@@ -25,6 +25,9 @@ describe('connector model', () => {
   it('shows the ends, anchors, route and gap, and nothing for a plain path', () => {
     expect(connectorView(svg({ 'data-gap': '4' }, WIRE))).toStrictEqual({ ...WIRE, gap: 4 });
     expect(connectorView(svg({ 'data-gap': 'wide' }, WIRE))?.gap).toBe(0);
+    // read as canvas.js gapOf reads it: an exponent is a number, and past the finite range it is 0
+    expect(connectorView(svg({ 'data-gap': '1e1' }, WIRE))?.gap).toBe(10);
+    expect(connectorView(svg({ 'data-gap': '1e999' }, WIRE))?.gap).toBe(0);
     expect(connectorView(svg({}, null))).toBeNull();
   });
 
@@ -64,5 +67,11 @@ describe('connector model', () => {
     expect(out).not.toContain('data-to');
     expect(out).toContain(`d="${D}"`);
     expect(out).toContain('data-from="need1"');
+  });
+
+  it('detach is offered only while the other end stays attached, as dragEnd keeps the last end', () => {
+    const c = connectorView(svg({}, WIRE))!, toOnly = connectorView(svg({}, { ...WIRE, from: null }))!;
+    expect([canDetach(c, 'from'), canDetach(c, 'to')]).toStrictEqual([true, true]);
+    expect([canDetach(toOnly, 'from'), canDetach(toOnly, 'to')]).toStrictEqual([false, false]);
   });
 });

@@ -16,13 +16,14 @@ export interface ConnectorChange { attrs: ConnectorAttrs; reroute: boolean }
 
 export type ConnectorView = NonNullable<CanvasSvgInfo['connector']> & { gap: number };
 
-const DECIMAL = /^\s*(?:\d+\.?\d*|\.\d+)\s*$/;
+// canvas.js gapOf's pattern and rule, so the field shows the gap the engine draws.
+const DECIMAL = /^\s*(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?\s*$/i;
 
 /** The section's values, or null when the part is not a connector. */
 export function connectorView(svg: CanvasSvgInfo): ConnectorView | null {
   if (!svg.connector) return null;
-  const g = svg.attrs['data-gap'] ?? '';
-  return { ...svg.connector, gap: DECIMAL.test(g) ? parseFloat(g) : 0 };
+  const v = svg.attrs['data-gap'] ?? '', g = DECIMAL.test(v) ? parseFloat(v) : 0;
+  return { ...svg.connector, gap: Number.isFinite(g) && g > 0 ? g : 0 };
 }
 
 /** A menu's choices: the fixed ones, plus the current value when it is another (a fractional anchor). */
@@ -43,6 +44,10 @@ export function gapChange(gap: number): ConnectorChange | undefined {
   if (!Number.isFinite(gap) || gap < 0) return undefined;
   return { attrs: { 'data-gap': gap === 0 ? null : gap }, reroute: true };
 }
+
+/** An end can be detached while the other stays attached: a connector keeps one end, as dragEnd does. */
+export const canDetach = (c: ConnectorView, end: ConnectorEnd): boolean =>
+  !!c[end] && !!c[end === 'from' ? 'to' : 'from'];
 
 /** Detaching an end leaves the line where it is drawn: no reroute. */
 export const detachChange = (end: ConnectorEnd): ConnectorChange =>

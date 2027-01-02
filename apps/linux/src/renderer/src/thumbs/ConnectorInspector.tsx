@@ -5,7 +5,7 @@ import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import { send } from '../store.ts';
 import { Hint, NumberField, Row, Section } from './inspector-controls.tsx';
 import {
-  anchorChange, anchorChoices, CONNECTOR_ENDS, detachChange, gapChange, REROUTE, routeChange, routeChoices,
+  anchorChange, anchorChoices, canDetach, CONNECTOR_ENDS, detachChange, gapChange, REROUTE, routeChange, routeChoices,
   type ConnectorChange, type ConnectorEnd, type ConnectorView,
 } from './connector-model.ts';
 
@@ -26,7 +26,7 @@ export function ConnectorInspector({ o, c }: { o: CanvasObject; c: ConnectorView
               onChange={(e) => { if (e.target.value !== anchor) change(anchorChange(end, e.target.value)); }}>
               {anchorChoices(anchor).map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
-            <button type="button" disabled={!target} onClick={() => change(detachChange(end))}>Detach</button>
+            <button type="button" disabled={!canDetach(c, end)} title="A connector keeps one attached end" onClick={() => change(detachChange(end))}>Detach</button>
           </Row>
         );
       })}

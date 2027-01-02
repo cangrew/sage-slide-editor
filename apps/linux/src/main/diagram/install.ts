@@ -9,9 +9,11 @@ async function connector(app: App, m: CommandOf<'diagram.connector'>): Promise<v
     await app.editing.apply({ op: 'setSvgAttrs', args: { id: m.id, attrs } });
     return;
   }
-  const op = await app.canvas.overlay?.route(m.id, attrs);
-  if (!op) throw new Error(`#${m.id} cannot be rerouted: an end's element is missing or hidden, or its route is not straight, elbow or curve.`);
-  await app.editing.apply(op);
+  // The renderer does not read the command's result, so a refusal is shown as the app's error.
+  const overlay = app.canvas.overlay, op = overlay ? await overlay.route(m.id, attrs) : 'off';
+  if (op === 'off') app.store.set('error', `Pause the film to reroute #${m.id}.`);
+  else if (!op) app.store.set('error', `#${m.id} cannot be rerouted: an end's element is missing or hidden, or its route is not straight, elbow or curve.`);
+  else await app.editing.apply(op);
 }
 
 export function installDiagram(app: App): void {
