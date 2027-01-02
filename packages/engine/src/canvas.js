@@ -70,6 +70,9 @@
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
 // object replaces the members inside it, and one inside a member is refused.
+// planGroup(ids) and planUngroup(id) plan core groupElements and ungroupElement by a trial
+// wrap or unwrap in the live DOM that every rect and computed style must survive (0.5 px); the
+// nodes are put back exactly, and nothing is posted.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -80,6 +83,21 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
+  /** Within this many px a trial keeps a rect or a length. */
+  const TRIAL_PX = 0.5;
+  /** Computed style a group or ungroup trial changes by design (the members' placement). */
+  const PLACE_KEYS = /^(left|top|right|bottom|inset)/;
+  const refusal = (reason, message) => ({ ok: false, reason, message });
+  /** True when the two values differ only in numbers, each by at most TRIAL_PX. */
+  const near = (a, b) => {
+    const num = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi, na = a.match(num) || [], nb = b.match(num) || [];
+    return a.replace(num, '#') === b.replace(num, '#') && na.length === nb.length && na.every((n, i) => Math.abs(+n - +nb[i]) <= TRIAL_PX);
+  };
+  /** The name of the first rect or style value that changed between two looks, or null. */
+  const lookDiff = (a, b) => {
+    if (!near(a.rect, b.rect)) return 'its box';
+    return Object.keys(a.style).find((k) => a.style[k] !== b.style[k] && !near(a.style[k], b.style[k] ?? '')) ?? null;
+  };
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -584,6 +602,127 @@
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
       if (this.hover === key) this.hover = id;
       return true;
+    },
+
+    // --- group and ungroup plans (a live-DOM trial; core groupElements and ungroupElement write them) ---
+
+    /**
+     * Plans wrapping the objects (ids; by default the selected set) in an x-group div as core
+     * groupElements writes it: the wrapper takes the last member's place at the members' union
+     * box, and each member's left and top become offsets in it. {ok: true, ids, box, children}
+     * (ids in document order), or {ok: false, reason, message}. Posts nothing.
+     */
+    planGroup(ids = this.set.length ? this.set : this.sel ? [this.sel] : []) {
+      const found = this.groupMembers(ids);
+      if (!found.ok) return found;
+      const els = found.els, places = els.map((el) => this.placeOf(el));
+      const left = r2(Math.min(...places.map((b) => b.left))), top = r2(Math.min(...places.map((b) => b.top)));
+      const up = (v) => Math.ceil(v * 100 - 1e-6) / 100; // never narrower than the members: text would wrap
+      const box = { left, top, width: up(Math.max(...places.map((b) => b.right)) - left), height: up(Math.max(...places.map((b) => b.bottom)) - top) };
+      const children = Object.fromEntries(els.map((el, i) => [el.id, { left: r2(places[i].cssLeft - left), top: r2(places[i].cssTop - top) }]));
+      const changed = this.trial(els[0].parentElement, () => this.wrapTrial(els, box, children));
+      return changed ? refusal('layout-changed', changed) : { ok: true, ids: els.map((el) => el.id), box, children };
+    },
+
+    /** Plans removing the wrapper #id (by default the selection): each child's left and top in the wrapper's parent. */
+    planUngroup(id = this.set.length ? null : this.sel) {
+      const w = typeof id === 'string' ? this.el(id) : null;
+      if (!w || w.id !== id || !this.stage.contains(w) || w === this.stage) return refusal('no-element', `no object #${id}`);
+      const kids = [...w.children];
+      if (!kids.length) return refusal('no-members', `#${id} has no child elements`);
+      const bare = kids.find((k) => !k.id);
+      if (bare) return refusal('child-no-id', `a <${bare.tagName.toLowerCase()}> child of #${id} has no id`);
+      const wp = this.placeOf(w), dx = wp.left + (w.clientLeft || 0), dy = wp.top + (w.clientTop || 0);
+      const children = Object.fromEntries(kids.map((k) => { const b = this.box(k); return [k.id, { left: r2(dx + b.left), top: r2(dy + b.top) }]; }));
+      const changed = this.trial(w.parentElement, () => this.unwrapTrial(w, kids, children));
+      return changed ? refusal('layout-changed', changed) : { ok: true, id, children };
+    },
+
+    /** The members as elements in document order, or a refusal: unknown ids, repeats, not siblings. */
+    groupMembers(ids) {
+      if (!Array.isArray(ids) || !ids.length) return refusal('no-members', 'nothing to group');
+      const els = ids.map((id) => (typeof id === 'string' ? this.el(id) : null));
+      const bad = ids.findIndex((id, i) => !els[i] || els[i].id !== id || !this.stage.contains(els[i]) || els[i] === this.stage);
+      if (bad >= 0) return refusal('no-element', `no object #${ids[bad]}`);
+      if (new Set(els).size !== els.length) return refusal('duplicate-member', 'a member is named twice');
+      const parent = els[0].parentElement;
+      if (els.some((el) => el.parentElement !== parent)) return refusal('not-siblings', `${ids.map((i) => `#${i}`).join(', ')} are not siblings`);
+      return { ok: true, els: [...els].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) };
+    },
+
+    /** The element's CSS left and top and its border box edges (unrounded), in its containing block's px. */
+    placeOf(el) {
+      const b = this.box(el), cs = getComputedStyle(el), r = this.rectOf(el), u = this.unit(el);
+      const left = b.left + (parseFloat(cs.marginLeft) || 0), top = b.top + (parseFloat(cs.marginTop) || 0);
+      return { cssLeft: b.left, cssTop: b.top, left, top, right: left + Math.max(b.width, r.w / u), bottom: top + Math.max(b.height, r.h / u) };
+    },
+
+    /** Wraps the members in a trial x-group div; returns the undo that puts every node back. */
+    wrapTrial(els, box, children) {
+      const parent = els[0].parentNode, nexts = els.map((el) => el.nextSibling);
+      const w = document.createElement('div');
+      w.className = 'x-group';
+      w.dataset.made = 'app';
+      w.style.cssText = `position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+      parent.insertBefore(w, els[els.length - 1]);
+      w.append(...els);
+      const unplace = this.trialPlace(els, children);
+      return () => {
+        unplace();
+        for (let i = els.length - 1; i >= 0; i--) parent.insertBefore(els[i], nexts[i]);
+        w.remove();
+      };
+    },
+
+    /** Moves the wrapper's children out in its place and removes it; returns the undo. */
+    unwrapTrial(w, kids, children) {
+      const parent = w.parentNode, next = w.nextSibling, nodes = [...w.childNodes];
+      for (const k of kids) parent.insertBefore(k, w);
+      w.remove();
+      const unplace = this.trialPlace(kids, children);
+      return () => {
+        unplace();
+        parent.insertBefore(w, next);
+        w.append(...nodes);
+      };
+    },
+
+    /**
+     * Sets each element's left and top; returns the undo that restores its style attribute exactly.
+     * The attribute is written as text: after a CSSOM write Chromium can bring back style="".
+     */
+    trialPlace(els, children) {
+      const saved = els.map((el) => el.getAttribute('style'));
+      els.forEach((el, i) => el.setAttribute('style', `${saved[i] ? `${saved[i]};` : ''}left:${children[el.id].left}px;top:${children[el.id].top}px`));
+      return () => els.forEach((el, i) => (saved[i] === null ? el.removeAttribute('style') : el.setAttribute('style', saved[i])));
+    },
+
+    /**
+     * Applies a trial change under root, then undoes it (even when measuring throws). Null when
+     * every element under root keeps its rect and computed style within 0.5 px, else what changed.
+     */
+    trial(root, apply) {
+      const els = [root, ...root.querySelectorAll('*')];
+      const before = els.map((el) => this.looks(el));
+      const undo = apply();
+      try {
+        for (let i = 0; i < els.length; i++) {
+          if (!els[i].isConnected) continue; // the removed wrapper, in an ungroup
+          const diff = lookDiff(before[i], this.looks(els[i]));
+          if (diff) return `${els[i].id ? `#${els[i].id}` : `<${els[i].tagName.toLowerCase()}>`} ${diff} would change`;
+        }
+        return null;
+      } finally {
+        undo();
+      }
+    },
+
+    /** The element's stage box and computed style, less its left, top, right and bottom. */
+    looks(el) {
+      const cs = getComputedStyle(el), style = {};
+      for (const name of cs) if (!PLACE_KEYS.test(name)) style[name] = cs.getPropertyValue(name);
+      const r = this.rectOf(el);
+      return { rect: `${r.x} ${r.y} ${r.w} ${r.h}`, style };
     },
 
     // --- overlay -------------------------------------------------------------------------
