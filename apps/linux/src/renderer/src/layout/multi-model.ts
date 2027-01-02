@@ -10,18 +10,31 @@ const MOVE_STAGE = { width: 0, height: 0 };
 /** The inspector's header for a set: '2 objects'. */
 export const multiTitle = (count: number): string => `${count} objects`;
 
-/** A member as arrange sees it: its CSS box stands in for its stage box (a top-level object, unit 1). */
-const itemOf = (o: SelectionItem): ArrangeItem =>
-  arrangeItem({ id: o.id, left: o.left, top: o.top, width: o.width, height: o.height, movable: o.movable,
-    rect: { x: o.left, y: o.top, w: o.width, h: o.height } });
+/** A member as arrange sees it: its CSS box, its stage box and unit; one in the page flow moves as position:relative. */
+const itemOf = (o: SelectionItem, place: NonNullable<SelectionItem['place']>): ArrangeItem =>
+  arrangeItem({ id: o.id, left: o.left, top: o.top, width: o.width, height: o.height, movable: true,
+    rect: place.stage, unit: place.unit, ...(place.flow ? { position: 'relative' } : {}) });
 
-/** Where the movable members' union starts, or undefined when none can move. */
-export function unionOrigin(items: readonly SelectionItem[]): { x: number; y: number } | undefined {
+/**
+ * The movable members as arrange items; null when the canvas did not say where one of them sits
+ * on the stage (its CSS left/top alone is no stage position), so the set is not moved by a guess.
+ */
+export function setMovers(items: readonly SelectionItem[]): ArrangeItem[] | null {
   const movable = items.filter((i) => i.movable);
-  if (movable.length === 0) return undefined;
-  return { x: Math.min(...movable.map((i) => i.left)), y: Math.min(...movable.map((i) => i.top)) };
+  const placed = movable.flatMap((i) => (i.place ? [itemOf(i, i.place)] : []));
+  return placed.length === movable.length ? placed : null;
 }
 
-/** One undo step moving the set so its union starts at x and or y; undefined when nothing changes. */
-export const unionMoveOp = (items: readonly SelectionItem[], to: { x?: number; y?: number }): EditOp | undefined =>
-  arrangeOp(items.map(itemOf), { kind: 'move', ...to }, MOVE_STAGE);
+/** Where the movable members' union starts on the stage, or undefined when none can move or one cannot be placed. */
+export function unionOrigin(items: readonly SelectionItem[]): { x: number; y: number } | undefined {
+  const movers = setMovers(items);
+  if (!movers || movers.length === 0) return undefined;
+  return { x: Math.min(...movers.map((i) => i.rect.x)), y: Math.min(...movers.map((i) => i.rect.y)) };
+}
+
+/** One undo step moving the set so its union starts at x and or y; undefined when nothing changes. Throws when a member cannot be placed. */
+export function unionMoveOp(items: readonly SelectionItem[], to: { x?: number; y?: number }): EditOp | undefined {
+  const movers = setMovers(items);
+  if (!movers) throw new Error('the canvas did not report where every member sits on the stage');
+  return arrangeOp(movers, { kind: 'move', ...to }, MOVE_STAGE);
+}

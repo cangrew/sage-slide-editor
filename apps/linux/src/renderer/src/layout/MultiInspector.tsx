@@ -5,9 +5,9 @@ import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
 import type { SelectionItem } from '../../../shared/state.ts';
 import { send } from '../store.ts';
 import { applyEdit, Hint, NumberField, Row, Section } from '../thumbs/inspector-controls.tsx';
-import { multiTitle, unionMoveOp, unionOrigin } from './multi-model.ts';
+import { multiTitle, setMovers, unionMoveOp, unionOrigin } from './multi-model.ts';
 
-/** Applies the union move; the reason when arrange refuses it (too many members for one edit). */
+/** Applies the union move; the reason when it is refused (too many members for one edit, or one not placed). */
 function moveTo(items: readonly SelectionItem[], to: { x?: number; y?: number }): string | null {
   try {
     const op = unionMoveOp(items, to);
@@ -19,7 +19,7 @@ function moveTo(items: readonly SelectionItem[], to: { x?: number; y?: number })
 }
 
 export function MultiInspector({ items, primary }: { items: readonly SelectionItem[]; primary?: string }) {
-  const origin = unionOrigin(items);
+  const origin = unionOrigin(items), placed = setMovers(items) !== null;
   const [refused, setRefused] = useState<string | null>(null);
   const move = (to: { x?: number; y?: number }) => setRefused(moveTo(items, to));
   return (
@@ -40,7 +40,8 @@ export function MultiInspector({ items, primary }: { items: readonly SelectionIt
           <NumberField label="X" value={origin?.x ?? 0} id="x" onCommit={(v) => move({ x: v })} />
           <NumberField label="Y" value={origin?.y ?? 0} id="y" onCommit={(v) => move({ y: v })} />
         </Row>
-        {!origin && <Hint>None of these is positioned (no position:absolute), so they move with their containers.</Hint>}
+        {!placed && <Hint>The canvas did not report where every member sits on the stage, so the set cannot be moved here.</Hint>}
+        {placed && !origin && <Hint>None of these is positioned (no position:absolute), so they move with their containers.</Hint>}
         {refused && <Hint>Cannot move the set: {refused}.</Hint>}
       </Section>
     </div>
