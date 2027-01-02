@@ -110,16 +110,24 @@ describe('security: the build surface over RPC', () => {
   it('insertElement refuses an image src outside the talk (pasteElement is not on the wire yet)', () =>
     refused('talk.edit', { op: 'insertElement', args: { kind: 'image', root: 'c4', id: 'c4-evil', box: { x: 0, y: 0, w: 10, h: 10 }, src: 'javascript:alert(1)' } }, ErrorCode.EditFailed, 'unsafe-attr'));
 
-  // Open gap (docs/security.md): setText writes raw inner HTML. it.fails turns red once it is refused.
-  it.fails('setText refuses <img onerror> and <script> (open gap)', async () => {
-    await refused('talk.edit', { op: 'setText', args: { id: 'c1-eye', html: '<img src=x onerror=alert(1)><script>alert(2)</script>' } }, ErrorCode.EditFailed);
+  // Open gap (docs/security.md): setText writes raw inner HTML. This pins the acceptance; any
+  // refusal, whatever its code, turns it red, and the fix flips it into a negative case.
+  it('setText accepts <img onerror> and <script> (open gap)', async () => {
+    const r = await call('talk.edit', { op: 'setText', args: { id: 'c1-eye', html: '<img src=x onerror=alert(1)><script>alert(2)</script>' } });
+    expect(r.error).toBeUndefined();
   });
 
   describe('setAttr', () => {
     it.each([['onclick', 'x()'], ['ONLOAD', 'x()'], ['srcdoc', '<script>x()</script>'], ['href', ' JaVaScript:alert(1)'], ['src', 'data:text/html,<script>x()</script>'],
       ['data', 'javascript:alert(1)'], ['DATA', 'data:text/html,<script>x()</script>'], ['style', 'background:url(https://evil.example/x)'],
-      ['style', 'background:url(javascript:alert(1))'], ['fill', 'url(https://evil.example/#a)']])(
+      ['style', 'background:url(javascript:alert(1))'], ['fill', 'url(https://evil.example/#a)'],
+      ['fill', '\\75rl(https://evil.example/#a)'], ['mask', 'image-set("https://evil.example/x.png")'],
+      ['style', 'background:url("assets/a/*"),url(https://evil.example/x),url("*/")']])(
       'refuses %s', async (name, value) => { await refused('talk.edit', { op: 'setAttr', args: { id: 'c1-eye', name, value } }, ErrorCode.EditFailed, 'unsafe-attr'); });
+    it.each([['src', 'https://evil.example/x.png'], ['filter', 'url(https://evil.example/f.svg#f)'], ['marker-end', 'url(https://evil.example/m.svg#m)']])(
+      'accepts a remote load through %s (open gap)', async (name, value) => {
+        expect((await call('talk.edit', { op: 'setAttr', args: { id: 'c1-eye', name, value } })).error).toBeUndefined();
+      });
   });
 
   describe('presets.import', () => {
@@ -133,10 +141,17 @@ describe('security: the build surface over RPC', () => {
       expect(e.message).toContain('kf.0.translate');
     });
     // Import stores the text; the no-eval evaluator refuses these when the preset is expanded.
-    it.each(['constructor', 'process.env', 'distance.__proto__', 'alert(1)'])('expands no calls for %s', async (expr) => {
+    const expand = async (expr: string) => {
       const saved = await call('presets.import', { text: JSON.stringify(withTranslate(expr)) });
-      const r = await call('presets.expand', { id: saved.result?.id, scope: 'library' });
-      expect(r.result).toMatchObject({ calls: null, problems: [expect.any(String)] });
+      return (await call('presets.expand', { id: saved.result?.id, scope: 'library' })).result;
+    };
+    it('expands calls for the allowed identifier distance (control)', async () => {
+      expect((await expand('distance'))?.calls).not.toBeNull();
+    });
+    it.each([['constructor', 'constructor'], ['process.env', 'process'], ['distance.__proto__', 'no fields'], ['alert(1)', 'alert']])('expands no calls for %s', async (expr, why) => {
+      const r = await expand(expr);
+      expect(r).toMatchObject({ calls: null });
+      expect((r?.problems as string[])[0]).toContain(why);
     });
   });
 

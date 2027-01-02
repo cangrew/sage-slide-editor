@@ -271,7 +271,7 @@ function checkSafeAttr(name: string, value: string | true | null) {
   if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
   if (typeof value !== 'string') return;
   if (urlsIn(lower, value).some(isScriptUrl)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
-  const css = !CSS_ATTRS.has(lower) ? null : (lower === 'style' ? styleDanger(value) : null) ?? unsafeCssUrl(value);
+  const css = CSS_ATTRS.has(lower) ? styleDanger(value) ?? unsafeCssUrl(value) : null;
   if (css !== null) throw new EditError('unsafe-attr', `setAttr does not write ${name} with ${css} (it loads or runs outside the talk)`);
 }
 
