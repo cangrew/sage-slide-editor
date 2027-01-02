@@ -131,7 +131,7 @@ describe('the reload after Group or Ungroup', () => {
     const opts = { store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} }, script: () => 'canvas.js', nativeUndo: () => {} } as unknown as EditingOptions;
     const calls: unknown[] = [];
     const bridge = {
-      enable: async (_src: string, id: string | null) => (id ? obj(id) : null),
+      enable: async (_src: string, id: string | null) => (id ? { object: obj(id), scope: null } : null),
       selectMany: async (ids: readonly string[], silent: boolean) => { calls.push([ids, silent]); return selectMany(ids); },
     } as unknown as CanvasBridge;
     return { store, ctl: new EditingController(opts), bridge, calls };

@@ -454,7 +454,7 @@ describe('the pending selection', () => {
     store.patch('editing', { canEdit: true });
     const calls: unknown[] = [];
     const bridge = {
-      enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return { ...SELECTED, id: id ?? '' }; },
+      enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return { object: { ...SELECTED, id: id ?? '' }, scope: null }; },
       beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
     } as unknown as CanvasBridge;
     // Act
@@ -471,7 +471,7 @@ describe('the pending selection', () => {
 
 describe('the pending selection after a failed insert', () => {
   const bridgeLog = (calls: unknown[]) => ({
-    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...SELECTED, id } : null; },
+    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return id ? { object: { ...SELECTED, id }, scope: null } : null; },
     beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
   } as unknown as CanvasBridge);
   const settle = () => new Promise((r) => setTimeout(r, 0));

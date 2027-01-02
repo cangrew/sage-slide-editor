@@ -297,18 +297,18 @@ describe('editing controller reselection', () => {
       script: () => 'canvas.js', nativeUndo: () => {},
     });
     ctl.selectOnReload('box');
-    return { store, ctl, enable: vi.fn(async (_src: string, id: string | null) => ({ id })) };
+    return { store, ctl, enable: vi.fn(async (_src: string, id: string | null) => ({ object: { id }, scope: null })) };
   }
 
   it('selects the element an edit asked for when the reloaded canvas boots', async () => {
     const { store, ctl, enable } = controller(true);
     ctl.booted({ enable } as never);
     await settle();
-    expect(enable).toHaveBeenCalledWith('canvas.js', 'box');
+    expect(enable).toHaveBeenCalledWith('canvas.js', 'box', null);
     expect(store.state.editing.selection).toEqual({ id: 'box' });
     ctl.booted({ enable } as never);
     await settle();
-    expect(enable).toHaveBeenLastCalledWith('canvas.js', 'box');
+    expect(enable).toHaveBeenLastCalledWith('canvas.js', 'box', null);
   });
 
   it('drops the pending selection when a reload does not enable the overlay', async () => {
@@ -319,7 +319,7 @@ describe('editing controller reselection', () => {
     store.patch('editing', { canEdit: true });
     ctl.booted({ enable } as never);
     await settle();
-    expect(enable).toHaveBeenCalledWith('canvas.js', 'title');
+    expect(enable).toHaveBeenCalledWith('canvas.js', 'title', null);
   });
 
   it('marks the spine stale when talk.json changes outside the app', () => {

@@ -33,7 +33,7 @@ const selectionOf = (page: FakePage): CanvasSelection => ({
 export function fakeBridge(page: FakePage, calls: BridgeCall[]): CanvasBridge {
   const find = (id: string | null) => page.items.find((i) => i.id === id) ?? null;
   const fake = {
-    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return find(id); },
+    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); const o = find(id); return o ? { object: o, scope: null } : null; },
     disable: () => { calls.push(['disable']); },
     select: async (id: string | null, silent = false) => { calls.push(['select', id, silent]); return find(id); },
     selectMany: async (ids: readonly string[], silent = false) => { calls.push(['selectMany', [...ids], silent]); return selectionOf(page); },
