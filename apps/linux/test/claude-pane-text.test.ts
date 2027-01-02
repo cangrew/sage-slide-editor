@@ -147,6 +147,7 @@ describe('turn review', () => {
       tooLarge: 'Too large to keep a copy for reverting',
       binary: 'Binary, so no copy was kept for reverting',
       external: "Written outside Claude's file tools",
+      deleted: 'Deleted by Claude during the turn, so it cannot be restored',
     });
   });
 
