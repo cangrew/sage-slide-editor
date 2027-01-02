@@ -117,7 +117,10 @@ export async function ghostVisible(talk: LoadedTalk, rec: Recording, film: Frame
 /** How far (a connector's user units) a number in d may sit from its route before it counts as stale. */
 export const STALE_TOLERANCE = 0.5;
 
-export interface StaleWire { key: string; id: string | null; d: string; route: string; isStale: boolean }
+/** A head path naming a connector (data-head-of), with its d redrawn on the connector's route (null when it cannot be). */
+export interface WireHead { id: string | null; d: string | null }
+
+export interface StaleWire { key: string; id: string | null; d: string; route: string; isStale: boolean; heads: WireHead[] }
 
 /** The longest d or route a connector-stale message quotes. */
 export const WIRE_TEXT_MAX = 120;
@@ -132,11 +135,11 @@ export function wireText(s: string): string {
  * Runs in the page (with SageCanvas loaded): cancels every animation under the stage with a transform
  * keyframe (the next seek revives it), so the connectors and their elements are at rest, then returns the
  * rendered connectors inside one of the root ids (all of them for null), each with its d, its route and
- * whether they differ.
+ * whether they differ, and its heads redrawn on the route (their width kept).
  */
 function staleWires({ tolerance, roots }: { tolerance: number; roots: string[] | null }): StaleWire[] {
   const stage = document.querySelector('.stage');
-  const wires = (window as unknown as { SageCanvas?: { wires: { routeOf(p: SVGPathElement): string | null } } }).SageCanvas?.wires;
+  const wires = (window as unknown as { SageCanvas?: { wires: { routeOf(p: SVGPathElement): string | null; headPath(d: string, end?: string, size?: number): string | null } } }).SageCanvas?.wires;
   if (!stage || !wires) return [];
   const tokens = (d: string) => d.match(/[a-df-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? [];
   const same = (a: string, b: string) => {
@@ -158,11 +161,16 @@ function staleWires({ tolerance, roots }: { tolerance: number; roots: string[] |
     for (let e: Element | null = el; e && e !== stage; e = e.parentElement) if (roots.includes(e.id)) return true;
     return false;
   };
+  const head = (h: SVGPathElement, route: string): WireHead => {
+    const n = (h.getAttribute('d')?.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? []).map(Number), size = Math.hypot(n[2]! - n[4]!, n[3]! - n[5]!);
+    try { return { id: h.id || null, d: wires.headPath(route, h.getAttribute('data-head') ?? 'to', size > 0 ? size : undefined) }; } catch { return { id: h.id || null, d: null }; }
+  };
+  const headsOf = (id: string, route: string) => [...stage.querySelectorAll<SVGPathElement>('path[data-head-of]')].filter((h) => h.getAttribute('data-head-of') === id).map((h) => head(h, route));
   const out: StaleWire[] = [];
   for (const p of stage.querySelectorAll<SVGPathElement>('path[data-from], path[data-to]')) {
     if (!inRoots(p)) continue;
     const route = wires.routeOf(p), d = p.getAttribute('d') ?? '';
-    if (route !== null) out.push({ key: key(p), id: p.id || null, d, route, isStale: !same(d, route) });
+    if (route !== null) out.push({ key: key(p), id: p.id || null, d, route, isStale: !same(d, route), heads: p.id ? headsOf(p.id, route) : [] });
   }
   return out;
 }

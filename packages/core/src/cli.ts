@@ -31,7 +31,7 @@ import { setSvgAttrs } from './edit-svg.ts';
 import { formatDiagnostic, hasErrors, type Diagnostic } from './diagnostics.ts';
 import { formatCplist } from './layout.ts';
 import { loadTalk, type LoadedTalk } from './load.ts';
-import { applyToTexts, EditError, type Patch } from './patch.ts';
+import { applyToTexts } from './patch.ts';
 import { publishTalk } from './publish.ts';
 import { recordTalk } from './record.ts';
 import { staleConnectors, validateRendered, type StaleConnector, type StaleResult } from './talk-render.ts';
@@ -154,22 +154,44 @@ async function reroute(dir: string, talk: LoadedTalk, check: boolean, io: Io): P
   try { r = await staleConnectors(talk); } catch (e) { io.err(`talkc: reroute failed: ${(e as Error).message.split('\n')[0]}`); return 1; }
   if (!r.ok) { for (const d of r.diagnostics) io.err(formatDiagnostic(d)); io.err('talkc: reroute failed'); return 1; }
   const fixable = r.stale.filter((c) => c.file !== null);
-  for (const c of r.stale) if (!c.file) io.err(`talkc: cannot reroute ${wireName(c)}: it has no id in a scene file`);
+  for (const c of r.stale) if (!c.file) io.err(`talkc: cannot reroute ${wireName(c)}: ${c.wire.id ? 'no scene or layers file holds that id' : 'it has no id in a scene file'}`);
   if (check) {
     for (const c of fixable) io.out(`stale ${wireName(c)} in ${c.file!.path}`);
     io.out(count(r.stale.length, 'stale connector'));
     return r.stale.length ? 1 : 0;
   }
-  let patches: Patch[];
-  try { patches = fixable.flatMap((c) => setSvgAttrs(c.file!, c.wire.id!, { d: c.wire.route }).patches); } catch (e) {
-    if (!(e instanceof EditError)) throw e;
-    io.err(`talkc: reroute failed: ${e.message}`); return 1;
+  const stuck = fixable.flatMap((c) => c.wire.heads.filter((h) => !h.id || !h.d).map((h) => `talkc: cannot reroute a head of ${wireName(c)}: ${h.id ? `#${h.id} has no head path on the route` : 'it has no id'}`));
+  for (const m of stuck) io.err(m);
+  try {
+    const patches = fixable.flatMap((c) => [
+      ...setSvgAttrs(c.file!, c.wire.id!, { d: c.wire.route }).patches,
+      ...c.wire.heads.flatMap((h) => (h.id && h.d ? setSvgAttrs(c.file!, h.id, { d: h.d }).patches : [])),
+    ]);
+    writeTexts(dir, applyToTexts(Object.fromEntries(fixable.map((c) => [c.file!.path, c.file!.text])), patches));
+  } catch (e) {
+    io.err(`talkc: reroute failed: ${(e as Error).message}`); return 1;
   }
-  const texts = Object.fromEntries(fixable.map((c) => [c.file!.path, c.file!.text]));
-  for (const [file, text] of Object.entries(applyToTexts(texts, patches))) fs.writeFileSync(path.join(dir, file), text);
   for (const c of fixable) io.out(`rerouted ${wireName(c)} in ${c.file!.path}`);
   io.out(`rerouted ${count(fixable.length, 'connector')}`);
-  return fixable.length === r.stale.length ? 0 : 1;
+  return fixable.length === r.stale.length && !stuck.length ? 0 : 1;
+}
+
+/**
+ * Writes talk-relative texts: refuses a path outside the talk, in build/ or .sage/, or a symlink,
+ * then stages each beside its file and renames them all, so a failure while staging touches nothing.
+ */
+function writeTexts(dir: string, texts: Record<string, string>): void {
+  const root = path.resolve(dir);
+  const targets = Object.entries(texts).map(([rel, text]) => {
+    const abs = path.resolve(root, rel), back = path.relative(root, abs).split(path.sep).join('/');
+    if (back.startsWith('..') || path.isAbsolute(back) || back !== rel || /^(build|\.sage)(\/|$)/.test(back) || fs.lstatSync(abs).isSymbolicLink()) throw new Error(`${rel} is not a source file of this talk`);
+    return { abs, text, tmp: `${abs}.talkc-${process.pid}.tmp` };
+  });
+  try { for (const t of targets) fs.writeFileSync(t.tmp, t.text); } catch (e) {
+    for (const t of targets) fs.rmSync(t.tmp, { force: true });
+    throw e;
+  }
+  for (const t of targets) fs.renameSync(t.tmp, t.abs);
 }
 
 /** talkc theme: the app's theme.apply without the app (no downloads: the package must hold its fonts). */

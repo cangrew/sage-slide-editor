@@ -180,6 +180,32 @@ describe('talkc', () => {
       } finally { fs.rmSync(dir, { recursive: true }); }
     });
 
+    it('moves a head with its connector, and names one it cannot move', async () => {
+      const dir = tmpTalk("B.in('#h', 0);");
+      try {
+        const heads = '<path id="hd" data-head-of="w" d="M 400 150 L 390 145 L 390 155 Z"/><path data-head-of="w" data-head="from" d="M 200 150 L 210 145 L 210 155 Z"/>';
+        fs.writeFileSync(path.join(dir, 'scenes/c.html'), WIRED(500).replace('</svg>', `${heads}</svg>`));
+        const a = io();
+        expect(await main(['reroute', dir], a.io)).toBe(1);
+        expect(a.o.err).toEqual(['talkc: cannot reroute a head of #w: it has no id']);
+        expect(scene(dir)).toContain('<path id="hd" data-head-of="w" d="M 500 150 L 490 155 L 490 145 Z"/>');
+      } finally { fs.rmSync(dir, { recursive: true }); }
+    }, 60_000);
+
+    it('refuses a scene outside the talk folder and writes nothing', async () => {
+      const dir = tmpTalk("B.in('#h', 0);"), victim = `${dir}-victim`;
+      try {
+        fs.mkdirSync(victim);
+        fs.writeFileSync(path.join(victim, 'c.html'), WIRED(500));
+        const spine = path.join(dir, 'talk.json'), t = JSON.parse(fs.readFileSync(spine, 'utf8'));
+        fs.writeFileSync(spine, JSON.stringify({ ...t, chapters: [{ ...t.chapters[0], scene: `../${path.basename(victim)}/c.html` }] }));
+        const a = io();
+        expect(await main(['reroute', dir], a.io)).toBe(1);
+        expect(a.o.err.at(-1)).toMatch(/^talkc: reroute failed: .*c\.html is not a source file of this talk$/);
+        expect(fs.readFileSync(path.join(victim, 'c.html'), 'utf8')).toBe(WIRED(500));
+      } finally { fs.rmSync(dir, { recursive: true }); fs.rmSync(victim, { recursive: true, force: true }); }
+    }, 60_000);
+
     it('a no-op without connectors', async () => {
       const dir = tmpTalk("B.in('#h', 0);");
       try {
