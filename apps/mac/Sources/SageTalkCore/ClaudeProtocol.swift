@@ -71,8 +71,20 @@ public enum ClaudeProtocol {
         public var attachments: [String]?
         public var effort: Effort?
         public var model: String?
-        public init(text: String, attachments: [String]? = nil, effort: Effort? = nil, model: String? = nil) {
-            self.text = text; self.attachments = attachments; self.effort = effort; self.model = model
+        public var context: SendContext?
+        public init(text: String, attachments: [String]? = nil, effort: Effort? = nil, model: String? = nil, context: SendContext? = nil) {
+            self.text = text; self.attachments = attachments; self.effort = effort; self.model = model; self.context = context
+        }
+    }
+    /// What a message is about (the context chip): the selection and the hold it sits in.
+    public struct SendContext: Codable, Equatable, Sendable {
+        public var selection: [String]
+        public var beat: String?
+        public var hold: Int?
+        public var label: String?
+        public var topic: String?
+        public init(selection: [String], beat: String? = nil, hold: Int? = nil, label: String? = nil, topic: String? = nil) {
+            self.selection = selection; self.beat = beat; self.hold = hold; self.label = label; self.topic = topic
         }
     }
     public struct SendResult: Codable, Equatable, Sendable { public var turn: Int }
