@@ -299,7 +299,7 @@ export interface WirePatch { file: string; range: [number, number]; newText: str
 export interface Inverse { patches: WirePatch[]; digests: Record<string, string> }
 
 /**
- * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless), strings are CSS
+ * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless; rotate: deg), strings are CSS
  * values, null removes. The text keys (color ... textDecoration) take strings only, fontWeight also
  * a number. opacity is 0 to 1, zIndex an integer of 0 or more, borderStyle solid/dashed/dotted/none.
  * rotate is degrees from -360 to 360: a number (written with a deg unit) or a plain deg string.
