@@ -72,7 +72,7 @@ export interface StaticCue {
 
 const isFnNode = (n: N | null) => !!n && (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression');
 /** A string, number or boolean literal value; undefined otherwise. */
-function literal(n: N): CueOptValue | undefined {
+export function literal(n: N): CueOptValue | undefined {
   const num = numLit(n);
   if (num) return num.value;
   if (n.type === 'Literal' && (typeof n.value === 'string' || typeof n.value === 'boolean')) return n.value;

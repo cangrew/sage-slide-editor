@@ -5,6 +5,7 @@ node_modules/
 build/
 !tests/rpc/build/
 !packages/sidecar/src/build/
+!packages/*/src/build/
 tests/out/
 spikes/**/out/
 DerivedData/

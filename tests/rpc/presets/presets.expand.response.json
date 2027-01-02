@@ -1,0 +1,31 @@
+{
+  "jsonrpc": "2.0",
+  "id": 32,
+  "result": {
+    "calls": [
+      {
+        "fn": "anim",
+        "at": 0,
+        "dur": 0.8,
+        "kf": [
+          {
+            "opacity": 0,
+            "translate": "2000px 0px"
+          },
+          {
+            "opacity": 1,
+            "translate": "0px 0px"
+          }
+        ],
+        "ease": "out",
+        "kind": "entrance",
+        "rel": [
+          "opacity"
+        ]
+      }
+    ],
+    "problems": [
+      "params.distance: 5000 is clamped to 2000"
+    ]
+  }
+}
