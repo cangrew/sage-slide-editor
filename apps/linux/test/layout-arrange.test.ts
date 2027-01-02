@@ -10,6 +10,7 @@ import { LAYOUT_SUBMENU, LOCK_ACCELERATOR, layoutMenu } from '../src/main/layout
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
+import type { LayerRowView } from '../src/shared/state/layers.ts';
 
 const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
 
@@ -182,6 +183,7 @@ describe('the arrange controller', () => {
 });
 
 describe('lock and unlock', () => {
+  const row = (id: string, locked: boolean): LayerRowView => ({ id, parent: null, depth: 0, tag: 'div', label: id, made: null, locked, range: '', visible: [] });
   const lockItem = (s: AppState) => (layoutMenu(host, s).format ?? []).find((i) => i.accelerator === LOCK_ACCELERATOR);
   const lockedSet = (n: number): AppState => {
     const s = selected(n), lock = (i: SelectionItem) => ({ ...i, locked: true });
@@ -202,6 +204,27 @@ describe('lock and unlock', () => {
     expect(lockItem(selected(2))).toMatchObject({ label: 'Lock', enabled: true });
     expect(lockItem(lockedSet(1))).toMatchObject({ label: 'Unlock', enabled: true });
     expect(lockItem(lockedSet(2))).toMatchObject({ label: 'Unlock', enabled: true });
+  });
+
+  it('offers Lock, not Unlock, when only an ancestor carries data-locked', () => {
+    // Arrange
+    const s = lockedSet(1), id = s.editing.selection?.id ?? '';
+    const withRow = (locked: boolean): AppState => ({ ...s, layers: { ...s.layers, rows: [row(id, locked)] } });
+    // Assert
+    expect(lockItem(withRow(false))).toMatchObject({ label: 'Lock' });
+    expect(lockItem(withRow(true))).toMatchObject({ label: 'Unlock' });
+  });
+
+  it('skips ids already as asked and refuses when none is left, so no empty undo step', async () => {
+    // Arrange
+    const { store, apply, arrange } = controller([]);
+    store.patch('layers', { rows: [row('a', true), row('b', false)] });
+    // Act
+    const runs = [await arrange.lock(false, ['b']), await arrange.lock(true)];
+    // Assert
+    expect(runs).toEqual([false, true]);
+    expect(store.state.status).toBe('Not locked itself: unlock the object that contains it.');
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([lockOp(['b'], true)]);
   });
 
   it('is one batch of data-locked setAttr for two objects', async () => {

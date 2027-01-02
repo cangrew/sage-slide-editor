@@ -12,11 +12,14 @@ const json = (v: unknown) => JSON.stringify(v);
 /** A film whose every call answers `result` (what the page's script returned). */
 const film = (result: unknown) => ({ call: async () => result }) as unknown as FilmHost;
 
-function editing(result: unknown) {
+/** A film answering each call with the next of `results` (the last one repeats). */
+const films = (...results: unknown[]) => ({ call: async () => (results.length > 1 ? results.shift() : results[0]) }) as unknown as FilmHost;
+
+function editing(result: unknown, overlay = new CanvasBridge(film(result))) {
   const store = new Store<AppState>(initialState);
   store.patch('editing', { canEdit: true });
   const opts = {
-    store, sidecar: { current: undefined }, canvas: { overlay: new CanvasBridge(film(result)), reload: () => {} },
+    store, sidecar: { current: undefined }, canvas: { overlay, reload: () => {} },
     script: () => 'canvas.js', nativeUndo: () => {},
   } as unknown as EditingOptions;
   return { store, ctl: new EditingController(opts) };
@@ -86,5 +89,20 @@ describe('EditingController.selectMany', () => {
     const before = store.state.editing;
     await ctl.selectMany(['a', 'b']);
     expect(store.state.editing).toBe(before);
+  });
+
+  it('a reload reselects the whole set, so its members are read again (a lock shows as locked)', async () => {
+    // Arrange
+    const locked = (id: string) => ({ ...info(id), locked: true });
+    const bridge = new CanvasBridge(films(json(locked('b')), [json(locked('b')), json([locked('a'), locked('b')])]));
+    const { store, ctl } = editing(null, bridge);
+    const stale = [info('a'), info('b')].map((i) => ({ ...i, locked: false }));
+    store.patch('editing', { selection: { ...info('b'), locked: false } as never, multi: stale as never });
+    // Act
+    ctl.booted(bridge);
+    await new Promise((r) => setTimeout(r, 0));
+    // Assert
+    expect(store.state.editing.selection?.id).toBe('b');
+    expect(store.state.editing.multi.map((i) => [i.id, i.locked])).toEqual([['a', true], ['b', true]]);
   });
 });

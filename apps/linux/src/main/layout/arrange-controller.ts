@@ -5,6 +5,7 @@ import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
 import { ALIGN_EDGES, ALIGN_TARGETS, DISTRIBUTE_AXES, MATCH_DIMENSIONS } from '../../shared/commands/layout.ts';
 import type { AppState } from '../../shared/state.ts';
+import { isOwnLocked } from '../../shared/state/layers.ts';
 import type { Store } from '../state/store.ts';
 
 export interface ArrangeControllerOptions {
@@ -64,7 +65,11 @@ export class ArrangeController {
     const verb = locked ? 'lock' : 'unlock';
     if (!ids.length || !isCanvasMemberIds(ids)) return this.refuse(`Select an object with an id to ${verb} it.`);
     if (!this.opts.editable()) return this.refuse(`Objects can be ${verb}ed only on a paused, editable talk.`);
-    return (await this.opts.apply(lockOp(ids, locked))) !== undefined;
+    // An id whose own data-locked is already as asked would be an empty undo step (an inherited lock stays).
+    const layers = this.opts.store.state.layers;
+    const todo = ids.filter((id) => isOwnLocked(layers, id, !locked) !== locked);
+    if (!todo.length) return this.refuse(locked ? 'Already locked.' : 'Not locked itself: unlock the object that contains it.');
+    return (await this.opts.apply(lockOp(todo, locked))) !== undefined;
   }
 
   private async arrange(c: LayoutCommand): Promise<boolean> {

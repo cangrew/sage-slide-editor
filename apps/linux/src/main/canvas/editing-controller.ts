@@ -157,10 +157,13 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const id = pending?.id ?? onReload ?? this.state.selection?.id ?? null;
+    // A set survives a reload of its own (a lock, say) with fresh members, so their flags are current.
+    const set = pending || onReload || id === null ? [] : [id, ...selectedIds(this.state).filter((m) => m !== id)];
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id === null || this.suspended) return;
-    this.patch({ selection: obj });
+    const r = set.length > 1 ? await bridge.selectMany(set, true) : null;
+    this.patch(r ? { selection: r.object, multi: multiOf(r.items) } : { selection: obj });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
 
