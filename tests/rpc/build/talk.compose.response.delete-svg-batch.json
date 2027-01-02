@@ -1,0 +1,31 @@
+{
+  "jsonrpc": "2.0",
+  "id": 75,
+  "result": {
+    "op": {
+      "op": "batch",
+      "args": {
+        "title": "Delete",
+        "ops": [
+          {
+            "op": "deleteSvgParts",
+            "args": {
+              "keys": [
+                "w1",
+                "dfb-x-wires>path:1"
+              ]
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "dfb.needs",
+              "builds": null
+            }
+          }
+        ]
+      }
+    },
+    "jsRefs": []
+  }
+}

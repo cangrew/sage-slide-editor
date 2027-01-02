@@ -24,6 +24,7 @@ const cases: Case[] = [
   { code: 'file-missing', pos: () => mini(spineOf([{ id: 'c', scene: 'scenes/nope.html', beats: [{ id: 'a' }] }])), neg: () => talk([['a', '']]), at: { file: 'talk.json' } },
   { code: 'schema-invalid', pos: () => mini(spineOf([{ id: 'c', beats: [{ id: 'a', hold: 'long' as never }] }])), neg: () => talk([['a', '']]), at: { file: 'talk.json' }, lineHas: '"hold": "long"' },
   { code: 'schema-unknown-key', pos: () => mini({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), colour: 1 }), neg: () => talk([['a', '']]), at: { file: 'talk.json' }, lineHas: '"colour": 1' },
+  { code: 'schema-ignored', pos: () => mini({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), presets: [] }), neg: () => mini({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), presets: { x: {} } }), at: { file: 'talk.json' }, lineHas: '"presets": []' },
   { code: 'script-syntax', pos: () => talk([['a', 'B.in(#h, 0);']]), neg: () => talk([['a', "B.in('#h', 0);"]]), at: { file: 'beats/c.js', line: 2 } },
   { code: 'record-script-failed', pos: () => talk([['a', '']], { lib: { 'lib/x.js': "document.getElementById('none').remove();" } }), neg: () => talk([['a', '']], { lib: { 'lib/x.js': "document.getElementById('h').remove;" } }), at: { file: 'lib/x.js', line: 1 } },
   { code: 'record-beat-failed', pos: () => talk([['a', 'B.lib.missing.go(B);']]), neg: () => talk([['a', "B.in('#h', 0);"]]), at: { file: 'beats/c.js', line: 2, beat: 'c.a' } },
@@ -71,5 +72,16 @@ describe('validate: one positive and one negative per code', () => {
     const ba = talk([['b', "B.anim('#p', 0, 0.5, [{ opacity: 0.5 }]);"], ['a', "B.in('#p', 0);"]]);
     expect(find(codes(ab), 'first-owner-opacity')).toEqual([]);
     expect(find(codes(ba), 'first-owner-opacity')).toHaveLength(1);
+  });
+
+  it('reports an unmatched build selector once per step, at the step in talk.json', () => {
+    const nope = [{ sel: '#nope', effect: 'in', t: 0 }];
+    const t = mini(spineOf([{ id: 'c', scene: 'scenes/c.html', beats: [{ id: 'y', hold: 1, builds: nope }, { id: 'z', hold: 1, builds: nope }] as never }]),
+      { 'scenes/c.html': SCENE }, A);
+    const ds = find(codes(t), 'selector-no-match');
+    expect(ds).toMatchObject([{ beat: 'c.y', file: 'talk.json' }, { beat: 'c.z', file: 'talk.json' }]);
+    // each points at its own step object, whose first member is the selector
+    for (const d of ds) expect(t.spineFile!.text.split('\n').slice(d.line! - 1, d.line! + 1).join('\n')).toMatch(/\{\s+"sel": "#nope"/);
+    expect(ds[0]!.line).not.toBe(ds[1]!.line);
   });
 });

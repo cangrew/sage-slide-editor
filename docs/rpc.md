@@ -188,6 +188,9 @@ interface EditResult {
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
+| `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
+| `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
 | `insertSvgElement` | `{parent, tag, attrs?, text?, index?, scene?}`: one `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `path`, `g`, `text` or `tspan` inside the `svg` or `g` `parent` (an id or an address; a `tspan` goes in a `text`) at `index` among its element children (default last). `attrs` are the allowlisted SVG attributes (numbers, strings) plus `id` and `class`; any other tag is EditFailed `bad-tag`, and an `id` already used in any scene of the talk is `duplicate-id`. `text` is for `text` and `tspan` only |
 | `deleteSvgParts` | `{keys, scene?}`: removes 1 to 200 SVG parts or `x-wires` layers (ids or addresses) in one edit, every key resolved against the same source; a key inside another key is dropped, and a part's line goes too when nothing else is on it. All keys must be in one scene (else EditFailed `cross-scene`); an HTML element or a plain `svg` is `not-svg` (use deleteElement), and the scene root is `scene-root` |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
@@ -196,9 +199,12 @@ interface EditResult {
 | `moveBeat` | `{ref, chapter, index}` (index after removal); across chapters the registration moves and is renamed |
 | `setHold` | `{ref, hold: number \| null}` (`null`: auto hold) |
 | `setNotes` | `{ref, notes: string \| null}` |
+| `setBuilds` | `{ref, builds: step[] \| null}`: replaces the beat's `builds` array in talk.json (formatting kept); `null` removes the member. Each step is an object with a string `sel`, a number `t` (0 or more; may be left out when `start` is `with` or `after`) and exactly one of `effect` or `preset`, passing core `checkBuildStep` with no errors; every number in the step must be finite; other keys are kept. A bad step refuses the edit (InvalidParams), never the file. Undo title `Timing` |
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
+| `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). Kind `arrow` takes `arrow: {from: {x, y}, to: {x, y}, head?, width?}` (as `setArrow`; head default `end`, width default 2) instead of `box`, and writes one `<svg class="x-arrow">`; params with both or neither are InvalidParams. `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`, or an arrow whose endpoints are equal) |
+| `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
   `#id`. `scene` names it explicitly. An id that only exists in generated DOM is EditFailed
@@ -209,7 +215,7 @@ interface EditResult {
   (0-based) sibling with that tag and class: `g1>div.t`, `c4>p.sub:1`, `g1>div.mini>div.ico`.
   The edit gives the element a readable id unique across the talk's scenes (`g1-t`, then
   `g1-t-2`, ...) inserted right after its tag name, applies the op to it, and returns the id
-  as `assigned`; one patch, so one undo removes both. An address the source does not have
+  as `assigned` (`deleteElement` returns none: the element is gone); one patch, so one undo removes both. An address the source does not have
   (the film generated the element, or the source changed) is EditFailed `stale-path`; one
   whose element has an id is `stale-path` too (use the id). The runtime-text guard applies.
 - The edit is computed against the files as they are on disk. Every touched file is announced
@@ -231,7 +237,32 @@ interface EditResult {
 | -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
 
-Fixtures: `talk.edit.request.<op>[-variant].json` (one per op), `talk.edit.response[.variant].json`,
+### Batch
+
+`batch` applies its `ops` in order, each against the talk as the earlier steps left it (in
+memory: nothing is written until every step succeeds), across scene files, `talk.json` and
+motion files. It returns one inverse over every touched file, so one undo takes the whole batch
+back; `title` is the undo menu's name for it and must not be empty or whitespace only
+(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too, and
+all three count blank by JS `String.prototype.trim`). The params checker reports a bad step at
+`params.args.ops[i]`. A step that fails is EditFailed with its message prefixed `step i` (from
+1) and the step's own `data.code`; these are refused with codes:
+
+- `batch-nested`: a step is itself a batch (also InvalidParams at the checker)
+- `batch-op`: a `stretchBeat` step
+- `batch-address`: an element op (setText, setStyle, setAttr) on an element address in a file
+  an earlier step of the batch already changed (give it an id first); an address in the batch's
+  first write to its file, steps without an element id, and ids that are not addresses pass.
+  A batch does not report `assigned`: after a batch holding an address, reload the canvas
+  rather than adopt the new id
+- `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
+  schema and the Swift decoder refuse it too)
+
+The runtime-text guard records the talk once per batch, and again only after a step changed a
+motion file. A setText step on an address is also checked under its old key against the talk as
+loaded, since after the edit its rewritten children may be gone.
+
+Fixtures: `talk.edit.request.<op>[-variant].json` (one per op; `insertElement-claude` carries `made: 'claude'`, `insertElement-arrow` a two-headed arrow), `talk.edit.response[.variant].json`,
 `talk.revert.{request,response}.json`, `talk.built.notification.edit.json`,
 `error.edit-failed.json`, `error.edit-conflict.json`.
 
@@ -484,6 +515,60 @@ interface FontInfo { id: string /* Fontsource id */; family: string; category: s
 |---|---|---|
 | -32030 | ThemeInvalid | The theme does not validate. `data.problems`: `field.path: message` |
 | -32031 | FontFailed | A font is not in the catalog (or not embeddable), lacks the weight/style/subset, could not be downloaded, or is not woff2. `data.code`: `unknown-font`, `variant`, `network`, `not-woff2` |
+
+## Build
+
+Direct building: reading one element of the open talk, adding image bytes to its
+`assets/`, and turning an intent into exact EditParams (`talk.compose`). Its own section of `protocol.ts` (`BuildMethods`,
+`buildParamCheckers`, `buildResultCheckers`), not in `METHOD_NAMES`; fixtures in
+`tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
+`data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
+`talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `compose-address-multi`,
+and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`, `duplicate-element`,
+`stale-path`, `bad-address`, `scene-root`).
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.element` | `{id}` (no `#`) | `{scene, root, html, ids: string[], made: 'app'\|'claude'\|null, builds: {beat, index, step}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}} \| {op: 'deleteSvgParts', args: {keys}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+
+- **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
+  `html` is the element's outerHTML as written; `ids` are its own and its descendants' ids;
+  `made` is its `data-made` value (null for hand-written markup); `builds` are the talk.json
+  steps (`beat` as `chapter.beat`, `index` in that beat's `builds`) whose `sel` names the
+  element or a descendant.
+- **assets.add.** The app reads the file the person chose and sends its bytes; the params have
+  no path, so the sidecar never reads a path taken from RPC. `name` is used for the slug only
+  and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
+  natural size in CSS pixels; the same bytes again return `existed: true` and write nothing.
+- **talk.compose.** Reads the talk on disk and writes nothing; the host applies `op` with
+  `talk.edit`, one undo step, before it composes again: each `setBuilds` carries the beat's
+  whole `builds` as composed, so a stale op would drop steps added since. An insert gives `batch[insertElement, setBuilds...]`: the element
+  (id `<root>-x-<kind>-<4hex>`, unused in every scene, `made: 'app'`) goes into `root` (default:
+  the only `.scene` root of the beat's chapter scene; a chapter with no scene is refused with
+  `no-scene`), with a `fade` entrance at `beat` and a `fade-out` at the first beat of the next
+  chapter in the same cut. The box is `box`, else an image's `natural` size fitted into 960x540,
+  else the kind's default size; a default box or arrow is centred on `at` (default: the stage
+  centre). Only an arrow takes `from`, `to` (both or neither) and `head`; only an image `src`
+  (required) and `alt`; only a text `text`. The id intent returns a
+  fresh id only. A delete of ids gives one `batch[deleteElement..., setBuilds...]`: each element
+  (an id inside another one's subtree goes with it) and the steps that target it or a descendant.
+  One HTML address (an id-less element, which a batch cannot hold) gives a plain `deleteElement` on the
+  address, and `stepRefs` lists the build steps it leaves: those targeting an id inside it, and in
+  its scene's beats those naming a class of it or of a descendant; they stay. SVG parts, x-wires
+  layers and connectors (each with the `data-head-of` paths that name it), by id or by address, become
+  one `deleteSvgParts` per scene, written first so its addresses resolve against the text as loaded.
+  That op is returned plain when it is the only op; with steps or HTML ids it goes in a
+  `batch[deleteSvgParts..., deleteElement..., setBuilds...]`, and an SVG delete returns no `stepRefs`.
+  Repeated keys count once; an HTML address with any other key is refused with
+  `compose-address-multi`. `jsRefs` are the motion
+  file sites (`range` in `file`) whose recorded calls animate a deleted element; they stay too.
+  Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
+  process with `'claude'`.
 
 ## Setup (Phase 6)
 
