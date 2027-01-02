@@ -1,9 +1,25 @@
 // Layout tools: wires the feature into the app. layout.tool arms the canvas's draw-to-place tool
-// (its place message goes to the build feature's insert). The other layout.* commands have no
-// handlers yet, so dispatching one reports it is not available: the arrange controller and its
-// handlers arrive with D3.2b; the menu is layout/menu.ts.
+// (its place message goes to the build feature's insert). The align, distribute and match size
+// handlers arrive with D3.2b; the menu is layout/menu.ts. The Layers panel's controller is wired here.
 import type { App } from '../app.ts';
+import { LayersController } from './layers-controller.ts';
 
 export function installLayout(app: App): void {
   app.commands.on('layout.tool', (m) => app.editing.setTool(m.kind));
+  const layers = new LayersController({
+    store: app.store,
+    probe: async (times) => (await app.canvas.overlay?.layers(times)) ?? null,
+    seekHold: (index) => app.canvas.selectHold(index),
+    select: (id) => app.editing.selectObject(id),
+    selectMany: (ids) => app.editing.selectMany(ids),
+    selectedIds: () => app.editing.selectedIds(),
+    log: app.debug,
+  });
+  layers.start();
+  // A rebuild with new holds refreshes through the holds trigger, and one that reloads the film
+  // through the boot that follows, so only a rebuild that keeps the holds refreshes here.
+  app.talk.addHooks({ rebuilt: (b) => { if (!b.holds) void layers.refresh(); } });
+  app.commands
+    .on('layers.refresh', () => layers.refresh())
+    .on('layers.select', (m) => layers.select(m.id, m.additive ?? false));
 }

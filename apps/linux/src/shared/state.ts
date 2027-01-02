@@ -11,6 +11,7 @@ import { initialClaude, type ClaudeState } from './state/claude.ts';
 import { initialThemes, type ThemesState } from './state/themes.ts';
 import { initialPublish, type PublishState } from './state/publish.ts';
 import { initialPresent, type PresentState } from './state/present.ts';
+import { initialLayers, type LayersState } from './state/layers.ts';
 
 
 export interface ChapterView {
@@ -90,6 +91,7 @@ export interface AppState {
   themes: ThemesState;
   publish: PublishState;
   present: PresentState;
+  layers: LayersState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
   /** The banner over the canvas (the last good film stays visible under it). */
@@ -121,6 +123,7 @@ export const initialState: AppState = {
   themes: initialThemes,
   publish: initialPublish,
   present: initialPresent,
+  layers: initialLayers,
   status: null,
   error: null,
 };
