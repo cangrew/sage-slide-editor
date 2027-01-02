@@ -243,27 +243,37 @@ export class ClaudeChat {
 
   // The last turn's review
 
-  /** The person keeps the turn under review. */
-  accept(): void {
+  /** The turn under review if it is `turn`; a reply for a replaced turn finds nothing. */
+  private reviewOf(turn: number): LastTurn | undefined {
     const t = this.reviewTurn;
+    return t?.turn.turn === turn ? t : undefined;
+  }
+
+  /** The person keeps `turn`. */
+  accept(turn: number): void {
+    const t = this.reviewOf(turn);
     if (t) this.update({ lastTurn: { ...t, status: 'accepted' } });
   }
 
-  /** `files` were restored; the turn is reverted once every file of it is. */
-  markReverted(files: readonly string[]): void {
-    const t = this.reviewTurn;
+  /** `files` of `turn` were restored; the turn is reverted once every file of it is. */
+  markReverted(turn: number, files: readonly string[]): void {
+    const t = this.reviewOf(turn);
     if (!t) return;
-    const reverted = [...t.reverted, ...files.filter((f) => !t.reverted.includes(f))];
+    const fresh = files.filter((f) => t.turn.files.includes(f) && !t.reverted.includes(f));
+    if (fresh.length === 0) return;
+    const reverted = [...t.reverted, ...fresh];
     const done = t.turn.files.every((f) => reverted.includes(f));
     this.update({
-      lastTurn: { ...t, reverted, conflicts: t.conflicts.filter((f) => !files.includes(f)), status: done ? 'reverted' : 'review' },
+      lastTurn: { ...t, reverted, conflicts: t.conflicts.filter((f) => !fresh.includes(f)), status: done ? 'reverted' : 'review' },
     });
   }
 
-  /** The sidecar refused to revert `files`: they changed after the turn. */
-  markConflict(files: readonly string[]): void {
-    const t = this.reviewTurn;
-    if (t) this.update({ lastTurn: { ...t, conflicts: [...t.conflicts, ...files.filter((f) => !t.conflicts.includes(f))] } });
+  /** The sidecar refused to revert `files` of `turn`: they changed after the turn. */
+  markConflict(turn: number, files: readonly string[]): void {
+    const t = this.reviewOf(turn);
+    if (!t) return;
+    const fresh = files.filter((f) => t.turn.files.includes(f) && !t.reverted.includes(f) && !t.conflicts.includes(f));
+    if (fresh.length > 0) this.update({ lastTurn: { ...t, conflicts: [...t.conflicts, ...fresh] } });
   }
 
   // Permissions (app.ask)
