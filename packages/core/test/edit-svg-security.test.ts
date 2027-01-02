@@ -8,7 +8,7 @@ import { EditError } from '../src/patch.ts';
 
 const HOSTILE = ['script', 'foreignObject', 'iframe', 'a', 'use', 'image', 'animate', 'set', 'style'];
 const SCENE = `<div id="d1"><svg id="s1" viewBox="0 0 100 100"><g id="g1"><rect id="r1" x="1" y="1" width="9" height="9"/></g>`
-  + HOSTILE.map((t) => `<${t} id="h-${t}"></${t}>`).join('') + `</svg></div>`;
+  + HOSTILE.map((t) => `<${t} id="h-${t}"></${t}>`).join('') + `<a id="l"><rect id="r2"/><g id="g2"></g></a></svg></div>`;
 const scene = (): SourceFile => ({ path: 'scenes/sec.html', text: SCENE });
 
 /** Runs `op` on a fresh scene and returns the EditError code, checking the scene text is untouched. */
@@ -59,6 +59,10 @@ describe('setSvgAttrs refuses hostile writes', () => {
     expect(refusal((s) => setSvgAttrs(s, `h-${tag}`, { x: 1 }))).toBe('bad-tag');
   });
 
+  it('a target inside an <a>', () => {
+    expect(refusal((s) => setSvgAttrs(s, 'r2', { x: 1 }))).toBe('bad-tag');
+  });
+
   it('accepts 32 attributes', () => {
     expect(Object.keys(FULL)).toHaveLength(32);
     expect(() => setSvgAttrs(scene(), 'r1', FULL)).not.toThrow();
@@ -76,6 +80,10 @@ describe('insertSvgElement refuses hostile parts', () => {
 
   it.each(HOSTILE.filter((t) => t !== 'foreignObject'))('a <%s> parent', (tag) => {
     expect(refusal((s) => insertSvgElement(s, { parent: `h-${tag}`, tag: 'rect' }))).toBe('bad-tag');
+  });
+
+  it('a parent inside an <a>', () => {
+    expect(refusal((s) => insertSvgElement(s, { parent: 'g2', tag: 'rect' }))).toBe('bad-tag');
   });
 
   it('refuses text over 4096 characters, and an id or class that carries markup', () => {

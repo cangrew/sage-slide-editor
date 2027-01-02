@@ -104,7 +104,7 @@ reviewed with their parsers (C3.2, C5.8), the nodes and convert caps in A11.2.
 
 | Threat | Mitigation | Test |
 |---|---|---|
-| A diagram op writes or targets script, foreignObject, iframe, a, use, image, animate, set or style | insertSvgElement writes only shapes, g, text and tspan (bad-tag); all three ops refuse a part or parent with one of these tags (bad-tag) | "the tag <script>", "an existing <script> target", "a <use> parent", "a <style> part" |
+| A diagram op writes or targets script, foreignObject, iframe, a, use, image, animate, set or style | insertSvgElement writes only shapes, g, text and tspan (bad-tag); all three ops refuse a part or parent with one of these tags, and setSvgAttrs and insertSvgElement also one inside such a tag (bad-tag) | "the tag <script>", "an existing <script> target", "a <use> parent", "a <style> part", "a target inside an <a>" |
 | An event handler or link attribute runs code or loads content | setSvgAttrs and insertSvgElement write allowlisted names only; `on*` in any case, href, xlink:href and style are bad-attr | "onclick", "ONLOAD in upper case", "href", "xlink:href" |
 | A value loads a URL or runs script | `url(` and `javascript:` refused in any case after dropping whitespace (bad-value), then each value meets its grammar | "fill url(", "stroke spaced url (", "data-head split JaVa Script:" |
 | An id or class breaks out of its attribute | insertSvgElement checks id and class against plain word patterns (bad-value) | "an id or class that carries markup" |

@@ -108,7 +108,7 @@ function refuseHostile(el: SceneElement, key: string) {
 /** SVG elements whose children are parsed as HTML. */
 const HTML_POINTS = new Set(['foreignobject', 'desc', 'title']);
 
-/** The element an id or address names; it must be an svg or sit inside one. */
+/** The element an id or address names; it must be an svg or sit inside one, with no hostile tag on the way up. */
 function svgPart(scene: SourceFile, id: string): SceneElement {
   const el = isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id);
   refuseHostile(el, id);
@@ -117,6 +117,7 @@ function svgPart(scene: SourceFile, id: string): SceneElement {
   while (i >= 0 && els[i]!.tag.toLowerCase() !== 'svg') {
     i = els[i]!.parent;
     if (i >= 0 && HTML_POINTS.has(els[i]!.tag.toLowerCase())) i = -1; // HTML content, not SVG
+    if (i >= 0) refuseHostile(els[i]!, `an ancestor of ${id}`);
   }
   if (i < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
   return el;
