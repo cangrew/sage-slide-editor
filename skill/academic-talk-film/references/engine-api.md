@@ -181,6 +181,20 @@ code panes would move), the theme inlined, the spine as `<script id="talk-spine"
 - The dark passage is a `#black` scene faded to opacity 1 plus scenes with class `dk`.
 - Asset references must point into `assets/` (the only folder the build copies).
 
+## Layout conventions (what the app's layout tools write)
+
+The person arranges objects on the canvas too, and the app records that in plain markup:
+
+- **`x-group`**: Group (Ctrl+G) wraps sibling objects in a `<div class="x-group">` with its own
+  id and an inline `position:absolute` box; each member's `left` and `top` are rebased to it, so
+  nothing moves on screen. Ungroup removes the wrapper and restores the members. The wrapper is
+  a layout container only: motion keeps targeting the members.
+- **`data-name`**: the name the person gave an object in the Layers panel (Rename). It is a
+  label only; ids stay the stable handle for selectors and the spine.
+- **`data-locked`**: set when the person locks an object. A locked object cannot be clicked,
+  dragged or marquee-selected on the canvas (Layers can still select it), and the app refuses to
+  delete it.
+
 ## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play

@@ -110,6 +110,14 @@ describe('skill v2 files', () => {
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
   });
 
+  it('documents the x-group, data-name and data-locked layout conventions', () => {
+    const api = read('references/engine-api.md');
+    for (const c of ['x-group', 'data-name', 'data-locked']) expect(api, c).toContain('`' + c);
+    const gotchas = read('references/gotchas.md');
+    expect(gotchas).toMatch(/never target an? `?\.?x-group`? wrapper/i);
+    expect(gotchas).toMatch(/never (?:remove `data-locked`|unlock)[^.]*rename/i);
+  });
+
   it('keeps v1 available under legacy/', () => {
     for (const p of ['references/legacy/example-index.html', 'references/legacy/example-plan.md', 'references/legacy/engine-api-v1.md',
       'scripts/legacy/new-talk.sh', 'scripts/legacy/cplist.sh', 'scripts/legacy/shoot.sh', 'scripts/legacy/shift-times.py',

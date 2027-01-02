@@ -41,6 +41,15 @@ map still filling while Kevin talks) and say so in a comment; otherwise move the
 **Element ids are unique across all scenes and layers** (`duplicate-element-id`). Prefix them
 by chapter (`c4-h`, `c4-s`).
 
+**Never target an `x-group` wrapper from motion.** The person may ungroup it at any time, and
+the app refuses Group and Ungroup when they would change what a beat's selectors match. Animate
+the members by their own ids (or a class on them), never `#<wrapper-id>` or `.x-group`.
+
+**Never unlock or rename what the person locked.** `data-locked` and `data-name` are theirs:
+never remove `data-locked` or change a locked element's `data-name`, and do not move or delete
+a locked element unless the person asks for that element by name. Keep both attributes when you
+rewrite an element's markup.
+
 **Assets go in `assets/`.** The build copies only that folder (`asset-not-in-build` warns
 about anything else); the public build inlines what scenes and the theme reference.
 
