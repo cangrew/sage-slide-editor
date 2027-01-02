@@ -20,6 +20,7 @@ export const BUILD_TOOLS: readonly BuildTool[] = [
   { id: 'text', label: 'Text', title: 'Draw a text box', ready: true },
   { id: 'box', label: 'Box', title: 'Draw a box', ready: true },
   { id: 'ellipse', label: 'Ellipse', title: 'Draw an ellipse', ready: true },
+  { id: 'arrow', label: 'Arrow', title: 'Draw an arrow from its tail to its head', ready: true },
   // Disabled until placing an image can pick its file, like Insert > Image.
   { id: 'image', label: 'Image', title: 'Draw an image', ready: false },
 ];

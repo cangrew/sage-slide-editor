@@ -123,8 +123,18 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
 /** The kinds canvas.js setTool arms for draw-to-place. */
-export const CANVAS_TOOL_KINDS = ['text', 'box', 'ellipse', 'image'] as const;
+export const CANVAS_TOOL_KINDS = ['text', 'box', 'ellipse', 'arrow', 'image'] as const;
 export type CanvasToolKind = (typeof CANVAS_TOOL_KINDS)[number];
+/** The kinds drawn as a box; an arrow is drawn from its tail to its head. */
+export type CanvasBoxToolKind = Exclude<CanvasToolKind, 'arrow'>;
+
+/** A drawn arrow in stage px: the tail (x1, y1) is the press, the head (x2, y2) the release. */
+export interface CanvasPlaceEnds {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
 
 /** A drawn box in stage px; a click (or a side drawn to nothing) has width and height 0. */
 export interface CanvasPlaceBox {
@@ -161,7 +171,9 @@ export type CanvasMessage =
   /** The set was resized by its union handles; every item has width and height. */
   | { type: 'resizeMany'; items: CanvasItem[] }
   /** A draw with the armed tool ended in the scene `root` (the overlay disarmed itself). */
-  | { type: 'place'; tool: CanvasToolKind; root: string; box: CanvasPlaceBox }
+  | { type: 'place'; tool: CanvasBoxToolKind; root: string; box: CanvasPlaceBox }
+  /** An arrow draw ended in the scene `root`. */
+  | ({ type: 'place'; tool: 'arrow'; root: string } & CanvasPlaceEnds)
   /** The overlay's armed tool changed (null: Escape or text editing disarmed it). */
   | { type: 'tool'; tool: CanvasToolKind | null }
   /** A draw with the armed tool ended outside any visible scene (the overlay disarmed itself). */
@@ -206,10 +218,14 @@ const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
 
 const toolKind = z.enum(CANVAS_TOOL_KINDS);
-const placeSchema = z.object({
-  tool: toolKind, root: z.string().min(1),
-  box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
-});
+const finiteNumber = z.number().finite();
+const placeSchema = z.union([
+  z.object({
+    tool: toolKind.exclude(['arrow']), root: z.string().min(1),
+    box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
+  }),
+  z.object({ tool: z.literal('arrow'), root: z.string().min(1), x1: finiteNumber, y1: finiteNumber, x2: finiteNumber, y2: finiteNumber }),
+]);
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);

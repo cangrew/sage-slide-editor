@@ -18,14 +18,15 @@ import { editingHarness, settle } from './helpers/editing-harness.ts';
 const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
 const BOX = { left: 300, top: 250, width: 300, height: 150 };
 const INSERT_OP: NonNullable<ComposeResult['op']> = { op: 'batch', args: { title: 'Insert Box', ops: [{ op: 'insertElement', args: { kind: 'box', root: 's1', id: 's1-box' } }] } };
+const ENDS = { x1: 300, y1: 150, x2: 600, y2: 500 };
 const HOLD = { index: 7, at: 41, label: 'd4c', backup: false, chapter: 'tools', beat: 'tools.d4c' };
 
 describe('the layout.tool command', () => {
-  it.each(['text', 'box', 'ellipse', 'image', null])('accepts kind %j', (kind) => {
+  it.each(['text', 'box', 'ellipse', 'arrow', 'image', null])('accepts kind %j', (kind) => {
     expect(commandSchema.safeParse({ type: 'layout.tool', kind }).success).toBe(true);
   });
 
-  it.each([{ type: 'layout.tool' }, { type: 'layout.tool', kind: 'arrow' }, { type: 'layout.tool', kind: 'bogus' }])('rejects %j', (cmd) => {
+  it.each([{ type: 'layout.tool' }, { type: 'layout.tool', kind: 'line' }, { type: 'layout.tool', kind: 'bogus' }])('rejects %j', (cmd) => {
     expect(commandSchema.safeParse(cmd).success).toBe(false);
   });
 });
@@ -74,6 +75,16 @@ describe('EditingController tool mode', () => {
     h.ctl.canvasMessage(canvas({ type: 'refused', id: null, reason: 'no-scene' }));
     expect(h.store.state.editing.tool).toBeNull();
     expect(h.store.state.status).toBe(NO_SCENE_STATUS);
+  });
+
+  it('hands an arrow place with its endpoints to the place listener', async () => {
+    const h = toolHarness();
+    const placed: unknown[] = [];
+    h.ctl.onPlace((p) => placed.push(p));
+    await h.ctl.setTool('arrow');
+    h.ctl.canvasMessage(canvas({ type: 'place', tool: 'arrow', root: 's1', ...ENDS }));
+    expect(h.store.state.editing.tool).toBeNull();
+    expect(placed).toEqual([{ type: 'place', tool: 'arrow', root: 's1', ...ENDS }]);
   });
 
   it('ignores a place the host never armed', () => {
@@ -136,11 +147,37 @@ describe('BuildController.placeAt', () => {
   });
 });
 
+describe('BuildController.placeArrow', () => {
+  it('composes an arrow insert from the tail to the head, as one undo step', async () => {
+    const b = buildSetup();
+    const ok = await b.ctl.placeArrow('s1', ENDS);
+    expect(ok).toBe(true);
+    expect(b.composed).toEqual([{ intent: 'insert', kind: 'arrow', beat: 'tools.d4c', root: 's1', from: { x: 300, y: 150 }, to: { x: 600, y: 500 } }]);
+    expect(b.applied).toEqual([INSERT_OP]);
+    expect(b.selected).toEqual([['s1-arrow', false]]);
+  });
+
+  it('asks for the default arrow at the click for a zero length', async () => {
+    const b = buildSetup();
+    await b.ctl.placeArrow('s1', { x1: 700, y1: 400, x2: 700, y2: 400 });
+    expect(b.composed).toEqual([{ intent: 'insert', kind: 'arrow', beat: 'tools.d4c', root: 's1', at: { x: 700, y: 400 } }]);
+  });
+
+  it('refuses without a selected hold', async () => {
+    const b = buildSetup();
+    b.store.patch('playback', { selectedHold: null });
+    expect(await b.ctl.placeArrow('s1', ENDS)).toBe(false);
+    expect(b.store.state.status).toBe(NO_BEAT_STATUS);
+    expect(b.composed).toEqual([]);
+  });
+});
+
 describe('toolCommand', () => {
   it('arms a kind, and disarms the kind that is already armed', () => {
     expect(toolCommand(null, 'box')).toEqual({ type: 'layout.tool', kind: 'box' });
     expect(toolCommand('text', 'box')).toEqual({ type: 'layout.tool', kind: 'box' });
     expect(toolCommand('box', 'box')).toEqual({ type: 'layout.tool', kind: null });
+    expect(toolCommand('box', 'arrow')).toEqual({ type: 'layout.tool', kind: 'arrow' });
   });
 });
 

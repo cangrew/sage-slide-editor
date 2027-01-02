@@ -682,12 +682,12 @@ describe('the BuildToolbar selftest hook', () => {
     const buttons = toolbarButtons(BuildToolbar({}));
     for (const t of BUILD_TOOLS) buttons.get(buildToolTestId(t.id))?.props.onClick?.();
     // Assert
-    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse']);
-    expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.image']);
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow']);
+    expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow', 'build.tool.image']);
     expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
     expect(toolbar.sent).toEqual<Command[]>([
       { type: 'layout.tool', kind: 'text' }, { type: 'layout.tool', kind: 'box' },
-      { type: 'layout.tool', kind: 'ellipse' }, { type: 'layout.tool', kind: 'image' },
+      { type: 'layout.tool', kind: 'ellipse' }, { type: 'layout.tool', kind: 'arrow' }, { type: 'layout.tool', kind: 'image' },
     ]);
     for (const c of toolbar.sent) expect(commandSchema.safeParse(c).success).toBe(true);
   });

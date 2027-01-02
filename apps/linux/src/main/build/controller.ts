@@ -5,7 +5,7 @@
 // for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import type { CanvasPlaceBox, CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import type { CanvasPlaceBox, CanvasPlaceEnds, CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { selectedBeat, selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
@@ -124,6 +124,18 @@ export class BuildController {
       ? { box: { x: box.left, y: box.top, w: box.width, h: box.height } }
       : { at: { x: box.left, y: box.top } };
     return this.place(`place ${aKind(kind)}`, kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, root, ...where }));
+  }
+  /**
+   * Inserts an arrow from the drawn tail (x1, y1) to its head (x2, y2) in scene `root`, as one undo
+   * step. A zero length (a click) asks talk.compose for its default arrow centred there.
+   */
+  async placeArrow(root: string, { x1, y1, x2, y2 }: CanvasPlaceEnds): Promise<boolean> {
+    if (!this.ready()) return false;
+    await this.opts.saveText();
+    const beat = selectedBeat(this.opts.store.state);
+    if (!beat) return this.refuse(NO_BEAT_STATUS);
+    const ends = x1 === x2 && y1 === y2 ? { at: { x: x1, y: y1 } } : { from: { x: x1, y: y1 }, to: { x: x2, y: y2 } };
+    return this.place('place an arrow', false, () => this.opts.composeInsert({ intent: 'insert', kind: 'arrow', beat, root, ...ends }));
   }
   /** Deletes `ids` (default: every selected object) and what they hold, with their build steps, as one undo step. */
   async delete(ids: readonly string[] = selectedIds(this.opts.store.state.editing)): Promise<boolean> {
