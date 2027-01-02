@@ -94,10 +94,10 @@ function batchHead(title: string, steps: readonly EditParams[]): { head: string;
   return { head: `Applied batch "${shown}".` };
 }
 
-/** Batch caps: every step costs a compute, and setText and the cue ops each record the talk. */
+/** Batch caps: every step costs a compute; setText, the cue ops and the group ops (D4.5's guard) each record the talk. */
 export const MAX_CLAUDE_BATCH = 50;
 export const MAX_CLAUDE_RECORDING_OPS = 20;
-const RECORDING_OPS: ReadonlySet<string> = new Set(['setText', 'setCue', 'deleteCue', 'insertCue']);
+const RECORDING_OPS: ReadonlySet<string> = new Set(['setText', 'setCue', 'deleteCue', 'insertCue', 'groupElements', 'ungroupElement']);
 
 const record = (v: unknown): Record<string, unknown> | null =>
   (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
@@ -105,8 +105,9 @@ const record = (v: unknown): Record<string, unknown> | null =>
 /** The args with made forced to Claude's: the made arg, or an inserted SVG part's data-made. */
 function claudeMade(op: string, given: Record<string, unknown>): Record<string, unknown> {
   if (MADE_OPS.has(op)) return { ...given, made: 'claude' };
-  if (op === 'insertSvgElement') return { ...given, attrs: { ...record(given.attrs), 'data-made': 'claude' } };
-  return given;
+  // A malformed attrs passes through unchanged, so the protocol checker refuses it.
+  if (op !== 'insertSvgElement' || (given.attrs !== undefined && !record(given.attrs))) return given;
+  return { ...given, attrs: { ...record(given.attrs), 'data-made': 'claude' } };
 }
 
 /** One leaf op made ready for the sidecar (made forced to Claude's), or why Claude may not send it. */
@@ -127,7 +128,7 @@ function prepareBatch(raw: unknown): { params: EditParams } | { error: string } 
   }
   const recording = ops.filter((o) => RECORDING_OPS.has(String(record(o)?.op))).length;
   if (recording > MAX_CLAUDE_RECORDING_OPS) {
-    return { error: `A batch holds at most ${MAX_CLAUDE_RECORDING_OPS} setText and cue ops (each records the talk), not ${recording}. Split it.` };
+    return { error: `A batch holds at most ${MAX_CLAUDE_RECORDING_OPS} setText, cue and group ops (each records the talk), not ${recording}. Split it.` };
   }
   const steps: EditParams[] = [];
   for (const [i, o] of ops.entries()) {
@@ -170,7 +171,7 @@ export function editTools(ctx: ToolContext): TalkTool[] {
         'groupElements {ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}}, ungroupElement {id, children: {[id]: {left, top}}},',
         'setSvgAttrs {id, attrs: {[name]: number | string | null}}, insertSvgElement {parent, tag, attrs?, text?, index?}, deleteSvgParts {keys} (ids or addresses, one scene).',
         'ref is a beat as chapter.beat; root is a .scene element id; cue keys come from talk_element. Elements, groups and SVG parts you insert, paste or group are marked made by Claude.',
-        `batch {title, ops: [{op, args}, ...]} applies up to ${MAX_CLAUDE_BATCH} of these ops (at most ${MAX_CLAUDE_RECORDING_OPS} setText and cue ops) as one undo step; a refused step refuses the whole batch.`,
+        `batch {title, ops: [{op, args}, ...]} applies up to ${MAX_CLAUDE_BATCH} of these ops (at most ${MAX_CLAUDE_RECORDING_OPS} setText, cue and group ops) as one undo step; a refused step refuses the whole batch.`,
         'Presets go through talk_preset_save; beats and notes through talk_insert_beat and talk_set_notes.',
       ].join(' '),
       shape: {

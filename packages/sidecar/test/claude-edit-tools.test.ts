@@ -155,6 +155,11 @@ describe('talk_edit', () => {
       expect(r.isError, JSON.stringify(args)).toBe(true);
       expect(r.text, JSON.stringify(args)).toContain('talk_edit refused');
     }
+    for (const attrs of ['onload=alert(1)', ['x']]) {
+      const r = await call('insertSvgElement', { parent: 'need1>svg', tag: 'rect', attrs });
+      expect(r.isError, JSON.stringify(attrs)).toBe(true);
+      expect(r.text, JSON.stringify(attrs)).toContain('args.attrs');
+    }
     expect(sent.length).toBe(n);
     expect(SOURCES(t.root)).toEqual(before);
   });
@@ -251,6 +256,9 @@ describe('talk_edit', () => {
       const texts = await batch(Array.from({ length: 21 }, (_, i) => ({ op: 'setText', args: { id: 't-g', html: `v${i}` } })));
       expect(texts.isError).toBe(true);
       expect(texts.text).toContain('20');
+      const groups = await batch(Array.from({ length: 21 }, () => ({ op: 'groupElements', args: NEEDS })));
+      expect(groups.isError).toBe(true);
+      expect(groups.text).toContain('not 21');
       for (const bad of [[], 'x', null]) expect((await call('batch', { title: 'Tidy', ops: bad })).isError).toBe(true);
       expect((await call('batch', { ops: [style('c1-bench', 1)] })).isError).toBe(true);
       expect(sent.length).toBe(n);
