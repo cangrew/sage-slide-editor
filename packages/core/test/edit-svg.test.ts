@@ -206,6 +206,16 @@ describe('insertSvgElement wire layer', () => {
     }
   });
 
+  it('refuses parents where the parser moves, drops, renames or hides the layer', () => {
+    const text = '<div id="c4">\n  <table id="t"><tr id="tr"><td id="td">a</td></tr></table>\n  <select id="s"><option>a</option></select>\n'
+      + '  <math id="m"><mi id="mi">x</mi></math>\n  <canvas id="cv"></canvas>\n  <video id="vd"></video>\n</div>\n';
+    const odd = { path: 'scenes/c4.html', text };
+    for (const parent of ['t', 'tr', 's', 'm', 'mi', 'cv', 'vd']) {
+      expect(code(() => insertSvgElement(odd, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+    expect(applyPatches(text, insertSvgElement(odd, { parent: 'td', tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }).patches)).toMatch(/<td id="td">[^<]*<svg id="w9" class="x-wires"><\/svg>[^<]*<\/td>/);
+  });
+
   it('refuses a missing id or x-wires class, other attributes, text and a wider style', () => {
     expect(code(() => layer({ class: 'x-wires' }))).toBe('bad-value');
     expect(code(() => layer({ id: 'w', class: 'wires' }))).toBe('bad-value');

@@ -6,7 +6,7 @@
 import { attrEdit, byId, insertChildPatch, isAddress, isImplicitlyClosed, patchStyle, resolveAddress, styleEdit } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
-import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
+import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 export type SvgAttrValue = number | string | null;
 
@@ -231,18 +231,39 @@ function layerMarkup(scene: SourceFile, attrs: InsertSvgArgs['attrs'], text?: st
   return `<svg id="${id}" class="${cls}"${style ? ` style="${style}"` : ''}></svg>`;
 }
 
-/** HTML elements whose content is raw text or inert, where a layer would corrupt or never render. */
+/** HTML elements whose content is raw text, inert or fallback only, where a layer would corrupt or never render. */
 const NON_ELEMENT_PARENTS: ReadonlySet<string> = new Set([
   'script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'template',
+  'canvas', 'video', 'audio', 'object', 'picture',
 ]);
+
+/** True when `el` is a <math> or sits inside one, where an <svg> tag may parse as MathML. */
+function inMath(els: readonly SceneElement[], el: SceneElement): boolean {
+  for (let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset); i >= 0; i = els[i]!.parent) {
+    if (els[i]!.tag.toLowerCase() === 'math') return true;
+  }
+  return false;
+}
+
+/** Refuses a layer the parser would not keep as a child of `parent` (a table foster-parents it, a select drops it). */
+function checkLanded(scene: SourceFile, parent: SceneElement, patch: Patch, id: string): void {
+  const els = sceneElements(applyPatches(scene.text, [patch], scene.path));
+  const layer = els.find((e) => e.id === id && e.tag === 'svg');
+  const host = layer && layer.parent >= 0 ? els[layer.parent] : undefined;
+  if (!host || host.loc.startOffset !== parent.loc.startOffset) throw new EditError('bad-parent', `a wire layer <svg> would not stay inside <${parent.tag}>`);
+}
 
 /** Inserts an x-wires layer <svg> into the HTML element `args.parent`; a nested svg is refused. */
 function insertLayer(scene: SourceFile, args: InsertSvgArgs): Edit {
   const html = layerMarkup(scene, args.attrs, args.text);
   const parent = element(scene, args.parent);
   if (isSvg(scene, parent)) throw new EditError('bad-parent', `a wire layer <svg> goes under an HTML parent, not <${parent.tag}>`);
-  if (NON_ELEMENT_PARENTS.has(parent.tag.toLowerCase())) throw new EditError('bad-parent', `a wire layer <svg> cannot go inside <${parent.tag}>`);
-  return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, parent, html, args.index)]);
+  if (NON_ELEMENT_PARENTS.has(parent.tag.toLowerCase()) || inMath(sceneElements(scene.text), parent)) {
+    throw new EditError('bad-parent', `a wire layer <svg> cannot go inside <${parent.tag}>`);
+  }
+  const patch = insertChildPatch(scene, parent, html, args.index);
+  checkLanded(scene, parent, patch, String(args.attrs!.id));
+  return makeEdit({ [scene.path]: scene.text }, [patch]);
 }
 
 /** Inserts one SVG part into the svg or g `args.parent` (an id or an element address) in one Edit,
