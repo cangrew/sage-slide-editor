@@ -146,10 +146,14 @@ describe('canvas messages', () => {
     // only stale connectors (no id): a plain setStyle, nothing batched
     expect(canvasMessageEditOp(parseCanvasMessage({ type: 'move', id: 'hi', left: 1, top: 2, stale: ['s1-x-wires>path:3'] })!))
       .toStrictEqual({ op: 'setStyle', args: { id: 'hi', style: styleArgsPx({ left: 1, top: 2 }) } });
-    // no address enters a batch: not the target, not a connector; a malformed reroute drops the message
+    // no address enters a batch: not the target, not a connector; a malformed reroute or stale is dropped, the move kept
     expect(canvasMessageEditOp(parseCanvasMessage({ type: 'move', id: 'g1>div.t', left: 1, top: 2, reroute })!)).toMatchObject({ op: 'setStyle' });
     for (const bad of [[{ id: 's1-x-wires>path:3', d: 'M 0 0' }], [{ id: 'ka' }], 'x', Array.from({ length: 200 }, (_, i) => ({ id: `k${i}`, d: 'M 0 0' }))]) {
-      expect(parseCanvasMessage({ type: 'move', id: 'hi', left: 1, top: 2, reroute: bad })).toBeUndefined();
+      expect(parseCanvasMessage({ type: 'move', id: 'hi', left: 1, top: 2, reroute: bad })).toStrictEqual({ type: 'move', id: 'hi', left: 1, top: 2 });
+    }
+    for (const bad of [[1], ['x'.repeat(4097)], Array.from({ length: 201 }, () => 'a')]) {
+      expect(parseCanvasMessage({ type: 'resize', id: 'hi', left: 1, top: 2, width: 3, height: 4, reroute, stale: bad }))
+        .toStrictEqual({ type: 'resize', id: 'hi', left: 1, top: 2, width: 3, height: 4, reroute });
     }
   });
 

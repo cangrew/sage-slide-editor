@@ -115,7 +115,7 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 /** The command's value (a CSS string or a px number), or undefined for the toggles. */
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
-/** A move's connectors: each id's new d (reroute), and the id-less ones' addresses, left in place (stale). */
+/** A move's connectors and heads: each id's new d (reroute), and the keys of those left in place (stale). */
 export interface CanvasWires {
   reroute?: { id: string; d: string }[];
   stale?: string[];
@@ -177,16 +177,13 @@ const textStateSchema = z.object({
 const isAddress = (id: string): boolean => id.includes('>');
 // a batch holds the target's setStyle and one setSvgAttrs per connector; ids only, never addresses
 const wireId = z.string().min(1).refine((id) => !isAddress(id), 'an address');
-const wiresSchema = z.object({
-  reroute: z.array(z.object({ id: wireId, d: z.string().max(SVG_MAX_VALUE) })).max(MAX_BATCH_OPS - 1).optional(),
-  stale: z.array(z.string()).optional(),
-});
+const rerouteSchema = z.array(z.object({ id: wireId, d: z.string().max(SVG_MAX_VALUE) })).max(MAX_BATCH_OPS - 1);
+const staleSchema = z.array(z.string().max(SVG_MAX_VALUE)).max(MAX_BATCH_OPS);
 
-/** The move or resize body's reroute and stale fields, or undefined when they are malformed. */
-function parseWires(body: Record<string, unknown>): CanvasWires | undefined {
-  const r = wiresSchema.safeParse({ reroute: body.reroute, stale: body.stale });
-  if (!r.success) return undefined;
-  return { ...(r.data.reroute ? { reroute: r.data.reroute } : {}), ...(r.data.stale ? { stale: r.data.stale } : {}) };
+/** The move or resize body's reroute and stale fields; a malformed one is dropped, the move itself still stands. */
+function parseWires(body: Record<string, unknown>): CanvasWires {
+  const reroute = rerouteSchema.safeParse(body.reroute), stale = staleSchema.safeParse(body.stale);
+  return { ...(reroute.success ? { reroute: reroute.data } : {}), ...(stale.success ? { stale: stale.data } : {}) };
 }
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -223,12 +220,12 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'move': {
       const left = finite(body.left), top = finite(body.top), wires = parseWires(body);
-      if (id === undefined || left === undefined || top === undefined || !wires) return undefined;
+      if (id === undefined || left === undefined || top === undefined) return undefined;
       return { type: 'move', id, left, top, ...withPosition, ...wires };
     }
     case 'resize': {
       const left = finite(body.left), top = finite(body.top), width = finite(body.width), height = finite(body.height), wires = parseWires(body);
-      if (id === undefined || left === undefined || top === undefined || width === undefined || height === undefined || !wires) return undefined;
+      if (id === undefined || left === undefined || top === undefined || width === undefined || height === undefined) return undefined;
       return { type: 'resize', id, left, top, width, height, ...withPosition, ...wires };
     }
     case 'text': {

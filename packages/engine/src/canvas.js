@@ -24,8 +24,8 @@
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //    [, reroute, stale]           reroute: [{id, d}], the new d of each connector with an id attached
-//                                 to the object or inside it (rerouted live); stale: the id-less ones'
-//                                 addresses, left in place
+//                                 to the object or inside it, and of its heads (rerouted live);
+//                                 stale: the keys of those left in place (no id, or an id-less object)
 //                                                               position 'relative': the object
 //                                                               was in the page flow
 //   {type: 'text', id, html[, rebind]}                          in-place text committed (changed); rebind:
@@ -1182,21 +1182,28 @@
 
     /**
      * The connectors a move of el reroutes: those with ids whose ends name el or an element inside
-     * it (each with its d before), and the id-less ones by address as stale. None when el has no id.
+     * it, with their id'd heads (path[data-head-of]), each with its d before; the rest, and all of
+     * them when el has no id (an address cannot enter a batch), by key as stale.
      */
     attachedWires(el) {
-      if (!el.id) return { live: [], stale: [] };
-      const byTarget = wires.index(), ids = [el, ...el.querySelectorAll('[id]')].map((n) => n.id);
-      const paths = [...new Set(ids.flatMap((id) => byTarget.get(id) ?? []))];
-      return {
-        live: paths.filter((w) => w.id).map((path) => ({ path, d0: path.getAttribute('d'), d: null })),
-        stale: paths.filter((w) => !w.id).map((w) => this.keyOf(w)).filter(Boolean),
-      };
+      const byTarget = wires.index(), ids = [el, ...el.querySelectorAll('[id]')].map((n) => n.id).filter(Boolean);
+      const bodies = [...new Set(ids.flatMap((id) => byTarget.get(id) ?? []))];
+      const headsOf = (w) => (w.id ? [...document.querySelectorAll(`path[data-head-of="${CSS.escape(w.id)}"]`)] : []);
+      const entry = (path, body) => ({ path, d0: path.getAttribute('d'), d: null, body,
+        end: path.getAttribute('data-head') === 'from' ? 'from' : 'to' });
+      const live = !el.id ? [] : bodies.filter((w) => w.id).flatMap((w) => {
+        const b = entry(w);
+        return [b, ...headsOf(w).filter((h) => h.id).map((h) => entry(h, b))];
+      });
+      const moved = new Set(live.map((w) => w.path));
+      const stale = bodies.flatMap((w) => [w, ...headsOf(w)]).filter((w) => !moved.has(w)).map((w) => this.keyOf(w)).filter(Boolean);
+      return { live, stale };
     },
-    /** Gives each live connector the d of its route now (one that cannot be routed keeps its d). */
+    /** Gives each live connector the d of its route now, and each head its body's new tip (one that cannot be routed keeps its d). */
     rerouteWires(ws) {
       for (const w of ws.live) {
-        w.d = wires.routeOf(w.path) ?? w.d;
+        const d = w.body ? w.body.routed && wires.headPath(w.body.routed, w.end) : (w.routed = wires.routeOf(w.path));
+        w.d = d ?? w.d;
         if (w.d) w.path.setAttribute('d', w.d);
       }
     },

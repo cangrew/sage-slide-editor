@@ -589,4 +589,26 @@ describe('reroute while dragging (C5.3)', () => {
     expect((await msgs(p)).at(-1)).toMatchObject({ type: 'move', id: 'hi', left: 900, top: 490, reroute: [{ id: 'ka', d: 'M 500 200 L 900 540' }, { id: 'kb' }] });
     await p.close();
   });
+
+  it('moves an id\'d head with its connector, and an id-less object reports the connectors inside it as stale', async () => {
+    const p = await page();
+    await p.evaluate(() => {
+      document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend', '<path id="kah" data-head-of="ka" data-head="to" d="M 0 0 L 1 1 Z"/>' +
+        '<path id="kc" data-to="chip" d="M 500 200 L 1200 100"/>');
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div style="position:absolute;left:1200px;top:100px;width:100px;height:100px;background:#c39"><div id="chip" style="width:50px;height:50px"></div></div>');
+      (window as any).SageCanvas.select('hi');
+    });
+    await p.keyboard.press('Shift+ArrowUp');
+    await p.waitForTimeout(150);
+    const head = await p.evaluate(() => (window as any).SageCanvas.wires.headPath('M 500 200 L 900 540', 'to'));
+    expect((await msgs(p)).at(-1)).toMatchObject({ reroute: [{ id: 'ka', d: 'M 500 200 L 900 540' }, { id: 'kah', d: head }, { id: 'kb' }] });
+    expect(await d(p, '#kah')).toBe(head);
+    const address = await p.evaluate(() => (window as any).SageCanvas.keyOf(document.getElementById('chip')!.parentElement));
+    await p.evaluate((a) => (window as any).SageCanvas.select(a), address);
+    await p.keyboard.press('Shift+ArrowUp');
+    await p.waitForTimeout(150);
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: address, left: 1200, top: 90, stale: ['kc'] });
+    expect(await d(p, '#kc')).toBe('M 500 200 L 1200 100');
+    await p.close();
+  });
 });
