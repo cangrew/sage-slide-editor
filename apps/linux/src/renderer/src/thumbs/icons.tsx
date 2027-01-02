@@ -51,5 +51,5 @@ const MATCH_BARS: Record<'width' | 'height' | 'size', Bars> = {
 export const MatchIcon = ({ dimension }: { dimension: keyof typeof MATCH_BARS }) => <BarsIcon bars={MATCH_BARS[dimension]} vertical={false} />;
 // Group: two objects inside the wrapper's corner marks. Ungroup: the same two objects, apart and unframed.
 const CORNERS = 'M1 1h4v1.5H2.5V5H1zM11 1h4v4h-1.5V2.5H11zM1 11h1.5v2.5H5V15H1zM13.5 11H15v4h-4v-1.5h2.5z';
-export const GroupIcon = () => <Icon><path d={CORNERS} /><rect x="4" y="4" width="4.5" height="4.5" /><rect x="7.5" y="7.5" width="4.5" height="4.5" /></Icon>;
+export const GroupIcon = () => <Icon><path d={CORNERS} /><rect x="4" y="4" width="3.5" height="3.5" /><rect x="8.5" y="8.5" width="3.5" height="3.5" /></Icon>;
 export const UngroupIcon = () => <Icon><rect x="1.5" y="1.5" width="6" height="6" /><rect x="8.5" y="8.5" width="6" height="6" /></Icon>;

@@ -58,13 +58,13 @@ export function arrangeCount(s: AppState): number {
 /** The inspector's count: its `movable` members, or 0 whenever the menu's arrange items are off. */
 export const inspectorArrangeCount = (s: AppState, movable: number): number => Math.min(movable, arrangeCount(s));
 
-/** Group can run: an editable, paused canvas with two or more objects selected. */
+/** Group can run: an editable, paused canvas with two or more objects selected, none an address. */
 export function canGroup(s: AppState): boolean {
-  return s.editing.canEdit && !s.playback.playing && selectedIds(s.editing).length >= 2;
+  return arrangeCount(s) >= 2;
 }
 
-/** Ungroup can run: an editable, paused canvas with one div selected. */
+/** Ungroup can run: an editable, paused canvas with one div selected by its id, not an address. */
 export function canUngroup(s: AppState): boolean {
   const o = s.editing.selection;
-  return s.editing.canEdit && !s.playback.playing && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
+  return arrangeCount(s) === 1 && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
 }

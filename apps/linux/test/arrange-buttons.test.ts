@@ -1,5 +1,6 @@
 // The inspector's Arrange buttons and the Format > Arrange menu share one rule for how many
 // objects each command needs and one mapping to the layout.* command they send.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { canvasObject } from '@sage/app-core/inspector-canvas';
 import { commandSchema } from '../src/shared/commands.ts';
@@ -62,7 +63,30 @@ describe('group buttons', () => {
     expect(canGroup(withSet(['need1', 'need2'], true))).toBe(false);
   });
 
+  it('are off when a member is an address, as the arrange rows are', () => {
+    const addressed: AppState = { ...single('div'), editing: { ...single('div').editing, selection: canvasObject({ id: 'g1>div', tag: 'div' }) } };
+    expect([canUngroup(addressed), canGroup(withSet(['need1', 'g1>div.t']))]).toEqual([false, false]);
+  });
+
   it('send layout commands the main process accepts', () => {
     for (const type of ['layout.group', 'layout.ungroup']) expect(commandSchema.safeParse({ type }).success).toBe(true);
+  });
+});
+
+describe('group icons', () => {
+  // The node tsconfig has no JSX, so the test reads the icons' source rather than rendering them.
+  const source = readFileSync(new URL('../src/renderer/src/thumbs/icons.tsx', import.meta.url), 'utf8');
+  type Box = [number, number, number, number];
+  const rects = (name: string): Box[] => {
+    const line = source.split('\n').find((l) => l.startsWith(`export const ${name} =`)) ?? '';
+    return [...line.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)].map((m) => m.slice(1).map(Number) as Box);
+  };
+  const apart = ([ax, ay, aw, ah]: Box, [bx, by]: Box) => ax + aw < bx && ay + ah < by;
+
+  it('draw the two members apart, so they read as two objects at 14 px', () => {
+    for (const name of ['GroupIcon', 'UngroupIcon']) {
+      const [a, b] = rects(name);
+      expect(a && b && apart(a, b)).toBe(true);
+    }
   });
 });

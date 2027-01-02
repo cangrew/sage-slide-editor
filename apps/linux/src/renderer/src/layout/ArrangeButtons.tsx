@@ -58,7 +58,7 @@ function GroupRow() {
 }
 
 /** `movable` is how many selected objects can move; a set also gets align to itself, distribute and match.
- *  Every button is off whenever Format > Arrange is (playing, or a member is an address). */
+ *  Every button, Group and Ungroup included, is off whenever Format > Arrange is (playing, or a member is an address). */
 export function ArrangeButtons({ movable, multi }: { movable: number; multi: boolean }) {
   const count = inspectorArrangeCount(useAppState(), movable);
   if (!multi) return <><ButtonRow label="To slide" buttons={alignButtons('slide')} count={count} /><GroupRow /></>;
