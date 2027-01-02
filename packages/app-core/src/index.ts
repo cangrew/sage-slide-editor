@@ -38,3 +38,4 @@ export * as ThemeProtocol from './theme-protocol.ts';
 export * from './themes-model.ts';
 export * from './thumbnail-cache.ts';
 export * from './transport.ts';
+export * from './undo-prune.ts';

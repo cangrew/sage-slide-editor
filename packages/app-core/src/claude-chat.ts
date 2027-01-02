@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import {
   CONTEXT_ID_RE, ClaudeNotification, MAX_CONTEXT_SELECTION, STANDARD_MODEL, isModel, schemas,
   type AskDecision, type AskParams, type ClaudeState, type Effort, type Model, type SendContext, type SendParams, type ToolParams,
+  type TurnParams,
 } from './claude-protocol.ts';
 import type { JSONValue } from './json.ts';
 import { tryDecode } from './json.ts';
@@ -32,6 +33,19 @@ export function entryId(e: ChatEntry): string {
     case 'tool': return `t${e.row.id}`;
     case 'notice': return `n${e.id}`;
   }
+}
+
+/** Where the last turn's review stands: waiting for the person, accepted, or every file reverted. */
+export type TurnStatus = 'review' | 'accepted' | 'reverted';
+
+/** Claude's last turn that wrote talk files, and what the person did with it. */
+export interface LastTurn {
+  readonly turn: TurnParams;
+  readonly status: TurnStatus;
+  /** Files restored so far, in the order they were reverted. */
+  readonly reverted: readonly string[];
+  /** Files whose revert was refused because they changed after the turn. */
+  readonly conflicts: readonly string[];
 }
 
 export interface PermissionRequest {
@@ -81,6 +95,8 @@ export interface ChatState {
   readonly contextPinned: boolean;
   /** True when the user removed the chip: nothing is sent until the context changes. */
   readonly contextDismissed: boolean;
+  /** The last turn that wrote talk files; a later turn replaces it (an unreviewed one counts as accepted). */
+  readonly lastTurn: LastTurn | undefined;
 }
 
 /** Tools whose finished row names a beat Claude changed: file edits and the app's spine tools. */
@@ -126,7 +142,7 @@ export class ClaudeChat {
       entries: [], phase: 'idle', statusMessage: undefined, model: undefined, sessionId: undefined, skillLoaded: undefined,
       lastCost: undefined, sessionCost: 0, contextTokens: undefined, permissions: [], lastEditedBeat: undefined,
       followsClaude: true, draft: '', effort: 'high', chosenModel: isModel(saved) ? saved : STANDARD_MODEL,
-      attachments: [], attachmentBase: undefined, expanded: new Set(), ...NO_CONTEXT,
+      attachments: [], attachmentBase: undefined, expanded: new Set(), lastTurn: undefined, ...NO_CONTEXT,
     };
   }
 
@@ -146,6 +162,11 @@ export class ClaudeChat {
 
   get isBusy(): boolean { return this.current.phase === 'running' || this.current.phase === 'starting'; }
   get pendingPermission(): PermissionRequest | undefined { return this.current.permissions[0]; }
+  /** The last turn while it waits for the person's review. */
+  get reviewTurn(): LastTurn | undefined {
+    const t = this.current.lastTurn;
+    return t?.status === 'review' ? t : undefined;
+  }
   get canSend(): boolean { return this.current.draft.trim() !== '' && this.commands !== undefined; }
 
   // Settings the pane edits.
@@ -208,6 +229,11 @@ export class ClaudeChat {
         return;
       }
       case ClaudeNotification.result: return this.applyResult(params);
+      case ClaudeNotification.turn: {
+        const turn = tryDecode(schemas.turnParams, params);
+        if (turn) this.update({ lastTurn: { turn, status: 'review', reverted: [], conflicts: [] } });
+        return;
+      }
       default:
     }
   }
@@ -261,6 +287,46 @@ export class ClaudeChat {
 
   private notice(text: string, isError: boolean): void {
     this.update({ entries: [...this.current.entries, { kind: 'notice', id: this.take(), text, isError }] });
+  }
+
+  // The last turn's review
+
+  /** The turn under review if it is `turn`; a reply for a replaced turn finds nothing. */
+  private reviewOf(turn: number): LastTurn | undefined {
+    const t = this.reviewTurn;
+    return t?.turn.turn === turn ? t : undefined;
+  }
+
+  /** The person keeps `turn`. */
+  accept(turn: number): void {
+    const t = this.reviewOf(turn);
+    if (t) this.update({ lastTurn: { ...t, status: 'accepted' } });
+  }
+
+  /** `files` of `turn` were restored; the turn is reverted once every file of it is. */
+  markReverted(turn: number, files: readonly string[]): void {
+    const t = this.reviewOf(turn);
+    if (!t) return;
+    const fresh = files.filter((f) => t.turn.files.includes(f) && !t.reverted.includes(f));
+    if (fresh.length === 0) return;
+    const reverted = [...t.reverted, ...fresh];
+    const done = t.turn.files.every((f) => reverted.includes(f));
+    this.update({
+      lastTurn: { ...t, reverted, conflicts: t.conflicts.filter((f) => !fresh.includes(f)), status: done ? 'reverted' : 'review' },
+    });
+  }
+
+  /** The sidecar refused to revert `files` of `turn`: they changed after the turn. */
+  markConflict(turn: number, files: readonly string[]): void {
+    const t = this.reviewOf(turn);
+    if (!t) return;
+    const fresh = files.filter((f) => t.turn.files.includes(f) && !t.reverted.includes(f) && !t.conflicts.includes(f));
+    if (fresh.length > 0) this.update({ lastTurn: { ...t, conflicts: [...t.conflicts, ...fresh] } });
+  }
+
+  /** Forgets the turn under review (its talk closed, or a new conversation began). */
+  dropTurn(): void {
+    if (this.current.lastTurn) this.update({ lastTurn: undefined });
   }
 
   // Permissions (app.ask)
@@ -347,7 +413,7 @@ export class ClaudeChat {
     } catch {
       // The sidecar is gone: the transcript is cleared anyway, and the next send starts fresh.
     }
-    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, ...NO_CONTEXT });
+    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, lastTurn: undefined, ...NO_CONTEXT });
   }
 
   /** Empties the transcript and the status (self-test, previews). */
@@ -355,7 +421,7 @@ export class ClaudeChat {
     this.denyAll();
     this.update({
       entries: [], phase: 'idle', statusMessage: undefined, lastCost: undefined, sessionCost: 0, contextTokens: undefined,
-      lastEditedBeat: undefined, expanded: new Set(), attachments: [], ...NO_CONTEXT,
+      lastEditedBeat: undefined, expanded: new Set(), attachments: [], lastTurn: undefined, ...NO_CONTEXT,
     });
   }
 }

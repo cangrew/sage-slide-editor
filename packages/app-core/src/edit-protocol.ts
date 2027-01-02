@@ -196,6 +196,15 @@ export const editResultSchema = z.object({
 export const emptyInverse = (): Inverse => ({ patches: [], digests: {} });
 export const isEmptyInverse = (inv: Inverse): boolean => inv.patches.length === 0;
 
+/** The part of `inverse` that restores only `files` (a per-file revert of Claude's turn). */
+export function inverseForFiles(inverse: Inverse, files: readonly string[]): Inverse {
+  const keep = new Set(files);
+  return {
+    patches: inverse.patches.filter((p) => keep.has(p.file)),
+    digests: Object.fromEntries(Object.entries(inverse.digests).filter(([file]) => keep.has(file))),
+  };
+}
+
 const LAYOUT_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'position'] as const;
 const TEXT_KEYS = ['color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration'] as const;
 const has = (s: StyleArgs, k: keyof StyleArgs) => s[k] !== undefined;
