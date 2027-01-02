@@ -161,8 +161,14 @@
     const local = (n) => (drivesTransform(n) ? DOMMatrix.fromMatrix(n.transform?.baseVal.consolidate()?.matrix) : restMatrix(n, true));
     return chain.reduce((m, n) => m.multiply(local(n)), DOMMatrix.fromMatrix(root.getCTM() ?? undefined));
   };
-  /** The axis an attached end leaves its box along: 'h' on a left or right edge, 'v' on a top or bottom one, else null. */
-  const legAxis = (a) => (!a || a.kind === 'auto' ? null : a.fx === 0 || a.fx === 1 ? 'h' : a.fy === 0 || a.fy === 1 ? 'v' : null);
+  /** The axis, in path's user units, an end at anchor a of el leaves along: its edge's outward normal (a left or right edge, else a top or bottom one) through the box's turn, snapped to 'h' or 'v'; null off the edges or at 45 degrees. */
+  const legAxis = (path, el, a) => {
+    const n = !a || a.kind === 'auto' ? null : a.fx === 0 || a.fx === 1 ? [2 * a.fx - 1, 0] : a.fy === 0 || a.fy === 1 ? [0, 2 * a.fy - 1] : null;
+    if (!n) return null;
+    const b = wires.restBox(el), at = (k) => wires.toLayer(path, b.m.transformPoint({ x: a.fx * b.w + n[0] * k, y: a.fy * b.h + n[1] * k }));
+    const p = at(0), q = at(LEG_PROBE), dx = p && q && Math.abs(q.x - p.x), dy = p && q && Math.abs(q.y - p.y);
+    return !p || !q || dx === dy ? null : dx > dy ? 'h' : 'v';
+  };
   /** Each end's leg axis, an end with none taking the dominant axis from a to b. */
   const legAxes = (a, b, axes) => {
     const dom = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? 'h' : 'v';
@@ -185,8 +191,9 @@
     elbow: (a, b, axes) => ({ pts: a.x === b.x || a.y === b.y ? [a, b] : [a, ...bends(a, b, axes), b] }),
     curve: (a, b, axes) => ({ pts: [a, ...controls(a, b, axes), b], cubic: true }),
   };
-  /** The shift that pulls pts[i] toward pts[j] by gap, at most half their distance. */
+  /** The shift that pulls pts[i] toward the first point from pts[j] on (step 1 or -1) apart from it, by gap, at most half their distance. */
   const pull = (pts, i, j, gap) => {
+    while (pts[j + j - i] && pts[j].x === pts[i].x && pts[j].y === pts[i].y) j += j - i; // a control on its end
     const dx = pts[j].x - pts[i].x, dy = pts[j].y - pts[i].y, len = Math.hypot(dx, dy), k = len && Math.min(gap, len / 2) / len;
     return { x: dx * k, y: dy * k };
   };
@@ -200,9 +207,16 @@
     const xy = (q) => `${q.x} ${q.y}`;
     return cubic ? `M ${xy(a)} C ${rest.map(xy).join(' ')}` : `M ${xy(a)}${rest.map((q) => ` L ${xy(q)}`).join('')}`;
   };
-  /** data-gap: a non-negative number of the path's user units, else 0. */
-  const gapOf = (path) => { const g = Number(path.getAttribute('data-gap') ?? 0); return Number.isFinite(g) && g > 0 ? g : 0; };
+  /** data-gap: a non-negative decimal number of the path's user units, else 0. */
+  const gapOf = (path) => {
+    const v = path.getAttribute('data-gap') ?? '', g = DECIMAL.test(v) ? parseFloat(v) : 0;
+    return Number.isFinite(g) && g > 0 ? g : 0;
+  };
+  const DECIMAL = /^\s*(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?\s*$/i;
+  /** How far (box px) legAxis steps along an edge's normal to see where it points. */
+  const LEG_PROBE = 100;
   const HEAD_SIZE = 10;
+  const HEAD_D = /^[\s,MLC\d.eE+-]*$/;
   const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 
   const wires = {
@@ -283,15 +297,17 @@
       const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
       const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
       const gap = gapOf(path);
-      const axes = ends.map((e) => (e.el && !e.auto ? legAxis(wires.parseAnchor(e.anchor)) : null));
+      const axes = ends.map((e) => (e.el && !e.auto ? legAxis(path, e.el, wires.parseAnchor(e.anchor)) : null));
       return p && q ? dOf(withGaps(draw(p, q, axes), ends.map((e) => (e.el ? gap : 0)))) : null;
     },
     /**
      * A triangle head (size long and wide, in d's units) at the 'to' or 'from' end of a route's d,
-     * pointing out along its last leg (a cubic's control); null when d has no leg.
+     * pointing out along its last leg (a cubic's control); null when d has no leg; throws on a size that is not a positive number, or a d with other commands.
      */
     headPath(d, end = 'to', size = HEAD_SIZE) {
       if (end !== 'to' && end !== 'from') throw new Error(`headPath: end must be 'to' or 'from', not ${end}`);
+      if (!(typeof size === 'number' && Number.isFinite(size) && size > 0)) throw new Error(`headPath: size must be a positive number, not ${size}`);
+      if (!HEAD_D.test(String(d ?? ''))) throw new Error('headPath: d must use only absolute M, L and C commands');
       const nums = String(d ?? '').match(NUMBER)?.map(Number) ?? [];
       const pts = Array.from({ length: nums.length >> 1 }, (_, i) => ({ x: nums[2 * i], y: nums[2 * i + 1] }));
       const ordered = end === 'to' ? pts : pts.toReversed(), tip = ordered.at(-1);

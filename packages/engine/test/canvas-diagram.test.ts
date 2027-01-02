@@ -462,6 +462,19 @@ describe('connector routes, gap and heads (C5.14)', () => {
     await p.close();
   });
 
+  it('takes each leg axis from the anchor edge as turned on the stage', async () => {
+    const p = await page();
+    await p.evaluate(() => {
+      document.getElementById('rot')!.style.transform = 'rotate(90deg)'; // its right edge now faces down
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="q1" style="position:absolute;left:1200px;top:700px;width:100px;height:100px"></div>');
+    });
+    const rot = (id: string, r: string) => `<path id="${id}" data-route="${r}" data-from="rot" data-from-anchor="right" data-to="q1" data-to-anchor="left" d="M 0 0"/>`;
+    await addWires(p, rot('r1', 'elbow') + rot('r2', 'curve'));
+    expect(await route(p, 'r1')).toBe('M 800 900 L 800 750 L 1200 750');
+    expect(await route(p, 'r2')).toBe('M 800 900 C 800 825 1000 750 1200 750');
+    await p.close();
+  });
+
   it('pulls attached ends back by data-gap in the layer units, never a free end', async () => {
     const p = await page();
     await addWires(p, wire('g1', 'straight', 'right', 'bare:left', 'data-gap="10"') + wire('g2', 'elbow', 'right', 'hi:top', 'data-gap="10"') +
@@ -474,6 +487,16 @@ describe('connector routes, gap and heads (C5.14)', () => {
     expect(await route(p, 'g4')).toBe('M 850 200 L 850 200'); // at most half the end's first leg
     for (const id of ['g5', 'g6']) expect(await route(p, id)).toBe('M 500 200 L 1200 200');
     expect(await route(p, 'g7')).toBe('M 483.68 304.96 L 1000 600');
+    await addWires(p, wire('g8', 'straight', 'right', 'bare:left', 'data-gap="0x10"') + wire('g9', 'straight', 'right', 'bare:left', 'data-gap=" 0b11 "') +
+      wire('g10', 'straight', 'right', 'bare:left', 'data-gap="1e1"'));
+    for (const id of ['g8', 'g9']) expect(await route(p, id)).toBe('M 500 200 L 1200 200'); // decimal only
+    expect(await route(p, 'g10')).toBe('M 510 200 L 1190 200');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="q2" style="position:absolute;left:100px;top:400px;width:100px;height:100px"></div><div id="q3" style="position:absolute;left:600px;top:400px;width:100px;height:100px"></div><div id="q4" style="position:absolute;left:600px;top:600px;width:100px;height:100px"></div>'));
+    const pair = (id: string, from: string, fa: string, to: string, ta: string) =>
+      `<path id="${id}" data-route="curve" data-from="${from}" data-from-anchor="${fa}" data-to="${to}" data-to-anchor="${ta}" data-gap="10" d="M 0 0"/>`;
+    await addWires(p, pair('g11', 'q2', 'top', 'q3', 'top') + pair('g12', 'q3', 'right', 'q4', 'right'));
+    expect(await route(p, 'g11')).toBe('M 160 400 C 160 400 640 400 640 400'); // a control on its end: pulled toward the next point
+    expect(await route(p, 'g12')).toBe('M 700 460 C 700 460 700 640 700 640');
     await p.evaluate(() => document.getElementById('s1-x-wires')!.setAttribute('viewBox', '0 0 960 540'));
     expect(await route(p, 'g1')).toBe('M 260 100 L 590 100');
     await p.close();
@@ -491,6 +514,9 @@ describe('connector routes, gap and heads (C5.14)', () => {
     expect(await head('M 0 0 L 30 40', 'to', 20)).toBe('M 30 40 L 10 30 L 26 18 Z');
     expect(await head('M 0 0 C 0 10 20 0 20 0')).toBe('M 20 0 L 13.29 8.94 L 8.82 0 Z'); // c2 on the tip: the tangent comes from c1
     for (const d of ['M 5 5', 'M 5 5 L 5 5', '']) expect(await head(d)).toBeNull();
+    const fails = (d: string, size?: unknown) => p.evaluate(([d, size]) => { try { (window as any).SageCanvas.wires.headPath(d, 'to', size); return null; } catch (e) { return String(e); } }, [d, size] as const);
+    for (const size of [Number.NaN, -10, 0, '10']) expect(await fails('M 0 0 L 10 0', size)).toMatch(/size must be a positive number/);
+    for (const d of ['M 0 0 H 100', 'M 0 0 l 10 0', 'M 0 0 A 5 5 0 0 1 10 0']) expect(await fails(d)).toMatch(/only absolute M, L and C/);
     await p.close();
   });
 });
