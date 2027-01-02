@@ -71,7 +71,10 @@
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
-// the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
 // object replaces the members inside it, and one inside a member is refused.
@@ -85,6 +88,17 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
+  const SNIPPET_MAX = 80; // chars of an element's text in a layers row
+  const PROBE_TIMES_MAX = 500; // times one layers probe renders
+  const LAYER_ROWS_MAX = 2000; // rows in one layers snapshot (main's schema allows no more)
+  const SNIPPET_SCAN = SNIPPET_MAX * 8; // raw chars read before collapsing whitespace
+  const MADE = new Set(['app', 'claude']);
+
+  /** Text with its whitespace collapsed, cut to SNIPPET_MAX code points (no lone surrogate). */
+  function capText(s) {
+    const head = s.slice(0, SNIPPET_SCAN).replace(/[\uD800-\uDBFF]$/, '').replace(/\s+/g, ' ').trim();
+    return Array.from(head).slice(0, SNIPPET_MAX).join('');
+  }
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -220,6 +234,7 @@
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
     rendered() {
+      if (this._probing) return;
       this.update();
       if (this.suspended || window.T?.playing) return;
       clearTimeout(this._rv);
@@ -515,7 +530,51 @@
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), locked: this.locked(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
+        ...(this.opts.build ? this.buildInfo(el) : {}),
       };
+    },
+
+    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    buildInfo(el) {
+      const cs = getComputedStyle(el);
+      return {
+        cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
+        paint: {
+          fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
+        },
+        root: el.closest('.scene')?.id || null,
+      };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
+    },
+
+    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    activeRoot() {
+      const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
+      return shown.length ? shown[shown.length - 1].id : null;
+    },
+
+    /**
+     * The element siblings of #id (it included), in document order, each with its key, its
+     * z-index (a number, or 'auto') and its position; null when #id is not there.
+     */
+    stack(id) {
+      const el = this.el(id);
+      if (!el || !el.parentElement) return null;
+      return [...el.parentElement.children].map((c) => {
+        const cs = getComputedStyle(c), z = parseInt(cs.zIndex, 10);
+        return { id: this.keyOf(c), z: Number.isFinite(z) ? z : 'auto', position: cs.position };
+      });
     },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
@@ -627,6 +686,79 @@
       this._lastInfo = '';
       if (!silent) this.post(msg);
       return msg;
+    },
+
+    // --- layers ----------------------------------------------------------------------------
+
+    /**
+     * A snapshot for the Layers panel: every [id] element under the stage's roots (the .scene
+     * roots and the world and rig layers beside them), in document order, with whether it
+     * shows at each of `times` ('1' or '0' per time in bits). The film is rendered at each time
+     * with the render hooks silenced and then put back at T.t, so nothing paints and nothing is
+     * posted. Plain JSON the host must validate, since it comes from the page. Null when the
+     * film is missing or playing, text is being edited or dragged (a render would rewrite typed
+     * text), or `times` is not a list of numbers. Snippets are read at the current playhead.
+     */
+    layers(times) {
+      const T = window.T, stage = this.stage || document.querySelector('.stage');
+      if (!T || typeof T.render !== 'function' || T.playing || !stage || this.editing || this.drag) return null;
+      if (!Array.isArray(times) || times.length > PROBE_TIMES_MAX || !times.every(Number.isFinite)) return null;
+      const roots = [...stage.children].filter((r) => r.id && r.id !== 'slideno' && !r.classList.contains('sage-canvas-overlay'));
+      const els = roots.flatMap((r) => [r, ...r.querySelectorAll('[id]:not([id=""])')]).slice(0, LAYER_ROWS_MAX);
+      const rows = els.map((el) => this.layerRow(el, stage));
+      const bits = this.probe(T, times, els);
+      return { times: [...times], rows: rows.map((row, i) => ({ ...row, bits: bits[i] })) };
+    },
+
+    /**
+     * Renders each time with the hooks off (onRender, the film bar's ui and the presenter
+     * BroadcastChannel sync) and reads visible() per element; restores T.t. The hooks come
+     * back even when a render throws.
+     */
+    probe(T, times, els) {
+      const t0 = T.t, hooks = { onRender: T.onRender, ui: T.ui, sync: T.sync };
+      const seen = els.map(() => []);
+      this._probing = true;
+      Object.assign(T, { onRender: null, ui: null, sync: null });
+      try {
+        for (const t of times) {
+          T.render(t);
+          els.forEach((el, i) => seen[i].push(this.visible(el) ? '1' : '0'));
+        }
+      } finally {
+        try { T.render(t0); } finally {
+          Object.assign(T, hooks);
+          this._probing = false;
+        }
+      }
+      return seen.map((b) => b.join(''));
+    },
+
+    /** One element's layers row, without the bits. */
+    layerRow(el, stage) {
+      let up = el.parentElement;
+      while (up && !up.id) up = up.parentElement;
+      let root = el;
+      while (root.parentElement && root.parentElement !== stage) root = root.parentElement;
+      const made = el.getAttribute('data-made');
+      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      return {
+        id: el.id, parent: up && stage.contains(up) && up !== stage ? up.id : null,
+        tag: el.tagName.toLowerCase(), kind: this.kindOf(el),
+        name: el.hasAttribute('data-name') ? capText(el.getAttribute('data-name')) : null,
+        snippet: capText(el.textContent || ''),
+        made: MADE.has(made) ? made : null, locked: el.hasAttribute('data-locked'),
+        z: Number.isFinite(z) ? z : null, root: root.id,
+      };
+    },
+
+    /** The element's x-<kind> class (x-box, x-arrow, x-group), or what it is drawn as. */
+    kindOf(el) {
+      const x = [...el.classList].find((c) => c.startsWith('x-'));
+      if (x) return x.slice(2);
+      if (el instanceof SVGElement) return 'drawing';
+      if (el.tagName === 'IMG') return 'image';
+      return [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) ? 'text' : 'box';
     },
 
     /**

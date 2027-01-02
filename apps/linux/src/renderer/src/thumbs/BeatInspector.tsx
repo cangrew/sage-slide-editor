@@ -3,7 +3,8 @@
 // its chapter's label, dark passage, privacy, scene and beat count.
 import { useState } from 'react';
 import { InspectorFormat } from '@sage/app-core/inspector';
-import { useAppState } from '../store.ts';
+import { send, useAppState } from '../store.ts';
+import { beatRowCount } from '../animations/animations-view.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, Switch, TextCommitField } from './inspector-controls.tsx';
 import { currentBeat, currentRelativeHold, HOLD_NUDGES, nudgeLabel } from './inspector-model.ts';
 import { NotesEditor } from './NotesEditor.tsx';
@@ -36,6 +37,8 @@ export function BeatInspector() {
     <div className="insp-stack">
       <Section title="Beat" detail={ref}>
         <TextCommitField title="Label" value={cur.beat.label} id="beat-label" onCommit={(v) => applyEdit({ op: 'setBeat', args: { ref, props: { label: v } } })} />
+        <button type="button" className="small insp-link" data-id="inspector.animations" title="Show this beat's animations"
+          onClick={() => send({ type: 'animations.show' })}>Animations ({beatRowCount(s.thumbs.spine, ref, s.animations.catalog)})</button>
       </Section>
       <Section title="Timing">
         {hold && (
