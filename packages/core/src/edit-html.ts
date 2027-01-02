@@ -4,7 +4,7 @@ import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit } from './patch.ts';
 
-function byId(scene: SourceFile, id: string): SceneElement {
+export function byId(scene: SourceFile, id: string): SceneElement {
   const found = sceneElements(scene.text).filter((e) => e.id === id);
   if (!found.length) throw new EditError('no-element', `no element #${id} in ${scene.path}`);
   if (found.length > 1) throw new EditError('duplicate-element', `#${id} occurs ${found.length} times in ${scene.path}`);
@@ -48,9 +48,14 @@ function insertPoint(text: string, el: SceneElement): number {
  * An existing value is replaced inside its quotes; quoting style is kept.
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
+  return attrEdit(scene, byId(scene, id), name, value);
+}
+
+/** setAttr on an element already found (by id, or by address for setSvgAttrs). */
+export function attrEdit(scene: SourceFile, el: SceneElement, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
-  const el = byId(scene, id), text = scene.text;
-  if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
+  const text = scene.text;
+  if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${el.id ?? el.tag} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
   if (loc) {
     if (value === null) {
@@ -185,16 +190,21 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     checkStyleValue(k, v);
     if (k === 'position' && v != null && !POSITIONS.has(v as string)) throw new EditError('bad-style', `position: ${JSON.stringify(v)} is not relative, absolute or static`);
   }
-  const el = byId(scene, id), text = scene.text;
+  return styleEdit(scene, byId(scene, id), props as Record<string, number | string | null | undefined>);
+}
+
+/** Patches an element's inline style (see patchStyle); the props are not checked here. */
+export function styleEdit(scene: SourceFile, el: SceneElement, props: Readonly<Record<string, number | string | null | undefined>>): Edit {
+  const text = scene.text;
   const loc = el.loc.attrs?.style;
   const vr = loc ? attrValueRange(text, loc) : null;
   if (loc && vr) {
-    const next = patchStyle(text.slice(vr.start, vr.end), props as Record<string, number | string | null | undefined>);
+    const next = patchStyle(text.slice(vr.start, vr.end), props);
     if (!vr.quote) return edit(scene, [vr.start, vr.end], `"${next.split('"').join('&quot;')}"`);
     // `next` is raw attribute text (entities kept as written): escape only the quote.
     return edit(scene, [vr.start, vr.end], next.split(vr.quote).join(vr.quote === "'" ? "&#39;" : "&quot;"));
   }
-  const next = patchStyle('', props as Record<string, number | string | null | undefined>);
+  const next = patchStyle('', props);
   if (!next) return makeEdit({ [scene.path]: text }, []);
   if (loc) return edit(scene, [loc.startOffset, loc.endOffset], `style="${escAttr(next, '"')}"`);
   const at = insertPoint(text, el);
