@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 33,
+  "error": {
+    "code": -32040,
+    "message": "no builtin preset \"fly-out\"",
+    "data": {
+      "problems": ["id: no builtin preset \"fly-out\""]
+    }
+  }
+}
