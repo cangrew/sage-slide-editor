@@ -119,8 +119,11 @@ export type CanvasMessage =
   /** `position` is "relative" when the object sat in the page flow. */
   | { type: 'move'; id: string; left: number; top: number; position?: string }
   | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
-  /** A drawing part's new attributes (a drag or nudges settled): setSvgAttrs, which checks them again. */
-  | { type: 'svg'; id: string; attrs: Record<string, SvgAttrValue> }
+  /**
+   * A drawing part's new attributes (a drag or nudges settled): setSvgAttrs, which checks them again.
+   * `reload`: the part carries an inline dash (B.draw's state), so the film must reload.
+   */
+  | { type: 'svg'; id: string; attrs: Record<string, SvgAttrValue>; reload?: true }
   /** `rebind`: the edit replaced parts of the text the film animates, so the film must reload. */
   | { type: 'text'; id: string; html: string; rebind: boolean }
   /** An edit replaced animated parts and was then cancelled: reload the film. */
@@ -164,6 +167,7 @@ const svgMessageSchema = z.object({
   id: z.string().min(1).max(SVG_MAX_ID),
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))
     .refine((a) => Object.keys(a).length > 0, 'attrs is empty'),
+  reload: z.boolean().optional(),
 });
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
@@ -217,7 +221,9 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'svg': {
       const svg = attrsFit(body) ? svgMessageSchema.safeParse(body) : undefined;
-      return svg?.success ? { type: 'svg', ...svg.data } : undefined;
+      if (!svg?.success) return undefined;
+      const { id: key, attrs, reload } = svg.data;
+      return { type: 'svg', id: key, attrs, ...(reload ? { reload: true as const } : {}) };
     }
     case 'text': {
       const html = text(body.html);
@@ -244,8 +250,9 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
   }
 }
 
-/** True when the film must reload after this message's edit (see `text`'s `rebind`). */
+/** True when the film must reload after this message's edit (see `text`'s `rebind`, `svg`'s `reload`). */
 export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
+  if (m.type === 'svg') return m.reload === true;
   return m.type === 'text' ? m.rebind : m.type === 'rebind';
 }
 

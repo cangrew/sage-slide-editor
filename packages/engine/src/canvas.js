@@ -21,9 +21,11 @@
 //                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
 //                                 axisAligned, textEditable, connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
-//   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
+//   {type: 'svg', id, attrs[, reload]}                          a drawing part's drag or nudges
 //                                                               settled (opts.diagram): setSvgAttrs
-//                                                               attrs in its user units ({x, y}, ...)
+//                                                               attrs in its user units ({x, y}, ...,
+//                                                               or {transform}); reload true: it
+//                                                               has an inline dash, reload the film
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -84,8 +86,13 @@
   /** The attribute pairs that place a part, by tag: a move shifts each pair (C2.3). */
   const SVG_MOVE = { rect: [['x', 'y']], image: [['x', 'y']], use: [['x', 'y']], text: [['x', 'y']],
     circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
+  /** The parts a move places by a merged transform instead (C2.8). */
+  const SVG_BY_TRANSFORM = new Set(['path', 'polyline', 'polygon', 'g']);
   /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
   const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+  /** A transform attribute that is one translate(tx [ty]), or empty. */
+  const SVG_NUM = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?';
+  const SVG_TRANSLATE = new RegExp(`^\\s*(?:translate\\(\\s*(${SVG_NUM})(?:(?:\\s*,\\s*|\\s+)(${SVG_NUM}))?\\s*\\)\\s*)?$`);
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -349,13 +356,16 @@
     },
     /**
      * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
-     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
-     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
-     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
-     * attributes, so it is left to a transform.
+     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) or by its transform
+     * attribute (path, polyline, polygon and g), and its screen matrix inverts, so a stage delta
+     * maps to its user units. A text whose tspans or textPath place it, a shape whose CSS x, y, cx
+     * or cy overrides the attribute, or a by-transform part whose rendered transform is not its
+     * attribute (inline, stylesheet or animated CSS, or SMIL), does not follow its own attributes.
      */
     svgMovable(el) {
-      const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
+      const byT = el instanceof SVGElement && SVG_BY_TRANSFORM.has(el.tagName.toLowerCase());
+      if (byT && !this.rendersOwnTransform(el)) return false; // CSS or SMIL overrides the attribute
+      const pairs = this.opts?.diagram && el instanceof SVGElement && (byT ? [] : SVG_MOVE[el.tagName.toLowerCase()]);
       const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
       const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
@@ -364,8 +374,21 @@
       const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
       return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
     },
+    /** True when what renders el is its transform attribute: no CSS or SMIL transform beats it. */
+    rendersOwnTransform(el) {
+      if (el.style.transform || this.animatesTransform(el)) return false;
+      if (el.querySelector(':scope > animateTransform, :scope > animateMotion')) return false;
+      const m = el.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix();
+      const cs = getComputedStyle(el).transform, r = cs && cs !== 'none' ? new DOMMatrix(cs) : new DOMMatrix();
+      return ['a', 'b', 'c', 'd', 'e', 'f'].every((k) => Math.abs(m[k] - r[k]) <= 1e-4 * (1 + Math.abs(m[k])));
+    },
+    /** True when a film animation (talk.js anim, as B.in and B.out use) drives el's CSS transform. */
+    animatesTransform(el) {
+      return (el.getAnimations?.() ?? []).some((a) => (a.effect?.getKeyframes?.() ?? []).some((k) => 'transform' in k));
+    },
     /** A movable part's placing attributes as numbers (an absent one is 0). */
     svgPos(el) {
+      if (SVG_BY_TRANSFORM.has(el.tagName.toLowerCase())) return { transform: el.getAttribute('transform') };
       return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flat().map((n) => [n, parseFloat(el.getAttribute(n)) || 0]));
     },
     /**
@@ -376,12 +399,36 @@
      */
     svgMoveAttrs(el, dx, dy, from = null) {
       if (!this.svgMovable(el)) return null;
-      const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
+      const byT = SVG_BY_TRANSFORM.has(el.tagName.toLowerCase()), base = from ?? this.svgPos(el);
+      // a transform moves in its parent's user units, so the delta maps through the parent's matrix
+      const inv = (byT ? el.parentNode : el).getScreenCTM().inverse(), k = this.geom().k;
       const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
       const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
       const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
       const q = (u) => Number(u.toFixed(dp));
+      if (byT) return this.svgTranslate(base.transform, q(ux), q(uy));
       return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
+    },
+    /**
+     * The transform attrs that put a parent-space (ux, uy) translate ahead of `transform`: one merged
+     * translate() while it stays a translate, matrix() otherwise. {} when it does not move.
+     */
+    svgTranslate(transform, ux, uy) {
+      if (ux === 0 && uy === 0) return {};
+      const n = (v) => Number(v.toFixed(6)) || 0; // -0 writes as 0
+      const t = SVG_TRANSLATE.exec(transform ?? ''), num = (v) => parseFloat(v) || 0; // double precision, as written
+      if (t) return { transform: `translate(${n(num(t[1]) + ux)} ${n(num(t[2]) + uy)})` };
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      if (transform) g.setAttribute('transform', transform);
+      const m = g.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix();
+      const [a, b, c, d, e, f] = [m.a, m.b, m.c, m.d, m.e + ux, m.f + uy].map(n);
+      const plain = a === 1 && b === 0 && c === 0 && d === 1;
+      return { transform: plain ? `translate(${e} ${f})` : `matrix(${a} ${b} ${c} ${d} ${e} ${f})` };
+    },
+    /** Posts a settled drawing move; a part with an inline dash (B.draw's) asks the host to reload. */
+    postSvg(el, attrs) {
+      const dashed = [el, ...el.querySelectorAll('*')].some((n) => n.style?.strokeDasharray);
+      this.post({ type: 'svg', id: this.keyOf(el), attrs, ...(dashed ? { reload: true } : {}) });
     },
     /**
      * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
@@ -390,6 +437,7 @@
     applySvgAttrs(el, attrs, from) {
       for (const [n, v] of Object.entries(from)) {
         if (n in attrs) el.setAttribute(n, String(attrs[n]));
+        else if (v === null) el.removeAttribute(n); // a transform the part did not have
         else if (el.hasAttribute(n)) el.setAttribute(n, String(v));
       }
     },
@@ -1000,7 +1048,7 @@
       this.guides(null, null);
       this.hud(null);
       if (d.svg && d.moved && !d.handle) {
-        if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+        if (d.attrs && this.svgMoved(d.attrs)) this.postSvg(d.el, d.attrs);
         else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
         this.update();
         return;
@@ -1199,7 +1247,7 @@
       clearTimeout(n.timer);
       this.nudge = null;
       if (n.svg) {
-        if (n.attrs && this.svgMoved(n.attrs)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
+        if (n.attrs && this.svgMoved(n.attrs)) this.postSvg(n.el, n.attrs);
         return;
       }
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
