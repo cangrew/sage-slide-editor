@@ -19,7 +19,8 @@
 //                                 scope (opts.diagram only): the entered drawing's key, or null
 //    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
 //                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
-//                                 axisAligned, textEditable, connector: null}
+//                                 axisAligned, textEditable, connector}; connector: a path with
+//                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -64,6 +65,8 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
+// data-to-anchor data-route]> whose ends name element ids; an anchor turns with the element's rest rotation.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -97,6 +100,111 @@
     return '#' + hex2(m[1]) + hex2(m[2]) + hex2(m[3]);
   };
 
+  const ANCHORS = { center: [0.5, 0.5], top: [0.5, 0], right: [1, 0.5], bottom: [0.5, 1], left: [0, 0.5],
+    'top-left': [0, 0], 'top-right': [1, 0], 'bottom-left': [0, 1], 'bottom-right': [1, 1] };
+  const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+  const FRACTION_ANCHOR = new RegExp(`^(${FRACTION})\\s*,\\s*(${FRACTION})$`);
+  const ANGLE_UNIT = { deg: 1, rad: 180 / Math.PI, turn: 360, grad: 0.9 };
+  /** Degrees of a computed rotate value ("30deg", "z 0.5turn"); none, or a 3D axis, counts as 0. */
+  const rotateDeg = (v) => {
+    const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+)(deg|rad|turn|grad)$/.exec(String(v || '').trim());
+    return m ? parseFloat(m[1]) * ANGLE_UNIT[m[2]] : 0;
+  };
+  /** Degrees of rotation in a computed transform (an entrance's translate and scale have none). */
+  const matrixDeg = (v) => { const m = new DOMMatrixReadOnly(!v || v === 'none' ? undefined : v); return (Math.atan2(m.b, m.a) * 180) / Math.PI; };
+  /** True when every corner radius is at least half the box: the element draws an ellipse. */
+  const roundCorners = (cs, w, h) => ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].every((c) => {
+    const v = cs[`border${c}Radius`] || '0';
+    return v.endsWith('%') ? parseFloat(v) >= 50 : parseFloat(v) >= Math.min(w, h) / 2;
+  });
+  /** A point in the user units of node (a connector path) in stage px. */
+  const fromUser = (node, q) => {
+    const g = C.geom(), c = new DOMPoint(q.x, q.y).matrixTransform(node.getScreenCTM());
+    return { x: (c.x - g.x) / g.k, y: (c.y - g.y) / g.k };
+  };
+  const ROUTES = { straight: (a, b) => `M ${a.x} ${a.y} L ${b.x} ${b.y}` };
+
+  const wires = {
+    /** {kind: 'auto'} (also when missing), {kind: 'named', name, fx, fy}, {kind: 'fraction', fx, fy}, or null when invalid. */
+    parseAnchor(v) {
+      const s = String(v ?? 'auto').trim();
+      if (s === 'auto') return { kind: 'auto' };
+      if (Object.hasOwn(ANCHORS, s)) return { kind: 'named', name: s, fx: ANCHORS[s][0], fy: ANCHORS[s][1] };
+      const m = FRACTION_ANCHOR.exec(s);
+      return m ? { kind: 'fraction', fx: +m[1], fy: +m[2] } : null;
+    },
+    /**
+     * The element's box in stage px at rest {x, y, w, h, angle, ox, oy, round}: layout offsets, so
+     * an entrance's animated transform is left out, the rest angle in degrees, the transform
+     * origin (box px) it turns about, and round for an ellipse. An SVG part takes its drawn box.
+     */
+    restBox(el) {
+      const cs = getComputedStyle(el);
+      if (el instanceof SVGElement) {
+        const r = C.rectOf(el);
+        return { ...r, angle: 0, ox: r.w / 2, oy: r.h / 2, round: /^(circle|ellipse)$/.test(el.localName) };
+      }
+      const stage = C.stage || document.querySelector('.stage');
+      let x = 0, y = 0;
+      for (let n = el; n && n !== stage; n = n.offsetParent) {
+        x += n.offsetLeft + (n !== el ? n.clientLeft : 0);
+        y += n.offsetTop + (n !== el ? n.clientTop : 0);
+      }
+      const w = el.offsetWidth, h = el.offsetHeight, [ox, oy] = cs.transformOrigin.split(' ').map(parseFloat);
+      return { x, y, w, h, angle: rotateDeg(cs.rotate) + matrixDeg(cs.transform), ox, oy, round: roundCorners(cs, w, h) };
+    },
+    /** The anchor (a string or a parsed one) of el in stage px; auto, or an invalid one, faces toward (else the centre). */
+    anchorPoint(el, anchor, toward) {
+      const b = wires.restBox(el), a = typeof anchor === 'object' && anchor ? anchor : wires.parseAnchor(anchor);
+      const t = (b.angle * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
+      const out = (lx, ly) => ({ x: b.x + b.ox + (lx - b.ox) * cos - (ly - b.oy) * sin, y: b.y + b.oy + (lx - b.ox) * sin + (ly - b.oy) * cos });
+      const c = out(b.w / 2, b.h / 2);
+      const onEdge = (dx, dy) => { // from the centre along a box-local direction to the outline
+        const k = b.round ? 1 / Math.hypot((2 * dx) / b.w, (2 * dy) / b.h) : Math.min(b.w / 2 / Math.abs(dx), b.h / 2 / Math.abs(dy));
+        return out(b.w / 2 + dx * k, b.h / 2 + dy * k);
+      };
+      let p = c;
+      if (!a || a.kind === 'auto') {
+        const vx = toward ? toward.x - c.x : 0, vy = toward ? toward.y - c.y : 0;
+        if (vx || vy) p = onEdge(vx * cos + vy * sin, vy * cos - vx * sin);
+      } else if (a.kind === 'named' && b.round && a.name !== 'center') p = onEdge((a.fx - 0.5) * b.w, (a.fy - 0.5) * b.h);
+      else p = out(a.fx * b.w, a.fy * b.h);
+      return { x: r2(p.x), y: r2(p.y) };
+    },
+    /** A stage point in the user units of node (a connector path or its layer), rounded to 0.01. */
+    toLayer(node, p) {
+      const g = C.geom(), m = node.getScreenCTM?.();
+      const q = m && new DOMPoint(g.x + p.x * g.k, g.y + p.y * g.k).matrixTransform(m.inverse());
+      return q ? { x: r2(q.x), y: r2(q.y) } : null;
+    },
+    /** The connector model of a path with data-from or data-to, or null. */
+    model(el) {
+      if (!(el instanceof SVGPathElement) || !(el.hasAttribute('data-from') || el.hasAttribute('data-to'))) return null;
+      const at = (n) => el.getAttribute(n);
+      return { from: at('data-from') || null, to: at('data-to') || null, fromAnchor: at('data-from-anchor') ?? 'auto',
+        toAnchor: at('data-to-anchor') ?? 'auto', route: at('data-route') ?? 'straight' };
+    },
+    /**
+     * The d a connector path should have now, in its own user units: each attached end at its
+     * anchor, a free end where the path ends today. Null for a missing target, no attached end,
+     * or a route not drawn here.
+     */
+    routeOf(path) {
+      const m = wires.model(path), draw = m && Object.hasOwn(ROUTES, m.route) && ROUTES[m.route];
+      if (!draw) return null;
+      const ends = [[m.from, m.fromAnchor, 0], [m.to, m.toAnchor, 1]].map(([id, anchor, last]) => {
+        const el = id ? document.getElementById(id) : null;
+        if (id && !el) return null;
+        if (el) return { el, anchor, auto: !['named', 'fraction'].includes(wires.parseAnchor(anchor)?.kind) };
+        return path.getTotalLength() > 0 ? { free: fromUser(path, path.getPointAtLength(last ? path.getTotalLength() : 0)) } : null;
+      });
+      if (ends.includes(null) || ends.every((e) => e.free)) return null; // a free end needs a drawn d
+      const ref = (e) => e.free ?? wires.anchorPoint(e.el, e.auto ? 'center' : e.anchor);
+      const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
+      return draw(wires.toLayer(path, a), wires.toLayer(path, b));
+    },
+  };
+
   const C = {
     on: false,
     /** The film is playing: the overlay is hidden and every event goes to the engine. */
@@ -107,6 +215,8 @@
     editing: null,
     /** The key of the drawing (an svg) whose parts a click selects, under opts.diagram; null outside one. */
     scope: null,
+    /** Connector geometry (C5b). */
+    wires,
     opts: null,
     stage: null,
     film: null,
@@ -244,7 +354,7 @@
     // --- geometry ----------------------------------------------------------------------
 
     geom() {
-      const r = this.stage.getBoundingClientRect();
+      const r = (this.stage || document.querySelector('.stage')).getBoundingClientRect(); // wires work before enable()
       return { x: r.left, y: r.top, k: r.width / W || 1 };
     },
     toStage(cx, cy) { const g = this.geom(); return { x: (cx - g.x) / g.k, y: (cy - g.y) / g.k }; },
@@ -541,7 +651,7 @@
         },
         axisAligned: this.axisAligned(el),
         textEditable: tag === 'text' && el.children.length === 0,
-        connector: null,
+        connector: wires.model(el),
       };
     },
     /**
