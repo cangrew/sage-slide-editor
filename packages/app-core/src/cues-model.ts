@@ -1,7 +1,7 @@
 // Converting a literal JS entrance or exit (B.in, B.out, B.show, B.hide) to a talk.json build
 // step and back. Each conversion is one batch, so it is one undo step. Builds run after the beat
-// JS, so a later JS site on the same target would now run before the moved cue: conversionBlocker
-// refuses that case.
+// JS and a new cue is appended to the beat script, so a same-target JS site or build step whose
+// order would flip refuses the move. Only distinct plain ids count as different targets.
 import type { EditArgs, EditOp } from './edit-protocol.ts';
 
 type CueKey = EditArgs<'deleteCue'>['key'];
@@ -64,7 +64,7 @@ export function cueToStep(cue: CueRow): BuildStep | null {
 /** The cue for an effect step that starts at the beat, or null (a preset, with or after, repeat, params). */
 export function stepToCue(step: BuildStep): NewCue | null {
   const { effect, t, start, dur } = step;
-  if (typeof effect !== 'string' || !isConvertible(effect) || typeof t !== 'number') return null;
+  if (typeof effect !== 'string' || !isConvertible(effect) || typeof t !== 'number' || !isValidStep(step)) return null;
   if (start !== undefined && start !== 'beat') return null;
   const rest = Object.entries(step).filter(([k]) => !STEP_OWN.has(k));
   const opts = rest.filter(([k, v]) => EFFECT_KEYS[effect]!.includes(k) && ['number', 'string', 'boolean'].includes(typeof v));
@@ -77,6 +77,10 @@ export function stepToCue(step: BuildStep): NewCue | null {
 }
 
 const selectors = (sel: string | null) => (sel ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const PLAIN_ID = /^#[\w-]+$/;
+/** Whether two selector lists may match one element; a naive split piece that is not a plain id always may. */
+const overlaps = (a: string | null, b: string | null) =>
+  selectors(a).some((x) => selectors(b).some((y) => x === y || !PLAIN_ID.test(x) || !PLAIN_ID.test(y)));
 
 const AFTER_JS = 'the first build step starts after the beat script, so moving a cue would shift it';
 
@@ -86,11 +90,12 @@ export function conversionBlocker(cue: CueRow, rows: readonly CueRow[], builds: 
   if (!cueToStep(cue)) return `this ${cue.key.method} cue has options a build step cannot express`;
   // A first after step anchors to the beat script's end, which this cue may set.
   if (builds[0]?.start === 'after') return AFTER_JS;
+  const built = builds.findIndex((b) => overlaps(b.sel, cue.key.sel));
+  if (built >= 0) return `build step ${built} on ${builds[built]!.sel} would start before the moved cue`;
   const later = rows.filter((r) => r.start > cue.start);
   const computed = later.find((r) => r.key.sel === null && r.key.method !== 'tween');
   if (computed) return `a later ${computed.key.method} with a computed target in this beat (${computed.key.text})`;
-  const own = selectors(cue.key.sel);
-  const hit = later.find((r) => selectors(r.key.sel).some((s) => own.includes(s)));
+  const hit = later.find((r) => overlaps(r.key.sel, cue.key.sel));
   if (!hit) return null;
   return `a later ${hit.key.method} on ${cue.key.sel} in this beat would run before the build (${hit.key.text})`;
 }
@@ -113,6 +118,8 @@ export function buildToCueOp(ref: string, builds: readonly BuildStep[], index: n
   if (!cue) throw new Error(`build step ${index} of ${ref} cannot be written as a beat script cue`);
   const next = builds[index + 1]?.start;
   if (next === 'with' || next === 'after') throw new Error(`build step ${index + 1} of ${ref} starts ${next} this step`);
+  const clash = builds.findIndex((b, i) => i < index && overlaps(b.sel, step.sel));
+  if (clash >= 0) throw new Error(`build step ${clash} of ${ref} on ${builds[clash]!.sel} would start after the moved cue`);
   const left = builds.filter((_, i) => i !== index);
   if (left[0]?.start === 'after') throw new Error(AFTER_JS);
   return { op: 'batch', args: { title: 'Move to Beat Script', ops: [

@@ -43,6 +43,7 @@ describe('cueToStep', () => {
     expect(stepToCue({ sel: '#a', effect: 'in', start: 'after', t: 1 })).toBeNull();
     expect(stepToCue({ sel: '#a', effect: 'in', t: 1, repeat: 2 })).toBeNull();
     expect(stepToCue({ sel: '#a', effect: 'in', t: 1, params: {} })).toBeNull();
+    for (const bad of [{ ease: 'bogus' }, { t: 75 }, { x: '10px' }]) expect(stepToCue({ sel: '#a', effect: 'in', t: 1, ...bad })).toBeNull();
   });
 });
 
@@ -55,6 +56,11 @@ describe('conversionBlocker', () => {
 
   it('reports a later site on the same target, even inside a selector list', () => {
     expect(conversionBlocker(EYE, [EYE, later], [])).toBe("a later out on #c5-eye in this beat would run before the build (B.out('#a,#c5-eye', 3))");
+  });
+
+  it('reports an existing build step and a later site not provably on another element', () => {
+    expect(conversionBlocker(EYE, [EYE], [{ sel: '#c5-eye', effect: 'out', t: 3 }])).toBe('build step 0 on #c5-eye would start before the moved cue');
+    for (const sel of [':is(#c5-eye, #x)', '.eye', '#c5 #c5-eye']) expect(conversionBlocker(EYE, [EYE, { ...later, key: { ...later.key, sel } }], [])).toMatch(/a later out/);
   });
 
   it('reports a later computed target and a first after step', () => {
@@ -95,6 +101,12 @@ describe('conversion ops', () => {
   it('buildToCueOp throws for a missing or unconvertible step', () => {
     expect(() => buildToCueOp('tools.rr', [], 0)).toThrow(/no build step 0/);
     expect(() => buildToCueOp('tools.rr', [{ sel: '#a', preset: 'rise', t: 1 }], 0)).toThrow(/cannot be written as a beat script cue/);
+  });
+
+  it('buildToCueOp refuses when an earlier build step on the same target would flip order', () => {
+    const out = { sel: '#a', effect: 'out', t: 3 }, back = { sel: '#a', effect: 'in', t: 0.4 };
+    expect(() => buildToCueOp('tools.rr', [out, back], 1)).toThrow('build step 0 of tools.rr on #a would start after the moved cue');
+    expect(() => buildToCueOp('tools.rr', [out, back], 0)).not.toThrow();
   });
 
   it('buildToCueOp refuses when a neighbour would re-anchor', () => {
