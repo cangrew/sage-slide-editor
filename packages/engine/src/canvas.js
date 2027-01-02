@@ -96,7 +96,9 @@
 // handle on each vertex, placed through its screen matrix. A vertex drag moves it with its own
 // controls (Shift keeps the move on LINE_ANGLE_STEP steps; it snaps to the other vertices within
 // NODE_SNAP px), arrows nudge the vertex pressed last, and a release posts one svg message with
-// the new d or points. Escape leaves node mode.
+// the new d or points. Escape leaves node mode. The pressed vertex shows its in and out handles (S
+// and T ones too); dragging one keeps the other collinear unless Alt is held, and an S or T whose
+// implied control changes is written as a C or Q so the rest of the path keeps its shape.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
 // the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
@@ -225,6 +227,33 @@
       return off ? [i] : [];
     }));
   };
+  /** The control an S (U C) or T (U Q) after segment prev, ending at cur, implies: prev's last control reflected. */
+  const pdRefl = (prev, cur, U) => {
+    const c = prev?.U === U && prev.pts[prev.pts.length - 2];
+    return c ? { x: 2 * cur.x - c.x, y: 2 * cur.y - c.y } : cur;
+  };
+  /** g with each S as a C and each T as a Q (was keeps the letter), their implied controls made explicit. */
+  const pdFull = (g) => {
+    let cur = { x: 0, y: 0 }, prev = null;
+    return g.map((s) => {
+      const Q = { S: 'C', T: 'Q' }[s.U], f = Q ? { ...s, U: Q, was: s.U, pts: [pdRefl(prev, cur, Q), ...s.pts] } : s;
+      cur = s.pts[s.pts.length - 1], prev = f;
+      return f;
+    });
+  };
+  /** The inverse of pdFull, keeping as a C or Q each S or T whose control no longer is the implied one. */
+  const pdFold = (f) => f.map((s, i) => {
+    const q = s.was && pdRefl(f[i - 1], f[i - 1].pts[f[i - 1].pts.length - 1], s.U), c = s.pts[0];
+    return q && Math.hypot(q.x - c.x, q.y - c.y) <= PD_EPS ? { ...s, U: s.was, pts: s.pts.slice(1) } : s;
+  });
+  /** Gives an S written as a C (or a T as a Q) its letter and first control, and a repeat after one its own letter. */
+  const pdLetter = (p, g, texts, i, want) => {
+    const sg = p.segs[i], up = sg.cmd.toUpperCase(), ext = g[i].U !== up, ti = sg.nums[0];
+    if (!ext && (sg.letter >= 0 || !i || g[i - 1].U === p.segs[i - 1].cmd.toUpperCase())) return;
+    const L = ext ? (sg.cmd === up ? g[i].U : g[i].U.toLowerCase()) : sg.cmd, old = p.tokens[ti].text;
+    if (sg.letter >= 0) texts[sg.letter] = L;
+    texts[ti] = (sg.letter >= 0 ? '' : L) + (ext ? pdNum(want[0], old) + ' ' + pdNum(want[1], old) + ' ' : '') + texts[ti];
+  };
   /** The text of p with geometry g, rewriting only the numbers whose values change. */
   const pdWrite = (p, g) => {
     const texts = p.tokens.map((t) => t.text), conv = pdOffAxis(g);
@@ -236,11 +265,13 @@
       else {
         const want = U === 'H' ? [d(end)[0]] : U === 'V' ? [d(end)[1]]
           : U === 'A' ? [...sg.nums.slice(0, 5).map((ti) => p.tokens[ti].v), ...d(end)] : pts.flatMap(d);
+        const ext = U === sg.cmd.toUpperCase() ? 0 : 2; // an S written as a C, or a T as a Q
         sg.nums.forEach((ti, k) => {
-          if (Math.abs(want[k] - p.tokens[ti].v) <= PD_EPS) return;
+          if (Math.abs(want[k + ext] - p.tokens[ti].v) <= PD_EPS) return;
           const prev = p.tokens[ti - 1], next = p.tokens[ti + 1], num = (t) => t?.t === 'num' && !t.flag;
-          texts[ti] = pdNum(want[k], p.tokens[ti].text, num(prev) ? texts[ti - 1] : null, num(next) ? next.text : null);
+          texts[ti] = pdNum(want[k + ext], p.tokens[ti].text, num(prev) ? texts[ti - 1] : null, num(next) ? next.text : null);
         });
+        pdLetter(p, g, texts, i, want);
       }
       cur = end, start = U === 'M' ? end : start;
     });
@@ -285,6 +316,8 @@
      *  The first control of an S or T reflects the one before it and has no handle, so moving
      *  a vertex before an S or T reshapes it while its bytes stay the same. */
     nodes(text, kind) { return this.nodesOf(pdGeom(this.parse(text, kind))); },
+    /** As nodes, with the implied handles of S and T segments too. */
+    handles(text, kind) { return this.nodesOf(pdFull(pdGeom(this.parse(text, kind)))); },
     nodesOf(g) {
       return g.flatMap((s, i) => {
         if (s.U === 'Z') return [];
@@ -315,6 +348,23 @@
         if (which !== 'in' && which !== 'out') throw new Error(`pathd: no handle "${which}"`);
         if (k === undefined) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
         return g.map((s, j) => (j === i ? { ...s, pts: s.pts.map((q, m) => (m === k ? { x, y } : q)) } : s));
+      });
+    },
+    /** Moves the in or out handle of vertex n (an S or T one too) to (x, y). smooth turns the opposite
+     *  handle onto the same line at its own length. An S or T whose implied control would change is
+     *  written as a C or Q, so no other segment changes shape. */
+    setHandle(text, n, which, x, y, kind, smooth = true) {
+      if (which !== 'in' && which !== 'out') throw new Error(`pathd: no handle "${which}"`);
+      return this.edit(text, kind, n, x, y, (g, v) => {
+        const f = pdFull(g), at = (w) => {
+          const i = w === 'in' ? v.seg : v.seg + 1, k = f[i] && (w === 'in' ? PD_IN : PD_OUT)[f[i].U];
+          return k === undefined ? null : { i, k };
+        };
+        const h = at(which), o = smooth && at(which === 'in' ? 'out' : 'in');
+        if (!h) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
+        const q = o && f[o.i].pts[o.k], r = Math.hypot(x - v.x, y - v.y), len = q && Math.hypot(q.x - v.x, q.y - v.y) / r;
+        const moves = [{ ...h, to: { x, y } }, ...(q && r > PD_EPS ? [{ ...o, to: { x: v.x + (v.x - x) * len, y: v.y + (v.y - y) * len } }] : [])];
+        return pdFold(f.map((s, i) => ({ ...s, pts: s.pts.map((p, k) => moves.find((m) => m.i === i && m.k === k)?.to ?? p) })));
       });
     },
   };
@@ -1086,7 +1136,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        '<div class="sc-end" data-h="end1"></div><div class="sc-end" data-h="end2"></div><div class="sc-nodes"></div>' +
+        '<div class="sc-end" data-h="end1"></div><div class="sc-end" data-h="end2"></div><div class="sc-nodes"></div><div class="sc-ctl" data-c="in"></div><div class="sc-ctl" data-c="out"></div>' +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
         `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
       const css = document.createElement('style');
@@ -1100,9 +1150,10 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
-        .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
-        .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
-        .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node { cursor:move; }
+        .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
+        .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after, .sage-canvas-overlay .sc-ctl::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
+        .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl { cursor:move; }
+        .sage-canvas-overlay .sc-ctl::after { transform:translate(-50%, -50%) rotate(45deg); }
         .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after { border-radius:50%; }
         .sage-canvas-overlay .sc-node.sc-on::after { background:var(--sc-accent); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
@@ -1144,6 +1195,8 @@
       const ends = el instanceof SVGElement && !this.editing && this.svgLine(el) ? this.svgEnds(el) : [];
       o.querySelectorAll('.sc-end').forEach((h, i) => Object.assign(h.style, ends[i] ? { display: 'block', left: `${ends[i].x}px`, top: `${ends[i].y}px` } : { display: 'none' }));
       this.placeNodes(o.querySelector('.sc-nodes'), this.nodes && el ? this.nodePoints(el) : []);
+      const cs = this.nodes?.sel != null && el ? this.ctlPoints(el) : {};
+      o.querySelectorAll('.sc-ctl').forEach((h) => Object.assign(h.style, cs[h.dataset.c] ? { display: 'block', left: `${cs[h.dataset.c].x}px`, top: `${cs[h.dataset.c].y}px` } : { display: 'none' }));
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
@@ -1241,7 +1294,7 @@
 
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
-      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node');
+      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
@@ -1252,6 +1305,7 @@
       this.flushNudge();
       this.setHover(null);
       if (this.toolKind) return this.startDraw(e);
+      if (handle?.classList.contains('sc-ctl') && this.nodes) return this.startCtlDrag(e, handle.dataset.c);
       if (handle?.classList.contains('sc-node') && this.nodes) return this.startNodeDrag(e, +handle.dataset.n);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
@@ -1349,6 +1403,7 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.ctl) return this.dragCtl(d, dx, dy, mods, e);
       if (d.node != null) return this.dragNode(d, dx, dy, mods, e);
       if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
       if (d.svg && d.handle.startsWith('end')) return this.endSvg(d, dx, dy, mods, e);
@@ -1737,8 +1792,17 @@
       const m = el.getScreenCTM(), a = this.nodes.attr;
       if (!m || !el.hasAttribute(a)) return [];
       try {
-        return PATHD.nodes(el.getAttribute(a), a).map((v) => { const c = new DOMPoint(v.x, v.y).matrixTransform(m); return this.toStage(c.x, c.y); });
+        return PATHD.nodes(el.getAttribute(a), a).map((v) => this.userToStage(m, v));
       } catch (err) { return []; } // the host wrote a value the model cannot read
+    },
+    userToStage(m, v) { const c = new DOMPoint(v.x, v.y).matrixTransform(m); return this.toStage(c.x, c.y); },
+    /** The pressed vertex's in and out handles ({in, out}, each a stage point or null), S and T ones too. */
+    ctlPoints(el) {
+      const m = el.getScreenCTM(), a = this.nodes.attr;
+      try {
+        const v = m && PATHD.handles(el.getAttribute(a), a)[this.nodes.sel];
+        return v ? { in: v.in && this.userToStage(m, v.in), out: v.out && this.userToStage(m, v.out) } : {};
+      } catch (err) { return {}; }
     },
     /** Shows a handle on each point, reusing the ones there (a dragged handle keeps its capture). */
     placeNodes(box, pts) {
@@ -1752,10 +1816,14 @@
     },
     /** The d or points text `from` with vertex n moved by (dx, dy) stage px, at the source precision. */
     nodeText(el, from, n, dx, dy, a) {
-      const v = PATHD.nodes(from, a)[n];
+      const q = this.userMove(el, PATHD.nodes(from, a)[n], dx, dy);
+      return PATHD.setNode(from, n, q.x, q.y, a);
+    },
+    /** User point v moved by (dx, dy) stage px through el's screen matrix, at the source precision. */
+    userMove(el, v, dx, dy) {
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
       const u = (x, y) => Number((x + Number(y.toFixed(dp))).toFixed(6));
-      return PATHD.setNode(from, n, u(v.x, (inv.a * dx + inv.c * dy) * k), u(v.y, (inv.b * dx + inv.d * dy) * k), a);
+      return { x: u(v.x, (inv.a * dx + inv.c * dy) * k), y: u(v.y, (inv.b * dx + inv.d * dy) * k) };
     },
     /** A press on vertex n's handle: it becomes the nudged vertex, and a drag moves it. */
     startNodeDrag(e, n) {
@@ -1772,12 +1840,27 @@
       const near = mods.snap && !mods.shift && d.pts.filter((q, i) => i !== d.node && Math.hypot(q.x - p.x, q.y - p.y) <= lim)
         .sort((q, r) => Math.hypot(q.x - p.x, q.y - p.y) - Math.hypot(r.x - p.x, r.y - p.y))[0];
       const q = mods.shift ? this.stepHead(o, p) : near || p, a = d.attr, from = d.svg[a];
-      const text = this.nodeText(d.el, from, d.node, q.x - o.x, q.y - o.y, a);
-      d.attrs = text === from ? {} : { [a]: text };
-      d.el.setAttribute(a, text);
       this.guides(near ? near.x : null, near ? near.y : null);
+      this.nodeSet(d, this.nodeText(d.el, from, d.node, q.x - o.x, q.y - o.y, a), q, e);
+    },
+    /** Writes a node drag's new d or points text, kept in d.attrs for the release. */
+    nodeSet(d, text, q, e) {
+      d.attrs = text === d.svg[d.attr] ? {} : { [d.attr]: text };
+      d.el.setAttribute(d.attr, text);
       this.hud(`X ${round(q.x)}   Y ${round(q.y)}`, e.clientX, e.clientY);
       this.update();
+    },
+    /** A press on the pressed vertex's in or out handle (C2.13). */
+    startCtlDrag(e, which) {
+      const el = this.el(this.sel), a = this.nodes.attr, c = this.ctlPoints(el)[which];
+      if (!c) return;
+      this.startDrag(e, el, null, { was: true });
+      Object.assign(this.drag, { ctl: which, node: this.nodes.sel, attr: a, c, canMove: true, svg: { [a]: el.getAttribute(a) } });
+    },
+    /** A handle drag: the opposite handle stays collinear with it unless Alt is held. */
+    dragCtl(d, dx, dy, mods, e) {
+      const from = d.svg[d.attr], u = this.userMove(d.el, PATHD.handles(from, d.attr)[d.node][d.ctl], dx, dy);
+      this.nodeSet(d, PATHD.setHandle(from, d.node, d.ctl, u.x, u.y, d.attr, !mods.alt), { x: d.c.x + dx, y: d.c.y + dy }, e);
     },
     /** Moves the nudged vertex by (dx, dy) stage px now; one svg message once the keys settle. */
     nudgeNode(dx, dy) {
