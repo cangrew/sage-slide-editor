@@ -1,12 +1,21 @@
-// Layout tools: align, distribute and match size over the editing selection (or the slide).
+// Layout tools: align, distribute, match size, group and ungroup over the editing selection (or the slide).
 // This feature's commands (validated by the main process before they run); each acts on the
 // current editing selection, which main owns.
 import { z } from 'zod';
+import type { ArrangeCommand } from '@sage/app-core/arrange';
+import { isCanvasMemberIds } from '@sage/app-core/inspector-canvas';
+import type { Command } from '../commands.ts';
+import { selectedIds, type AppState } from '../state.ts';
 import { cmd } from './common.ts';
 
 // Wire values follow @sage/app-core's arrange vocabulary (center, size); menu labels may say Centre.
 export const ALIGN_EDGES = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const;
 export type AlignEdge = (typeof ALIGN_EDGES)[number];
+
+/** Each edge's name in the menu and the inspector. */
+export const ALIGN_EDGE_LABELS: Record<AlignEdge, string> = {
+  left: 'Left', center: 'Centre', right: 'Right', top: 'Top', middle: 'Middle', bottom: 'Bottom',
+};
 
 /** What an align lines up against: the selection's union box or the whole slide. */
 export const ALIGN_TARGETS = ['selection', 'slide'] as const;
@@ -25,3 +34,37 @@ export const layoutCommands = [
   cmd('layout.group'),
   cmd('layout.ungroup'),
 ] as const;
+
+/** An arrange the menu and the inspector offer (a move is the inspector's X/Y fields). */
+export type LayoutCommand = Exclude<ArrangeCommand, { kind: 'move' }>;
+
+/** The fewest selected objects each command acts on. */
+export function minObjects(c: LayoutCommand): number {
+  if (c.kind === 'distribute') return 3;
+  return c.kind === 'align' && c.to === 'slide' ? 1 : 2;
+}
+
+/** The layout.* command that runs `c`. */
+export const layoutCommand = (c: LayoutCommand): Command =>
+  c.kind === 'align' ? { type: 'layout.align', edge: c.edge, to: c.to }
+    : c.kind === 'distribute' ? { type: 'layout.distribute', axis: c.axis } : { type: 'layout.matchSize', dimension: c.dimension };
+
+/** How many objects an arrange may act on now (0 while the canvas takes no edits or a member is an address). */
+export function arrangeCount(s: AppState): number {
+  const ids = selectedIds(s.editing);
+  return s.editing.canEdit && !s.playback.playing && isCanvasMemberIds(ids) ? ids.length : 0;
+}
+
+/** The inspector's count: its `movable` members, or 0 whenever the menu's arrange items are off. */
+export const inspectorArrangeCount = (s: AppState, movable: number): number => Math.min(movable, arrangeCount(s));
+
+/** Group can run: an editable, paused canvas with two or more objects selected, none an address. */
+export function canGroup(s: AppState): boolean {
+  return arrangeCount(s) >= 2;
+}
+
+/** Ungroup can run: an editable, paused canvas with one div selected by its id, not an address. */
+export function canUngroup(s: AppState): boolean {
+  const o = s.editing.selection;
+  return arrangeCount(s) === 1 && !s.editing.multi.length && o?.tag.toLowerCase() === 'div';
+}

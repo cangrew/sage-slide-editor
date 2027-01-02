@@ -44,6 +44,22 @@ describe('CanvasBridge multi-selection', () => {
     expect(await new CanvasBridge(film('{not json')).items()).toEqual([]);
   });
 
+  const box = (id: string, unit: number | null = 1) => ({ id, left: 10, top: 20, width: 30, height: 40, unit, movable: true, rect: { x: 10, y: 20, w: 30, h: 40 } });
+
+  it('arrangeItems parses the page answer and sends a script that compiles', async () => {
+    let body = '';
+    const host = { call: async (b: string) => { body = b; return json([box('a'), { ...box('b'), position: 'relative' }]); } } as unknown as FilmHost;
+    expect(await new CanvasBridge(host).arrangeItems()).toEqual([box('a'), { ...box('b'), position: 'relative' }]);
+    expect(() => new Function(body)).not.toThrow();
+  });
+
+  it.each([
+    ['a NaN unit (null in JSON)', [box('a'), box('b', null)]],
+    ['more than MAX_CANVAS_ITEMS members', Array.from({ length: 501 }, (_, i) => box(`o${i}`))],
+  ])('arrangeItems answers null for an answer with %s', async (_, items) => {
+    expect(await new CanvasBridge(film(json(items))).arrangeItems()).toBeNull();
+  });
+
   it('selectAll is false while the page has no SageCanvas.selectAll (D1.3 adds it)', async () => {
     expect(await new CanvasBridge(film(false)).selectAll()).toBe(false);
     expect(await new CanvasBridge(film(true)).selectAll()).toBe(true);

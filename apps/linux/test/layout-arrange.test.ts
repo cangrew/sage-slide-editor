@@ -1,11 +1,15 @@
-// The layout feature: its commands and the Format > Arrange submenu.
-import { describe, expect, it } from 'vitest';
+// The layout feature: its commands and the Format > Align and Distribute submenu.
+import { describe, expect, it, vi } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
+import { arrangeItem, type AlignEdge, type ArrangeItem } from '@sage/app-core/arrange';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import { ArrangeController } from '../src/main/layout/arrange-controller.ts';
+import { Store } from '../src/main/state/store.ts';
 import { menuTemplate } from '../src/main/menu.ts';
-import { layoutMenu } from '../src/main/layout/menu.ts';
+import { LAYOUT_SUBMENU, layoutMenu } from '../src/main/layout/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema } from '../src/shared/commands.ts';
-import { initialState } from '../src/shared/state.ts';
+import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
 
 const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} } as MenuHost;
 
@@ -43,16 +47,18 @@ describe('the layout commands', () => {
   });
 });
 
-describe('the Format > Arrange submenu', () => {
-  it('is contributed to Format, empty and disabled', () => {
-    // Act
-    const format = layoutMenu(host, initialState).format ?? [];
-    // Assert
-    const arrange = format.find((i) => i.label === 'Arrange');
-    expect(arrange?.enabled).toBe(false);
-    expect(arrange?.submenu).toEqual([]);
-  });
+const object = (id: string): SelectionItem => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+/** An editable, paused state with `n` objects selected (a set from two). */
+function selected(n: number): AppState {
+  const items = Array.from({ length: n }, (_, i) => object(`o${i}`));
+  return { ...initialState, editing: { ...initialState.editing, canEdit: true, selection: items[0] ?? null, multi: n > 1 ? items : [] } };
+}
+const arrangeOf = (s: AppState) => (layoutMenu(host, s).format ?? []).find((i) => i.label === LAYOUT_SUBMENU);
+const itemsOf = (s: AppState) => (arrangeOf(s)?.submenu ?? []) as MenuItemConstructorOptions[];
+const sub = (s: AppState, label: string) => (itemsOf(s).find((i) => i.label === label)?.submenu ?? []) as MenuItemConstructorOptions[];
+const enabled = (s: AppState, label: string) => itemsOf(s).find((i) => i.label === label)?.enabled;
 
+describe('the Format > Align and Distribute submenu', () => {
   it('starts its Format group with a separator', () => {
     // Act
     const format = layoutMenu(host, initialState).format ?? [];
@@ -60,11 +66,117 @@ describe('the Format > Arrange submenu', () => {
     expect(format[0]).toEqual({ type: 'separator' });
   });
 
+  it.each([
+    { n: 0, arrange: false, selection: false, slide: false, distribute: false, match: false },
+    { n: 1, arrange: true, selection: false, slide: true, distribute: false, match: false },
+    { n: 2, arrange: true, selection: true, slide: true, distribute: false, match: true },
+    { n: 3, arrange: true, selection: true, slide: true, distribute: true, match: true },
+  ])('enables by selection count: $n selected', ({ n, arrange, selection, slide, distribute, match }) => {
+    // Act
+    const s = selected(n);
+    // Assert
+    expect(arrangeOf(s)?.enabled).toBe(arrange);
+    expect(sub(s, 'Align').map((i) => i.label)).toEqual(['Left', 'Centre', 'Right', 'Top', 'Middle', 'Bottom']);
+    expect(sub(s, 'Align').every((i) => i.enabled === selection)).toBe(true);
+    expect(sub(s, 'Align to Slide').every((i) => i.enabled === slide)).toBe(true);
+    expect(enabled(s, 'Distribute Horizontally')).toBe(distribute);
+    expect(enabled(s, 'Distribute Vertically')).toBe(distribute);
+    expect(['Match Width', 'Match Height', 'Match Size'].map((l) => enabled(s, l))).toEqual([match, match, match]);
+  });
+
+  it('disables every item while a selected id is a canvas address', () => {
+    // Arrange
+    const one = { ...object('g1>div.t') };
+    const s = { ...initialState, editing: { ...initialState.editing, canEdit: true, selection: one, multi: [] } };
+    // Assert
+    expect(arrangeOf(s)?.enabled).toBe(false);
+    expect(sub(s, 'Align to Slide').every((i) => i.enabled === false)).toBe(true);
+  });
+
   it('renders in the application menu', () => {
     // Act
     const format = menuTemplate(host, initialState).find((m) => m.label === 'F&ormat');
     // Assert
     const items = (format?.submenu ?? []) as MenuItemConstructorOptions[];
-    expect(items.find((i) => i.label === 'Arrange')?.enabled).toBe(false);
+    expect(items.find((i) => i.label === LAYOUT_SUBMENU)?.enabled).toBe(false);
+  });
+
+  it('leaves the Arrange label to the stacking submenu', () => {
+    // Act
+    const labels = (layoutMenu(host, selected(3)).format ?? []).map((i) => i.label);
+    // Assert
+    expect(LAYOUT_SUBMENU).toBe('Align and Distribute');
+    expect(labels).not.toContain('Arrange');
+  });
+});
+
+const box = (id: string, x: number, w = 100): ArrangeItem => arrangeItem({ id, left: x, top: 0, width: w, height: 50, rect: { x, y: 0, w, h: 50 } });
+
+function controller(items: ArrangeItem[] | null) {
+  const store = new Store<AppState>(initialState);
+  const apply = vi.fn(async (_op: EditOp) => ({}) as never);
+  const arrange = new ArrangeController({ store, editable: () => true, items: async () => items, apply });
+  return { store, apply, arrange };
+}
+
+describe('the arrange controller', () => {
+  it('applies one batch op when several objects change', async () => {
+    // Arrange
+    const { apply, arrange } = controller([box('a', 0), box('b', 300), box('c', 600)]);
+    // Act
+    await arrange.run({ kind: 'align', edge: 'right', to: 'selection' });
+    // Assert
+    expect(apply).toHaveBeenCalledTimes(1);
+    const op = apply.mock.calls[0]![0] as Extract<EditOp, { op: 'batch' }>;
+    expect(op.op).toBe('batch');
+    expect(op.args.ops).toHaveLength(2);
+  });
+
+  it('centres one object on the slide', async () => {
+    // Arrange
+    const { apply, arrange } = controller([box('need3', 330, 400)]);
+    // Act
+    await arrange.run({ kind: 'align', edge: 'center', to: 'slide' });
+    // Assert
+    expect(apply.mock.calls[0]![0]).toEqual({ op: 'setStyle', args: { id: 'need3', style: expect.objectContaining({ left: 760 }) } });
+  });
+
+  it.each([
+    { why: 'a bad edge', c: { kind: 'align', edge: 'diagonal' as AlignEdge, to: 'selection' }, first: 'a', key: 'status', text: /diagonal/ },
+    { why: 'too few objects', c: { kind: 'distribute', axis: 'vertical' }, first: 'a', key: 'status', text: /^Select at least 3 objects/ },
+    { why: 'an address', c: { kind: 'align', edge: 'right', to: 'selection' }, first: 'g>div', key: 'error', text: /^Could not align:/ },
+  ] as const)('refuses $why without applying', async ({ c, first, key, text }) => {
+    // Arrange
+    const { store, apply, arrange } = controller([box(first, 0), box('b', 300)]);
+    // Act
+    const ok = await arrange.run(c);
+    // Assert
+    expect(ok).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    expect(store.state[key]).toMatch(text);
+  });
+
+  it.each([
+    { why: 'no readable answer', items: null, text: 'Could not read the selected objects.' },
+    { why: 'too few movable members', items: [box('a', 0), box('b', 300), { ...box('c', 600), movable: false }], text: 'Only 2 of these objects can be moved.' },
+  ])('says why when there is $why', async ({ items, text }) => {
+    // Arrange
+    const { store, apply, arrange } = controller(items);
+    // Act
+    const ok = await arrange.run({ kind: 'distribute', axis: 'horizontal' });
+    // Assert
+    expect(ok).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    expect(store.state.status).toBe(text);
+  });
+
+  it('drops a second run while the first is applying', async () => {
+    // Arrange
+    const { apply, arrange } = controller([box('a', 0), box('b', 300)]);
+    // Act
+    const runs = await Promise.all([arrange.run({ kind: 'align', edge: 'left', to: 'selection' }), arrange.run({ kind: 'align', edge: 'left', to: 'selection' })]);
+    // Assert
+    expect(runs).toEqual([true, false]);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 });
