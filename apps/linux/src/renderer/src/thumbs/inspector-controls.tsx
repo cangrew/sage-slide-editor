@@ -49,14 +49,23 @@ const onEnter = (commit: () => void) => (e: KeyboardEvent<HTMLInputElement>) => 
   if (e.key === 'Enter') { e.preventDefault(); commit(); }
 };
 
+/** What a number field's text means against its value: a new number, no change, or not a number.
+ *  The untouched text is no change even when the formatting rounded the value (0.125 shows "0.13"). */
+export function readNumberEdit(text: string, value: number): number | 'unchanged' | 'invalid' {
+  if (text === InspectorFormat.number(value)) return 'unchanged';
+  const v = InspectorFormat.parse(text);
+  if (v === undefined) return 'invalid';
+  return Math.abs(v - value) > 1e-9 ? v : 'unchanged';
+}
+
 /** A number field that commits on Enter or blur; text that is not a number reverts. */
 export function NumberField({ label, value, id, onCommit }: { label: string; value: number; id: string; onCommit: (v: number) => void }) {
   const [text, setText] = useState(InspectorFormat.number(value));
   useEffect(() => setText(InspectorFormat.number(value)), [value]);
   const commit = () => {
-    const v = InspectorFormat.parse(text);
-    if (v === undefined) { setText(InspectorFormat.number(value)); return; }
-    if (Math.abs(v - value) > 1e-9) onCommit(v);
+    const edit = readNumberEdit(text, value);
+    if (edit === 'invalid') setText(InspectorFormat.number(value));
+    else if (edit !== 'unchanged') onCommit(edit);
   };
   return (
     <span className="insp-number">

@@ -2,7 +2,6 @@
 // row edits inline: an effect select (swaps within the method's family), t and dur fields, and
 // delete, each committed through applyEdit as a cues-model op. A locked row explains why, with
 // file:line and how many times it ran, and may offer to ask Claude. Clicking a row selects its target.
-import type { MouseEvent } from 'react';
 import type { Cue } from '@sage/app-core/cues-protocol';
 import { EFFECT_FAMILIES, lockText, OPTION_DEFAULTS, removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
 import { send } from '../store.ts';
@@ -49,17 +48,31 @@ function lockedBody(cue: Cue, onAsk: Props['onAsk']) {
   );
 }
 
-function editableBody(cue: Cue) {
+/** A field id unique to the row (its beat plus its cue key), so automation finds this row's field. */
+function fieldId(cue: Cue, key: NonNullable<Cue['key']>, field: string): string {
+  return `cue-${field}.${cue.beat}.${key.method}.${key.sel ?? ''}.${key.nth}`;
+}
+
+// Clicks on the fields edit the cue; they stay out of the row's select-the-target click.
+function editableBody(cue: Cue, key: NonNullable<Cue['key']>) {
   const dur = durOf(cue);
-  const remove = (e: MouseEvent) => { e.stopPropagation(); applyEdit(removeCue(cue)); };
   return (
-    <div className="cue-fields">
+    <div className="cue-fields" onClick={(e) => e.stopPropagation()}>
       {effectField(cue)}
-      {cue.t !== null && cue.editable.includes('t') && <NumberField label="t" value={cue.t} id="cue-t" onCommit={(v) => applyEdit(retime(cue, v))} />}
-      {dur !== null && cue.editable.includes('dur') && <NumberField label="dur" value={dur} id="cue-dur" onCommit={(v) => applyEdit(setDur(cue, v))} />}
-      <button type="button" className="small cue-delete" aria-label="Delete" title="Delete this animation" onClick={remove}>✕</button>
+      {cue.t !== null && cue.editable.includes('t') && <NumberField label="t" value={cue.t} id={fieldId(cue, key, 't')} onCommit={(v) => applyEdit(retime(cue, v))} />}
+      {dur !== null && cue.editable.includes('dur') && <NumberField label="dur" value={dur} id={fieldId(cue, key, 'dur')} onCommit={(v) => applyEdit(setDur(cue, v))} />}
+      <button type="button" className="small cue-delete" aria-label="Delete" title="Delete this animation" onClick={() => applyEdit(removeCue(cue))}>✕</button>
     </div>
   );
+}
+
+/** Body of a row with nothing to edit here: a build step, or a JS row with no cue key. */
+const readOnlyBody = (cue: Cue) => <span className="cue-method">{cue.method}</span>;
+
+function body(cue: Cue, onAsk: Props['onAsk']) {
+  if (cue.lock !== null) return lockedBody(cue, onAsk);
+  if (cue.origin !== 'js' || cue.key === undefined) return readOnlyBody(cue);
+  return editableBody(cue, cue.key);
 }
 
 export function CueRow({ cue, selected = false, onAsk }: Props) {
@@ -70,7 +83,7 @@ export function CueRow({ cue, selected = false, onAsk }: Props) {
       aria-label={`${cue.method} ${cue.sel ?? ''}`.trim()}
       onClick={() => { if (id !== null) send({ type: 'canvas.selectObject', id }); }}>
       <span className="cue-sel" title={cue.sel ?? undefined}>{cue.sel ?? cue.method}</span>
-      {locked ? lockedBody(cue, onAsk) : editableBody(cue)}
+      {body(cue, onAsk)}
     </div>
   );
 }
