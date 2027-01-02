@@ -50,7 +50,7 @@ export const styleArgsSchema = z.object({
 }) satisfies z.ZodType<StyleArgs>;
 
 /** Keys the sidecar refuses. zod's record silently drops __proto__, so check the raw input first. */
-const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
+export const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
 /** Cue options under identifier keys, refusing prototype keys; `value` is the allowed value union. */
 const optsOf = <V extends z.ZodType>(value: V) => z.unknown()
   .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
