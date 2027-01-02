@@ -6,7 +6,7 @@ import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
 import { MAX_DELETE_KEYS as CORE_MAX_DELETE_KEYS } from '../../core/src/edit-svg.ts';
-import { EDIT_OP_NAMES, MAX_DELETE_KEYS, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { EDIT_OP_NAMES, MAX_DELETE_KEYS, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx, styleArgsSchema } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -167,6 +167,15 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
     expect(editOpTitle({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect' } })).toBe('Insert Shape');
     expect(editOpTitle({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'nl1'] } })).toBe('Delete Shapes');
+  });
+
+  it('rotate round-trips the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-rotate.json') as { params: unknown }).params);
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: 45 } } });
+    expect(styleArgsSchema.parse({ rotate: '30deg' })).toStrictEqual({ rotate: '30deg' });
+    expect(styleArgsSchema.parse({ rotate: null })).toStrictEqual({ rotate: null });
+    expect(styleArgsSchema.safeParse({ rotate: { deg: 45 } }).success).toBe(false);
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { rotate: 30 } } })).toBe('Rotate');
   });
 
   it('batch ops carry their title and refuse nesting', () => {

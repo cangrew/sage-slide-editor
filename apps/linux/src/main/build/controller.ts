@@ -5,7 +5,15 @@
 // (talk.element, Delete, then the clipboard) and Arrange (stackPlan over the siblings the canvas
 // reports); the other actions arrive in later steps, so for now each one only answers whether it
 // would have run.
-import type { AssetsAddParams, AssetsAddResult, ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
+import {
+  ELEMENT_ID,
+  type AssetsAddParams,
+  type AssetsAddResult,
+  type ComposeDeleteResult,
+  type ComposeParams,
+  type ComposeResult,
+  type ElementResult,
+} from '@sage/app-core/build-protocol';
 import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
 import type { CanvasBoxToolKind, CanvasPlaceBox, CanvasPlaceEnds, CanvasStackEntry } from '@sage/app-core/inspector-canvas';
 import { stackPlan, type StackSibling } from '@sage/app-core/stack-plan';
@@ -80,7 +88,6 @@ export const ONE_OBJECT_CLIP_STATUS = 'Cut and Copy take one object for now.';
 export const tooManyStatus = (verb: string): string => `Select at most ${MAX_BATCH_OPS} objects to ${verb} them.`;
 
 /** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
-const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 export const isElementId = (id: string): boolean => ELEMENT_ID.test(id);
 export const NO_ARRANGE_SELECTION_STATUS = 'Select an object to arrange.';
 

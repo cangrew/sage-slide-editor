@@ -12,6 +12,7 @@ import { initialClaude, type ClaudeState } from './state/claude.ts';
 import { initialThemes, type ThemesState } from './state/themes.ts';
 import { initialPublish, type PublishState } from './state/publish.ts';
 import { initialPresent, type PresentState } from './state/present.ts';
+import { initialLayers, type LayersState } from './state/layers.ts';
 import type { AskAbout } from './commands/claude.ts';
 import { initialAnimations, type AnimationsState } from './state/animations.ts';
 
@@ -106,6 +107,7 @@ export interface AppState {
   publish: PublishState;
   present: PresentState;
   animations: AnimationsState;
+  layers: LayersState;
   /** One line under the canvas ("Claude changed: scenes/line.html"). */
   status: string | null;
   /** An Ask Claude action for the status line, shown only while `status` is still its line. */
@@ -140,6 +142,7 @@ export const initialState: AppState = {
   publish: initialPublish,
   present: initialPresent,
   animations: initialAnimations,
+  layers: initialLayers,
   status: null,
   statusAsk: null,
   error: null,

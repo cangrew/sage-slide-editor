@@ -201,6 +201,15 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
     }
 
+    @Test func rotateStyleKeyRoundTripsTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-rotate.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        #expect(op == .setStyle(id: "need3", style: StyleArgs(rotate: .set(.px(45)))))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""rotate":45"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(rotate: .set(.px(30)))).title == "Rotate")
+    }
+
     @Test func parseErrorKeepsNullId() throws {
         let message = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("error.parse-error.json"))
         #expect(message.id == nil)

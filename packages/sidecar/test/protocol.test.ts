@@ -86,6 +86,14 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: 1, stroke: '#000', fill: null } } })).toEqual([]);
     expect(check({ op: 'setSvgAttrs', args: { id: 'x', attrs: { x: Infinity } } })).toHaveLength(1);
     expect(check({ op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: {} } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: 45 } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: '-30deg' } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: null } } })).toEqual([]);
+    for (const rotate of [{ deg: 45 }, 400, '45', '1turn', 'var(--r)']) {
+      const p = check({ op: 'setStyle', args: { id: 'x', style: { rotate } } });
+      expect(p, String(rotate)).toHaveLength(1);
+      expect(p[0]).toContain('rotate as degrees from -360 to 360');
+    }
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
     expect(check({ op: 'reorderElement', args: { id: 'x', to: 'top' } })).toEqual(['params.args.to: expected front, back, forward, backward or {index}']);

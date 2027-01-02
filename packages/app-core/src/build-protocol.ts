@@ -55,8 +55,9 @@ export const assetsAddResultSchema = z.object({
 const point = z.object({ x: z.number(), y: z.number() });
 const kind = z.enum(['text', 'box', 'ellipse', 'image', 'arrow']);
 const made = z.literal('app').exactOptional();
-/** The sidecar's element id rule: at most 128 chars. */
-const elementId = str.regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+/** The sidecar's element id rule: at most 128 chars (packages/sidecar/src/protocol.ts ELEMENT_ID). */
+export const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+const elementId = str.regex(ELEMENT_ID);
 /** An id-less element's address, as core parseAddress reads it. */
 const address = str.regex(/^[^>]+(?:>[a-z][a-z0-9-]*(?:\.[A-Za-z_][\w-]*)?(?::\d+)?)+$/);
 const index = z.number().int().nonnegative();

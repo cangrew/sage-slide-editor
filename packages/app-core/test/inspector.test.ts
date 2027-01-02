@@ -389,6 +389,14 @@ describe('canvas messages', () => {
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
     });
     expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    expect(parseCanvasMessage({ ...base, cls: '', paint, rotate: 30 })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint, rotate: 30 }),
+    });
+    expect(parseCanvasMessage({ ...base, rotate: '30deg' })).toBeUndefined();
+    expect(parseCanvasMessage({ ...base, rotatable: false })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, rotatable: false }),
+    });
+    expect(parseCanvasMessage({ ...base, rotatable: 'yes' })).toBeUndefined();
     const elliptical = { ...paint, radius: null };
     expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
       type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
@@ -527,6 +535,67 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(full)).toMatchObject({ op: 'batch', args: { title: `Move ${MAX_BATCH_OPS} Objects` } });
     expect(parseCanvasMessage({ type: 'moveMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resizeMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
+  });
+
+  it('parses rotate: a finite angle within 360 or null, on an id or an address', () => {
+    expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: 45 })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: 45 });
+    expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: -360 })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: -360 });
+    expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: null })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: null });
+    for (const rotate of [361, -400, Number.NaN, Infinity, '45', '45deg', undefined]) {
+      expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate })).toBeUndefined();
+    }
+    expect(parseCanvasMessage({ type: 'rotate', rotate: 45 })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotate', id: '', rotate: 45 })).toBeUndefined();
+    // an id-less object is turned by its address, as a move is (the sidecar gives it an id)
+    expect(parseCanvasMessage({ type: 'rotate', id: 'card>div.t', rotate: 45 })).toStrictEqual({ type: 'rotate', id: 'card>div.t', rotate: 45 });
+  });
+
+  it('maps rotate to setStyle rotate, titled Rotate', () => {
+    const op = canvasMessageEditOp(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: 45 })!);
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: 45 } } });
+    expect(editOpTitle(op!)).toBe('Rotate');
+    expect(canvasMessageEditOp({ type: 'rotate', id: 'need3', rotate: null }))
+      .toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: null } } });
+  });
+
+  it('parses rotateMany and refuses hostile rotate sets', () => {
+    const rotate = { type: 'rotateMany', items: [{ id: 'need1', left: 600, top: 0, rotate: 90 }, { id: 'need2', left: 200, top: 500, rotate: null, position: 'relative' }] };
+    expect(parseCanvasMessage(rotate)).toStrictEqual({ type: 'rotateMany', items: rotate.items });
+    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `o${i}`, left: i, top: i, rotate: 15 }));
+    expect(parseCanvasMessage({ type: 'rotateMany', items: items(MAX_BATCH_OPS) })).toBeDefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 0, top: 0 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 0, top: 0, rotate: Number.NaN }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: Infinity, top: 0, rotate: 0 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 0, top: 0, rotate: 361 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 0, top: 0, rotate: '90deg' }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'g1>div.t', left: 0, top: 0, rotate: 0 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'rotateMany', items: [items(1)[0], items(1)[0]] })).toBeUndefined();
+  });
+
+  it('maps rotateMany to one batch of setStyle {left, top, rotate} titled Rotate', () => {
+    const rotate = parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'need1', left: 600, top: 0, rotate: 90 }, { id: 'need2', left: 200, top: 500, rotate: null, position: 'relative' }] })!;
+    const op = canvasMessageEditOp(rotate);
+    expect(op).toStrictEqual({ op: 'batch', args: { title: 'Rotate 2 Objects', ops: [
+      { op: 'setStyle', args: { id: 'need1', style: { left: 600, top: 0, rotate: 90 } } },
+      { op: 'setStyle', args: { id: 'need2', style: { left: 200, top: 500, rotate: null, position: 'relative' } } },
+    ] } });
+    expect(editOpTitle(op!)).toBe('Rotate 2 Objects');
+  });
+
+  it('titles a one member rotateMany Rotate, not Move', () => {
+    const op = canvasMessageEditOp(parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 1, top: 2, rotate: 30 }] })!);
+    expect(op).toStrictEqual({ op: 'batch', args: { title: 'Rotate', ops: [{ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, rotate: 30 } } }] } });
+    expect(editOpTitle(op!)).toBe('Rotate');
+    expect(canvasMessageEditOp(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: 1, top: 2 }] })!)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2 } } });
+  });
+
+  it('keeps a one member moveMany or resizeMany a plain setStyle (only rotateMany wraps)', () => {
+    const resize = parseCanvasMessage({ type: 'resizeMany', items: [{ id: 'a', left: 1, top: 2, width: 3, height: 4 }] })!;
+    expect(canvasMessageEditOp(resize)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, width: 3, height: 4 } } });
+    const rotateOnly = parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 1, top: 2, rotate: 0 }] })!;
+    expect(canvasMessageEditOp(rotateOnly)?.op).toBe('batch');
   });
 
   it('titles plural edits', () => {

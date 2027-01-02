@@ -22,6 +22,7 @@
 //                                 axisAligned, textEditable, connector}; connector: a path with
 //                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
+//   {type: 'moveMany', items: [{id, left, top[, position]}]}    (opts.build) the same for a set
 //   {type: 'svg', id, attrs[, reload]}                          a drawing part's drag, nudges or
 //                                                               handle drag settled (opts.diagram):
 //                                                               setSvgAttrs attrs in its user units
@@ -31,6 +32,9 @@
 //   {type: 'wire', id, end, attrs, heads}                       a connector end dropped (C5.5): attrs {d, data-<end>,
 //                                                               data-<end>-anchor} (null: detached); heads [{id, d}]
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
+//   {type: 'resizeMany', items: [{id, left, top, width, height[, position]}]}  (opts.build) a union
+//                                                               handle drag ended, or an x-group's
+//                                                               (its children follow the group)
 //                                                               position 'relative': the object
 //                                                               was in the page flow
 //   {type: 'text', id, html[, rebind]}                          in-place text committed (changed); rebind:
@@ -82,6 +86,10 @@
 //                                                               stage point (x, y) selected #id (null: nothing)
 //   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
 //                                                               (data: base64, at most 20 MB) dropped at (x, y)
+//   {type: 'rotate', id, rotate}                                (opts.build) a rotate handle drag ended; rotate
+//                                                               in degrees above -180 up to 180, null at 0
+//   {type: 'rotateMany', items: [{id, left, top, rotate[, position]}]}  (opts.build) the union rotate
+//                                                               handle drag ended; rotate as for rotate
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -108,6 +116,29 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null) and rotate (its own computed rotate in degrees, 0
+// when none, about another axis or without effect). activeRoot() and stack(id) answer the host's queries.
+// Shift or Ctrl-click toggles an object in a set of
+// selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
+// always ids (an address stands for its nearest ancestor with an id) and never nest: an added
+// object replaces the members inside it, and one inside a member is refused. Each member has a
+// light outline (.sc-m), the box goes around their union and has handles only when every member
+// moves; Escape clears the set and Tab collapses it to the primary. Dragging a member moves the
+// whole set (its union box snaps) and arrows nudge it, each posting one moveMany. A union handle
+// scales every member's box about the anchor (Option: the centre; Shift keeps the aspect) into
+// one resizeMany; an .x-group scales its positioned children with it, alone or in a set. The
+// union handles hide while any member has a non-zero rotate (the set can still move).
+// A selected free arrow (svg.x-arrow) moves as a box and
+// shows two round endpoint handles in place of the box handles; dragging one previews the new
+// shaft (Shift: 45 degree steps about the other end; the noSnapKey: no smart guides).
+// A single movable, rotatable selection has a round rotate handle above its top edge (.sc-rot):
+// dragging it turns the object about its centre (Shift: 15 degree steps; else it snaps to 0, 90,
+// 180 and 270 within 4 degrees unless the noSnapKey is held), Escape puts it back. A set whose
+// members all move and turn has one above its union: each member's centre turns about the union
+// centre and its rotate gains the same snapped delta.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 // An axis-aligned rect, image, ellipse or circle there shows handles (a circle only its corners,
@@ -131,14 +162,6 @@
 // data-to-anchor data-route data-gap]> whose ends name element or drawing part ids (route straight, elbow or
 // curve; gap pulls attached ends back, in the path's units); anchors follow the rest transforms
 // (scales, turns) of the element and its ancestors, not an entrance's (an opacity fade changes nothing).
-// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
-// the host to delete the selected object, and select messages also carry cls, made (data-made or
-// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
-// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
-// Shift or Ctrl-click toggles an object in a set of
-// selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
-// always ids (an address stands for its nearest ancestor with an id) and never nest: an added
-// object replaces the members inside it, and one inside a member is refused.
 // Tool mode: setTool(kind) (text, box, ellipse or image; null disarms) shows a crosshair, and a
 // press on the stage draws a box instead of selecting: both corners snap like a move, a HUD shows
 // W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
@@ -151,9 +174,6 @@
 // planGroup(ids) and planUngroup(id) plan core groupElements and ungroupElement by a trial
 // wrap or unwrap in the live DOM that every rect and computed style must survive (0.5 px); the
 // nodes are put back exactly, and nothing is posted.
-// A selected free arrow (svg.x-arrow) moves as a box and shows two round endpoint handles in
-// place of the box handles; dragging one previews the new shaft (Shift: 45 degree steps about
-// the other end; the noSnapKey: no smart guides).
 // opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
 // without them the browser's defaults are untouched.
 (function () {
@@ -196,6 +216,10 @@
   const DRAG_START = 3; // screen px before a press becomes a drag
   const MAX_DROP_BYTES = 20 * 1024 * 1024;
   const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
+  const ROT_STEP = 15; // Shift on the rotate handle: 15 degree steps
+  const ROT_MAGNET = 4; // degrees within which the rotate handle snaps to a right angle
+  const ROT_GAP = 24; // screen px from the top edge to the rotate handle
+  const GROUP_DEPTH = 8; // x-group levels whose children scale with a group resize
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
@@ -205,6 +229,17 @@
   const CTL_HIDE = 7; // screen px: a control handle this close to its vertex is hidden, so a press there moves the vertex
   const NODE_ATTR = { path: 'd', polyline: 'points', polygon: 'points' };
   const SPLIT_STEPS = 64; // samples per segment when a double-click looks for the nearest point to split
+  const SNIPPET_MAX = 80; // chars of an element's text in a layers row
+  const PROBE_TIMES_MAX = 500; // times one layers probe renders
+  const LAYER_ROWS_MAX = 2000; // rows in one layers snapshot (main's schema allows no more)
+  const SNIPPET_SCAN = SNIPPET_MAX * 8; // raw chars read before collapsing whitespace
+  const MADE = new Set(['app', 'claude']);
+
+  /** Text with its whitespace collapsed, cut to SNIPPET_MAX code points (no lone surrogate). */
+  function capText(s) {
+    const head = s.slice(0, SNIPPET_SCAN).replace(/[\uD800-\uDBFF]$/, '').replace(/\s+/g, ' ').trim();
+    return Array.from(head).slice(0, SNIPPET_MAX).join('');
+  }
   /** Within this many px a trial keeps a rect or a length. */
   const TRIAL_PX = 0.5;
   /** Computed style a group or ungroup trial changes by design (the members' placement). */
@@ -244,12 +279,43 @@
   const r2 = (v) => Math.round(v * 100) / 100;
   /** A transform number to 6 decimals (-0 writes as 0). */
   const svgRound = (v) => Number(v.toFixed(6)) || 0;
+  const TURN = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+  /** A computed rotate in degrees: a bare angle or one about z; 0 for 'none' or another axis (no 2D turn). */
+  const turnDeg = (v) => {
+    const m = /^(?:z\s+|0\s+0\s+1\s+)?(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)$/.exec((v || '').trim());
+    return m ? parseFloat(m[1]) * TURN[m[2]] : 0;
+  };
+  const REPLACED = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'INPUT']);
+  /** False for a box CSS transforms skip: display:contents, or a non-replaced inline. */
+  const transformable = (n, cs) => cs.display !== 'contents' && !(cs.display === 'inline' && n instanceof HTMLElement && !REPLACED.has(n.tagName));
+  /** A computed transform as a DOMMatrix (identity for 'none'). */
+  const matrixOf = (cs) => (cs.transform === 'none' ? new DOMMatrix() : new DOMMatrix(cs.transform));
+  /** A node's own 2D turn in degrees: its rotate key and its transform's. */
+  const ownAngle = (n, cs) => {
+    if (!transformable(n, cs)) return 0;
+    const m = matrixOf(cs);
+    return turnDeg(cs.rotate) + (Math.atan2(m.b, m.a) * 180) / Math.PI;
+  };
+  /** An element's own x and y scale: its scale key times its transform's. */
+  const ownScale = (n, cs) => {
+    if (!transformable(n, cs)) return [1, 1];
+    const [sx, sy = sx] = cs.scale === 'none' ? [1] : cs.scale.split(/\s+/).map(parseFloat), m = matrixOf(cs);
+    return [sx * Math.hypot(m.a, m.b), sy * Math.hypot(m.c, m.d)];
+  };
   /** p turned about o to the nearest ANGLE_STEP, keeping its distance. */
   const snapAngle = (o, p) => {
     const len = Math.hypot(p.x - o.x, p.y - o.y), a = Math.round(Math.atan2(p.y - o.y, p.x - o.x) / ANGLE_STEP) * ANGLE_STEP;
     return { x: o.x + len * Math.cos(a), y: o.y + len * Math.sin(a) };
   };
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  /** Degrees in the range above -180 up to 180. */
+  const normDeg = (a) => { const v = ((a % 360) + 360) % 360; return v > 180 ? v - 360 : v; };
+  /** A rotate handle angle in whole degrees: Shift to ROT_STEP steps, else a right angle within ROT_MAGNET (when snapping). */
+  const snapRotate = (a, { snap = true, shift = false } = {}) => {
+    if (shift) return normDeg(Math.round(a / ROT_STEP) * ROT_STEP);
+    const right = Math.round(a / 90) * 90;
+    return normDeg(snap && Math.abs(a - right) <= ROT_MAGNET ? right : Math.round(a));
+  };
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** A computed paint string within the select schema's bound ("other" past it). */
   const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
@@ -871,6 +937,7 @@
       if (!this.on) return;
       this.flushNudge();
       if (this.editing) this.commitText();
+      if (this.drag?.rot) this.restoreStyle(this.drag);
       for (const [target, type, fn] of this.listeners()) target.removeEventListener(type, fn, true);
       const T = window.T;
       if (T && this.prev) {
@@ -928,6 +995,7 @@
       if (playing) {
         this.leaveText();
         if (this.drag?.svg) this.applySvgAttrs(this.drag.el, {}, this.drag.svg);
+        if (this.drag?.rot) this.restoreStyle(this.drag);
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
@@ -949,6 +1017,7 @@
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
     rendered() {
+      if (this._probing) return;
       this.update();
       if (this.suspended || window.T?.playing) return;
       clearTimeout(this._rv);
@@ -997,10 +1066,42 @@
     },
     /** Stage px per CSS px of the element's own coordinates (a scaled ancestor, e.g. a camera). */
     unit(el) {
-      if (el instanceof SVGSVGElement) { const w = parseFloat(getComputedStyle(el).width); return (w && this.rectOf(el).w / w) || 1; }
+      if (el instanceof SVGSVGElement) {
+        const cs = getComputedStyle(el), span = this.span(el, parseFloat(cs.width), parseFloat(cs.height));
+        return (span && this.rectOf(el).w / span) || 1;
+      }
       const p = el.offsetParent;
       if (!p || p === this.stage || !this.stage.contains(p) || !p.offsetWidth) return 1;
-      return this.rectOf(p).w / p.offsetWidth || 1;
+      return this.rectOf(p).w / this.span(p, p.offsetWidth, p.offsetHeight) || 1;
+    },
+    /** CSS px of a w by h box's bounding width once turned as el is (a turned box spans both sides). */
+    span(el, w, h) {
+      const t = (this.angleOf(el) * Math.PI) / 180;
+      return w * Math.abs(Math.cos(t)) + h * Math.abs(Math.sin(t));
+    },
+    /** Degrees the element is turned on the stage: its own turn and its ancestors' summed. */
+    angleOf(el) {
+      let a = 0;
+      for (let n = el; n && n !== this.stage; n = n.parentElement) a += ownAngle(n, getComputedStyle(n));
+      return a;
+    },
+    /**
+     * The element's unturned box in stage px: its centre (that of its bounding rect, whatever the
+     * transform-origin), its width and height (its own scale included), and its angle.
+     */
+    frameOf(el) {
+      const r = this.rectOf(el), u = this.unit(el), cs = getComputedStyle(el), isSvg = el instanceof SVGSVGElement;
+      const b = isSvg ? { width: parseFloat(cs.width), height: parseFloat(cs.height) } : this.box(el);
+      const [sx, sy] = isSvg ? [1, 1] : ownScale(el, cs); // an svg's unit already holds its own scale
+      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * u * sx, h: b.height * u * sy, angle: this.angleOf(el) };
+    },
+    /**
+     * True when the element is drawn turned. An x-arrow never is (its endpoint handles stand in),
+     * nor an SVG part, which keeps its bounding box.
+     */
+    drawnTurned(el) {
+      if (this.isArrow(el) || (el instanceof SVGElement && !(el instanceof SVGSVGElement))) return false;
+      return this.angleOf(el) % 360 !== 0;
     },
     /** CSS box: left/top as the element's inline-positioning values, width/height in CSS px. */
     box(el) {
@@ -1078,6 +1179,16 @@
     },
     /** (opts.build) True for a free arrow: its endpoints are edited, not its box. */
     isArrow(el) { return !!(this.opts.build && el instanceof SVGSVGElement && el.classList.contains('x-arrow')); },
+    /**
+     * True when the rotate handle may turn the element: never an x-arrow (its endpoints set its
+     * direction), an SVG part (only an outermost positioned svg turns, as a box), inside an entered
+     * drawing or in node mode (C.nodes, read defensively), nor a box CSS transforms skip.
+     */
+    rotatable(el) {
+      if (!el || this.scope || this.nodes || this.isArrow(el) || el.parentElement?.closest('svg')) return false;
+      const cs = getComputedStyle(el);
+      return el instanceof SVGSVGElement ? cs.position !== 'static' : !(el instanceof SVGElement) && transformable(el, cs);
+    },
     /**
      * An arrow's endpoints in stage px, read as core readArrow reads them (a head's tip, else the
      * shaft's end), mapped through the shaft's screen transform (a scaled parent, the viewBox), with
@@ -1500,7 +1611,8 @@
           fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
-        root: el.closest('.scene')?.id || null,
+        root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? turnDeg(cs.rotate) : 0),
+        rotatable: this.rotatable(el),
       };
     },
 
@@ -1626,6 +1738,79 @@
       this._lastInfo = '';
       if (!silent) this.post(msg);
       return msg;
+    },
+
+    // --- layers ----------------------------------------------------------------------------
+
+    /**
+     * A snapshot for the Layers panel: every [id] element under the stage's roots (the .scene
+     * roots and the world and rig layers beside them), in document order, with whether it
+     * shows at each of `times` ('1' or '0' per time in bits). The film is rendered at each time
+     * with the render hooks silenced and then put back at T.t, so nothing paints and nothing is
+     * posted. Plain JSON the host must validate, since it comes from the page. Null when the
+     * film is missing or playing, text is being edited or dragged (a render would rewrite typed
+     * text), or `times` is not a list of numbers. Snippets are read at the current playhead.
+     */
+    layers(times) {
+      const T = window.T, stage = this.stage || document.querySelector('.stage');
+      if (!T || typeof T.render !== 'function' || T.playing || !stage || this.editing || this.drag) return null;
+      if (!Array.isArray(times) || times.length > PROBE_TIMES_MAX || !times.every(Number.isFinite)) return null;
+      const roots = [...stage.children].filter((r) => r.id && r.id !== 'slideno' && !r.classList.contains('sage-canvas-overlay'));
+      const els = roots.flatMap((r) => [r, ...r.querySelectorAll('[id]:not([id=""])')]).slice(0, LAYER_ROWS_MAX);
+      const rows = els.map((el) => this.layerRow(el, stage));
+      const bits = this.probe(T, times, els);
+      return { times: [...times], rows: rows.map((row, i) => ({ ...row, bits: bits[i] })) };
+    },
+
+    /**
+     * Renders each time with the hooks off (onRender, the film bar's ui and the presenter
+     * BroadcastChannel sync) and reads visible() per element; restores T.t. The hooks come
+     * back even when a render throws.
+     */
+    probe(T, times, els) {
+      const t0 = T.t, hooks = { onRender: T.onRender, ui: T.ui, sync: T.sync };
+      const seen = els.map(() => []);
+      this._probing = true;
+      Object.assign(T, { onRender: null, ui: null, sync: null });
+      try {
+        for (const t of times) {
+          T.render(t);
+          els.forEach((el, i) => seen[i].push(this.visible(el) ? '1' : '0'));
+        }
+      } finally {
+        try { T.render(t0); } finally {
+          Object.assign(T, hooks);
+          this._probing = false;
+        }
+      }
+      return seen.map((b) => b.join(''));
+    },
+
+    /** One element's layers row, without the bits. */
+    layerRow(el, stage) {
+      let up = el.parentElement;
+      while (up && !up.id) up = up.parentElement;
+      let root = el;
+      while (root.parentElement && root.parentElement !== stage) root = root.parentElement;
+      const made = el.getAttribute('data-made');
+      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      return {
+        id: el.id, parent: up && stage.contains(up) && up !== stage ? up.id : null,
+        tag: el.tagName.toLowerCase(), kind: this.kindOf(el),
+        name: el.hasAttribute('data-name') ? capText(el.getAttribute('data-name')) : null,
+        snippet: capText(el.textContent || ''),
+        made: MADE.has(made) ? made : null, locked: el.hasAttribute('data-locked'),
+        z: Number.isFinite(z) ? z : null, root: root.id,
+      };
+    },
+
+    /** The element's x-<kind> class (x-box, x-arrow, x-group), or what it is drawn as. */
+    kindOf(el) {
+      const x = [...el.classList].find((c) => c.startsWith('x-'));
+      if (x) return x.slice(2);
+      if (el instanceof SVGElement) return 'drawing';
+      if (el.tagName === 'IMG') return 'image';
+      return [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) ? 'text' : 'box';
     },
 
     /**
@@ -1797,7 +1982,7 @@
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
         '<div class="sc-end" data-h="end1"></div><div class="sc-end" data-h="end2"></div><div class="sc-nodes"></div><div class="sc-ctl" data-c="in"></div><div class="sc-ctl" data-c="out"></div>' +
-        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg>` + END_HANDLES.map((h) => `<div class="sc-end" data-end="${h}"></div>`).join('') +
+        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg>` + END_HANDLES.map((h) => `<div class="sc-end" data-end="${h}"></div>`).join('') + '<div class="sc-rot"></div>' +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
         `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
       const css = document.createElement('style');
@@ -1811,13 +1996,16 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
+        .sage-canvas-overlay .sc-m { position:absolute; display:none; box-sizing:border-box; outline:var(--sc-px) solid rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
         .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after, .sage-canvas-overlay .sc-ctl::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
         .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl { cursor:move; }
         .sage-canvas-overlay .sc-ctl::after { transform:translate(-50%, -50%) rotate(45deg); }
-        .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after { border-radius:50%; }
+        .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after, .sage-canvas-overlay .sc-rot::after { border-radius:50%; }
         .sage-canvas-overlay .sc-node.sc-on::after { background:var(--sc-accent); }
         .sage-canvas-overlay .sc-end[data-end] { cursor:crosshair; }
+        .sage-canvas-overlay .sc-rot { position:absolute; display:none; width:calc(var(--sc-px) * 16); height:calc(var(--sc-px) * 16); margin:calc(var(--sc-px) * -8) 0 0 calc(var(--sc-px) * -8); pointer-events:auto; cursor:grab; }
+        .sage-canvas-overlay .sc-rot::after { content:''; position:absolute; box-sizing:border-box; inset:calc(var(--sc-px) * 4); background:var(--sc-accent); border:var(--sc-px) solid #fff; box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
         .sage-canvas-overlay .sc-prev { position:absolute; left:0; top:0; display:none; overflow:visible; }
         .sage-canvas-overlay .sc-prev line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 1.5); stroke-dasharray:calc(var(--sc-px) * 6) calc(var(--sc-px) * 4); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
@@ -1836,11 +2024,23 @@
       this.overlay = o;
     },
 
-    /** Draws a box over an element (stage px), or hides it. */
+    /** Draws a box over an element's bounding rect (stage px), or hides it. */
     place(node, el) {
       if (!el) { node.style.display = 'none'; return null; }
-      const r = this.rectOf(el);
-      Object.assign(node.style, { display: 'block', left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+      return this.placeRect(node, this.rectOf(el));
+    },
+
+    /** Draws a box over an element (stage px), turned with it, or hides it. */
+    placeFrame(node, el) {
+      if (!el || !this.drawnTurned(el)) return this.place(node, el);
+      const f = this.frameOf(el), r = this.placeRect(node, { x: f.cx - f.w / 2, y: f.cy - f.h / 2, w: f.w, h: f.h });
+      node.style.transform = `rotate(${f.angle}deg)`;
+      return r;
+    },
+
+    /** Draws an unturned box over a rect {x, y, w, h} in stage px. */
+    placeRect(node, r) {
+      Object.assign(node.style, { display: 'block', left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px`, transform: '' });
       return r;
     },
 
@@ -1856,29 +2056,101 @@
       const hs = o.querySelectorAll('.sc-h');
       const drawTarget = this.drag?.kind === 'connect'; // a connect draw outlines the head's target, even the selection
       const hv = this.hover && !this.editing && (drawTarget || (this.hover !== this.sel && !this.drag)) ? this.el(this.hover) : null;
-      this.place(o.querySelector('.sc-hover'), hv);
+      this.placeFrame(o.querySelector('.sc-hover'), hv);
+      const members = this.set.map((m) => this.el(m)).filter((m) => m && this.visible(m)); // a hidden member has no box
+      this.placeMembers(members);
       const ends = el instanceof SVGElement && !this.editing && this.svgLine(el) ? this.svgEnds(el) : [];
       o.querySelectorAll('.sc-end[data-h]').forEach((h, i) => Object.assign(h.style, ends[i] ? { display: 'block', left: `${ends[i].x}px`, top: `${ends[i].y}px` } : { display: 'none' }));
       this.placeNodes(o.querySelector('.sc-nodes'), this.nodes && el ? this.nodePoints(el) : []);
       if (this.opts?.reportNodes && !this.drag) this.reportNodes(el);
       const cs = this.nodes?.sel != null && el ? this.ctlPoints(el) : {};
       o.querySelectorAll('.sc-ctl').forEach((h) => Object.assign(h.style, cs[h.dataset.c] ? { display: 'block', left: `${cs[h.dataset.c].x}px`, top: `${cs[h.dataset.c].y}px` } : { display: 'none' }));
-      if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
-      const r = this.place(box, el);
+      if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.placeRot(null); this.reportRect(null); return; }
+      // a set's box and handles go around the union of its members; they resize only if all move
+      const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.placeFrame(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
       const svgEl = el instanceof SVGElement, cornersOnly = svgEl && el.tagName.toLowerCase() === 'circle';
-      const wireEnds = this.connectorEnds(el); // a connector shows its end handles, not box handles
-      const show = !wireEnds && !this.editing && !this.nodes && (svgEl && !this.isArrow(el) ? this.svgResizable(el) || this.svgScalable(el) : this.movable(el)), arrow = show && this.isArrow(el);
+      const wireEnds = members.length ? null : this.connectorEnds(el); // a connector shows its end handles, not box handles
+      const lone = svgEl && !this.isArrow(el) ? this.svgResizable(el) || this.svgScalable(el) : this.movable(el);
+      const show = !wireEnds && !this.editing && !this.nodes && (members.length ? members.every((m) => this.movable(m) && !this.tilted(m)) : lone);
+      const arrow = show && !members.length && this.isArrow(el);
+      const turned = !members.length && this.drawnTurned(el); // resizing a turned object is D8.8's
       this.drawEnds(wireEnds ?? (arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null));
+      // an outermost svg is not movable (only an x-arrow is) but turns as a box
+      const rot = this.opts.build && !this.editing && (members.length ? members.every((m) => this.movable(m) && this.rotatable(m))
+        : this.rotatable(el) && (this.movable(el) || el instanceof SVGSVGElement));
+      this.placeRot(rot ? (members.length ? this.setFrame(members) : this.frameOf(el)) : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
         const k2 = h.dataset.h;
         const x = k2.includes('w') ? r.x : k2.includes('e') ? r.x + r.w : r.x + r.w / 2;
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
-        Object.assign(h.style, { display: show && (k2.length === 2 || (!small && !cornersOnly)) && !arrow ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
+        Object.assign(h.style, { display: show && !arrow && !turned && (k2.length === 2 || (!small && !cornersOnly)) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
+    },
+
+    /** Puts the rotate handle ROT_GAP screen px above the top edge of frame f, turned with it (null hides it). */
+    placeRot(f) {
+      const n = this.overlay.querySelector('.sc-rot');
+      if (!f) { n.style.display = 'none'; return; }
+      const t = (f.angle * Math.PI) / 180, dist = f.h / 2 + ROT_GAP / this.geom().k;
+      Object.assign(n.style, { display: 'block', left: `${f.cx + dist * Math.sin(t)}px`, top: `${f.cy - dist * Math.cos(t)}px` });
+    },
+
+    /** A set's rotate frame: its union box, or while it turns the start union turned by the delta. */
+    setFrame(members) {
+      const r = this.drag?.rot?.set;
+      if (r) return { ...r.frame, angle: this.drag.result?.rotate ?? 0 };
+      const u = this.unionRect(members);
+      return { cx: u.x + u.w / 2, cy: u.y + u.h / 2, w: u.w, h: u.h, angle: 0 };
+    },
+
+    /** (opts.build) Outlines each member of the set from a pool of .sc-m boxes; the rest hide. */
+    placeMembers(members) {
+      const o = this.overlay, pool = [...o.querySelectorAll('.sc-m')];
+      const added = members.slice(pool.length).map(() => {
+        const n = document.createElement('div');
+        n.className = 'sc-m';
+        o.querySelector('.sc-box').before(n);
+        return n;
+      });
+      [...pool, ...added].forEach((n, i) => this.placeFrame(n, members[i] ?? null));
+    },
+
+    /** True when the element has a non-zero computed CSS rotate. */
+    rotated(el) {
+      const r = getComputedStyle(el).rotate;
+      return !!r && r !== 'none' && parseFloat(r.split(' ').pop()) !== 0;
+    },
+
+    /** True when the element or an ancestor up to the stage is rotated: it sits in a turned frame. */
+    turned(el) {
+      for (let n = el; n && n !== this.stage; n = n.parentElement) if (this.rotated(n)) return true;
+      return false;
+    },
+
+    /** (opts.build) True when a union resize cannot map the element's box: it or a scaled child is turned. */
+    tilted(el) {
+      return this.turned(el) || this.groupKids(el).some((c) => this.rotated(c.el));
+    },
+
+    /**
+     * (opts.build) An .x-group's positioned children with an id, which scale with it, and those of
+     * the x-groups among them (each in its own px, by the same factor), to GROUP_DEPTH levels.
+     */
+    groupKids(el, depth = 0) {
+      if (!this.opts.build || depth >= GROUP_DEPTH || !el.classList?.contains('x-group')) return [];
+      return [...el.children].filter((c) => c.id && this.movable(c) && !this.inFlow(c))
+        .flatMap((c) => [{ el: c, box: this.box(c), flow: false }, ...this.groupKids(c, depth + 1)]);
+    },
+
+    /** The stage px rect {x, y, w, h} around the elements' boxes. */
+    unionRect(els) {
+      const rs = els.map((el) => this.rectOf(el));
+      const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
+      return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
     },
 
     /** Draws an arrow's endpoint handles (null hides them), and the shaft preview while one is dragged. */
@@ -1940,11 +2212,12 @@
 
     // --- snapping --------------------------------------------------------------------------
 
-    /** Snap lines (stage px) from the stage and every other visible object. */
+    /** Snap lines (stage px) from the stage and every other visible object; exclude: an element or a Set of them. */
     targets(exclude) {
       const xs = [0, W / 2, W], ys = [0, H / 2, H];
+      const ex = exclude instanceof Set ? [...exclude] : exclude ? [exclude] : [];
       for (const o of this.objects()) {
-        if (exclude && (o === exclude || o.contains(exclude) || exclude.contains(o))) continue;
+        if (ex.some((e) => o === e || o.contains(e) || e.contains(o))) continue;
         const r = this.rectOf(o);
         xs.push(r.x, r.x + r.w / 2, r.x + r.w);
         ys.push(r.y, r.y + r.h / 2, r.y + r.h);
@@ -1974,11 +2247,12 @@
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
       const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end[data-h], .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl'), end = e.target?.closest?.('.sage-canvas-overlay .sc-end[data-end]');
+      const rot = e.target?.closest?.('.sage-canvas-overlay .sc-rot');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
       }
-      if (!handle && !end && !this.inStage(e)) return;
+      if (!handle && !end && !rot && !this.inStage(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.flushNudge();
@@ -1986,16 +2260,26 @@
       if (this.toolKind) return this.startDraw(e);
       if (handle?.classList.contains('sc-ctl') && this.nodes) return this.startCtlDrag(e, handle.dataset.c);
       if (handle?.classList.contains('sc-node') && this.nodes) return this.startNodeDrag(e, +handle.dataset.n);
+      // the union handles scale the set; a lone x-group's scale its children too (one with an id:
+      // a batch cannot carry addresses; an upright one: a turned one resizes alone, as before)
+      const sel = this.sel && this.el(this.sel);
+      const lone = sel && !this.set.length && sel.id && this.groupKids(sel).length && !this.tilted(sel);
+      if (handle && sel && (this.set.length || lone)) return this.startDrag(e, sel, handle.dataset.h, { was: true, group: true });
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
+      if (rot && this.sel) return this.set.length ? this.startSetRotDrag(e, this.el(this.sel)) : this.startRotDrag(e, this.el(this.sel));
       const p = this.toStage(e.clientX, e.clientY), locked = this.bodyLocked(e, p);
       const left = !locked && this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = locked ? { el: this.connector(), deeper: null, was: true } : this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       // (opts.build) Shift or Ctrl: a click toggles the object in the set; a drag selects and moves it
       const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
-      if ((key !== this.sel || left) && !toggle) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked, toggle });
+      // a press on a member of the set drags the whole set; so does Ctrl when it is noSnapKey
+      // too (a click still toggles)
+      const inSet = !!key && this.set.includes(this.memberOf(key));
+      const group = inSet && (!toggle || (e.ctrlKey && this.opts.noSnapKey === 'ctrlKey'));
+      if ((key !== this.sel || left) && !toggle && !group) this.select(key);
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked, toggle, group });
     },
 
     /**
@@ -2096,12 +2380,18 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null, locked = false, toggle = false } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, locked = false, toggle = false, group = false } = {}) {
+      // a set drag moves every member by the same stage delta, each in its own CSS px
+      const members = group ? (this.set.length ? this.set : [this.sel]).filter((id) => this.el(id)).map((id) => {
+        const m = this.el(id);
+        return { id, el: m, box: this.box(m), unit: this.unit(m), flow: this.inFlow(m), rect: this.rectOf(m), kids: this.groupKids(m) };
+      }) : null;
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked, toggle,
-        box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked, toggle, members,
+        box: this.box(el), rect: members ? this.unionRect(members.map((m) => m.el)) : this.rectOf(el), unit: this.unit(el),
+        canMove: members ? members.every((m) => this.movable(m.el)) : this.movable(el), flow: this.inFlow(el),
         end: END_HANDLES.includes(handle) && wires.model(el) ? handle : null,
-        svg: END_HANDLES.includes(handle) ? null : this.svgDragFrom(el, handle),
+        svg: END_HANDLES.includes(handle) || members ? null : this.svgDragFrom(el, handle),
       };
       if (handle && this.drag.svg && handle.startsWith('end')) this.drag.ends = this.svgEnds(el);
       // a part's handles size its stage box, whose edges map to its attributes
@@ -2116,6 +2406,86 @@
       if (!ends) return;
       this.startDrag(e, el, null, { was: true });
       this.drag = { ...this.drag, end, ends };
+    },
+
+    /**
+     * A press on the rotate handle: keeps the frame centre, the offset between the element's turn
+     * on the stage and its own rotate key, and its style attribute for Escape.
+     */
+    startRotDrag(e, el) {
+      const f = this.frameOf(el), own = turnDeg(getComputedStyle(el).rotate);
+      this.startDrag(e, el, null, { was: true });
+      this.drag = { ...this.drag, canMove: true, rot: { cx: f.cx, cy: f.cy, offset: f.angle - own, own, styles: [{ el, style: el.getAttribute('style') }] } };
+    },
+    /**
+     * A press on a set's union rotate handle: keeps the union centre and, per member, its frame
+     * centre, box, unit, flow, own rotate and style attribute.
+     */
+    startSetRotDrag(e, el) {
+      const members = this.set.map((id) => ({ id, el: this.el(id) })).filter((m) => m.el).map((m) => {
+        const f = this.frameOf(m.el);
+        return { ...m, cx: f.cx, cy: f.cy, box: this.box(m.el), unit: this.unit(m.el), flow: this.inFlow(m.el), own: turnDeg(getComputedStyle(m.el).rotate) };
+      });
+      const frame = this.setFrame(members.map((m) => m.el));
+      this.startDrag(e, el, null, { was: true });
+      const styles = members.map((m) => ({ el: m.el, style: m.el.getAttribute('style') }));
+      this.drag = { ...this.drag, canMove: true, rot: { cx: frame.cx, cy: frame.cy, offset: 0, own: 0, styles, set: { frame, members } } };
+    },
+    /** A rotate drag step: the angle from the frame centre to the pointer, snapped, previewed in el.style.rotate. */
+    dragRot(d, mods, e) {
+      const p = this.toStage(e.clientX, e.clientY), r = d.rot;
+      const rotate = snapRotate((Math.atan2(p.x - r.cx, r.cy - p.y) * 180) / Math.PI - r.offset, mods);
+      d.result = r.set ? { rotate, items: this.turnSet(r, rotate) } : { rotate };
+      if (!r.set) d.el.style.rotate = `${rotate}deg`;
+      this.hud(`${rotate}°`, e.clientX, e.clientY);
+      this.update();
+    },
+    /**
+     * Turns each member `delta` degrees about the union centre, previewed inline, and gives its
+     * left, top and rotate. The centre after the turn alone is measured (a transform-origin off
+     * the centre moves it), and the shift to the target is mapped into the parent's turned frame.
+     */
+    turnSet(r, delta) {
+      const t = (delta * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
+      return r.set.members.map((m) => {
+        const rotate = r2(normDeg(m.own + delta)), vx = m.cx - r.cx, vy = m.cy - r.cy;
+        this.placeAt(m.el, m.box.left, m.box.top, m.flow);
+        m.el.style.rotate = `${rotate}deg`;
+        const f = this.rectOf(m.el), dx = r.cx + vx * cos - vy * sin - (f.x + f.w / 2), dy = r.cy + vx * sin + vy * cos - (f.y + f.h / 2);
+        const p = (-this.angleOf(m.el.parentElement) * Math.PI) / 180, pc = Math.cos(p), ps = Math.sin(p);
+        const left = round(m.box.left + (dx * pc - dy * ps) / m.unit) || 0, top = round(m.box.top + (dx * ps + dy * pc) / m.unit) || 0; // no -0
+        this.placeAt(m.el, left, top, m.flow);
+        return { left, top, rotate };
+      });
+    },
+    /** A rotate drag's elements get their style attributes back exactly as they were. */
+    restoreStyle(d) {
+      d.rot.styles.forEach(({ el, style }) => (style == null ? el.removeAttribute('style') : el.setAttribute('style', style)));
+    },
+    /** The rotate to post for el ending at `rotate`: null at 0, unless a stylesheet turn would then show (0, kept inline). */
+    rotValue(el, rotate) {
+      if (rotate !== 0) return rotate;
+      el.style.rotate = '';
+      const keep = turnDeg(getComputedStyle(el).rotate) !== 0;
+      if (keep) el.style.rotate = '0deg';
+      return keep ? 0 : null;
+    },
+    /** Rotate release: nothing at the start angle; a set posts one rotateMany. */
+    releaseRot(d, rotate, id) {
+      if (rotate === normDeg(d.rot.own)) return this.restoreStyle(d);
+      if (!d.rot.set) return this.post({ type: 'rotate', id, rotate: this.rotValue(d.el, rotate) });
+      const items = d.rot.set.members.map((m, i) => {
+        const it = d.result.items[i];
+        return { id: m.id, left: it.left, top: it.top, rotate: this.rotValue(m.el, it.rotate), ...(m.flow ? { position: 'relative' } : {}) };
+      });
+      this.post({ type: 'rotateMany', items });
+    },
+    /** Escape during a rotate drag: the style attribute goes back exactly as it was. */
+    cancelRot() {
+      this.restoreStyle(this.drag);
+      this.drag = null;
+      this.hud(null);
+      this.update();
     },
 
     onMove(e) {
@@ -2136,22 +2506,33 @@
       if (!d.canMove && !d.end) return;
       d.moved = true;
       if (d.end && !d.ends) return this.dragWireEnd(d, e);
-      if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
+      if (d.toggle && !d.members && (this.keyOf(d.el) !== this.sel || this.set.length)) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.rot) return this.dragRot(d, mods, e);
       if (d.end) return this.dragEnd(d, dx, dy, mods, e);
       if (d.ctl) return this.dragCtl(d, dx, dy, mods, e);
       if (d.node != null) return this.dragNode(d, dx, dy, mods, e);
       if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
       if (d.svg && d.handle.startsWith('end')) return this.endSvg(d, dx, dy, mods, e);
       if (d.svg) return this.resizeSvg(d, dx, dy, mods, e);
-      const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
+      const r = d.handle ? (d.members ? this.resizeSet(d, dx, dy, mods) : this.resizeTo(d, dx, dy, mods)) : this.moveTo(d, dx, dy, mods);
       d.result = r;
-      const s = d.el.style;
-      if (d.flow) s.position = 'relative';
-      s.left = `${r.left}px`; s.top = `${r.top}px`;
-      if (d.handle) { s.width = `${r.width}px`; s.height = `${r.height}px`; }
+      if (r.sized) {
+        r.sized.forEach((it) => { this.placeAt(it.el, it.left, it.top, it.flow); it.el.style.width = `${it.width}px`; it.el.style.height = `${it.height}px`; });
+        this.hud(`W ${r.width}   H ${r.height}`, e.clientX, e.clientY);
+        this.update();
+        return;
+      }
+      if (r.items) {
+        r.items.forEach((it, i) => this.placeAt(d.members[i].el, it.left, it.top, d.members[i].flow));
+        this.hud(`X ${r.x}   Y ${r.y}`, e.clientX, e.clientY);
+        this.update();
+        return;
+      }
+      this.placeAt(d.el, r.left, r.top, d.flow);
+      if (d.handle) { d.el.style.width = `${r.width}px`; d.el.style.height = `${r.height}px`; }
       this.hud(d.handle ? `W ${r.width}   H ${r.height}` : `X ${r.left}   Y ${r.top}`, e.clientX, e.clientY);
       this.update();
     },
@@ -2365,25 +2746,40 @@
 
     /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
     dragSvg(d, dx, dy, mods, e) {
-      const m = this.moveDelta(d, dx, dy, mods);
+      const m = this.snapMove(d, dx, dy, mods);
       d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
       if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
       this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
       this.update();
     },
 
-    /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
-    moveTo(d, dx, dy, mods = {}) {
-      const m = this.moveDelta(d, dx, dy, mods), u = d.unit;
-      return { left: round(d.box.left + m.dx / u), top: round(d.box.top + m.dy / u), width: round(d.box.width), height: round(d.box.height) };
+    /** Puts the element at left/top (CSS px); an object in the page flow becomes position:relative. */
+    placeAt(el, left, top, flow) {
+      if (flow) el.style.position = 'relative';
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
     },
-    /** A move's (dx, dy) stage px after Shift (one axis) and the smart guides; shows the guides. */
-    moveDelta(d, dx, dy, { snap = true, shift = false } = {}) {
+
+    /**
+     * New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap.
+     * A set drag gives {items: [{id, left, top}], x, y}: the members, and the union box's position.
+     */
+    moveTo(d, dx, dy, mods) {
+      const s = this.snapMove(d, dx, dy, mods), R = d.rect;
+      if (d.members) {
+        const items = d.members.map((m) => ({ id: m.id, left: round(m.box.left + s.dx / m.unit), top: round(m.box.top + s.dy / m.unit) }));
+        return { items, x: round(R.x + s.dx), y: round(R.y + s.dy) };
+      }
+      return { left: round(d.box.left + s.dx / d.unit), top: round(d.box.top + s.dy / d.unit), width: round(d.box.width), height: round(d.box.height) };
+    },
+
+    /** The drag delta (stage px) after Shift and the smart guides, which it shows. */
+    snapMove(d, dx, dy, { snap = true, shift = false } = {}) {
       const R = d.rect;
       if (shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
       let gx = null, gy = null;
       if (snap) {
-        const t = this.targets(d.el);
+        const t = this.targets(d.members ? new Set(d.members.map((m) => m.el)) : d.el);
         const sx = shift && !dx ? null : this.nearest([R.x + dx, R.x + dx + R.w / 2, R.x + dx + R.w], t.xs);
         const sy = shift && !dy ? null : this.nearest([R.y + dy, R.y + dy + R.h / 2, R.y + dy + R.h], t.ys);
         if (sx) { dx += sx.d; gx = sx.line; }
@@ -2433,6 +2829,28 @@
       return { left, top, width: Math.max(1, round(left + w) - left), height: Math.max(1, round(top + hh) - top) };
     },
 
+    /**
+     * (opts.build) A union handle drag: the union box resizes as one box (resizeTo), and each
+     * member's box scales with it about the anchor; an x-group's children scale in its own px.
+     * Gives {sized: [{el, flow, left, top, width, height}], width, height} (the union's size).
+     */
+    resizeSet(d, dx, dy, mods) {
+      const R = d.rect, els = new Set(d.members.map((m) => m.el));
+      // the rounded union box: resizeTo rounds its result, so an untouched axis maps onto itself
+      const B = { left: round(R.x), top: round(R.y), width: Math.max(1, round(R.x + R.w) - round(R.x)), height: Math.max(1, round(R.y + R.h) - round(R.y)) };
+      // an image keeps its aspect alone, so a set or group holding one does too
+      const img = d.members.some((m) => m.el.tagName === 'IMG' || m.kids.some((c) => c.el.tagName === 'IMG'));
+      const u = this.resizeTo({ ...d, el: els, box: B, unit: 1 }, dx, dy, { ...mods, shift: mods.shift || img });
+      const fx = u.width / B.width, fy = u.height / B.height;
+      const scaled = (b, left, top) => ({ left: round(left), top: round(top), width: Math.max(1, round(b.width * fx)), height: Math.max(1, round(b.height * fy)) });
+      const sized = d.members.flatMap((m) => {
+        const x = u.left + (m.rect.x - B.left) * fx, y = u.top + (m.rect.y - B.top) * fy;
+        const own = { el: m.el, flow: m.flow, ...scaled(m.box, m.box.left + (x - m.rect.x) / m.unit, m.box.top + (y - m.rect.y) / m.unit) };
+        return [own, ...m.kids.map((c) => ({ el: c.el, flow: c.flow, ...scaled(c.box, c.box.left * fx, c.box.top * fy) }))];
+      });
+      return { sized, width: u.width, height: u.height };
+    },
+
     onUp(e) {
       if (this.textDrag) {
         e.preventDefault();
@@ -2459,7 +2877,8 @@
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
         if (d.toggle) this.toggle(this.keyOf(d.el));
-        else if (!d.handle && !d.end && d.wasSelected && !d.moved) {
+        else if (d.members && !d.handle) this.select(this.memberOf(this.keyOf(d.el))); // a click on a member selects just it
+        else if (!d.handle && !d.end && !d.rot && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
         }
@@ -2467,7 +2886,10 @@
         return;
       }
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
-      if (d.end) this.releaseEnd(d);
+      if (d.rot) this.releaseRot(d, r.rotate, id);
+      else if (d.end) this.releaseEnd(d);
+      else if (r.items) this.postMoves(d.members, r.items, true);
+      else if (r.sized) this.post({ type: 'resizeMany', items: r.sized.map((it) => ({ id: this.keyOf(it.el), left: it.left, top: it.top, width: it.width, height: it.height, ...(it.flow ? { position: 'relative' } : {}) })) });
       else if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
       this.update();
@@ -2917,6 +3339,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
+      if (this.drag?.rot) { if (name === 'Escape') this.cancelRot(); return true; } // keys wait for the rotate drag
       if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', tool: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
@@ -2932,6 +3355,8 @@
       // node mode takes Escape and Enter before any scope handling does
       if (name === 'Escape' && this.nodes) { if (!this.drag) this.exitNodes(); return true; }
       if (name === 'Enter' && this.sel && this.enterNodes()) return true;
+      // (opts.build) Escape clears a set, and Tab collapses it to its primary
+      if (this.set.length && (name === 'Escape' || name === 'Tab')) { this.select(name === 'Tab' ? this.sel : null); return true; }
       if (this.diagramKey(name, shift)) return true;
       if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
@@ -2942,7 +3367,7 @@
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (dir && this.nodes?.sel != null) { this.nudgeNode(dir[0], dir[1]); return true; }
-      if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
+      if (!dir || !this.movers()) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
       return true;
     },
@@ -3021,25 +3446,38 @@
       return true;
     },
 
-    /** Moves the selection by (dx, dy) CSS px now; one move message once the keys settle. */
+    /** The selected ids and elements (the set's members, else the one selection) when every one moves, else null. */
+    movers() {
+      const ids = this.set.length ? this.set : this.sel ? [this.sel] : [];
+      const els = ids.map((id) => this.el(id));
+      return ids.length && els.every((el) => el && this.movable(el)) ? ids.map((id, i) => ({ id, el: els[i] })) : null;
+    },
+
+    /**
+     * Moves the selection by (dx, dy) now: CSS px for one object, stage px for a set (each
+     * member's share divided by its unit, so the set moves rigidly). One move (a set:
+     * moveMany) message once the keys settle.
+     */
     nudgeBy(dx, dy) {
       const el = this.el(this.sel);
-      if (!el || !this.movable(el)) return;
-      if (this.svgMovable(el)) return this.nudgeSvg(el, dx, dy);
-      const n = this.nudge && this.nudge.el === el ? this.nudge : { el, from: this.box(el), flow: this.inFlow(el) };
-      n.left = (n.left ?? round(n.from.left)) + dx;
-      n.top = (n.top ?? round(n.from.top)) + dy;
-      if (n.flow) el.style.position = 'relative';
-      el.style.left = `${n.left}px`;
-      el.style.top = `${n.top}px`;
+      if (!this.set.length && el && this.svgMovable(el)) return this.nudgeSvg(el, dx, dy);
+      const ms = this.movers();
+      if (!ms) return;
+      const key = ms.map((m) => m.id).join(' ');
+      if (this.nudge && this.nudge.key !== key) this.flushNudge();
+      const many = this.set.length > 0;
+      const n = this.nudge ?? { key, many, dx: 0, dy: 0, items: ms.map(({ el }) => ({ el, box: this.box(el), flow: this.inFlow(el), unit: many ? this.unit(el) : 1 })) };
+      const sx = n.dx + dx, sy = n.dy + dy;
+      const moved = n.items.map((it) => ({ ...it, left: round(it.box.left + sx / it.unit), top: round(it.box.top + sy / it.unit) }));
+      moved.forEach((it) => this.placeAt(it.el, it.left, it.top, it.flow));
       clearTimeout(n.timer);
-      n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
-      this.nudge = n;
+      this.nudge = { ...n, dx: sx, dy: sy, items: moved, timer: setTimeout(() => this.flushNudge(), this.opts.nudgeDelay) };
       this.update();
     },
 
     /** nudgeBy for a drawing part: the stage px add up, and one svg message follows once they settle. */
     nudgeSvg(el, dx, dy) {
+      if (this.nudge && this.nudge.el !== el) this.flushNudge(); // a pending move of something else posts first
       const n = this.nudge && this.nudge.el === el ? this.nudge : { el, svg: this.svgPos(el), dx: 0, dy: 0 };
       n.dx += dx; n.dy += dy;
       n.attrs = this.svgMoveAttrs(el, n.dx, n.dy, n.svg);
@@ -3059,9 +3497,17 @@
         if (n.attrs && this.svgMoved(n.attrs)) this.postSvg(n.el, n.attrs);
         return;
       }
-      if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {
-        this.post({ type: 'move', id: this.keyOf(n.el), left: n.left, top: n.top, ...(n.flow ? { position: 'relative' } : {}) });
-      }
+      this.postMoves(n.items, n.items, n.many);
+    },
+
+    /**
+     * Posts the members' new left/top (items, in the members' order) when any of them changed:
+     * one moveMany for a set, else one move. Each member has its element, start box and flow.
+     */
+    postMoves(members, items, many) {
+      if (!items.some((it, i) => it.left !== round(members[i].box.left) || it.top !== round(members[i].box.top))) return;
+      const out = items.map((it, i) => ({ id: this.keyOf(members[i].el), left: it.left, top: it.top, ...(members[i].flow ? { position: 'relative' } : {}) }));
+      this.post(many ? { type: 'moveMany', items: out } : { type: 'move', ...out[0] });
     },
 
     // --- text -------------------------------------------------------------------------------
@@ -3077,6 +3523,7 @@
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
       if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', tool: null }); }
       if (id !== this.sel) this.select(id);
+      if (id !== this.sel || this.set.length) this.select(id); // text is edited in a single selection
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));
       const ed = {

@@ -343,15 +343,20 @@ export interface StyleProps {
   // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
   opacity?: number | string | null | undefined;
   zIndex?: number | string | null | undefined;
+  // The CSS rotate property: a number is degrees (written as 15deg), a string a plain deg value,
+  // -360 to 360. It composes with the transform the engine animates, so entrances end rotated.
+  rotate?: number | string | null | undefined;
 }
 
 /** The properties setStyle writes. */
 export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position',
-  'background', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'zIndex'] as const;
+  'background', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'zIndex', 'rotate'] as const;
 /** The positions setStyle writes (the canvas makes an object in the page flow relative). */
 const POSITIONS = new Set(['relative', 'absolute', 'static']);
 /** Properties whose numbers are written without a unit. */
 const UNITLESS = new Set(['fontWeight', 'opacity', 'zIndex']);
+/** Properties whose numbers take a unit other than px. */
+const UNIT: Readonly<Record<string, string>> = { rotate: 'deg' };
 /** Properties that take strings only (the text keys, fills and the enumerated keys). */
 const STRING_KEYS = new Set(['color', 'textAlign', 'fontStyle', 'fontFamily', 'textDecoration', 'position', 'background', 'borderColor', 'borderStyle']);
 /** The border styles setStyle writes. */
@@ -360,10 +365,16 @@ const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'none']);
 const Z_INDEX_MAX = 2147483647;
 /** A var(--token) reference, the only non-numeric string opacity and zIndex take. */
 const VAR_TOKEN = /^var\(--[\w-]+\)$/;
-/** Range checks for the unitless numeric keys: the string form, then the value. */
-const NUMBER_RANGES: Record<string, [text: RegExp, ok: (n: number) => boolean, what: string]> = {
-  opacity: [/^(?:\d+(?:\.\d+)?|\.\d+)$/, (n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
-  zIndex: [/^\d+$/, (n) => Number.isInteger(n) && n >= 0 && n <= Z_INDEX_MAX, `an integer from 0 to ${Z_INDEX_MAX}`],
+/** The largest rotation, either way, setStyle writes (degrees). */
+const ROTATE_MAX = 360;
+/**
+ * Range checks for the numeric keys: the string form, the value (a string's leading number),
+ * what the error names, and whether a var(--token) passes.
+ */
+const NUMBER_RANGES: Record<string, [text: RegExp, ok: (n: number) => boolean, what: string, token: boolean]> = {
+  opacity: [/^(?:\d+(?:\.\d+)?|\.\d+)$/, (n) => n >= 0 && n <= 1, 'a number from 0 to 1 or var(--token)', true],
+  zIndex: [/^\d+$/, (n) => Number.isInteger(n) && n >= 0 && n <= Z_INDEX_MAX, `an integer from 0 to ${Z_INDEX_MAX} or var(--token)`, true],
+  rotate: [/^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/, (n) => Math.abs(n) <= ROTATE_MAX, `degrees from -${ROTATE_MAX} to ${ROTATE_MAX} (a number or a deg value)`, false],
 };
 /**
  * A character reference: setStyle writes an existing style attribute's text raw, so the HTML
@@ -376,21 +387,25 @@ const UNSAFE_CSS = /(?:url|src|image|image-set|image-rect|cross-fade|element|exp
 /** True when a style string would load a resource or run script. Shared with the sidecar's wire check. */
 export const isUnsafeStyle = (v: string) => UNSAFE_CSS.test(v);
 
+/** CSS whitespace (space, tab, LF, FF, CR) at either end; trim() would also strip U+00A0 and kin, which CSS keeps. */
+const CSS_PAD = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
+
 /**
  * opacity and zIndex: true when `v` is in range, as a number or a plain decimal string, or is a
- * var(--token). Other keys are always in range. Shared with the sidecar's wire check.
+ * var(--token). rotate: in range as a number or a plain deg string. Other keys are always in
+ * range. Shared with the sidecar's wire check.
  */
 export function styleInRange(key: string, v: number | string): boolean {
   const range = NUMBER_RANGES[key];
   if (!range) return true;
   if (typeof v === 'number') return range[1](v);
-  const t = v.trim();
-  return VAR_TOKEN.test(t) || (range[0].test(t) && range[1](Number(t)));
+  const t = v.replace(CSS_PAD, '');
+  return (range[3] && VAR_TOKEN.test(t)) || (range[0].test(t) && range[1](parseFloat(t)));
 }
 
 const kebab = (p: string) => p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const cssValue = (v: number | string, key = '') =>
-  (typeof v === 'number' ? `${+v.toFixed(3)}${UNITLESS.has(key) ? '' : 'px'}` : v);
+  (typeof v === 'number' ? `${+v.toFixed(3)}${UNITLESS.has(key) ? '' : UNIT[key] ?? 'px'}` : v);
 
 /**
  * A string must be a single declaration's value: outside quoted strings no `;`, braces, angle
@@ -410,11 +425,11 @@ function checkStyleValue(key: string, v: unknown) {
   if (isUnsafeStyle(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} may not load a resource or run script`);
 }
 
-/** opacity and zIndex: a number or decimal string must be in range; var(--token) passes. */
+/** opacity, zIndex and rotate: a number or string must be in range (see styleInRange). */
 function checkStyleRange(key: string, v: unknown) {
   const range = NUMBER_RANGES[key];
   if (!range || v === null || v === undefined) return;
-  if (!styleInRange(key, v as number | string)) throw new EditError('bad-style', `${key}: expected ${range[2]} or var(--token)`);
+  if (!styleInRange(key, v as number | string)) throw new EditError('bad-style', `${key}: expected ${range[2]}`);
 }
 
 interface Decl { name: string; start: number; end: number; valueStart: number; valueEnd: number }
@@ -479,7 +494,7 @@ export function patchStyle(css: string, props: Readonly<Record<string, number | 
 }
 
 /**
- * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight, opacity, zIndex: unitless),
+ * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight, opacity, zIndex: unitless; rotate: deg),
  * strings CSS values; null removes (every occurrence).
  */
 export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit {
