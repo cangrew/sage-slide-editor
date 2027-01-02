@@ -10,7 +10,7 @@ import { commandSchema } from '../src/shared/commands.ts';
 import { isCanvasKey } from '../src/shared/commands/canvas.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, describeIds, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS, tooManyStatus } from '../src/main/build/controller.ts';
 import { buildFeature, installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
@@ -166,7 +166,7 @@ describe('BuildController.delete', () => {
   it('deletes every selected object with one compose delete', async () => {
     // Arrange
     const { store, ctl, calls, composed } = setup(true);
-    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
     store.patch('editing', { selection: SELECTED, multi: [item('c5-eye'), item('c5-box')] });
     // Act
     const done = await ctl.delete();
@@ -174,6 +174,22 @@ describe('BuildController.delete', () => {
     expect(done).toBe(true);
     expect(calls).toEqual(['compose', 'apply']);
     expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye', 'c5-box'] }]);
+  });
+
+  it('refuses to delete more objects than one batch holds, composing nothing', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(true);
+    // Act
+    const done = await ctl.delete(Array.from({ length: 201 }, (_, i) => `o${i}`));
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(tooManyStatus('delete'));
+  });
+
+  it('names a few ids and counts the rest', () => {
+    expect(describeIds(['a'])).toBe('#a');
+    expect(describeIds(['a', 'b', 'c', 'd', 'e'])).toBe('#a, #b, #c, and 2 more');
   });
 
   it('lists the JS references the delete leaves in the status line', async () => {
@@ -402,7 +418,7 @@ describe('the canvas delete message', () => {
   it('asks for the whole set when the primary is deleted', () => {
     // Arrange
     const { store, ctl, asked } = editing();
-    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
     store.patch('editing', { selection: SELECTED, multi: [item('c5-box'), item('c5-eye')] });
     // Act
     ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });

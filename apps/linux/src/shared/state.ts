@@ -50,15 +50,8 @@ export interface PlaybackState {
   selectedHold: number | null;
 }
 
-/** One member of a multi-selection: its box in stage px, as the canvas's items() reports it. */
-export interface SelectionItem {
-  id: string;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  movable: boolean;
-}
+/** One member of a multi-selection: its box in stage px and details, as the canvas's info(id) reports them. */
+export type SelectionItem = CanvasObject;
 
 export interface EditingState {
   /** The talk can be edited at all (beat-format, film loaded). */

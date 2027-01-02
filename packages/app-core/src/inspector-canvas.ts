@@ -178,6 +178,8 @@ const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
 const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
 const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
 const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
+/** True when `ids` could be a selected set: at most MAX_CANVAS_ITEMS distinct element ids, no addresses. */
+export const isCanvasMemberIds = (ids: unknown): ids is string[] => idsSchema.safeParse(ids).success;
 const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: itemPosition });
 const resizeItemSchema = moveItemSchema.extend({ width: z.number(), height: z.number() });
 const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>

@@ -4,7 +4,7 @@
 // (talk.compose duplicate) and Cut (talk.element, Delete, then the clipboard); the other actions arrive in later steps, so
 // for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
-import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
 import { selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
@@ -43,6 +43,9 @@ export const NO_BEAT_STATUS = 'Select a hold of the talk to insert at.';
 export const NO_ID_STATUS = 'Give the object an id to copy or duplicate it.';
 export const TEXT_DUPLICATE_STATUS = 'Finish editing the text before duplicating the object.';
 export const NO_SCENE_STATUS = 'Show a scene to paste into.';
+export const ONE_OBJECT_CLIP_STATUS = 'Cut and Copy take one object for now.';
+/** A set larger than one batch can write is refused before composing. */
+export const tooManyStatus = (verb: string): string => `Select at most ${MAX_BATCH_OPS} objects to ${verb} them.`;
 
 /** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
 const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
@@ -69,8 +72,11 @@ export const MAX_LISTED_JS_REFS = 3;
 
 const describeRef = (r: ComposeDeleteResult['jsRefs'][number]) => `${r.beat} ${r.file} ${r.method}${r.sel === null ? '' : `(${r.sel})`}`;
 
-/** `#a, #b`: the objects an action named. */
-const describeIds = (ids: readonly string[]): string => ids.map((id) => `#${id}`).join(', ');
+/** `#a, #b`: the objects an action named; past MAX_LISTED_JS_REFS the rest are counted. */
+export function describeIds(ids: readonly string[]): string {
+  const listed = ids.slice(0, MAX_LISTED_JS_REFS).map((id) => `#${id}`).join(', ');
+  return ids.length > MAX_LISTED_JS_REFS ? `${listed}, and ${ids.length - MAX_LISTED_JS_REFS} more` : listed;
+}
 
 /** The status after a delete whose element JS still animates (the motion files are left alone). */
 export function jsRefsStatus(ids: readonly string[], refs: ComposeDeleteResult['jsRefs']): string | null {
@@ -107,6 +113,7 @@ export class BuildController {
     if (!this.ready()) return false;
     if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_EDITING_STATUS);
     if (!ids.length) return this.refuse(NO_SELECTION_STATUS);
+    if (ids.length > MAX_BATCH_OPS) return this.refuse(tooManyStatus('delete'));
     let composed: ComposeDeleteResult;
     try {
       composed = await this.opts.compose({ intent: 'delete', ids: [...ids] });
@@ -126,6 +133,7 @@ export class BuildController {
     if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_DUPLICATE_STATUS);
     const ids = selectedIds(this.opts.store.state.editing);
     if (!ids.length) return this.refuse(NO_OBJECT_STATUS);
+    if (ids.length > MAX_BATCH_OPS) return this.refuse(tooManyStatus('duplicate'));
     if (!ids.every(isElementId)) return this.refuse(NO_ID_STATUS);
     return this.place(`duplicate ${describeIds(ids)}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids }));
   }
@@ -182,10 +190,11 @@ export class BuildController {
     return false;
   }
 
-  /** The selection's element id, or false (with a status) when nothing or only an address is selected. */
+  /** The selection's element id, or false (with a status) when nothing, a set or only an address is selected. */
   private selectedId(): string | false {
     const id = this.opts.store.state.editing.selection?.id;
     if (!id) return this.refuse(NO_OBJECT_STATUS);
+    if (selectedIds(this.opts.store.state.editing).length > 1) return this.refuse(ONE_OBJECT_CLIP_STATUS);
     return isElementId(id) ? id : this.refuse(NO_ID_STATUS);
   }
 

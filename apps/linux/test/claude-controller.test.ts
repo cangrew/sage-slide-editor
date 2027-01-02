@@ -177,12 +177,14 @@ describe('talk_state selected', () => {
     });
   });
 
-  test('a multi-selection lists every id; selected describes the primary', () => {
-    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+  test('a multi-selection lists and describes every member, in the set order', () => {
+    const box: CanvasObject = { id: 'c5-box', tag: 'IMG', left: 5, top: 6, width: 7, height: 8, fontSize: 16, movable: true, editable: false, root: 'c5' };
     const s = withSelection(eye);
-    const r = canvasStateResult({ ...s, editing: { ...s.editing, multi: [item('c5-box'), item('c5-eye')] } }, true, spine);
+    const r = canvasStateResult({ ...s, editing: { ...s.editing, multi: [box, eye] } }, true, spine);
     expect(r.selection).toEqual(['c5-box', 'c5-eye']);
-    expect(r.selected?.map((o) => o.id)).toEqual(['c5-eye']);
+    expect(r.selected?.map((o) => o.id)).toEqual(['c5-box', 'c5-eye']);
+    expect(r.selected?.[0]).toMatchObject({ tag: 'img', scene: 'line', root: 'c5', box: { x: 5, y: 6, w: 7, h: 8 } });
+    expect(r.selected?.[1]).toMatchObject({ text: 'An eye over the replay log', made: 'app' });
   });
 
   test('html is stripped of tags and capped at 200 chars', () => {

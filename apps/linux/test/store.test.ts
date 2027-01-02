@@ -44,7 +44,7 @@ describe('Store', () => {
 
 describe('the editing slice', () => {
   const sel = { id: 'a', tag: 'div', left: 0, top: 0, width: 1, height: 1, fontSize: 16, movable: true, editable: false };
-  const item = (id: string) => ({ id, left: 0, top: 0, width: 1, height: 1, movable: true });
+  const item = (id: string) => ({ ...sel, id });
 
   it('starts with no multi-selection and no selected ids', () => {
     expect(emptyEditing.multi).toEqual([]);
