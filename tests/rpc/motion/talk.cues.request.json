@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 41,
+  "method": "talk.cues",
+  "params": {
+    "ref": "tools.rr"
+  }
+}
