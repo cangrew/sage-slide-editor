@@ -42,6 +42,8 @@
 //   Under opts.build a select message with an id also carries ids: [id].
 //   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
 //                                                               from and to are {x, y} in the CSS px of its left and top
+//   {type: 'rotate', id, rotate}                                (opts.build) a rotate handle drag ended; rotate
+//                                                               in degrees above -180 up to 180, null at 0
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -82,6 +84,9 @@
 // A selected free arrow (svg.x-arrow) moves as a box and
 // shows two round endpoint handles in place of the box handles; dragging one previews the new
 // shaft (Shift: 45 degree steps about the other end; the noSnapKey: no smart guides).
+// A single movable, rotatable selection has a round rotate handle above its top edge (.sc-rot):
+// dragging it turns the object about its centre (Shift: 15 degree steps; else it snaps to 0, 90,
+// 180 and 270 within 4 degrees unless the noSnapKey is held), Escape puts it back.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 (function () {
@@ -94,6 +99,9 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
+  const ROT_STEP = 15; // Shift on the rotate handle: 15 degree steps
+  const ROT_MAGNET = 4; // degrees within which the rotate handle snaps to a right angle
+  const ROT_GAP = 24; // screen px from the top edge to the rotate handle
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -125,6 +133,14 @@
   const snapAngle = (o, p) => {
     const len = Math.hypot(p.x - o.x, p.y - o.y), a = Math.round(Math.atan2(p.y - o.y, p.x - o.x) / ANGLE_STEP) * ANGLE_STEP;
     return { x: o.x + len * Math.cos(a), y: o.y + len * Math.sin(a) };
+  };
+  /** Degrees in the range above -180 up to 180. */
+  const normDeg = (a) => { const v = ((a % 360) + 360) % 360; return v > 180 ? v - 360 : v; };
+  /** A rotate handle angle in whole degrees: Shift to ROT_STEP steps, else a right angle within ROT_MAGNET (when snapping). */
+  const snapRotate = (a, { snap = true, shift = false } = {}) => {
+    if (shift) return normDeg(Math.round(a / ROT_STEP) * ROT_STEP);
+    const right = Math.round(a / 90) * 90;
+    return normDeg(snap && Math.abs(a - right) <= ROT_MAGNET ? right : Math.round(a));
   };
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
@@ -421,6 +437,16 @@
     /** (opts.build) True for a free arrow: its endpoints are edited, not its box. */
     isArrow(el) { return !!(this.opts.build && el instanceof SVGSVGElement && el.classList.contains('x-arrow')); },
     /**
+     * True when the rotate handle may turn the element: never an x-arrow (its endpoints set its
+     * direction), an SVG part (only an outermost positioned svg turns, as a box), inside an entered
+     * drawing or in node mode (C.nodes, read defensively).
+     */
+    rotatable(el) {
+      if (!el || this.scope || this.nodes || this.isArrow(el)) return false;
+      if (!(el instanceof SVGElement)) return true;
+      return el instanceof SVGSVGElement && !el.parentElement?.closest('svg') && getComputedStyle(el).position !== 'static';
+    },
+    /**
      * An arrow's endpoints in stage px, read as core readArrow reads them (a head's tip, else the
      * shaft's end), mapped through the shaft's screen transform (a scaled parent, the viewBox), with
      * `origin`, what maps stage px back to its CSS px: left/top plus the stage delta over `u`.
@@ -640,6 +666,7 @@
           borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
         },
         root: el.closest('.scene')?.id || null, rotate: r2(transformable(el, cs) ? degrees(cs.rotate) : 0),
+        rotatable: this.rotatable(el),
       };
     },
 
@@ -787,7 +814,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg><div class="sc-end" data-end="from"></div><div class="sc-end" data-end="to"></div>` +
+        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg><div class="sc-end" data-end="from"></div><div class="sc-end" data-end="to"></div><div class="sc-rot"></div>` +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
@@ -800,7 +827,9 @@
         .sage-canvas-overlay .sc-m { position:absolute; display:none; box-sizing:border-box; outline:var(--sc-px) solid rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
         .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
-        .sage-canvas-overlay .sc-end { cursor:crosshair; } .sage-canvas-overlay .sc-end::after { border-radius:50%; }
+        .sage-canvas-overlay .sc-end { cursor:crosshair; } .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-rot::after { border-radius:50%; }
+        .sage-canvas-overlay .sc-rot { position:absolute; display:none; width:calc(var(--sc-px) * 16); height:calc(var(--sc-px) * 16); margin:calc(var(--sc-px) * -8) 0 0 calc(var(--sc-px) * -8); pointer-events:auto; cursor:grab; }
+        .sage-canvas-overlay .sc-rot::after { content:''; position:absolute; box-sizing:border-box; inset:calc(var(--sc-px) * 4); background:var(--sc-accent); border:var(--sc-px) solid #fff; box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
         .sage-canvas-overlay .sc-prev { position:absolute; left:0; top:0; display:none; overflow:visible; }
         .sage-canvas-overlay .sc-prev line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 1.5); stroke-dasharray:calc(var(--sc-px) * 6) calc(var(--sc-px) * 4); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
@@ -847,7 +876,7 @@
       this.place(o.querySelector('.sc-hover'), hv);
       const members = this.set.map((m) => this.el(m)).filter((m) => m && this.visible(m)); // a hidden member has no box
       this.placeMembers(members);
-      if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
+      if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.placeRot(null); this.reportRect(null); return; }
       // a set's box and handles go around the union of its members; they resize only if all move
       const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
@@ -855,6 +884,9 @@
       const arrow = show && !members.length && this.isArrow(el);
       const turned = !members.length && this.turned(el); // resizing a turned object is D8.8's
       this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
+      // an outermost svg is not movable (only an x-arrow is) but turns as a box
+      const rot = this.opts.build && !members.length && !this.editing && this.rotatable(el) && (this.movable(el) || el instanceof SVGSVGElement);
+      this.placeRot(rot ? el : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -864,6 +896,14 @@
         Object.assign(h.style, { display: show && !arrow && !turned && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
+    },
+
+    /** Puts the rotate handle ROT_GAP screen px above the top edge of el's frame, turned with it (null hides it). */
+    placeRot(el) {
+      const n = this.overlay.querySelector('.sc-rot');
+      if (!el) { n.style.display = 'none'; return; }
+      const f = this.frameOf(el), t = (f.angle * Math.PI) / 180, dist = f.h / 2 + ROT_GAP / this.geom().k;
+      Object.assign(n.style, { display: 'block', left: `${f.cx + dist * Math.sin(t)}px`, top: `${f.cy - dist * Math.cos(t)}px` });
     },
 
     /** (opts.build) Outlines each member of the set from a pool of .sc-m boxes; the rest hide. */
@@ -978,11 +1018,12 @@
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
       const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h'), end = e.target?.closest?.('.sage-canvas-overlay .sc-end');
+      const rot = e.target?.closest?.('.sage-canvas-overlay .sc-rot');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
       }
-      if (!handle && !end && !this.inStage(e)) return;
+      if (!handle && !end && !rot && !this.inStage(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.flushNudge();
@@ -990,6 +1031,7 @@
       if (handle && this.set.length) return; // the set's union handles resize nothing yet
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
+      if (rot && this.sel) return this.startRotDrag(e, this.el(this.sel));
       const p = this.toStage(e.clientX, e.clientY);
       const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -1069,6 +1111,33 @@
       this.drag = { ...this.drag, end, ends };
     },
 
+    /**
+     * A press on the rotate handle: keeps the frame centre, the offset between the element's turn
+     * on the stage and its own rotate key, and its style attribute for Escape.
+     */
+    startRotDrag(e, el) {
+      const f = this.frameOf(el), own = degrees(getComputedStyle(el).rotate);
+      this.startDrag(e, el, null, { was: true });
+      this.drag = { ...this.drag, canMove: true, rot: { cx: f.cx, cy: f.cy, offset: f.angle - own, own, style: el.getAttribute('style') } };
+    },
+    /** A rotate drag step: the angle from the frame centre to the pointer, snapped, previewed in el.style.rotate. */
+    dragRot(d, mods, e) {
+      const p = this.toStage(e.clientX, e.clientY), r = d.rot;
+      const rotate = snapRotate((Math.atan2(p.x - r.cx, r.cy - p.y) * 180) / Math.PI - r.offset, mods);
+      d.result = { rotate };
+      d.el.style.rotate = `${rotate}deg`;
+      this.hud(`${rotate}°`, e.clientX, e.clientY);
+      this.update();
+    },
+    /** Escape during a rotate drag: the style attribute goes back exactly as it was. */
+    cancelRot() {
+      const d = this.drag;
+      if (d.rot.style == null) d.el.removeAttribute('style'); else d.el.setAttribute('style', d.rot.style);
+      this.drag = null;
+      this.hud(null);
+      this.update();
+    },
+
     onMove(e) {
       if (this.textDrag) {
         e.preventDefault();
@@ -1088,6 +1157,7 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.rot) return this.dragRot(d, mods, e);
       if (d.end) return this.dragEnd(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
@@ -1204,7 +1274,7 @@
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
         if (d.toggle) this.toggle(this.keyOf(d.el));
-        else if (!d.handle && !d.end && d.wasSelected && !d.moved) {
+        else if (!d.handle && !d.end && !d.rot && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
         }
@@ -1212,7 +1282,8 @@
         return;
       }
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
-      if (d.end) this.releaseEnd(d);
+      if (d.rot) { if (r.rotate !== normDeg(d.rot.own)) this.post({ type: 'rotate', id, rotate: r.rotate || null }); }
+      else if (d.end) this.releaseEnd(d);
       else if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
       this.update();
@@ -1333,6 +1404,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
+      if (this.drag?.rot) { if (name === 'Escape') this.cancelRot(); return true; } // keys wait for the rotate drag
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }

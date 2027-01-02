@@ -1245,3 +1245,123 @@ describe('rotated frames (opts.build)', () => {
     await p.close();
   });
 });
+
+describe('rotate handle (opts.build)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** The rotate handle's client centre, or null while it is hidden. */
+  const rot = (p: Page) => p.evaluate(() => {
+    const n = document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-rot');
+    if (!n || n.style.display === 'none') return null;
+    const r = n.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const rotates = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'rotate');
+  /** Presses the handle and moves the pointer to `deg` (clockwise from up) about #b's centre (750, 500). */
+  async function turn(p: Page, deg: number, { key, release = true }: { key?: string; release?: boolean } = {}) {
+    const h = (await rot(p))!, t = (deg * Math.PI) / 180;
+    await p.mouse.move(h.x, h.y);
+    await p.mouse.down();
+    if (key) await p.keyboard.down(key);
+    await p.mouse.move(750 + 200 * Math.sin(t), 500 - 200 * Math.cos(t), { steps: 4 });
+    if (!release) return;
+    await p.mouse.up();
+    if (key) await p.keyboard.up(key);
+  }
+  const openB = async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'b');
+    await msgs(p);
+    return p;
+  };
+
+  it('sits above the top edge; Shift gives 15 degree steps, shown in the HUD', async () => {
+    const p = await openB();
+    const h = (await rot(p))!;
+    expect(h.x).toBeCloseTo(750, 0);
+    expect(h.y).toBeLessThan(400);
+    await turn(p, 37, { key: 'Shift', release: false });
+    expect(await p.evaluate(() => [document.getElementById('b')!.style.rotate, document.querySelector('.sage-canvas-overlay .sc-hud')!.textContent])).toEqual(['30deg', '30°']);
+    await p.mouse.up();
+    await p.keyboard.up('Shift');
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 30 }]);
+    await turn(p, -100, { key: 'Shift' });
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: -105 }]);
+    await p.close();
+  });
+
+  it('snaps to 90 within 4 degrees unless the noSnapKey is held; normalises past 180', async () => {
+    const p = await openB();
+    await turn(p, 93);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 90 }]);
+    await turn(p, 93, { key: 'Meta' });
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 93 }]);
+    await turn(p, 200);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: -160 }]);
+    await p.close();
+  });
+
+  it('Escape during the drag restores the style attribute exactly and posts nothing', async () => {
+    const p = await openB();
+    const before = await p.evaluate(() => document.getElementById('b')!.getAttribute('style'));
+    await turn(p, 50, { release: false });
+    expect(await p.evaluate(() => document.getElementById('b')!.style.rotate)).toBe('50deg');
+    await p.keyboard.press('Escape');
+    expect(await p.evaluate(() => document.getElementById('b')!.getAttribute('style'))).toBe(before);
+    await p.mouse.up();
+    expect(await rotates(p)).toEqual([]);
+    expect(await C(p, 'selection')).toBe('b');
+    await p.close();
+  });
+
+  it('posts rotate null at 0', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.rotate = '30deg'; (window as any).SageCanvas.select('b'); });
+    await msgs(p);
+    const h = (await rot(p))!;
+    expect(h.x).toBeGreaterThan(750); // turned with the frame
+    await turn(p, 2);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: null }]);
+    await p.close();
+  });
+
+  it('has no handle for a set, an unmovable element or without opts.build', async () => {
+    const p = await openB();
+    await C(p, 'selectMany', ['a', 'b']);
+    expect(await rot(p)).toBeNull();
+    await C(p, 'select', 'inner');
+    expect(await rot(p)).toBeNull();
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    await C(q, 'select', 'b');
+    expect(await rot(q)).toBeNull();
+    await q.close();
+  });
+
+  it('is not offered for an x-arrow or with C.nodes set', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<svg class="x-arrow" id="arr" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="#333" stroke-width="2"/></svg>'));
+    await C(p, 'select', 'arr');
+    expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'arr')).rotatable).toBe(false);
+    expect((await C(p, 'info', 'b')).rotatable).toBe(true);
+    await p.evaluate(() => { (window as any).SageCanvas.nodes = ['b']; (window as any).SageCanvas.select('b'); });
+    expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'b')).rotatable).toBe(false);
+    await p.close();
+  });
+
+  it('gives an outermost svg the handle, but not an SVG part or anything inside an entered drawing', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { build: true, diagram: true });
+    await C(p, 'select', 'bare');
+    expect(await rot(p)).not.toBeNull();
+    expect((await C(p, 'info', 'bare')).rotatable).toBe(true);
+    await C(p, 'select', 'dia>svg>g>rect');
+    expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'dia>svg>g>rect')).rotatable).toBe(false);
+    expect(await C(p, 'enterDiagram', 'bare')).toBe(true);
+    expect((await C(p, 'info', 'bare')).rotatable).toBe(false);
+    await C(p, 'select', 'bare>rect');
+    expect(await rot(p)).toBeNull();
+    await p.close();
+  });
+});
