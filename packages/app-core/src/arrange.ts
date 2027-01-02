@@ -40,6 +40,11 @@ function union(items: ArrangeItem[]): CanvasRect {
   const r = Math.max(...items.map((i) => i.rect.x + i.rect.w)), b = Math.max(...items.map((i) => i.rect.y + i.rect.h));
   return { x, y, w: r - x, h: b - y };
 }
+/** The union of the members an arrange command would change, or undefined when none can move (the inspector shows this). */
+export function unionOf(items: ArrangeItem[]): CanvasRect | undefined {
+  const set = movers(items);
+  return set.length === 0 ? undefined : union(set);
+}
 
 /** The member moved by (dx, dy) stage px, or undefined when it would not change. An axis with no delta keeps its value. */
 function shifted(i: ArrangeItem, dx: number, dy: number): CanvasItem | undefined {

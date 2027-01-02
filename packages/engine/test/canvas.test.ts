@@ -1056,7 +1056,7 @@ describe('build info (activeRoot, stack, paint)', () => {
     await p.close();
   });
 
-  it('info reports cls, made, paint and root under opts.build only', async () => {
+  it('info reports cls, made, paint, root and place under opts.build only', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
       Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
@@ -1066,10 +1066,11 @@ describe('build info (activeRoot, stack, paint)', () => {
     expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
     expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
     expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    expect(await C(p, `SageCanvas.info('a').place`)).toEqual({ stage: { x: 100, y: 100, w: 200, h: 100 }, unit: 1, flow: false });
     await p.close();
     const q = await open(path.join(tmp, 'synthetic.html'));
     const plain = await C(q, `SageCanvas.info('a')`) as Msg;
-    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    for (const k of ['cls', 'made', 'paint', 'root', 'place']) expect(plain).not.toHaveProperty(k);
     await q.close();
   });
 
