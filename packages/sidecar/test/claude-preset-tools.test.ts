@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parsePreset, type Preset } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { EditParams, EditResult } from '../src/protocol.ts';
 import type { ToolContext } from '../src/claude/tools.ts';
-import { talkTools } from '../src/claude/tools.ts';
-import { summarize } from '../src/claude/translate.ts';
+import { checkClaudePreset, talkTools } from '../src/claude/tools.ts';
+import { SPINE_TOOLS, spineToolBeat, summarize } from '../src/claude/translate.ts';
 import { PresetLibrary } from '../src/presets/library.ts';
 import { Session } from '../src/session.ts';
 import { tempTalk } from './helpers.ts';
@@ -145,6 +146,22 @@ describe('preset tools on a real Session', () => {
     expect(await list()).toMatch(/presets: is not an object of presets by id/);
   });
 
+  it('talk_preset_save writes through talk.edit as Claude, and the list shows it made by Claude', async () => {
+    fs.copyFileSync(path.join(t.root, 'talk.json.orig'), path.join(t.root, 'talk.json'));
+    const library = new PresetLibrary({ library: tempDir('sage-claude-presets-'), builtins: [] });
+    const all = talkTools({
+      talkRoot: t.root, layout: unused, build: unused, materials: unused, spine: () => session.spine(),
+      edit: (p) => session.edit(p, 'claude'), presets: library,
+      app: { state: unused, goto: unused }, frames: { render: unused, close: async () => {} },
+    });
+    const r = await all.find((x) => x.name === 'talk_preset_save')!.handler({ preset: doc('swing-in', 'Swing in', { made: 'app' }) });
+    expect(r.isError, r.content[0]!.text).toBeFalsy();
+    const saved = JSON.parse(fs.readFileSync(path.join(t.root, 'talk.json'), 'utf8')).presets['swing-in'];
+    expect(saved).toEqual(doc('swing-in', 'Swing in', { made: 'claude' }));
+    const listed = await all.find((x) => x.name === 'talk_preset_list')!.handler({ scope: 'talk' });
+    expect(listed.content[0]!.text).toContain('swing-in\ttalk\tSwing in\tentrance\t0.5 s\tmade by Claude');
+  });
+
   it('still lists built-in presets when talk.json is not a talk (spine rejects)', async () => {
     write(`{ "ok": ${JSON.stringify(doc('ok', 'Ok'))} }`, true);
     await expect(session.spine()).rejects.toThrow(/no chapters array/);
@@ -153,13 +170,105 @@ describe('preset tools on a real Session', () => {
   });
 });
 
+describe('talk_preset_save', () => {
+  const okEdit: EditResult = { inverse: { patches: [] } as never, changed: ['talk.json'], ok: true, diagnostics: [] };
+  const swing = doc('swing-in', 'Gentle swing in', { calls: [{ fn: 'anim', dur: 'dur', kf: [{ opacity: 0, rotate: -8 }, { opacity: 1, rotate: 0 }] }] });
+  const setup = (spine: Record<string, unknown> = {}) => {
+    const edits: EditParams[] = [];
+    const ctx: ToolContext = {
+      talkRoot: '/talk', layout: unused, build: unused, materials: unused,
+      spine: async () => ({ chapters: [], ...spine }),
+      // The bridge binds ctx.edit to session.edit(p, 'claude'): every write through it is Claude's.
+      edit: async (p) => { edits.push(p); return okEdit; },
+      app: { state: unused, goto: unused },
+      frames: { render: unused, close: async () => {} },
+    };
+    const save = talkTools(ctx).find((t) => t.name === 'talk_preset_save')!;
+    const call = async (args: Record<string, unknown>) => {
+      const r = await save.handler(args);
+      return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
+    };
+    return { ctx, edits, call };
+  };
+  const used = { presets: { 'swing-in': swing }, chapters: [{ id: 'intro', beats: [{ id: 'title', builds: [{ sel: '#box', preset: 'swing-in' }] }] }] };
+
+  it('returns the problems of an invalid preset and writes nothing', async () => {
+    const { edits, call } = setup();
+    const r = await call({ preset: { ...swing, category: 'wobble', calls: [] } });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/category/);
+    expect(r.text).toMatch(/calls/);
+    expect(edits).toEqual([]);
+  });
+
+  it('refuses a preset whose dry-run expand fails', async () => {
+    const { edits, call } = setup();
+    const r = await call({ preset: { ...swing, calls: [{ fn: 'anim', dur: 'nope * 2', kf: [{ opacity: 1 }] }] } });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('expand: calls.0.dur: unknown identifier "nope"');
+    expect(edits).toEqual([]);
+  });
+
+  it('writes a setPreset stamped made claude, also when Claude passes made app', async () => {
+    for (const made of [undefined, 'app', 'claude']) {
+      const { edits, call } = setup();
+      const r = await call({ preset: made ? { ...swing, made } : swing });
+      expect(r.isError, r.text).toBe(false);
+      expect(r.text).toMatch(/^Saved the preset "Gentle swing in" \(swing-in\) to this talk/);
+      expect(edits).toEqual([{ op: 'setPreset', args: { id: 'swing-in', preset: { ...swing, made: 'claude' } } }]);
+    }
+  });
+
+  it('refuses any scope but the talk', async () => {
+    const { edits, call } = setup();
+    for (const scope of ['library', 'builtin']) {
+      const r = await call({ preset: swing, scope });
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/only to this talk/);
+    }
+    expect((await call({ preset: swing, scope: 'talk' })).isError).toBe(false);
+    expect(edits).toHaveLength(1);
+  });
+
+  it('replacing a preset that build steps use needs replace: true', async () => {
+    const { edits, call } = setup(used);
+    const r = await call({ preset: swing });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/intro\.title.*replace: true/);
+    expect(edits).toEqual([]);
+    expect((await call({ preset: swing, replace: true })).isError).toBe(false);
+    // An unused talk preset, or a new id, needs no replace.
+    const fresh = setup({ presets: { 'swing-in': swing } });
+    expect((await fresh.call({ preset: swing })).isError).toBe(false);
+    expect(edits).toHaveLength(1);
+  });
+
+  it('checkClaudePreset called directly gives the same result as the tool', async () => {
+    const { ctx, edits, call } = setup(used);
+    const bad = { ...swing, name: '' };
+    const direct = await checkClaudePreset(ctx, bad, false);
+    expect(direct.ok).toBe(false);
+    const viaTool = await call({ preset: bad });
+    for (const p of direct.ok ? [] : direct.problems) expect(viaTool.text).toContain(p);
+    const guarded = await checkClaudePreset(ctx, swing, false);
+    expect(guarded.ok ? [] : guarded.problems.join('\n')).toEqual((await call({ preset: swing })).text.split('\n').slice(1).map((l) => l.slice(2)).join('\n'));
+    const good = await checkClaudePreset(ctx, { ...swing, made: 'app' }, true);
+    await call({ preset: { ...swing, made: 'app' }, replace: true });
+    expect(good).toEqual({ ok: true, preset: expect.objectContaining({ id: 'swing-in', made: 'claude' }), edit: edits[0] });
+  });
+});
+
 describe('preset tool summaries', () => {
   const sum = (name: string, input: Record<string, unknown>) => summarize(`mcp__talk__${name}`, input, '/talk').summary;
+  it('counts talk_preset_save as a spine tool', () => expect(SPINE_TOOLS.has('talk_preset_save')).toBe(true));
   it('names the scope of a list and the id and scope of a get', () => {
     expect(sum('talk_preset_list', {})).toBe('all scopes');
     expect(sum('talk_preset_list', { scope: 'talk' })).toBe('talk');
     expect(sum('talk_preset_get', { id: 'swing' })).toBe('swing');
     expect(sum('talk_preset_get', { id: 'swing', scope: 'library' })).toBe('swing (library)');
     expect(sum('talk_preset_get', { id: 'x'.repeat(5000) }).length).toBeLessThanOrEqual(41);
+    expect(sum('talk_preset_save', { preset: { id: 'swing-in', name: 'Swing' } })).toBe('swing-in "Swing"');
+    expect(sum('talk_preset_save', { preset: { id: 'swing-in', name: 'Swing' }, replace: true })).toBe('swing-in "Swing", replace');
+    expect(spineToolBeat('Saved the preset "Swing" (swing-in) to this talk, made by Claude.')).toBeUndefined();
   });
 });

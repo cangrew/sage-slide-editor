@@ -7,6 +7,7 @@
 // The definitions are plain objects so the replay tests call the same handlers the SDK would.
 import path from 'node:path';
 import { z } from 'zod';
+import { expandPreset, isPresetStep, parsePreset, type Preset } from '@sage/core';
 import type {
   AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
 } from '../protocol.ts';
@@ -22,7 +23,7 @@ export interface ToolContext {
   build(): Promise<BuildResult>;
   materials(): Materials;
   /** talk.json's chapters (ids and beat ids), for placing a new beat. */
-  spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[]; presets?: unknown }>;
+  spine?(): Promise<{ chapters?: { id: string; beats?: { id: string; builds?: unknown }[] }[]; presets?: unknown }>;
   /** The sidecar's talk.edit, writing as Claude. Absent: the spine tools report an error. */
   edit?(p: EditParams): Promise<EditResult>;
   /** Themes and fonts; absent: the theme tools report an error. */
@@ -326,7 +327,59 @@ function themeTools(ctx: ToolContext): TalkTool[] {
   ];
 }
 
-// --- Presets (talk_preset_list, talk_preset_get) ---------------------------------------------
+// --- Presets (talk_preset_list, talk_preset_get, talk_preset_save) ---------------------------------------------
+
+type SavePresetEdit = Extract<EditParams, { op: 'setPreset' }>;
+export type ClaudePresetCheck = { ok: true; preset: Preset; edit: SavePresetEdit } | { ok: false; problems: string[] };
+type Spine = Awaited<ReturnType<NonNullable<ToolContext['spine']>>>;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The beats ('chapter.beat') whose build steps name preset `id`. */
+function presetUsers(spine: Spine | null, id: string): string[] {
+  return (spine?.chapters ?? []).flatMap((ch) => (ch.beats ?? [])
+    .filter((b) => Array.isArray(b.builds) && b.builds.some((st) => isPresetStep(st) && st.preset === id))
+    .map((b) => `${ch.id}.${b.id}`));
+}
+
+/** Whether saving `id` would change a preset that already exists (this talk's or a built-in). */
+function presetExists(ctx: Pick<ToolContext, 'presets'>, spine: Spine | null, id: string): boolean {
+  const talk = spine?.presets;
+  return (isRecord(talk) && Object.hasOwn(talk, id)) || !!ctx.presets?.get(id, 'builtin', talk);
+}
+
+/**
+ * The checks every preset Claude writes goes through (talk_preset_save, and talk_edit's
+ * setPreset): made is forced to 'claude', the document must parse and expand with its defaults,
+ * and replacing a preset that build steps use needs replace. ok carries the setPreset to send.
+ */
+export async function checkClaudePreset(ctx: Pick<ToolContext, 'spine' | 'presets'>, doc: unknown, replace = false): Promise<ClaudePresetCheck> {
+  if (!isRecord(doc)) return { ok: false, problems: ['preset: must be a sage-preset/1 object'] };
+  const stamped = { ...doc, made: 'claude' };
+  const { preset, problems } = parsePreset(stamped);
+  if (!preset) return { ok: false, problems };
+  const dry = expandPreset(preset);
+  if (!dry.calls || dry.problems.length) return { ok: false, problems: dry.problems.map((p) => `expand: ${p}`) };
+  const spine = (await ctx.spine?.().catch(() => null)) ?? null;
+  const users = presetExists(ctx, spine, preset.id) ? presetUsers(spine, preset.id) : [];
+  if (users.length && !replace) {
+    return { ok: false, problems: [`id: "${preset.id}" is used by the build steps of ${users.join(', ')}; pass replace: true to change how they play, or save it under a new id`] };
+  }
+  return { ok: true, preset, edit: { op: 'setPreset', args: { id: preset.id, preset: stamped } } };
+}
+
+async function savePreset(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolResult> {
+  if (!ctx.edit) return text('Preset edits are not available here.', true);
+  if (args.scope !== undefined && args.scope !== 'talk') {
+    return text(`talk_preset_save writes only to this talk, not to scope "${cell(String(args.scope))}". Only the user saves presets to their library.`, true);
+  }
+  const c = await checkClaudePreset(ctx, args.preset, args.replace === true);
+  if (!c.ok) return text(['The preset was not saved:', ...c.problems.slice(0, 20).map((p) => `- ${cell(p)}`)].join('\n'), true);
+  try {
+    const r = await ctx.edit(c.edit);
+    return text(editReport(`Saved the preset "${cell(c.preset.name)}" (${c.preset.id}) to this talk, made by Claude.`, r));
+  } catch (e) { return text(failure(e), true); }
+}
 
 const SCOPES = ['builtin', 'talk', 'library'] as const satisfies readonly LibraryScope[];
 /** Without a scope, get looks where a talk's own choice wins: the talk, the library, built-in. */
@@ -371,6 +424,16 @@ function presetTools(ctx: ToolContext): TalkTool[] {
         if (!hit) return text(`no ${want ? `${want} ` : ''}preset "${id}". Call talk_preset_list for the list.`, true);
         return text(`${hit.id} (${hit.scope})\n${JSON.stringify(hit.doc, null, 2)}`);
       }),
+    },
+    {
+      name: 'talk_preset_save',
+      description: 'Saves a sage-preset/1 document (see talk_preset_get for the shape) to this talk\'s presets in talk.json, marked as made by Claude; it then shows in the picker under This talk. It writes only to the talk, never to the user\'s library. An invalid preset comes back with its problems. Replacing a preset that build steps already use needs replace: true.',
+      shape: {
+        preset: z.record(z.string(), z.unknown()).describe('The sage-preset/1 document; its id is the key in talk.json presets'),
+        replace: z.boolean().optional().describe('Allow replacing a preset that build steps use (default false)'),
+        scope: z.enum(['talk']).optional().describe('Always talk'),
+      },
+      handler: (args) => savePreset(ctx, args),
     },
   ];
 }
