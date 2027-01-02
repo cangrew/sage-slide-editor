@@ -123,6 +123,10 @@ describe('security: the build surface over RPC', () => {
       ['style', 'background:url(javascript:alert(1))'], ['fill', 'url(https://evil.example/#a)'],
       ['fill', '\\75rl(https://evil.example/#a)'], ['mask', 'image-set("https://evil.example/x.png")']])(
       'refuses %s', async (name, value) => { await refused('talk.edit', { op: 'setAttr', args: { id: 'c1-eye', name, value } }, ErrorCode.EditFailed, 'unsafe-attr'); });
+    it.each([['src', 'https://evil.example/x.png'], ['filter', 'url(https://evil.example/f.svg#f)'], ['marker-end', 'url(https://evil.example/m.svg#m)']])(
+      'accepts a remote load through %s (open gap)', async (name, value) => {
+        expect((await call('talk.edit', { op: 'setAttr', args: { id: 'c1-eye', name, value } })).error).toBeUndefined();
+      });
   });
 
   describe('presets.import', () => {
