@@ -1,6 +1,6 @@
 // The self-test's order (SelfTest.swift runSteps): boot and snapshots; then each feature's
 // afterBoot steps (thumbnails, presenter, onboarding, Claude, materials); the external-edit and
-// edit round trips; then afterEdit steps (publish, themes).
+// edit round trips; then afterEdit steps (publish, motion, themes).
 import type { App } from '../app.ts';
 import { SelfTestRun, type FeatureSteps, type SelfTestStep } from './runner.ts';
 import { bootStep, roundTripStep } from './steps-canvas.ts';
@@ -10,8 +10,9 @@ import { claudeSteps } from './steps-claude.ts';
 import { themesSteps } from './steps-themes.ts';
 import { publishSteps } from './steps-publish.ts';
 import { presentSteps } from './steps-present.ts';
+import { motionSteps } from './steps-motion.ts';
 
-const FEATURES: FeatureSteps[] = [thumbsSteps, presentSteps, publishSteps, claudeSteps, themesSteps];
+const FEATURES: FeatureSteps[] = [thumbsSteps, presentSteps, publishSteps, claudeSteps, motionSteps, themesSteps];
 
 export async function runSelfTest(app: App, out: string): Promise<number> {
   const run = new SelfTestRun(out, app.opts.log);
