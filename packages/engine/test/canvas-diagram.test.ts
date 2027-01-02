@@ -237,3 +237,27 @@ describe('the drawing insert context (C4.4)', () => {
     await p.close();
   });
 });
+
+describe('the drawing insert context, edge cases (C4.4 review)', () => {
+  const info = (p: Page) => p.evaluate(() => (window as any).SageCanvas.diagramInfo());
+
+  it('a singular g falls back to the drawing, and a g under defs never holds an insert', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg > g')!.setAttribute('transform', 'scale(0)'));
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>g>rect', { scope: 'dia>svg' }));
+    expect(await info(p)).toEqual({ scope: 'dia>svg', parent: 'dia>svg', centre: { x: 50, y: 25 }, scale: 0.25 });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('afterbegin', '<defs><g><rect width="5" height="5"/></g></defs>'));
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>defs>g>rect', { scope: 'dia>svg' }));
+    expect((await info(p))?.parent).toBe('dia>svg');
+    await p.close();
+  });
+
+  it('the centre is the part of the drawing on the slide', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    // the drawing overhangs the slide's left edge by half its width: 0..200 stage px show, units 50..100
+    await p.evaluate(() => { document.getElementById('dia')!.style.left = '-200px'; });
+    await p.evaluate(() => (window as any).SageCanvas.enterDiagram('dia>svg'));
+    expect(await info(p)).toEqual({ scope: 'dia>svg', parent: 'dia>svg', centre: { x: 75, y: 25 }, scale: 0.25 });
+    await p.close();
+  });
+});
