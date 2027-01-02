@@ -291,6 +291,30 @@ describe('foldEdits (batch over an overlay host)', () => {
     expect(INERT).not.toMatch(/[<\u2028]/);
   });
 
+  it('moves #c5-eye into the builds and back; its recording is identical and both inverses restore every byte', () => {
+    const eyeCalls = (texts: Record<string, string>) => {
+      const rec = recordTalk(loadTalkFrom(memoryHost(texts)));
+      // Element indices follow first use, so compare element keys.
+      const keyOf = (i: number) => rec.elements[i]!.key;
+      return [...rec.beats.values()].flatMap((b) => b.calls).filter((c) => c.targets.some((i) => keyOf(i) === '#c5-eye'))
+        .map(({ beat, method, kind, start, end, n, targets, keyframes, opacity }) => ({ beat, method, kind, start, end, n, targets: targets.map(keyOf), keyframes, opacity }))
+        .sort((a, b) => a.start - b.start || a.method.localeCompare(b.method));
+    };
+    // The batches app-core's cueToBuildOp and buildToCueOp send (asserted in cues-model.test.ts).
+    const step = { sel: '#c5-eye', effect: 'in', t: 0.4, start: 'beat', dur: 0.8, y: 14 }, ref = 'tools.rr';
+    const toBuild = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Move to Builds', ops: [
+      { op: 'deleteCue', args: { ref, key: EYE } }, { op: 'setBuilds', args: { ref, builds: [step] } }] } });
+    const built = roundTrip(toBuild);
+    expect(built['beats/tools.js']).not.toContain("B.in('#c5-eye'");
+    expect(eyeCalls(built)).toEqual(eyeCalls(before));
+    const toCue = computeEdit(loadTalkFrom(memoryHost(built)), { op: 'batch', args: { title: 'Move to Beat Script', ops: [
+      { op: 'setBuilds', args: { ref, builds: null } }, { op: 'insertCue', args: { ref, cue: { method: 'in', sel: '#c5-eye', t: 0.4, dur: 0.8, opts: { y: 14 } } } }] } });
+    const back = applyToTexts(built, toCue.patches);
+    expect(back['beats/tools.js']).toContain('  B.lib.tools.tool(B, 0, 1.2);\n  B.in("#c5-eye", 0.4, { dur: 0.8, y: 14 });\n');
+    expect(eyeCalls(back)).toEqual(eyeCalls(before));
+    expect(applyToTexts(applyToTexts(back, toCue.inverse), toBuild.inverse)).toEqual(before);
+  });
+
   it('computeEdit runs a batch op as one fold', () => {
     const ops: EditParams[] = [{ op: 'setStyle', args: { id: 'tin', style: { top: 40 } } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }];
     const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Group', ops: ops as LeafEditParams[] } });

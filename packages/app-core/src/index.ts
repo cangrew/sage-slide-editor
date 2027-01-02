@@ -6,6 +6,7 @@ export * from './claude-chat.ts';
 export * from './claude-format.ts';
 export * as ClaudeProtocol from './claude-protocol.ts';
 export * from './css-color.ts';
+export * from './cues-model.ts';
 export * from './display-assignment.ts';
 export * from './edit-protocol.ts';
 export * from './edit-session.ts';
