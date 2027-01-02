@@ -98,6 +98,43 @@ describe('editing fixtures', () => {
     expect(check(paste('x'.repeat(256 * 1024 + 1)))).toEqual(['params.args.html: expected a string of at most 256 KB']);
     expect(check({ ...paste('<b></b>'), args: { ...paste('<b></b>').args, made: 'robot' } })).toEqual(["params.args.made: expected 'app' or 'claude'"]);
   });
+  it('check setCue keys and set values', () => {
+    const check = paramCheckers['talk.edit'];
+    const key = { method: 'in', sel: '#a', nth: 0, text: "B.in('#a', 0)" };
+    const cue = (set: unknown, k: unknown = key) => ({ op: 'setCue', args: { ref: 'a.b', key: k, set } });
+    const SET = 'params.args.set: expected {t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys';
+    expect(check(cue({ t: 1, dur: 0.5, method: 'out', opts: { ease: 'inOut', y: null, fade: false, x: -3 } }))).toEqual([]);
+    expect(check(cue({ opts: { ease: { in: 1 } } }))).toEqual([SET]);
+    expect(check(cue({ opts: { 'not-ident': 1 } }))).toEqual([SET]);
+    expect(check(cue({ opts: { y: [1] } }))).toEqual([SET]);
+    for (const k of ['__proto__', 'constructor', 'prototype']) expect(check(cue({ opts: JSON.parse(`{"${k}":1}`) }))).toEqual([SET]);
+    expect(check(cue({ t: null }))).toEqual([SET]);
+    expect(check(cue({ nope: 1 }))).toEqual([SET]);
+    expect(check(cue({}, { ...key, sel: null }))).toEqual([]);
+    expect(check(cue({}, { ...key, nth: -1 }))).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
+    expect(check(cue({ t: 1 }, { method: 'in', nth: 0, text: 'x' }))).toHaveLength(1);
+  });
+  it('check deleteCue keys', () => {
+    const check = paramCheckers['talk.edit'];
+    const key = { method: 'in', sel: null, nth: 0, text: "B.in(d, 0)" };
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key } })).toEqual([]);
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key: { ...key, nth: 1.5 } } })).toEqual(['params.args.key: expected {method, sel: string or null, nth, text}']);
+    expect(check({ op: 'deleteCue', args: { ref: 'a.b', key, set: {} } })).toHaveLength(1);
+    expect(check({ op: 'batch', args: { title: 'Remove', ops: [{ op: 'deleteCue', args: { ref: 'a.b', key } }] } })).toEqual([]);
+  });
+  it('check insertCue methods and option values', () => {
+    const check = paramCheckers['talk.edit'];
+    const ins = (cue: unknown) => ({ op: 'insertCue', args: { ref: 'a.b', cue } });
+    const CUE = 'params.args.cue: expected {method, sel, t, dur?, opts?}: method a CUE_OPTIONS method, opts values number, string or boolean under identifier keys';
+    const ok = { method: 'in', sel: '#a', t: 1, dur: 0.5, opts: { ease: 'inOut', fade: false } };
+    expect(check(ins(ok))).toEqual([]);
+    expect(check(ins({ method: 'show', sel: null, t: 0 }))).toEqual([]);
+    for (const method of ['nope', 'lib', 'toString', '__proto__', 1]) expect(check(ins({ ...ok, method }))).toEqual([CUE]);
+    for (const opts of [{ ease: { a: 1 } }, { y: [1] }, { y: null }, { 'a-b': 1 }, JSON.parse('{"__proto__":1}')]) expect(check(ins({ ...ok, opts }))).toEqual([CUE]);
+    for (const bad of [{ t: '1' }, { t: Infinity }, { dur: null }, { sel: 3 }, { extra: 1 }]) expect(check(ins({ ...ok, ...bad }))).toEqual([CUE]);
+    expect(check(ins({ method: 'in', t: 1 }))).toEqual([CUE]);
+    expect(check({ op: 'batch', args: { title: 'Add', ops: [ins(ok)] } })).toEqual([]);
+  });
   it('check each batch step and refuse nesting and empty ops', () => {
     const check = paramCheckers['talk.edit'];
     const hold = { op: 'setHold', args: { ref: 'a.b', hold: 1 } };

@@ -187,7 +187,8 @@ interface EditResult {
 |---|---|
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?}, scene?}`: numbers are px (`fontWeight`, `opacity`, `zIndex`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys, `background` and `borderColor` take strings only (`fontWeight` also a number). No value may hold a character reference (`&#59`, `&amp;`) or load a resource or run script (`url(`, `image-set(`, `expression(`, `javascript:`, `@import`); else EditFailed `bad-style` (the resource and script forms are also a params error). `borderStyle` is `solid`, `dashed`, `dotted` or `none`; `opacity` is 0 to 1 and `zIndex` an integer from 0 to 2147483647, each a number, a decimal string or `var(--token)`; else EditFailed `bad-style` (and a params error). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
-| `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
+| `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes). EditFailed `unsafe-attr` for on*, srcdoc, script URLs and unsafe style or paint CSS |
 | `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
 | `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
@@ -202,7 +203,10 @@ interface EditResult {
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
 | `pasteElement` | `{id, root, html, dx, dy, made?}`: one element (`html`, at most 256 KB as UTF-8; larger is InvalidParams) as the last child of the `.scene` element `#root`, in the chapter scene file holding it (a root in the layers file is EditFailed `layers-root`), moved by `dx`, `dy` px. Its id becomes `id`, each descendant id `d` becomes `id-d`; any of these already in a scene of the talk is EditFailed `duplicate-id`. `data-made` on it records `made` (`app`, the default, or `claude`). The html passes the safe-html allowlist (no `iframe`, `srcdoc`, event handlers or `javascript:` URLs), else EditFailed `unsafe-html`. Undo title `Paste` |
-| `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`) |
+| `setCue` | `{ref, key: {method, sel: string \| null, nth, text}, set: {t?, dur?, method?, opts?}}`: rewrites one literal cue in beat `ref` (core setCue); `opts` values are number, string, boolean or `null` (removes the key) under identifier keys; a changed call `text` fails with `cue-stale` |
+| `deleteCue` | `{ref, key: {method, sel: string \| null, nth, text}}`: removes one cue in beat `ref` (core deleteCue): its statement, or an expression body that is exactly the call; a cue in a loop, conditional, helper, absolute or unparsed row fails with `cue-locked`, one inside a larger expression or sharing its line with other code with `cue-not-statement`, a changed call `text` with `cue-stale` |
+| `insertCue` | `{ref, cue: {method, sel: string \| null, t, dur?, opts?}}`: appends `B.<method>(...)` as the last statement of beat `ref`'s registration, creating the registration in spine order when the beat has none (core insertCue); `method` is a CUE_OPTIONS method (else InvalidParams) taking only `sel`, `t`, `dur` and `opts` (else `cue-bad-method`); `opts` values are number, string or boolean under identifier keys, and each is written only as an escaped literal; every method insertCue can write takes a string `sel`, so a `null` sel fails with `cue-unsafe-value`, as does a `type` cue without `dur`; an option the method lacks fails with `cue-bad-key`, a value of the wrong type with `cue-unsafe-value`; `cue-no-slot` when a Talk.beat call the editor cannot read may register the beat, when the new registration would not run, or when the beat ends in a return that shares its line; `cue-not-found` when the registration has no beat function with a B parameter |
+| `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). Kind `arrow` takes `arrow: {from: {x, y}, to: {x, y}, head?, width?}` (as `setArrow`; head default `end`, width default 2) instead of `box`, and writes one `<svg class="x-arrow">`; params with both or neither are InvalidParams. `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`, or an arrow whose endpoints are equal) |
 | `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
@@ -257,7 +261,7 @@ all three count blank by JS `String.prototype.trim`). The params checker reports
 The runtime-text guard records the talk once per batch, and again only after a step changed a
 motion file.
 
-Fixtures: `talk.edit.request.<op>[-variant].json` (one per op; `insertElement-claude` carries `made: 'claude'`), `talk.edit.response[.variant].json`,
+Fixtures: `talk.edit.request.<op>[-variant].json` (one per op; `insertElement-claude` carries `made: 'claude'`, `insertElement-arrow` a two-headed arrow), `talk.edit.response[.variant].json`,
 `talk.revert.{request,response}.json`, `talk.built.notification.edit.json`,
 `error.edit-failed.json`, `error.edit-conflict.json`.
 
@@ -406,7 +410,9 @@ All four methods run in the request queue, one at a time with builds and edits.
   end card in). `warnings` are the core's non-fatal diagnostics, among them
   `publish-private-text` (a private chapter or beat label, or the opening of a speaker note, in
   a file the public build ships) and `publish-private-leak` (the same, found only in the
-  finished page; text the engine itself carries is not counted). A failed cut is PublishFailed
+  finished page; text the engine itself carries is not counted), and `publish-asset-large` /
+  `publish-size-large` (one inlined asset over 5 MB, or inlined assets over 25 MB in total,
+  counted as base64 per reference, each naming the files). A failed cut is PublishFailed
   with `data.diagnostics`.
 - `talk.export` rebuilds first (PublishFailed if the build fails), then renders
   `build/index.html` (backups included) in headless Chromium through `@sage/render`. `holds` are
@@ -513,16 +519,20 @@ interface FontInfo { id: string /* Fontsource id */; family: string; category: s
 
 ## Build
 
-Direct building: reading one element of the open talk and adding image bytes to its
-`assets/` (`talk.compose` joins later). Its own section of `protocol.ts` (`BuildMethods`,
+Direct building: reading one element of the open talk, adding image bytes to its
+`assets/`, and turning an intent into exact EditParams (`talk.compose`). Its own section of `protocol.ts` (`BuildMethods`,
 `buildParamCheckers`, `buildResultCheckers`), not in `METHOD_NAMES`; fixtures in
 `tests/rpc/build/`, checked by `build-protocol.test.ts`. Failures are EditFailed (-32010) with
-`data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`.
+`data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
+`talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
+`bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`.
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
 | `talk.element` | `{id}` (no `#`) | `{scene, root, html, ids: string[], made: 'app'\|'claude'\|null, builds: {beat, index, step}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
@@ -535,6 +545,71 @@ Direct building: reading one element of the open talk and adding image bytes to 
   no path, so the sidecar never reads a path taken from RPC. `name` is used for the slug only
   and may not contain `/` or `\`. The file becomes `assets/<slug>-<sha8>.<ext>` with its
   natural size in CSS pixels; the same bytes again return `existed: true` and write nothing.
+- **talk.compose.** Reads the talk on disk and writes nothing; the host applies `op` with
+  `talk.edit`, one undo step, before it composes again: each `setBuilds` carries the beat's
+  whole `builds` as composed, so a stale op would drop steps added since. An insert gives `batch[insertElement, setBuilds...]`: the element
+  (id `<root>-x-<kind>-<4hex>`, unused in every scene, `made: 'app'`) goes into `root` (default:
+  the only `.scene` root of the beat's chapter scene; a chapter with no scene is refused with
+  `no-scene`), with a `fade` entrance at `beat` and a `fade-out` at the first beat of the next
+  chapter in the same cut. The box is `box`, else an image's `natural` size fitted into 960x540,
+  else the kind's default size; a default box or arrow is centred on `at` (default: the stage
+  centre). Only an arrow takes `from`, `to` (both or neither) and `head`; only an image `src`
+  (required) and `alt`; only a text `text`. The id intent returns a
+  fresh id only. Over RPC `made` can only be `'app'`; Claude's tools call the same compose in
+  process with `'claude'`.
+
+## Presets
+
+A preset (`sage-preset/1`) is a named, parameterised animation the Timing picker offers. The
+schema is `PresetSchema` in `packages/core/src/presets/schema.ts`. Presets come from three
+scopes: `builtin` (shipped in `@sage/core`), `talk` (the open talk's `presets` member of
+talk.json) and `library` (`<id>.sagepreset` files in the personal preset folder, next to the
+theme library; `SAGE_PRESET_LIBRARY` for the sidecar). Its own section of `protocol.ts`
+(`PresetMethods`, `PresetErrorCode`); fixtures in `tests/rpc/presets/` (a subfolder: the Mac app
+has no preset UI), checked by `presets-protocol.test.ts` and app-core's `preset-protocol.ts`.
+Source: `packages/sidecar/src/presets/`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `presets.list` | none | `{presets: PresetSummary[], problems: string[], notes: string[]}` | |
+| `presets.get` | `{id, scope}` | `{id, scope, doc, path?}` | InvalidParams, PresetInvalid |
+| `presets.expand` | `{id, scope}` or `{doc}`, plus `{params?, dur?}` | `{calls: LoweredCall[] \| null, problems: string[]}` | InvalidParams, PresetInvalid |
+| `presets.save` | `{doc, replace: boolean}` | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.import` | `{text}` (at most 64 KB) | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.export` | `{id, scope}` | `{text, filename}` | InvalidParams, PresetInvalid |
+
+```ts
+interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; name: string;
+  category: 'entrance' | 'emphasis' | 'exit' | 'path'; dur: number; description?: string;
+  made?: 'app' | 'claude'; path?: string /* library only: the absolute .sagepreset file */ }
+```
+
+- **No talk needed.** With no talk open (or a legacy deck) the `talk` scope is empty, so
+  `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
+  PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
+  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the talk
+  presets that shadow a built-in and the library files skipped, and why (a symlink, over 64 KB,
+  invalid, a mismatched id). An id over 128 characters is left out the same way, so every listed
+  id passes the `presets.get` params check. A talk.json that
+  cannot be read (mid-save, say) leaves the `talk` scope empty, with a `talk.json: reason`
+  problem, so the built-in and library presets still list.
+- **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,
+  with `params` overrides and `dur`. A bad override falls back to its default with a problem
+  (`params.distance: 5000 is clamped to 2000`); a call that fails to evaluate gives
+  `calls: null` with the reason in `problems`. It skips the request queue (the preview expands on
+  every debounced change), so a talk id may be one edit stale; `presets.list` and `presets.get`
+  are queued with edits.
+- **Writes.** `presets.save`, `presets.import` and `presets.export` are queued and write only
+  `<id>.sagepreset` files in the library folder (created when missing, atomically). `save` with
+  `replace: false` refuses an id already in the library or built in. `import` takes the file's
+  text, never a path: the main process reads the file the user picked. A taken id becomes
+  `id-2`, `id-3` and so on. `export` gives the canonical text and a `filename` for the main
+  process to write where the user chose. An id over 128 characters is refused, and so is an
+  import whose renamed id would be.
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder or a failed file write), or an export would pass 64 KB. `data.problems`: `field: message` |
 
 ## Setup (Phase 6)
 

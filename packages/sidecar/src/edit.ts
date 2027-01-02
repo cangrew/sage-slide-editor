@@ -10,8 +10,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
@@ -139,7 +139,7 @@ function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
   const scene = sceneFor(talk, a.root);
   if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
   // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
-  const ids = pasteIds(a.html, a.id);
+  const ids = pasteIds(a.id, a.html).map(([, n]) => n);
   const taken = takenIds(talk);
   const hit = ids.find((id) => taken.has(id));
   if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
@@ -173,6 +173,10 @@ export function computeEdit(
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
       case 'deleteElement': return deleteElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id);
       case 'reorderElement': return reorderElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.to);
+      case 'setArrow': {
+        const { id, scene, ...props } = p.args;
+        return setArrow(sceneFor(talk, id, scene), id, props);
+      }
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);
@@ -188,6 +192,9 @@ export function computeEdit(
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
       case 'pasteElement': return pasteEdit(talk, p.args);
+      case 'setCue': return setCue(spine(), p.args.ref, p.args.key, p.args.set);
+      case 'deleteCue': return deleteCue(spine(), p.args.ref, p.args.key);
+      case 'insertCue': return insertCue(spine(), p.args.ref, p.args.cue);
       case 'insertElement': return insertEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }

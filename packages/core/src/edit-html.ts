@@ -1,10 +1,10 @@
-// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, deleteElement, reorderElement, insertElement, pasteElement. Elements are found by
+// edit-html.ts: scene edits on source text: setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement, pasteElement. Elements are found by
 // id with parse5 source locations; only the bytes of the target range are rewritten.
 import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
-import { template, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
-import { checkFragment } from './safe-html.ts';
+import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
+import { checkFragment, styleDanger, unsafeCssUrl } from './safe-html.ts';
 
 /** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
 function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
@@ -146,12 +146,22 @@ export function insertChildPatch(scene: SourceFile, parent: SceneElement, html: 
   return patch(st.endOffset, eol + own + indentUnit(own) + html + (closeOnOwnLine ? '' : eol + own));
 }
 
+/** An arrow insert's endpoints (stage px), head (default end) and shaft width (default 2). */
+export interface InsertArrow {
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head?: ArrowHead;
+  width?: number;
+}
+
 export interface InsertElementArgs {
-  kind: PrimitiveKind;
+  kind: PrimitiveKind | 'arrow';
   /** The id of the .scene element the new element goes in. */
   root: string;
   id: string;
-  box: PrimitiveBox;
+  /** Every kind but arrow; an arrow takes `arrow` instead. */
+  box?: PrimitiveBox;
+  arrow?: InsertArrow;
   text?: string;
   src?: string;
   alt?: string;
@@ -172,18 +182,28 @@ function isTalkFileRef(src: string): boolean {
   return !ref.split(/[?#]/)[0]!.split('/').some((seg) => /^(?:\.|%2e){2}$/i.test(seg));
 }
 
+/** The template() markup for an insert: an arrow takes `arrow` and no box, every other kind a box and no arrow. */
+function primitiveHtml({ kind, root: _root, index: _index, box, arrow, ...opts }: InsertElementArgs): string {
+  if (kind === 'arrow') {
+    if (!arrow || box) throw new Error('an arrow takes arrow {from, to} and no box');
+    return template('arrow', { id: opts.id, ...(opts.made ? { made: opts.made } : {}), ...arrow });
+  }
+  if (!box || arrow) throw new Error(`a ${kind} takes a box and no arrow`);
+  return template(kind, { ...opts, box });
+}
+
 /** Insert a primitive (template()) into the .scene element #root of this file. */
 export function insertElement(scene: SourceFile, args: InsertElementArgs): Edit {
-  const { kind, root, index, ...opts } = args;
+  const { kind, root, index } = args;
   const parent = sceneRoot(scene, root, []);
   if (!args.id || /\s/.test(args.id) || isAddress(args.id)) throw new EditError('bad-id', `bad element id "${args.id}"`);
   if (sceneElements(scene.text).some((e) => e.id === args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in ${scene.path}`);
-  if (kind === 'image' && opts.src && !isTalkFileRef(opts.src)) {
-    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${opts.src}"`);
+  if (kind === 'image' && args.src && !isTalkFileRef(args.src)) {
+    throw new EditError('unsafe-attr', `an image src must be a file in the talk, not "${args.src}"`);
   }
   let html: string;
   try {
-    html = template(kind, opts);
+    html = primitiveHtml(args);
   } catch (e) {
     throw new EditError('bad-element', (e as Error).message);
   }
@@ -209,12 +229,61 @@ function insertPoint(text: string, el: SceneElement): number {
   return i;
 }
 
+/** Attributes whose value is a URL a browser may load or navigate to. */
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'data']);
+/** Attributes whose value is CSS that may load a url(...), checked as pasteElement checks them. */
+const CSS_ATTRS = new Set(['style', 'fill', 'stroke', 'mask', 'clip-path']);
+/** SVG animation attributes that can write a URL into another attribute (`<set attributeName="href">`). */
+const ANIM_ATTRS = new Set(['to', 'from']);
+/** URL schemes that run script. */
+const SCRIPT_SCHEME = /^(?:javascript|vbscript):/i;
+/** data: MIME types a frame renders as a document that may run script. */
+const SCRIPT_MIMES = new Set(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml']);
+
+/**
+ * True when `value` is a script URL as a browser reads it: leading whitespace and control
+ * characters dropped, tabs and line breaks removed anywhere, any case, and for data: URLs the
+ * MIME type trimmed of whitespace.
+ */
+function isScriptUrl(value: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  const url = value.replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '');
+  if (SCRIPT_SCHEME.test(url)) return true;
+  if (!/^data:/i.test(url)) return false;
+  const mime = url.slice(5).split(',')[0]!.split(';')[0]!.trim().toLowerCase();
+  return SCRIPT_MIMES.has(mime);
+}
+
+/** The URLs a value of attribute `lower` can carry (`values` is a `;` separated list). */
+function urlsIn(lower: string, value: string): string[] {
+  if (URL_ATTRS.has(lower) || ANIM_ATTRS.has(lower)) return [value];
+  return lower === 'values' ? value.split(';') : [];
+}
+
+/**
+ * Refuse attributes that run script: event handlers (on*), srcdoc, and script URLs in URL
+ * attributes and SVG animation values, and style or paint CSS that pasteElement would refuse.
+ * Removing an attribute (`null`) is always allowed.
+ */
+function checkSafeAttr(name: string, value: string | true | null) {
+  if (value === null) return;
+  const lower = name.toLowerCase();
+  if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
+  if (typeof value !== 'string') return;
+  if (urlsIn(lower, value).some(isScriptUrl)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
+  const css = CSS_ATTRS.has(lower) ? styleDanger(value) ?? unsafeCssUrl(value) : null;
+  if (css !== null) throw new EditError('unsafe-attr', `setAttr does not write ${name} with ${css} (it loads or runs outside the talk)`);
+}
+
 /**
  * Set, add (value string, or `true` for a bare attribute) or remove (`null`) an attribute.
- * An existing value is replaced inside its quotes; quoting style is kept.
+ * An existing value is replaced inside its quotes; quoting style is kept (an unquoted value
+ * that holds `&` is quoted, so a character reference cannot hide a script URL). Throws EditError
+ * 'unsafe-attr' for event handlers, srcdoc and script URLs (checkSafeAttr).
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
+  checkSafeAttr(name, value);
   const el = byId(scene, id), text = scene.text;
   if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
@@ -227,7 +296,7 @@ export function setAttr(scene: SourceFile, id: string, name: string, value: stri
     const vr = attrValueRange(text, loc);
     if (value === true) return edit(scene, [loc.startOffset, loc.endOffset], name);
     if (!vr) return edit(scene, [loc.startOffset, loc.endOffset], `${name}="${escAttr(value, '"')}"`);
-    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
+    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`&]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
     return edit(scene, [vr.start, vr.end], escAttr(value, vr.quote));
   }
   if (value === null) return makeEdit({ [scene.path]: text }, []);
@@ -421,6 +490,70 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
   if (loc) return edit(scene, [loc.startOffset, loc.endOffset], `style="${escAttr(next, '"')}"`);
   const at = insertPoint(text, el);
   return edit(scene, [at, at], ` style="${escAttr(next, '"')}"`);
+}
+
+export interface ArrowProps {
+  from: ArrowPoint;
+  to: ArrowPoint;
+  head?: ArrowHead | undefined;
+  width?: number | undefined;
+}
+
+/** The value range of attribute `name` on `el`; an arrow without it was hand edited. */
+function arrowAttrValue(scene: SourceFile, el: SceneElement, name: string): { start: number; end: number } {
+  const loc = el.loc.attrs?.[name];
+  const vr = loc ? attrValueRange(scene.text, loc) : null;
+  if (!vr) throw new EditError('arrow-edited', `#${el.id} has no ${name} value; it was edited by hand`);
+  return vr;
+}
+
+function newArrowParts(from: ArrowPoint, to: ArrowPoint, opts: { head: ArrowHead; width: number }): ArrowParts {
+  try {
+    return arrowParts(from, to, opts);
+  } catch (e) {
+    throw new EditError('bad-arrow', (e as Error).message);
+  }
+}
+
+/**
+ * Move the endpoints of the x-arrow #id (and change its head or width when given), as one
+ * edit: the box through its inline style, viewBox and data-head, and the generated inside.
+ * Every other attribute is kept. Refuses 'not-arrow' and 'arrow-edited' (hand-edited insides).
+ */
+export function setArrow(scene: SourceFile, id: string, props: ArrowProps): Edit {
+  const el = byId(scene, id), text = scene.text;
+  if (!el.attrs.get('class')?.split(/\s+/).includes('x-arrow')) throw new EditError('not-arrow', `#${id} is not an arrow`);
+  const st = el.loc.startTag, et = el.loc.endTag;
+  const cur = st && et ? readArrow(text.slice(st.startOffset, et.endOffset)) : null;
+  if (!st || !et || !cur) throw new EditError('arrow-edited', `#${id} was edited by hand; edit its markup instead`);
+  const head = props.head ?? cur.head;
+  const parts = newArrowParts(props.from, props.to, { head, width: props.width ?? cur.width });
+  const style = arrowAttrValue(scene, el, 'style');
+  const { x, y, w, h } = parts.box;
+  const ranges: [{ start: number; end: number }, string][] = [
+    [arrowAttrValue(scene, el, 'data-head'), head],
+    [arrowAttrValue(scene, el, 'viewbox'), parts.viewBox],
+    [style, patchStyle(text.slice(style.start, style.end), { left: x, top: y, width: w, height: h })],
+    [{ start: st.endOffset, end: et.startOffset }, parts.inner],
+  ];
+  const patches = ranges.map(([r, newText]) => ({ file: scene.path, range: [r.start, r.end] as [number, number], newText }));
+  checkArrowResult(text.slice(st.startOffset, et.endOffset), st.startOffset, patches, { from: props.from, to: props.to, head, width: props.width ?? cur.width });
+  return makeEdit({ [scene.path]: text }, patches);
+}
+
+/**
+ * Refuse 'arrow-edited' unless the patched element reads back as the arrow asked for. patchStyle
+ * edits raw style text (the last declaration of a name) while readArrow reads the decoded style
+ * (the first), so an entity-written or repeated left/top would otherwise leave a misplaced arrow.
+ */
+function checkArrowResult(slice: string, at: number, patches: readonly Patch[], want: ArrowSpec): void {
+  const local = patches.map((p) => ({ ...p, range: [p.range[0] - at, p.range[1] - at] as [number, number] }));
+  const got = readArrow(applyPatches(slice, local));
+  const r = (p: ArrowPoint) => ({ x: Math.round(p.x * 100) / 100 || 0, y: Math.round(p.y * 100) / 100 || 0 });
+  const same = (a: ArrowPoint, b: ArrowPoint) => a.x === b.x && a.y === b.y;
+  if (!got || !same(got.from, r(want.from)) || !same(got.to, r(want.to)) || got.head !== want.head || got.width !== want.width) {
+    throw new EditError('arrow-edited', 'the arrow\'s style was edited by hand; edit its markup instead');
+  }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -685,22 +818,24 @@ function rawDecls(html: string): Map<string, string> {
   return new Map(parseDecls(css).map((d) => [d.name, css.slice(d.valueStart, d.valueEnd)]));
 }
 
-/** The fragment's elements and the ids a paste as `id` gives them, once it passes the safe-html and one-element checks. */
-function parsePaste(html: string, id: string): { els: SceneElement[]; newIds: string[] } {
-  assertSafe(html);
+/** The checks pasteElement makes on its id and fragment, then the fragment, its elements and its id map. */
+function checkedPaste(id: string, raw: string): { html: string; els: SceneElement[]; map: [string | null, string][] } {
+  if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
+  assertSafe(raw);
+  const html = raw.trim();
   const els = pasteRoot(html);
-  const newIds = [id, ...els.slice(1).flatMap((e) => (e.id ? [`${id}-${e.id}`] : []))];
-  if (new Set(newIds).size < newIds.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
-  return { els, newIds };
+  const map: [string | null, string][] = [[els[0]!.id || null, id], ...els.slice(1).flatMap((e): [string, string][] => (e.id ? [[e.id, `${id}-${e.id}`]] : []))];
+  if (new Set(map.map(([, n]) => n)).size < map.length) throw new EditError('duplicate-id', 'the pasted element repeats an id');
+  return { html, els, map };
 }
 
 /**
- * The ids a paste of `html` as `id` would give: the root's, then each descendant's `${id}-${d}`.
- * Throws unsafe-html (or duplicate-id) exactly as pasteElement does, so a caller checking these ids
- * against other scenes sees the same refusal first and reads the same parse.
+ * The ids pasteElement(…, {id, html}) writes, as [old id, new id] in document order: the root's id
+ * (null when it had none) becomes `id`, and each descendant id d becomes `${id}-${d}`. Throws the
+ * EditError pasteElement throws for the same id and fragment.
  */
-export function pasteIds(html: string, id: string): string[] {
-  return parsePaste(html.trim(), id).newIds;
+export function pasteIds(id: string, html: string): [string | null, string][] {
+  return checkedPaste(id, html).map;
 }
 
 /**
@@ -709,11 +844,9 @@ export function pasteIds(html: string, id: string): string[] {
  */
 export function pasteElement(scene: SourceFile, args: PasteElementArgs): Edit {
   const { id, root, dx, dy, made = 'app' } = args;
-  if (!PASTE_ID.test(id)) throw new EditError('bad-id', `bad id "${id}"`);
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new EditError('bad-style', 'dx and dy must be finite numbers');
-  const html = args.html.trim();
-  const { els, newIds } = parsePaste(html, id);
-  const parent = sceneRoot(scene, root, newIds);
+  const { html, els, map } = checkedPaste(id, args.html);
+  const parent = sceneRoot(scene, root, map.map(([, n]) => n));
   const step = (f: SourceFile, e: Edit): SourceFile => ({ path: f.path, text: applyPatches(f.text, e.patches) });
   const renamed = { path: scene.path, text: renameIds(html, els, id) };
   const frag = step(renamed, setAttr(renamed, id, 'data-made', made));

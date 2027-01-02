@@ -4,7 +4,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { deleteElement, insertChildPatch, insertElement, pasteElement, pasteIds, patchStyle, reorderElement, setAttr, setStyle, setText, type StackTo } from '../src/edit-html.ts';
+import { deleteElement, insertChildPatch, insertElement, pasteElement, pasteIds, patchStyle, reorderElement, setArrow, setAttr, setStyle, setText, type StackTo } from '../src/edit-html.ts';
+import { readArrow, template } from '../src/primitives.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
 import { checkFragment } from '../src/safe-html.ts';
@@ -213,6 +214,102 @@ describe('setAttr', () => {
     expect(() => setAttr(file('<p id="a">x</p>'), 'a', 'x y', 'v')).toThrow(/bad attribute name/);
     expect(() => setAttr(file('<p id="a" hidden title="hidden" hidden>x</p>'), 'a', 'hidden', null)).toThrow(/repeats the hidden/);
     expect(setAttr(file('<p id="a" hidden title="hidden">x</p>'), 'a', 'hidden', null).patches).toHaveLength(1);
+  });
+  it('refuses event handlers and srcdoc in any case', () => {
+    for (const n of ['onclick', 'ONLOAD', 'onMouseOver', 'srcdoc', 'SrcDoc']) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, 'v')).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('refuses script URLs in URL attributes', () => {
+    const urls = [' JaVaScript:alert(1)', '\x01\tjavascript:x', 'java\tscript:x', 'VBScript:x', 'data:text/html,<b>', ' DATA:TEXT/HTML;base64,x'];
+    for (const n of ['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'HREF']) {
+      for (const u of urls) expect(() => setAttr(file('<a id="a">x</a>'), 'a', n, u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('still accepts asset URLs, data-name and harmless values', () => {
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'assets/a.png').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'data-name', 'Title card').patches).toHaveLength(1);
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data:image/png;base64,AA').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'title', 'javascript:is fine as text').patches).toHaveLength(1);
+  });
+  it('quotes an unquoted value that holds a character reference', () => {
+    const scene = file('<a id="a" href=x>x</a>');
+    const out = applyPatches(scene.text, setAttr(scene, 'a', 'href', '&#106;avascript:x').patches);
+    expect(out).toBe('<a id="a" href="&amp;#106;avascript:x">x</a>');
+    expect(sceneElements(out)[0]!.attrs.get('href')).toBe('&#106;avascript:x');
+    expect(applyPatches(scene.text, setAttr(scene, 'a', 'href', 'b.html').patches)).toBe('<a id="a" href=b.html>x</a>');
+  });
+  it('refuses data: URLs whose MIME type renders script, with whitespace around it', () => {
+    for (const u of ['data: text/html,<script>x</script>', 'data:\ttext/html ,x', 'data:image/svg+xml,<svg onload=x>', 'DATA:Application/XHTML+XML;base64,x', 'data:text/xml,x', 'data:application/xml,x']) {
+      expect(() => setAttr(file('<iframe id="a"></iframe>'), 'a', 'src', u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data: image/jpeg;base64,AA').patches).toHaveLength(1);
+  });
+  it('refuses script URLs in SVG animation values', () => {
+    for (const [n, v] of [['to', 'javascript:x'], ['from', ' JavaScript:x'], ['values', 'a.html; javascript:x'], ['VALUES', 'javascript:x']] as const) {
+      expect(() => setAttr(file('<set id="a"/>'), 'a', n, v)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<animate id="a"/>'), 'a', 'values', '0;1;0').patches).toHaveLength(1);
+    expect(setAttr(file('<set id="a"/>'), 'a', 'to', '#b').patches).toHaveLength(1);
+  });
+  it('refuses unsafe style and paint CSS and data script URLs', () => {
+    for (const [n, v] of [['style', 'background:url(https://evil.example/x)'], ['style', 'color:\\72ed'], ['data', 'javascript:x'],
+      ['fill', '\\75rl(https://evil.example/#a)'], ['stroke', 'u\\rl(https://e/#a)'], ['mask', 'image-set("https://e/x.png")'],
+      ['style', 'background:url("assets/a/*"),url(https://evil.example/x),url("*/")']] as const) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, v), `${n}=${v}`).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<rect id="a"/>'), 'a', 'fill', 'url(#g)').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'style', 'background:url(assets/a.png)').patches).toHaveLength(1);
+  });
+  it('removes an existing event handler or srcdoc', () => {
+    expect(setAttr(file('<p id="a" onclick="x">x</p>'), 'a', 'onclick', null).patches).toHaveLength(1);
+    expect(setAttr(file('<iframe id="a" srcdoc="x"></iframe>'), 'a', 'srcdoc', null).patches).toHaveLength(1);
+  });
+});
+
+describe('setArrow', () => {
+  const arrow = template('arrow', { id: 'A', from: { x: 200, y: 300 }, to: { x: 600, y: 300 } })
+    .replace(' style="', ' data-name="Flow" data-locked style="opacity:0.5;')
+    .replace('color:var(--ink)', 'color:#c33');
+  const text = `<div class="scene">\n<p id="o">x</p>${arrow}\n</div>\n`;
+  const read = (t: string) => readArrow(t.slice(t.indexOf('<svg'), t.indexOf('</svg>') + 6));
+  const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+
+  it('moves each endpoint and flips direction, keeping head and width', () => {
+    for (const [from, to] of [[{ x: 250, y: 320 }, { x: 600, y: 300 }], [{ x: 200, y: 300 }, { x: 480, y: 120 }], [{ x: 600, y: 300 }, { x: 200, y: 300 }]]) {
+      const out = applyPatches(text, setArrow(file(text), 'A', { from: from!, to: to! }).patches);
+      expect(read(out)).toEqual({ from, to, head: 'end', width: 2 });
+    }
+  });
+  it('changes head and width only when given', () => {
+    const out = applyPatches(text, setArrow(file(text), 'A', { from: { x: 200, y: 300 }, to: { x: 600, y: 400 }, head: 'both', width: 4 }).patches);
+    expect(read(out)).toMatchObject({ head: 'both', width: 4 });
+    expect(target(out.replace('id="A"', 'id="T"')).attrs.get('data-head')).toBe('both');
+  });
+  it('is one edit whose inverse is exact, and keeps id, data-name, data-locked, colour and opacity', () => {
+    const e = setArrow(file(text), 'A', { from: { x: 100, y: 50 }, to: { x: 700, y: 500 } });
+    const out = applyPatches(text, e.patches);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+    const el = sceneElements(out).find((x) => x.id === 'A')!;
+    expect(el.attrs.get('data-name')).toBe('Flow');
+    expect(el.attrs.has('data-locked')).toBe(true);
+    expect(el.attrs.get('data-made')).toBe('app');
+    expect(el.attrs.get('style')).toMatch(/^opacity:0\.5;position:absolute;left:88px;top:38px;width:624px;height:474px;overflow:visible;color:#c33$/);
+    expect(out.startsWith('<div class="scene">\n<p id="o">x</p>')).toBe(true);
+  });
+  it('refuses a hand-edited arrow and a non-arrow element', () => {
+    const edited = text.replace('stroke-width="2"', 'stroke-width="2" stroke-dasharray="4"');
+    expect(code(() => setArrow(file(edited), 'A', { from: { x: 0, y: 0 }, to: { x: 9, y: 9 } }))).toBe('arrow-edited');
+    expect(code(() => setArrow(file(text), 'o', { from: { x: 0, y: 0 }, to: { x: 9, y: 9 } }))).toBe('not-arrow');
+    expect(code(() => setArrow(file(text), 'A', { from: { x: 5, y: 5 }, to: { x: 5, y: 5 } }))).toBe('bad-arrow');
+  });
+  it('refuses a style whose left or top setArrow could not rewrite where readArrow reads it', () => {
+    const entity = text.replace(';left:188px', ';&#108;eft:188px');
+    const duplicate = text.replace('style="opacity', 'style="left:0px;opacity');
+    for (const t of [entity, duplicate]) {
+      expect(read(t)).not.toBeNull();
+      expect(code(() => setArrow(file(t), 'A', { from: { x: 100, y: 100 }, to: { x: 300, y: 100 } }))).toBe('arrow-edited');
+    }
   });
 });
 
@@ -582,12 +679,12 @@ describe('pasteIds', () => {
   const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
 
   it('lists the root id, then each remapped descendant id', () => {
-    expect(pasteIds('  <div id="card"><p id="t">x</p><b id="">y</b><i>z</i></div>\n', 'pz')).toEqual(['pz', 'pz-t']);
+    expect(pasteIds('pz', '  <div id="card"><p id="t">x</p><b id="">y</b><i>z</i></div>\n')).toEqual([['card', 'pz'], ['t', 'pz-t']]);
   });
 
   it('refuses an unsafe or many-rooted fragment as unsafe-html before naming any id', () => {
-    expect(code(() => pasteIds('<div><iframe id="eye" srcdoc="x"></iframe></div>', 'c1'))).toBe('unsafe-html');
-    expect(code(() => pasteIds('<div></div><span id="eye">x</span>', 'c1'))).toBe('unsafe-html');
-    expect(code(() => pasteIds('<div><b id="x"></b><i id="x"></i></div>', 'n'))).toBe('duplicate-id');
+    expect(code(() => pasteIds('c1', '<div><iframe id="eye" srcdoc="x"></iframe></div>'))).toBe('unsafe-html');
+    expect(code(() => pasteIds('c1', '<div></div><span id="eye">x</span>'))).toBe('unsafe-html');
+    expect(code(() => pasteIds('n', '<div><b id="x"></b><i id="x"></i></div>'))).toBe('duplicate-id');
   });
 });
