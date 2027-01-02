@@ -70,6 +70,24 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const WIRE_SLACK = 6; // stage px: a press this close to a wire in a full-stage layer selects it
+  const WIRE_STEP = 2; // stage px between the points sampled along a wire
+  /** True when a computed SVG paint shows a colour. */
+  const seen = (c) => !!c && c !== 'none' && !/^(transparent|rgba\(.*,\s*0\))$/.test(c);
+  const filled = (cs) => seen(cs.fill) && parseFloat(cs.fillOpacity) > 0;
+  // shapes under these are templates that never render themselves
+  const UNRENDERED = 'defs, clipPath, mask, marker, symbol, pattern';
+  /** True when arc length s of a line falls in a dash, not a gap, of its computed dash pattern. */
+  const inDash = (cs, s) => {
+    if (!cs.strokeDasharray || cs.strokeDasharray === 'none') return true;
+    let a = cs.strokeDasharray.split(/[\s,]+/).map(parseFloat);
+    if (a.length % 2) a = [...a, ...a];
+    const period = a.reduce((t, d) => t + d, 0);
+    if (!(period > 0)) return true;
+    let pos = (((s + (parseFloat(cs.strokeDashoffset) || 0)) % period) + period) % period;
+    for (let i = 0; i < a.length; pos -= a[i++]) if (pos < a[i]) return i % 2 === 0;
+    return true;
+  };
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -299,8 +317,7 @@
           .some((n) => this.visible(n) && this.inks(n));
       }
       const cs = getComputedStyle(el);
-      const seen = (c) => !!c && c !== 'none' && !/^(transparent|rgba\(.*,\s*0\))$/.test(c);
-      if (seen(cs.fill) && parseFloat(cs.fillOpacity) > 0) return true;
+      if (filled(cs)) return true;
       if (!seen(cs.stroke) || !(parseFloat(cs.strokeWidth) > 0) || !(parseFloat(cs.strokeOpacity) > 0)) return false;
       if (!cs.strokeDasharray || cs.strokeDasharray === 'none') return true;
       const dash = parseFloat(cs.strokeDasharray), offset = parseFloat(cs.strokeDashoffset) || 0;
@@ -450,7 +467,54 @@
         if (leaf >= 0) out.length = leaf + 1;
         if (out.length) return out;
       }
-      return [];
+      const wire = scope || !this.opts.diagram ? null : this.wireAt(x, y);
+      return wire ? [wire] : [];
+    },
+
+    /**
+     * True when the element is a full-stage svg layer that takes no pointer events (a scene's
+     * wire layer, the need lines behind cards): its shapes are reached only by geometry.
+     */
+    isLayer(el) {
+      return el instanceof SVGSVGElement && this.stage.contains(el) && !el.closest('#slideno') &&
+        getComputedStyle(el).pointerEvents === 'none' && this.isBackground(el) && this.visible(el);
+    },
+    /**
+     * The topmost drawn wire with an id in a full-stage layer at a stage point, or null: the
+     * point is in its fill, or within max(half its stroke width, WIRE_SLACK) stage px of its line.
+     */
+    wireAt(x, y) {
+      const all = [...this.stage.querySelectorAll('svg')].filter((s) => this.isLayer(s));
+      // an inner layer's wires are already in its outer layer, in paint order
+      const layers = all.filter((s) => !all.some((o) => o !== s && o.contains(s)));
+      const wires = layers.flatMap((s) => [...s.querySelectorAll('[id]')])
+        .filter((el) => el instanceof SVGGeometryElement && !el.closest(UNRENDERED) && this.selectable(el) && this.inks(el));
+      for (let i = wires.length - 1; i >= 0; i--) if (this.wireHit(wires[i], x, y)) return wires[i];
+      return null;
+    },
+    /** True when a stage point lies on the wire's fill or near its drawn stroke, measured in stage px. */
+    wireHit(el, x, y) {
+      const m = el.getScreenCTM(), g = this.geom();
+      if (!m) return false;
+      const cs = getComputedStyle(el);
+      const press = new DOMPoint(g.x + x * g.k, g.y + y * g.k);
+      if (filled(cs) && el.isPointInFill(press.matrixTransform(m.inverse()))) return true;
+      // stage px per user unit: the area scale for the stroke width, the larger axis for sampling
+      const area = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) / g.k;
+      const most = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)) / g.k;
+      const width = (parseFloat(cs.strokeWidth) || 0) * (cs.vectorEffect === 'non-scaling-stroke' ? 1 / g.k : area);
+      const tol = Math.max(width / 2, WIRE_SLACK);
+      const r = this.rectOf(el);
+      if (x < r.x - tol || x > r.x + r.w + tol || y < r.y - tol || y > r.y + r.h + tol) return false;
+      let length = 0;
+      try { length = el.getTotalLength(); } catch (err) { return false; }
+      const steps = Math.max(1, Math.ceil((length * most) / WIRE_STEP));
+      for (let i = 0; i <= steps; i++) {
+        const s = (length * i) / steps;
+        const q = el.getPointAtLength(s).matrixTransform(m);
+        if (Math.hypot((q.x - g.x) / g.k - x, (q.y - g.y) / g.k - y) <= tol && inDash(cs, s)) return true;
+      }
+      return false;
     },
 
     /**
