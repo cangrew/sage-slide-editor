@@ -160,6 +160,15 @@ describe('preset tools on a real Session', () => {
     expect(saved).toEqual(doc('swing-in', 'Swing in', { made: 'claude' }));
     const listed = await all.find((x) => x.name === 'talk_preset_list')!.handler({ scope: 'talk' });
     expect(listed.content[0]!.text).toContain('swing-in\ttalk\tSwing in\tentrance\t0.5 s\tmade by Claude');
+    // session.spine() keeps builds[].preset, so the guard sees a beat that uses the saved preset.
+    const talk = JSON.parse(fs.readFileSync(path.join(t.root, 'talk.json'), 'utf8'));
+    talk.chapters[0].beats[0] = { ...talk.chapters[0].beats[0], builds: [{ sel: '#box', preset: 'swing-in' }] };
+    fs.writeFileSync(path.join(t.root, 'talk.json'), JSON.stringify(talk, null, 2));
+    const save = all.find((x) => x.name === 'talk_preset_save')!;
+    const again = await save.handler({ preset: doc('swing-in', 'Swing in 2') });
+    expect(again.isError).toBe(true);
+    expect(again.content[0]!.text).toMatch(/replace: true/);
+    expect((await save.handler({ preset: doc('swing-in', 'Swing in 2'), replace: true })).isError).toBeFalsy();
   });
 
   it('still lists built-in presets when talk.json is not a talk (spine rejects)', async () => {
@@ -241,6 +250,25 @@ describe('talk_preset_save', () => {
     const fresh = setup({ presets: { 'swing-in': swing } });
     expect((await fresh.call({ preset: swing })).isError).toBe(false);
     expect(edits).toHaveLength(1);
+  });
+
+  it('fails closed when the build steps cannot be read', async () => {
+    const throwing = { spine: async () => { throw new Error('io'); } };
+    for (const ctx of [throwing, {}, { spine: async () => null as never }]) {
+      const r = await checkClaudePreset(ctx, swing, false);
+      expect(r.ok).toBe(false);
+      expect(r.ok ? '' : r.problems.join('\n')).toMatch(/could not be read.*replace: true/);
+      expect((await checkClaudePreset(ctx, swing, true)).ok).toBe(true);
+    }
+    const io = await checkClaudePreset(throwing, swing, false);
+    expect(io.ok ? [] : io.problems).toEqual([expect.stringContaining(': io;')]);
+  });
+
+  it('does not throw on a malformed chapters or beats shape', async () => {
+    for (const bad of [{ chapters: {} }, { chapters: [null] }, { chapters: [{ id: 'c', beats: {} }] }, { chapters: [{ id: 'c', beats: [null, 3] }] }]) {
+      const ctx = { spine: async () => ({ presets: { 'swing-in': swing }, ...bad }) as never };
+      expect((await checkClaudePreset(ctx, swing, false)).ok).toBe(true);
+    }
   });
 
   it('checkClaudePreset called directly gives the same result as the tool', async () => {

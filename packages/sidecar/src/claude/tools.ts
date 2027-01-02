@@ -336,15 +336,26 @@ type Spine = Awaited<ReturnType<NonNullable<ToolContext['spine']>>>;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The beats ('chapter.beat') whose build steps name preset `id`. */
-function presetUsers(spine: Spine | null, id: string): string[] {
-  return (spine?.chapters ?? []).flatMap((ch) => (ch.beats ?? [])
+function presetUsers(spine: Spine, id: string): string[] {
+  // session.spine() is raw JSON.parse output, so check every level's shape before reading it.
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isRecord) : []);
+  return list(spine.chapters).flatMap((ch) => list(ch.beats)
     .filter((b) => Array.isArray(b.builds) && b.builds.some((st) => isPresetStep(st) && st.preset === id))
-    .map((b) => `${ch.id}.${b.id}`));
+    .map((b) => `${String(ch.id)}.${String(b.id)}`));
+}
+
+/** The spine, or why it could not be read (no spine in this context, or talk.json failed to load). */
+async function readSpine(ctx: Pick<ToolContext, 'spine'>): Promise<Spine | string> {
+  if (!ctx.spine) return 'no talk is open';
+  try {
+    const spine = await ctx.spine();
+    return isRecord(spine) ? spine : 'it is not an object';
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 
 /** Whether saving `id` would change a preset that already exists (this talk's or a built-in). */
-function presetExists(ctx: Pick<ToolContext, 'presets'>, spine: Spine | null, id: string): boolean {
-  const talk = spine?.presets;
+function presetExists(ctx: Pick<ToolContext, 'presets'>, spine: Spine, id: string): boolean {
+  const talk = spine.presets;
   return (isRecord(talk) && Object.hasOwn(talk, id)) || !!ctx.presets?.get(id, 'builtin', talk);
 }
 
@@ -360,9 +371,12 @@ export async function checkClaudePreset(ctx: Pick<ToolContext, 'spine' | 'preset
   if (!preset) return { ok: false, problems };
   const dry = expandPreset(preset);
   if (!dry.calls || dry.problems.length) return { ok: false, problems: dry.problems.map((p) => `expand: ${p}`) };
-  const spine = (await ctx.spine?.().catch(() => null)) ?? null;
-  const users = presetExists(ctx, spine, preset.id) ? presetUsers(spine, preset.id) : [];
-  if (users.length && !replace) {
+  const spine = replace ? null : await readSpine(ctx);
+  if (typeof spine === 'string') {
+    return { ok: false, problems: [`talk.json could not be read to check which build steps use "${preset.id}": ${spine}; pass replace: true to save anyway`] };
+  }
+  const users = spine && presetExists(ctx, spine, preset.id) ? presetUsers(spine, preset.id) : [];
+  if (users.length) {
     return { ok: false, problems: [`id: "${preset.id}" is used by the build steps of ${users.join(', ')}; pass replace: true to change how they play, or save it under a new id`] };
   }
   return { ok: true, preset, edit: { op: 'setPreset', args: { id: preset.id, preset: stamped } } };
