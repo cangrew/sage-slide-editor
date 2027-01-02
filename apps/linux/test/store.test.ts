@@ -42,10 +42,10 @@ describe('Store', () => {
 });
 
 describe('the drawing scope in the editing state', () => {
-  function editing() {
+  function editing(overlay?: unknown) {
     const store = new Store<AppState>(initialState);
     const opts = {
-      store, sidecar: { current: undefined }, canvas: { overlay: undefined, reload: () => {} },
+      store, sidecar: { current: undefined }, canvas: { overlay, reload: () => {} },
       script: () => undefined, nativeUndo: () => {},
     } as unknown as EditingOptions;
     return { store, ctl: new EditingController(opts) };
@@ -80,6 +80,19 @@ describe('the drawing scope in the editing state', () => {
     // Act
     ctl.reset();
     // Assert
+    expect(store.state.editing.scope).toBeNull();
+  });
+
+  it('a host select outside the entered drawing clears the scope', async () => {
+    // Arrange: the canvas leaves the drawing on that select and reports no scope
+    const a = { ...part, id: 'a', tag: 'div' };
+    const { store, ctl } = editing({ pick: async () => ({ object: a, scope: null }) });
+    store.patch('editing', { canEdit: true });
+    ctl.canvasMessage({ kind: 'canvas', type: 'select', ...part, scope: 'dia>svg' });
+    // Act
+    await ctl.selectObject('a');
+    // Assert
+    expect(store.state.editing.selection?.id).toBe('a');
     expect(store.state.editing.scope).toBeNull();
   });
 });

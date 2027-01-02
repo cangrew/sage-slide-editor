@@ -301,7 +301,9 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   async selectObject(id: string | null): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
-    this.patch({ selection: await this.bridge.select(id, true) });
+    // The select is silent, so the scope it leaves (outside the drawing: none) comes back here.
+    const picked = await this.bridge.pick(id, true);
+    this.patch({ selection: picked?.object ?? null, scope: id === null ? this.state.scope : picked?.scope ?? null });
   }
 
   /** Edit > Enter Drawing: the canvas posts the select (with its scope) when it enters. */

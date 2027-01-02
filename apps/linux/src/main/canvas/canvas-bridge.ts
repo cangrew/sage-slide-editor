@@ -4,15 +4,20 @@ import { canvasCommand, canvasCommandValue, parseCanvasMessage, type CanvasForma
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
-const objectFrom = (json: unknown): CanvasObject | null => {
+/** A select's object and the drawing scope it reports (null outside one). */
+export interface CanvasPick { object: CanvasObject | null; scope: string | null }
+
+const pickFrom = (json: unknown): CanvasPick | null => {
   if (typeof json !== 'string') return null;
   try {
     const m = parseCanvasMessage({ kind: 'canvas', ...(JSON.parse(json) as object) });
-    return m?.type === 'select' ? (m.object ?? null) : null;
+    return m?.type === 'select' ? { object: m.object ?? null, scope: m.scope ?? null } : null;
   } catch {
     return null;
   }
 };
+
+const objectFrom = (json: unknown): CanvasObject | null => pickFrom(json)?.object ?? null;
 
 export class CanvasBridge {
   constructor(private readonly film: FilmHost) {}
@@ -33,8 +38,13 @@ export class CanvasBridge {
   }
 
   async select(id: string | null, silent = false): Promise<CanvasObject | null> {
+    return (await this.pick(id, silent))?.object ?? null;
+  }
+
+  /** Like select, with the scope the canvas is left in (a selection outside a drawing leaves it). */
+  async pick(id: string | null, silent = false): Promise<CanvasPick | null> {
     const body = 'if (!window.SageCanvas) return null; const m = SageCanvas.select(id, { silent }); return m && m.id ? JSON.stringify(m) : null;';
-    return objectFrom(await this.safe(body, { id, silent }));
+    return pickFrom(await this.safe(body, { id, silent }));
   }
 
   async adopt(key: string, id: string): Promise<void> {
