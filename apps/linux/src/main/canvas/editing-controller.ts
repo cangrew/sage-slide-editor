@@ -31,10 +31,12 @@ export interface EditingOptions {
 
 const COLOR_DEBOUNCE_MS = 250;
 
-/** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 /** A draw the armed tool finished: what to insert, in which scene, in which box. */
 export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
 
+export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
+
+/** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
 
 export class EditingController implements CanvasListener, TalkHooks {
@@ -220,8 +222,14 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.patch({ tool: msg.tool });
         return;
       case 'place':
+        // Only a place with the tool armed here is believed, like delete above.
+        if (s.tool !== msg.tool) return;
         this.patch({ tool: null }); // the overlay disarmed itself
         this.placeListener?.(msg);
+        return;
+      case 'placeRefused':
+        this.patch({ tool: null }); // the overlay disarmed itself
+        this.opts.store.set('status', NO_SCENE_STATUS);
         return;
       case 'rebind':
         this.opts.canvas.reload();

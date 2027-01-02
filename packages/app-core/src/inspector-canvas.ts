@@ -163,7 +163,9 @@ export type CanvasMessage =
   /** A draw with the armed tool ended in the scene `root` (the overlay disarmed itself). */
   | { type: 'place'; tool: CanvasToolKind; root: string; box: CanvasPlaceBox }
   /** The overlay's armed tool changed (null: Escape or text editing disarmed it). */
-  | { type: 'tool'; tool: CanvasToolKind | null };
+  | { type: 'tool'; tool: CanvasToolKind | null }
+  /** A draw with the armed tool ended outside any visible scene (the overlay disarmed itself). */
+  | { type: 'placeRefused' };
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
@@ -276,7 +278,9 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return id !== undefined && rect?.success ? { type: 'rect', id, rect: rect.data } : undefined;
     }
     case 'rebind': return { type: 'rebind' };
-    case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'refused':
+      if (id === undefined) return body.reason === 'no-scene' ? { type: 'placeRefused' } : undefined;
+      return { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     case 'selection': {

@@ -8,6 +8,7 @@ import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
 import { BuildController, IMAGE_TOOL_STATUS, NEW_TEXT, NO_BEAT_STATUS } from '../src/main/build/controller.ts';
 import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
+import { NO_SCENE_STATUS } from '../src/main/canvas/editing-controller.ts';
 import { editingHarness, settle } from './helpers/editing-harness.ts';
 
 const canvas = (m: Record<string, unknown>) => ({ kind: 'canvas', ...m });
@@ -61,6 +62,22 @@ describe('EditingController tool mode', () => {
     expect([afterTool, h.store.state.editing.tool]).toEqual([null, null]);
     expect(placed).toEqual([{ type: 'place', tool: 'box', root: 's1', box: BOX }]);
     expect(h.ops).toEqual([]);
+  });
+
+  it('disarms with a status when the draw ended outside any scene', async () => {
+    const h = toolHarness();
+    await h.ctl.setTool('box');
+    h.ctl.canvasMessage(canvas({ type: 'refused', id: null, reason: 'no-scene' }));
+    expect(h.store.state.editing.tool).toBeNull();
+    expect(h.store.state.status).toBe(NO_SCENE_STATUS);
+  });
+
+  it('ignores a place the host never armed', () => {
+    const h = toolHarness();
+    const placed: unknown[] = [];
+    h.ctl.onPlace((p) => placed.push(p));
+    h.ctl.canvasMessage(canvas({ type: 'place', tool: 'box', root: 's1', box: BOX }));
+    expect(placed).toEqual([]);
   });
 });
 

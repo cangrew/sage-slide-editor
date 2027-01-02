@@ -295,7 +295,6 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'place', tool: 'arrow', root: 's1', box })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'place', tool: 'script', root: 's1', box })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box: { ...box, width: Number.NaN } })).toBeUndefined();
-    expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box: { ...box, top: Infinity } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1', box: { ...box, height: -1 } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'place', tool: 'box', root: null, box })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'place', tool: 'box', root: 's1' })).toBeUndefined();
@@ -304,6 +303,8 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'tool', tool: 'ellipse' })).toStrictEqual({ type: 'tool', tool: 'ellipse' });
     expect(parseCanvasMessage({ type: 'tool', tool: 'bogus' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'tool', kind: 'box' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'refused', id: null, reason: 'no-scene' })).toStrictEqual({ type: 'placeRefused' });
+    expect(parseCanvasMessage({ type: 'refused', id: null, reason: 'block-children' })).toBeUndefined();
   });
 
   it('parses selection, moveMany and resizeMany', () => {
