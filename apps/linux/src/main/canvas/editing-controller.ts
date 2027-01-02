@@ -373,6 +373,12 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (r && generation === this.selectionGeneration) this.patch({ selection: r.object, multi: multiOf(r.items) });
   }
 
+  /** Selects every object the canvas shows; the page posts the selection, which sets the set. */
+  async selectAll(): Promise<void> {
+    if (!this.state.canEdit || !this.bridge) return;
+    await this.bridge.selectAll();
+  }
+
   /** The ids an action on the selection acts on: the set's members, else the one selected object. */
   selectedIds(): string[] { return selectedIds(this.state); }
 

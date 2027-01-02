@@ -15,7 +15,7 @@ export type { MenuHost } from './menu-types.ts';
 const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu];
 const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey];
 
-/** Cut, Copy or Paste: text with the focus keeps the native clipboard, else the object handler. */
+/** Cut, Copy, Paste or Select All: text with the focus keeps the native clipboard, else the object handler. */
 const routed = (host: MenuHost, cmd: EditCommand) => () => {
   const route = {
     canvasText: host.store.state.editing.textEditing !== null,
@@ -64,7 +64,7 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: routed(host, 'paste') },
         // No accelerator: the Delete key must stay with text fields.
         { label: 'Delete\tDel', enabled: hasTalk, click: run(host, { type: 'build.delete' }) },
-        { role: 'selectAll' },
+        { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: routed(host, 'selectAll') },
         ...section(x.edit),
       ],
     },

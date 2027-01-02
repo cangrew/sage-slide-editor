@@ -33,6 +33,8 @@ export const canvasCommands = [
   // Selects a set of objects (the first is the primary); empty selects nothing.
   cmd('canvas.selectMany', { ids: z.array(id).max(MAX_CANVAS_ITEMS) }),
   cmd('edit.apply', { op: editOpSchema }),
+  // Edit > Select All with no text focused: every object the canvas shows.
+  cmd('edit.selectAll'),
   cmd('edit.undo'),
   cmd('edit.redo'),
   // A text field in the window has (or lost) the focus: Ctrl+Z belongs to it.

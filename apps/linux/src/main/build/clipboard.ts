@@ -1,10 +1,11 @@
-// Routes Edit > Cut, Copy and Paste. Text with the focus (a field in the window, or canvas text
+// Routes Edit > Cut, Copy, Paste and Select All. Text with the focus (a field in the window, or canvas text
 // with the caret) keeps the native clipboard; otherwise a registered object handler takes the
 // command, and with none registered it still goes to the focused web contents. Object Copy fills
-// the in-app ObjectClipboard from talk.element; Paste hands its html to talk.compose duplicate.
+// the in-app ObjectClipboard from talk.element; Paste hands its html to talk.compose duplicate;
+// object Select All selects every object the canvas shows.
 import type { ElementBuild } from '@sage/app-core/build-protocol';
 
-export const EDIT_COMMANDS = ['cut', 'copy', 'paste'] as const;
+export const EDIT_COMMANDS = ['cut', 'copy', 'paste', 'selectAll'] as const;
 export type EditCommand = (typeof EDIT_COMMANDS)[number];
 
 /** The native side of the command (a WebContents). */
@@ -41,7 +42,7 @@ export class ObjectClipboard {
   set(clip: ObjectClip): void { this.clip = clip; }
 }
 
-// The App registers one at startup, so the menu reaches the edit.cut, edit.copy and edit.paste commands.
+// The App registers one at startup, so the menu reaches the edit.cut, edit.copy, edit.paste and edit.selectAll commands.
 let objectHandler: ObjectEditHandler | null = null;
 
 /** Registers (or, with null, removes) the handler that object commands go to. */

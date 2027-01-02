@@ -27,7 +27,7 @@ const selectionOf = (page: FakePage): CanvasSelection => ({
 
 /**
  * A CanvasBridge that answers from `page` and logs every call in `calls`. It fakes only the
- * methods these tests reach (no selectAll, key, format, activeRoot or stack yet): add the ones a
+ * methods these tests reach (no key, format, activeRoot or stack yet): add the ones a
  * new test needs here. Tests must not call ctl.opened(), which would replace the fake edit service.
  */
 export function fakeBridge(page: FakePage, calls: BridgeCall[]): CanvasBridge {
@@ -37,6 +37,7 @@ export function fakeBridge(page: FakePage, calls: BridgeCall[]): CanvasBridge {
     disable: () => { calls.push(['disable']); },
     select: async (id: string | null, silent = false) => { calls.push(['select', id, silent]); return find(id); },
     selectMany: async (ids: readonly string[], silent = false) => { calls.push(['selectMany', [...ids], silent]); return selectionOf(page); },
+    selectAll: async () => { calls.push(['selectAll']); return true; },
     selected: async () => { calls.push(['selected']); return selectionOf(page); },
     items: async () => { calls.push(['items']); return page.items; },
     takeText: async () => undefined,
