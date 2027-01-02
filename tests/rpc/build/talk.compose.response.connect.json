@@ -63,7 +63,8 @@
                 {
                   "sel": "#c4-x-wire-3a7f, #c4-x-wire-3a7f-head-to",
                   "preset": "fade",
-                  "t": 0
+                  "t": 0,
+                  "dur": 0.6
                 }
               ]
             }
@@ -76,7 +77,8 @@
                 {
                   "sel": "#c4-x-wire-3a7f, #c4-x-wire-3a7f-head-to",
                   "preset": "fade-out",
-                  "t": 0
+                  "t": 0,
+                  "dur": 0.6
                 }
               ]
             }

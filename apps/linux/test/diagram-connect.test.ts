@@ -1,5 +1,5 @@
 // The diagram feature's connect: a connector drawn with the tool is composed at the selected
-// hold's beat, applied as one batch (one undo step), and its path selected inside the wire layer.
+// hold's beat, applied as one batch (one undo step), and its path selected.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,7 +39,7 @@ function setup({ beat = true, editable = true } = {}) {
 }
 
 describe('diagram connect', () => {
-  it('composes the drawn connector at the beat, applies one batch and selects the path in the wire layer', async () => {
+  it('composes the drawn connector at the beat, applies one batch and selects the path', async () => {
     // Arrange
     const { deps, composed, applied, selected } = setup();
     // Act
@@ -50,7 +50,7 @@ describe('diagram connect', () => {
     expect(composed).toEqual([{ intent: 'connect', beat: 'dfb.needs', ...drawn }]);
     expect(applied).toEqual([COMPOSED.op]);
     expect(applied[0]!.op).toBe('batch');
-    expect(selected).toEqual([['c4-x-wire-3a7f', false, undefined, 'c4-x-wires']]);
+    expect(selected).toEqual([['c4-x-wire-3a7f', false]]);
   });
 
   it('refuses without a selected beat or when the canvas cannot be edited, composing nothing', async () => {

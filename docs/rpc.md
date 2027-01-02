@@ -612,7 +612,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
   `beat` and leaving like an insert. `ids` are the path and its heads, never the layer, and the
   result checker holds them to the batch's `insertSvgElement` ids. A connect with no attached end,
   a self loop, bad heads or anchors, or an end on the root, the layer or a wire is `bad-intent`;
-  a missing end is `no-target`. The Linux app applies the batch and selects the path inside the layer. Over RPC `made` can only be `'app'`; Claude's tools
+  a missing end is `no-target`. The Linux app applies the batch and selects the path. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
 
 ## Setup (Phase 6)

@@ -16,18 +16,12 @@ export interface ConnectDeps {
   /** talk.compose connect on the open talk's sidecar (throws when it refuses). */
   compose: (p: Extract<ComposeParams, { intent: 'connect' }>) => Promise<ComposeResult>;
   saveText: () => Promise<void>;
-  /** Selects the new path inside `scope` (the wire layer) once the canvas reloads; returns its cancel. */
-  selectAfterReload: (id: string, text: boolean, ids: undefined, scope: string) => () => void;
+  /** Selects the new path once the canvas reloads; returns its cancel. */
+  selectAfterReload: (id: string, text: boolean) => () => void;
   apply: (op: EditOp) => Promise<EditResult | undefined>;
 }
 
-/** The svg the composed path goes into (the <root>-x-wires layer), read from the batch. */
-function layerOf(r: ComposeResult, id: string): string | undefined {
-  const step = r.op?.args.ops.find((o) => o.op === 'insertSvgElement' && o.args.attrs?.id === id);
-  return step?.op === 'insertSvgElement' ? step.args.parent : undefined;
-}
-
-/** A connector the tool drew: composed at the selected hold's beat, one undo step, its path selected in the layer. */
+/** A connector the tool drew: composed at the selected hold's beat, one undo step, its path selected. */
 export async function connectDrawn(d: ConnectDeps, m: ConnectMessage): Promise<boolean> {
   const refuse = (key: 'status' | 'error', text: string) => { d.store.set(key, text); return false; };
   if (!d.editable()) return refuse('status', NOT_EDITABLE_STATUS);
@@ -35,16 +29,15 @@ export async function connectDrawn(d: ConnectDeps, m: ConnectMessage): Promise<b
   const beat = selectedBeat(d.store.state);
   if (!beat) return refuse('status', NO_BEAT_STATUS);
   const { type: _, ...drawn } = m;
-  let r: ComposeResult, layer: string | undefined;
+  let r: ComposeResult;
   try {
     r = await d.compose({ intent: 'connect', beat, ...drawn });
-    layer = r.ids[0] === undefined ? undefined : layerOf(r, r.ids[0]);
-    if (!r.op || !layer) throw new Error('talk.compose returned no connector');
+    if (!r.op || r.ids[0] === undefined) throw new Error('talk.compose returned no connector');
   } catch (e) {
     return refuse('error', `Could not draw a connector: ${(e as Error).message}`);
   }
   if (!d.editable()) return false; // play or a suspended overlay during the compose keeps the edit out
-  const cancel = d.selectAfterReload(r.ids[0]!, false, undefined, layer);
+  const cancel = d.selectAfterReload(r.ids[0]!, false);
   if (await d.apply(r.op)) return true;
   cancel(); // the reload that drops the failed edit restores the previous selection
   return false;
@@ -61,7 +54,7 @@ export function installDiagram(app: Pick<App, 'commands' | 'editing' | 'store' |
     editable: () => app.editing.editable,
     compose: async (p) => compose(client(), p),
     saveText: () => app.editing.saveCanvasText(),
-    selectAfterReload: (id, text, ids, scope) => app.editing.selectAfterReload(id, text, ids, scope),
+    selectAfterReload: (id, text) => app.editing.selectAfterReload(id, text),
     apply: (op) => app.editing.apply(op),
   };
   app.editing.onConnect((m) => { void connectDrawn(deps, m); });

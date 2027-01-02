@@ -60,7 +60,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   private connectListener: ((connect: ConnectMessage) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean; ids?: readonly string[]; scope?: string } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
 
@@ -160,9 +160,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` (or the set `ids`, `id` first; in the drawing `scope`) when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean, ids?: readonly string[], scope?: string): () => void {
-    const pending = { id, text, ids, scope };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -175,7 +175,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const ids = pending ? [pending.id] : this.restoreIds();
-    const scope = pending?.scope ?? this.state.scope;
+    const scope = this.state.scope;
     this.patch({ scope: null, textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
     const picked = await bridge.enable(src, ids.length === 1 ? ids[0]! : null, scope); // and re-enters the drawing
     const obj = picked?.object ?? null;

@@ -6,7 +6,7 @@ import { loadTalk, readArrow, sceneElements, validateTalk, type LoadedTalk } fro
 import { compose } from '../src/build/compose.ts';
 import { applyEdit, applyInverse } from '../src/edit.ts';
 import { buildParamCheckers, buildResultCheckers, paramCheckers, type EditParams, type LeafEditParams } from '../src/protocol.ts';
-import { tempTalk } from './helpers.ts';
+import { RPC_FIXTURES, tempTalk } from './helpers.ts';
 
 let t: ReturnType<typeof tempTalk>;
 let talk: LoadedTalk;
@@ -193,6 +193,12 @@ describe('compose connect', () => {
     expect(headOf('M 100 100 C 200 0 400 100 400 100', 'to')).toMatchObject({ attrs: { 'data-head': 'to' } });
     expect(headOf('M 0 0 L 100 0 L 100 0', 'to')).toMatchObject({ attrs: { d: 'M100 0 L88 6 L88 -6 Z' } });
     expect(() => headOf('M 5 5 L 5 5', 'to')).toThrow(expect.objectContaining({ code: 'bad-intent' }));
+  });
+
+  it('the wire fixtures are what compose returns for the request', () => {
+    const fixture = (f: string) => JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'build', f), 'utf8'));
+    const request = fixture('talk.compose.request.connect.json'), response = fixture('talk.compose.response.connect.json');
+    expect(compose(talk, request.params, { rand: () => 0x3a7f / 0x10000 })).toEqual(response.result);
   });
 });
 
