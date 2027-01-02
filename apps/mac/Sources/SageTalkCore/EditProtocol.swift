@@ -275,11 +275,13 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// Who made an inserted or pasted element, its `data-made`: the sidecar accepts only these two.
+public enum MadeBy: String, Codable, Sendable { case app, claude }
+
 /// insertElement args: a new x-<kind> element in the .scene #root. `made` (default app) becomes data-made.
 /// Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
 public struct InsertElementArgs: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case text, box, ellipse, image, arrow }
-    public enum MadeBy: String, Codable, Sendable { case app, claude }
     public struct Box: Codable, Equatable, Sendable {
         public var x: Double
         public var y: Double
@@ -335,13 +337,16 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
     case insertElement(InsertElementArgs)
+    /// A copy of one element as the last child of the .scene element #root, moved by dx, dy; its
+    /// id becomes `id` and each descendant id d becomes `id-d`. `made` is "app" (default) or "claude".
+    case pasteElement(id: String, root: String, html: String, dx: Double, dy: Double, made: MadeBy? = nil)
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
 
-    /// The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement) edits: an id or an address.
+    /// The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement) edits: an id or an address; insertElement's and pasteElement's new id.
     public var elementId: String? {
         switch self {
-        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setArrow(let id, _, _, _, _, _), .deleteElement(let id, _), .reorderElement(let id, _, _): id
+        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setArrow(let id, _, _, _, _, _), .deleteElement(let id, _), .reorderElement(let id, _, _), .pasteElement(let id, _, _, _, _, _): id
         case .insertElement(let args): args.id
         default: nil
         }
@@ -366,12 +371,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
         case .insertElement: "insertElement"
+        case .pasteElement: "pasteElement"
         case .batch: "batch"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "batch"]
+                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "pasteElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -385,6 +391,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, factor, props, title, ops
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
+        case dx, dy
     }
 
     public init(from decoder: Decoder) throws {
@@ -417,7 +424,9 @@ public enum EditOp: Codable, Equatable, Sendable {
                 id: try a.decode(String.self, forKey: .id), box: try a.decodeIfPresent(InsertElementArgs.Box.self, forKey: .box),
                 arrow: try a.decodeIfPresent(InsertElementArgs.Arrow.self, forKey: .arrow),
                 text: try a.decodeIfPresent(String.self, forKey: .text), src: try a.decodeIfPresent(String.self, forKey: .src),
-                alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(InsertElementArgs.MadeBy.self, forKey: .made)))
+                alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(MadeBy.self, forKey: .made)))
+        case "pasteElement": self = .pasteElement(id: try a.decode(String.self, forKey: .id), root: try a.decode(String.self, forKey: .root), html: try a.decode(String.self, forKey: .html),
+                                                  dx: try a.decode(Double.self, forKey: .dx), dy: try a.decode(Double.self, forKey: .dy), made: try a.decodeIfPresent(MadeBy.self, forKey: .made))
         case "batch":
             let ops = try a.decode([EditOp].self, forKey: .ops)
             if ops.contains(where: { $0.name == "batch" }) {
@@ -479,6 +488,9 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
             try a.encodeIfPresent(e.text, forKey: .text); try a.encodeIfPresent(e.src, forKey: .src)
             try a.encodeIfPresent(e.alt, forKey: .alt); try a.encodeIfPresent(e.made, forKey: .made)
+        case .pasteElement(let id, let root, let html, let dx, let dy, let made):
+            try a.encode(id, forKey: .id); try a.encode(root, forKey: .root); try a.encode(html, forKey: .html)
+            try a.encode(dx, forKey: .dx); try a.encode(dy, forKey: .dy); try a.encodeIfPresent(made, forKey: .made)
         case .batch(let title, let ops):
             try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
@@ -504,6 +516,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
         case .insertElement: "Insert"
+        case .pasteElement: "Paste"
         case .batch(let title, _): title
         }
     }
