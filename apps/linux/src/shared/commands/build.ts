@@ -19,7 +19,7 @@ const timingSide = z.object({
   dur: z.number().finite().nullable().optional(),
   preset: id.optional(),
   params: z.record(z.string(), z.unknown()).optional(),
-});
+}).refine((s) => s.params === undefined || s.preset !== undefined, { message: 'params need a preset', path: ['params'] });
 export type TimingSide = z.infer<typeof timingSide>;
 
 /** An element id that is a plain CSS identifier, so '#' + id selects that element only. */
