@@ -2,127 +2,13 @@
 // resize keeping the opposite edge, in-place text commit/cancel/refusal, keyboard-only
 // operation, and the exact messages the host receives. A synthetic stage gives exact geometry;
 // the compiled ISSTA fixture checks hit testing against real motion and text.
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { chromium, webkit, type Browser, type Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Page } from 'playwright';
+import { describe, expect, it } from 'vitest';
+import { allMsgs, at, drag, handle, hit, msgs, open, sel, SRC, style, SYNTHETIC, tmp, useCanvasHarness, type Msg } from './canvas-harness.ts';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(HERE, '../../..');
-const SRC = path.join(REPO, 'packages/engine/src');
-const CANVAS_JS = path.join(SRC, 'canvas.js');
-const run = promisify(execFile);
-/**
- * The engine the overlay is tested in: WebKit (the Mac app's WKWebView) by default on macOS,
- * Chromium (the Linux app's Electron) elsewhere. SAGE_CANVAS_BROWSER picks one explicitly.
- */
-const ENGINE = process.env.SAGE_CANVAS_BROWSER ?? (process.platform === 'darwin' ? 'webkit' : 'chromium');
-
-type Msg = Record<string, unknown> & { type: string };
-let browser: Browser;
-let tmp = '';
-
-const SYNTHETIC = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
-<style>body{font-size:16px}</style></head><body>
-<div class="film"><div class="stage">
-  <div class="scene" id="s1">
-    <div id="a" style="position:absolute;left:100px;top:100px;width:200px;height:100px;background:#c33"></div>
-    <div id="b" style="position:absolute;left:600px;top:400px;width:300px;height:200px;background:#33c"></div>
-    <div id="ghost" style="position:absolute;left:100px;top:100px;width:200px;height:100px;opacity:0;background:#3c3"></div>
-    <h1 id="h" style="position:absolute;left:1000px;top:700px;font-size:60px;margin:0">Hello <b>bold</b> world</h1>
-    <p id="p" style="position:absolute;left:1000px;top:500px;font-size:40px;font-weight:400;margin:0">plain words here</p>
-    <div id="blk" style="position:absolute;left:1000px;top:900px"><p style="margin:0">block child</p></div>
-    <div id="card" style="position:absolute;left:1500px;top:450px;width:360px;height:260px;background:#eee;font-size:40px;line-height:50px"><div class="cap">PDF</div><div class="ttl">Card title</div><div class="dsc">Card <b>125</b> text</div></div>
-    <div style="position:absolute;left:1400px;top:300px"><span id="inner">static child</span></div>
-    <div id="wrap" style="position:absolute;left:100px;top:600px;width:300px;height:100px"><span data-a>hidden</span></div>
-  </div>
-  <div id="black" style="position:absolute;inset:0;background:#000;opacity:0"></div>
-</div></div>
-<script>
-  const stage = document.querySelector('.stage');
-  const fit = () => { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = 'translate(-50%,-50%) scale(' + s + ')'; };
-  fit(); addEventListener('resize', fit);
-  window.__clicks = 0; stage.addEventListener('click', () => window.__clicks++);
-</script></body></html>`;
-
-// An undrawn line icon over a box (B.draw hides a line it has not drawn yet behind a dash
-// offset), and a title in the page flow of a centred column.
-const FLOW = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
-<style>body{font-size:16px} #icon path{fill:none;stroke:#09f;stroke-width:4}</style></head><body>
-<div class="film"><div class="stage">
-  <div class="scene" id="s1">
-    <div id="under" style="position:absolute;left:100px;top:100px;width:400px;height:400px;background:#c33"></div>
-    <div id="icon" style="position:absolute;left:100px;top:100px;width:400px;height:400px"><svg viewBox="0 0 100 100" style="width:100%;height:100%">
-      <path id="line" d="M 0 50 L 100 50" style="stroke-dasharray:100 200;stroke-dashoffset:100"/></svg></div>
-    <div id="col" style="position:absolute;left:800px;top:300px;width:800px;display:flex;flex-direction:column;align-items:center">
-      <h1 id="flow" style="margin:0;font-size:60px">In the flow</h1>
-      <p id="flow2" style="margin:20px 0 0;font-size:30px">Below it</p>
-    </div>
-  </div>
-</div></div>
-<script>
-  const stage = document.querySelector('.stage');
-  const fit = () => { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = 'translate(-50%,-50%) scale(' + s + ')'; };
-  fit(); addEventListener('resize', fit);
-</script></body></html>`;
-
-beforeAll(async () => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-canvas-'));
-  fs.writeFileSync(path.join(tmp, 'synthetic.html'), SYNTHETIC);
-  fs.writeFileSync(path.join(tmp, 'flow.html'), FLOW);
-  await run(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'build')]);
-  browser = await (ENGINE === 'chromium' ? chromium : webkit).launch();
-});
-afterAll(async () => {
-  await browser?.close();
-  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
-});
-
-/** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-async function open(file: string, { width = 1920, height = 1080, build = false } = {}): Promise<Page> {
-  const page = await browser.newPage({ viewport: { width, height } });
-  await page.goto('file://' + file);
-  await page.waitForFunction(() => !!document.querySelector('.stage'));
-  if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
-  await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate((build) => {
-    (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...(build ? { build } : {}) });
-  }, build);
-  return page;
-}
-/** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
-const msgs = async (p: Page): Promise<Msg[]> => (await allMsgs(p)).filter((m) => !['rect', 'editing', 'format'].includes(m.type));
-const allMsgs = (p: Page): Promise<Msg[]> => p.evaluate(() => (window as any).__msgs.splice(0));
-/** A select message's fields other than rect and text, which depend on layout and fonts. */
-const sel = (m: Msg | undefined) => { if (!m) return m; const { rect, text, ...rest } = m; return rest; };
-const hit = (p: Page, x: number, y: number) => p.evaluate(([x, y]) => (window as any).SageCanvas.hitTest(x, y), [x, y] as const);
-/** Client point of a stage point. */
-const at = (p: Page, x: number, y: number) => p.evaluate(([x, y]) => {
-  const r = document.querySelector('.stage')!.getBoundingClientRect(), k = r.width / 1920;
-  return { x: r.left + x * k, y: r.top + y * k };
-}, [x, y] as const);
-async function drag(p: Page, from: { x: number; y: number }, dx: number, dy: number, meta = false) {
-  if (meta) await p.keyboard.down('Meta');
-  await p.mouse.move(from.x, from.y);
-  await p.mouse.down();
-  await p.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 3 });
-  await p.mouse.move(from.x + dx, from.y + dy, { steps: 3 });
-  await p.mouse.up();
-  if (meta) await p.keyboard.up('Meta');
-}
-const handle = (p: Page, h: string) => p.evaluate((h) => {
-  const r = document.querySelector(`.sage-canvas-overlay .sc-h[data-h="${h}"]`)!.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-}, h);
-const style = (p: Page, id: string) => p.evaluate((id) => {
-  const s = document.getElementById(id)!.style;
-  return { left: s.left, top: s.top, width: s.width, height: s.height };
-}, id);
+useCanvasHarness();
 
 describe('hit testing', () => {
   it('picks the topmost visible object with an id, skipping invisible ones and backgrounds', async () => {
@@ -1625,6 +1511,164 @@ describe('rotated frames (opts.build)', () => {
       expect(r).toEqual({ transform: '', rotate: 0, d: expect.any(Number) });
       expect(r.d).toBeLessThan(0.5);
     }
+    await p.close();
+  });
+});
+
+describe('rotate handle (opts.build)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** The rotate handle's client centre, or null while it is hidden. */
+  const rot = (p: Page) => p.evaluate(() => {
+    const n = document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-rot');
+    if (!n || n.style.display === 'none') return null;
+    const r = n.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const rotates = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'rotate');
+  /** Presses the handle and moves the pointer to `deg` (clockwise from up) about #b's centre (750, 500). */
+  async function turn(p: Page, deg: number, { key, release = true }: { key?: string; release?: boolean } = {}) {
+    const h = (await rot(p))!, t = (deg * Math.PI) / 180;
+    await p.mouse.move(h.x, h.y);
+    await p.mouse.down();
+    if (key) await p.keyboard.down(key);
+    await p.mouse.move(750 + 200 * Math.sin(t), 500 - 200 * Math.cos(t), { steps: 4 });
+    if (!release) return;
+    await p.mouse.up();
+    if (key) await p.keyboard.up(key);
+  }
+  const openB = async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'b');
+    await msgs(p);
+    return p;
+  };
+
+  it('sits above the top edge; Shift gives 15 degree steps, shown in the HUD', async () => {
+    const p = await openB();
+    const h = (await rot(p))!;
+    expect(h.x).toBeCloseTo(750, 0);
+    expect(h.y).toBeLessThan(400);
+    await turn(p, 37, { key: 'Shift', release: false });
+    expect(await p.evaluate(() => [document.getElementById('b')!.style.rotate, document.querySelector('.sage-canvas-overlay .sc-hud')!.textContent])).toEqual(['30deg', '30°']);
+    await p.mouse.up();
+    await p.keyboard.up('Shift');
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 30 }]);
+    await turn(p, -100, { key: 'Shift' });
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: -105 }]);
+    await p.close();
+  });
+
+  it('snaps to 90 within 4 degrees unless the noSnapKey is held; normalises past 180', async () => {
+    const p = await openB();
+    await turn(p, 93);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 90 }]);
+    await turn(p, 93, { key: 'Meta' });
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 93 }]);
+    await turn(p, 200);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: -160 }]);
+    await p.close();
+  });
+
+  it('Escape during the drag restores the style attribute exactly and posts nothing', async () => {
+    const p = await openB();
+    const before = await p.evaluate(() => document.getElementById('b')!.getAttribute('style'));
+    await turn(p, 50, { release: false });
+    expect(await p.evaluate(() => document.getElementById('b')!.style.rotate)).toBe('50deg');
+    await p.keyboard.press('Escape');
+    expect(await p.evaluate(() => document.getElementById('b')!.getAttribute('style'))).toBe(before);
+    await p.mouse.up();
+    expect(await rotates(p)).toEqual([]);
+    expect(await C(p, 'selection')).toBe('b');
+    await p.close();
+  });
+
+  it('restores the style attribute after a drag back to its start and when the canvas turns off', async () => {
+    const p = await openB();
+    const style = () => p.evaluate(() => document.getElementById('b')!.getAttribute('style'));
+    const before = await style();
+    await turn(p, 45, { release: false });
+    await p.mouse.move(750, 300, { steps: 4 });
+    await p.mouse.up();
+    expect([await rotates(p), await style()]).toEqual([[], before]);
+    await turn(p, 45, { release: false });
+    await C(p, 'disable');
+    expect(await style()).toBe(before);
+    await p.mouse.up();
+    await p.close();
+  });
+
+  it('posts rotate 0 over a stylesheet rotation, so the preview matches the file', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.head.insertAdjacentHTML('beforeend', '<style>#b{rotate:30deg}</style>'); (window as any).SageCanvas.select('b'); });
+    await msgs(p);
+    await turn(p, 2);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: 0 }]);
+    expect(await p.evaluate(() => getComputedStyle(document.getElementById('b')!).rotate)).toBe('0deg');
+    await p.close();
+  });
+
+  it('posts rotate null at 0', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('b')!.style.rotate = '30deg'; (window as any).SageCanvas.select('b'); });
+    await msgs(p);
+    const h = (await rot(p))!;
+    expect(h.x).toBeGreaterThan(750); // turned with the frame
+    await turn(p, 2);
+    expect(await rotates(p)).toEqual([{ type: 'rotate', id: 'b', rotate: null }]);
+    await p.close();
+  });
+
+  it('has no handle for a set, an unmovable element or without opts.build', async () => {
+    const p = await openB();
+    await C(p, 'selectMany', ['a', 'b']);
+    expect(await rot(p)).toBeNull();
+    await C(p, 'select', 'inner');
+    expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'inner')).rotatable).toBe(false);
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<p style="position:absolute;left:0;top:0">aa <span id="sp" style="position:relative">word</span></p>'));
+    await C(p, 'select', 'sp');
+    expect([await rot(p), (await C(p, 'info', 'sp')).rotatable]).toEqual([null, false]);
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    await C(q, 'select', 'b');
+    expect(await rot(q)).toBeNull();
+    await q.close();
+  });
+
+  it('is not offered for an x-arrow or with C.nodes set', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<svg class="x-arrow" id="arr" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="#333" stroke-width="2"/></svg>'));
+    await C(p, 'select', 'arr');
+    expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'arr')).rotatable).toBe(false);
+    expect((await C(p, 'info', 'b')).rotatable).toBe(true);
+    // Node mode is entered after the select, since select() clears C.nodes for another key (C2.12).
+    // No update() here: drawing node handles on a div would need getScreenCTM.
+    const inNodes = await p.evaluate(() => {
+      const S = (window as any).SageCanvas;
+      S.select('b');
+      S.nodes = { key: 'b', attr: 'd', sel: null };
+      return S.rotatable(S.el('b'));
+    });
+    expect(inNodes).toBe(false);
+    expect((await C(p, 'info', 'b')).rotatable).toBe(false);
+    await p.close();
+  });
+
+  it('gives an outermost svg the handle, but not an SVG part or anything inside an entered drawing', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { build: true, diagram: true });
+    await C(p, 'select', 'bare');
+    expect(await rot(p)).not.toBeNull();
+    expect((await C(p, 'info', 'bare')).rotatable).toBe(true);
+    await C(p, 'select', 'dia>svg>g>rect');
+    expect(await rot(p)).toBeNull();
+    expect((await C(p, 'info', 'dia>svg>g>rect')).rotatable).toBe(false);
+    await p.evaluate(() => document.getElementById('bare')!.insertAdjacentHTML('beforeend', '<foreignObject width="50" height="50"><div id="fod" style="position:absolute;width:20px;height:20px"></div></foreignObject>'));
+    expect((await C(p, 'info', 'fod')).rotatable).toBe(false);
+    expect(await C(p, 'enterDiagram', 'bare')).toBe(true);
+    expect((await C(p, 'info', 'bare')).rotatable).toBe(false);
+    await C(p, 'select', 'bare>rect');
+    expect(await rot(p)).toBeNull();
     await p.close();
   });
 });
