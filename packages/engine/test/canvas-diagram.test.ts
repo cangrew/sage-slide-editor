@@ -814,7 +814,8 @@ describe('node mode and vertex drag (C2.12)', () => {
     await msgs(p);
     await p.keyboard.press('Escape');
     expect([await mode(p), await nodes(p), await msgs(p)]).toEqual([null, [], []]);
-    expect(await p.evaluate(() => (window as any).SageCanvas.sel)).toBe('dia>svg>path');
+    // node mode takes Escape ahead of the scope, so the drawing stays entered
+    expect(await p.evaluate(() => [(window as any).SageCanvas.sel, (window as any).SageCanvas.scope])).toEqual(['dia>svg>path', 'dia>svg']);
     await p.keyboard.press('Escape');
     expect(await p.evaluate(() => (window as any).SageCanvas.sel)).not.toBe('dia>svg>path');
     await p.close();
