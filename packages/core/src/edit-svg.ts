@@ -153,7 +153,7 @@ const ancestors = (els: readonly SceneElement[], i: number): number[] =>
   els[i]!.parent < 0 ? [] : [els[i]!.parent, ...ancestors(els, els[i]!.parent)];
 
 /** True when element `i` sits inside an svg (not through foreignObject, title or desc), or is an x-wires layer. */
-function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
+export function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
   const tags = ancestors(els, i).map((p) => els[p]!.tag.toLowerCase());
   const svgAt = tags.indexOf('svg'), htmlAt = tags.findIndex((t) => SVG_HTML_POINTS.has(t));
   if (svgAt >= 0 && (htmlAt < 0 || htmlAt > svgAt)) return true;

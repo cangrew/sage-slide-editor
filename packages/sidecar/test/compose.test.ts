@@ -228,6 +228,48 @@ describe('compose delete', () => {
       const after = applyAndRevert(r);
       expect(after).not.toContain('id="w1"');
     });
+
+    /** Puts markup into dfb.html before #need1 and reloads. */
+    const withMarkup = (markup: string) => {
+      fs.writeFileSync(path.join(t.root, 'scenes/dfb.html'), dfb().replace('<div class="needg" id="need1"', `${markup}\n    <div class="needg" id="need1"`));
+      return loadTalk(t.root);
+    };
+
+    it('refuses a connector with too many heads before addressing any of them', () => {
+      const next = withMarkup(`<svg class="x-wires" id="zw"><path id="w1"/>${'<path data-head-of="w1" d="M0 0"/>'.repeat(3000)}</svg>`);
+      const start = Date.now();
+      expect(() => compose(next, { intent: 'delete', ids: ['w1'] })).toThrow(expect.objectContaining({ code: 'too-many-keys' }));
+      expect(Date.now() - start).toBeLessThan(1500);
+    });
+
+    it('an HTML id inside a deleted SVG part goes with it', () => {
+      const next = withMarkup('<svg id="zs"><g id="zg"><foreignObject><div id="zd">x</div></foreignObject></g></svg>');
+      const r = compose(next, { intent: 'delete', ids: ['zg', 'zd'] });
+      expect(r.op).toEqual({ op: 'deleteSvgParts', args: { keys: ['zg'] } });
+      expect(applyAndRevert(r)).not.toContain('id="zd"');
+    });
+
+    it('leaves an HTML element that names the connector as its head', () => {
+      const next = withMarkup('<svg class="x-wires" id="zw"><path id="w1" d="M 0 0"/></svg><div data-head-of="w1"></div>');
+      const r = compose(next, { intent: 'delete', ids: ['w1'] });
+      expect(r.op).toEqual({ op: 'deleteSvgParts', args: { keys: ['w1'] } });
+      expect(applyAndRevert(r)).toContain('<div data-head-of="w1"></div>');
+    });
+
+    it('reports the JS calls that animate an id-less head', () => {
+      const js = path.join(t.root, 'beats/dfb.js');
+      fs.writeFileSync(js, fs.readFileSync(js, 'utf8').replace("B.in('#c4-h', 1.6, { dur: 1 });", "B.in('#c4-h', 1.6, { dur: 1 });\n  B.in('#dfb-x-wires [data-head-of]', 1.6, { dur: 1 });"));
+      const r = compose(wires(), { intent: 'delete', ids: ['w1'] });
+      expect(r.jsRefs.map((j) => [j.beat, j.method, j.sel])).toEqual([['dfb.needs', 'in', '#dfb-x-wires [data-head-of]']]);
+    });
+
+    it('reports the class-selector steps an SVG address delete leaves', () => {
+      fs.writeFileSync(path.join(t.root, 'scenes/dfb.html'), dfb().replace('<rect x="14" y="6"', '<rect class="rz" x="14" y="6"'));
+      applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'dfb.needs', builds: [{ sel: '#need1 .rz', preset: 'fade', t: 0 }, { sel: '#need1', preset: 'fade', t: 0 }] } });
+      const r = compose(loadTalk(t.root), { intent: 'delete', ids: ['need1>svg>rect.rz'] });
+      expect(r.op).toEqual({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect.rz'] } });
+      expect(r.stepRefs).toEqual([{ beat: 'dfb.needs', index: 0, sel: '#need1 .rz' }]);
+    });
   });
 
   it('refuses a set that mixes an address with other keys', () => {

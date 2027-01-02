@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": 74,
+  "result": {
+    "op": {
+      "op": "deleteSvgParts",
+      "args": {
+        "keys": [
+          "w1",
+          "dfb-x-wires>path:1"
+        ]
+      }
+    },
+    "jsRefs": [],
+    "stepRefs": []
+  }
+}

@@ -2,7 +2,7 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, assignId, defaultArrow, defaultBox, deleteElement, deleteSvgParts, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
+  EditError, MAX_DELETE_KEYS, assignId, defaultArrow, defaultBox, deleteElement, deleteSvgParts, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, isDeletablePart, loadTalk, newElementId, parseAddress,
   recordTalk, removeStepsOps, resolveAddress, sceneElements, stepClass, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
@@ -78,9 +78,9 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
 }
 
 /** The elements inside el (itself included), which a delete takes with it. */
-function subtree(scene: SourceFile, el: SceneElement): SceneElement[] {
+function subtree(scene: SourceFile, el: SceneElement, els = sceneElements(scene.text)): SceneElement[] {
   const { startOffset: s, endOffset: e } = el.loc;
-  return sceneElements(scene.text).filter((x) => x.loc.startOffset >= s && x.loc.endOffset <= e);
+  return els.filter((x) => x.loc.startOffset >= s && x.loc.endOffset <= e);
 }
 const idsOf = (els: readonly SceneElement[]) => els.flatMap((x) => (x.id ? [x.id] : []));
 
@@ -165,50 +165,88 @@ function isSvgKey(talk: LoadedTalk, key: string): boolean {
   }
 }
 
-/** The address of element i: steps down from its nearest ancestor with an id (`dfb-x-wires>path:1`). */
-function addressOf(els: readonly SceneElement[], i: number): string {
-  const el = els[i]!;
-  if (el.id || el.parent < 0) return el.id ?? '';
-  const tag = el.tag.toLowerCase(), cls = stepClass(el.attrs.get('class'));
-  const n = els.filter((x) => x.parent === el.parent && x.tag.toLowerCase() === tag && stepClass(x.attrs.get('class')) === cls).indexOf(el);
-  return `${addressOf(els, el.parent)}>${tag}${cls ? `.${cls}` : ''}${n ? `:${n}` : ''}`;
+/** Each element's index among its parent's children of the same tag and step class, in one pass. */
+function siblingSteps(els: readonly SceneElement[]): number[] {
+  const seen = new Map<string, number>();
+  return els.map((el) => {
+    const k = `${el.parent}|${el.tag.toLowerCase()}|${stepClass(el.attrs.get('class'))}`;
+    const n = seen.get(k) ?? 0;
+    seen.set(k, n + 1);
+    return n;
+  });
 }
 
-/** The key and the head paths that name it (data-head-of, by id or by address), and what they take. */
-function svgPart(scene: SourceFile, key: string): { keys: string[]; recKeys: string[]; gone: string[] } {
+/** The address of element i: steps down from its nearest ancestor with an id (`dfb-x-wires>path:1`). */
+function addressOf(els: readonly SceneElement[], steps: readonly number[], i: number): string {
+  const el = els[i]!;
+  if (el.id || el.parent < 0) return el.id ?? '';
+  const tag = el.tag.toLowerCase(), cls = stepClass(el.attrs.get('class')), n = steps[i]!;
+  return `${addressOf(els, steps, el.parent)}>${tag}${cls ? `.${cls}` : ''}${n ? `:${n}` : ''}`;
+}
+
+const tooMany = (n: number) => new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${n}`);
+
+/** resolveAddress as an index into els (parsed from the same scene text). */
+function addressAt(scene: SourceFile, els: readonly SceneElement[], address: string): { at: number; key: string } {
+  const { el, key } = resolveAddress(scene, address);
+  return { at: els.findIndex((e) => e.loc.startOffset === el.loc.startOffset), key };
+}
+
+interface SvgPart { keys: string[]; recKeys: string[]; gone: string[]; addressed: SceneElement[] }
+
+/** The key and the SVG head paths that name it (data-head-of, by id or by address), and what they take. */
+function svgPart(scene: SourceFile, key: string): SvgPart {
   const els = sceneElements(scene.text);
-  const own = isAddress(key) ? undefined : els.find((e) => e.id === key);
-  const { el, key: recKey } = own ? { el: own, key: undefined } : resolveAddress(scene, key);
-  const heads = own ? els.flatMap((e, i) => (e.attrs.get('data-head-of') === key ? [{ e, key: e.id || addressOf(els, i) }] : [])) : [];
-  const gone = [el, ...heads.map((h) => h.e)].flatMap((x) => idsOf(subtree(scene, x)));
-  return { keys: [key, ...heads.map((h) => h.key)], recKeys: recKey ? [recKey] : [], gone };
+  const own = isAddress(key) ? -1 : els.findIndex((e) => e.id === key);
+  const found = own >= 0 ? { at: own, key: undefined } : addressAt(scene, els, key);
+  const heads = own >= 0 ? els.flatMap((e, i) => (e.attrs.get('data-head-of') === key && isDeletablePart(els, i) ? [i] : [])) : [];
+  if (heads.length + 1 > MAX_DELETE_KEYS) throw tooMany(heads.length + 1); // before any head is addressed
+  const steps = heads.length ? siblingSteps(els) : [];
+  const headKeys = heads.map((i) => els[i]!.id || addressOf(els, steps, i));
+  const byAddress = [...(own >= 0 ? [] : [found.at]), ...heads.filter((i) => !els[i]!.id)];
+  const recKeys = [...(found.key ? [found.key] : []), ...headKeys.filter(isAddress).map((k) => resolveAddress(scene, k).key)];
+  const gone = [found.at, ...heads].flatMap((i) => idsOf(subtree(scene, els[i]!, els)));
+  return { keys: [key, ...headKeys], recKeys, gone, addressed: byAddress.flatMap((i) => subtree(scene, els[i]!, els)) };
+}
+
+/** The class-selector steps the address parts leave (the id steps go in the batch), each once. */
+function svgStepRefs(talk: LoadedTalk, groups: readonly { scene: SourceFile; addressed: SceneElement[] }[], gone: readonly string[]): StepRef[] {
+  const removed = new Set(findSteps(talk.raw, gone).map((f) => `${f.ref}:${f.index}`));
+  const refs = groups.flatMap((g) => (g.addressed.length ? addressStepRefs(talk, g.scene, g.addressed) : []));
+  return refs.filter((r, i) => !removed.has(`${r.beat}:${r.index}`) && refs.findIndex((o) => o.beat === r.beat && o.index === r.index) === i);
 }
 
 /**
  * SVG parts, connectors (with their heads) and HTML elements by id: one deleteSvgParts per scene,
- * written first so its addresses resolve against the text as loaded, then the deleteElement ops and
- * the steps they leave. Only a single deleteSvgParts with no steps is returned without a batch.
+ * written first so its addresses resolve against the text as loaded, then the deleteElement ops
+ * (an HTML id inside a deleted part goes with it) and the steps they leave. Only a single
+ * deleteSvgParts with no steps is returned without a batch.
  */
 function deleteSvg(talk: LoadedTalk, svg: readonly string[], html: readonly string[]): ComposeDeleteResult {
-  const scenes = new Map<string, { scene: SourceFile; keys: string[] }>();
+  const scenes = new Map<string, { scene: SourceFile; keys: string[]; addressed: SceneElement[] }>();
   const recKeys: string[] = [], gone: string[] = [];
   for (const k of svg) {
     const scene = keyScene(talk, k);
     const part = svgPart(scene, k);
-    const group = scenes.get(scene.path) ?? { scene, keys: [] };
-    scenes.set(scene.path, { scene, keys: [...new Set([...group.keys, ...part.keys])] });
+    const group = scenes.get(scene.path) ?? { scene, keys: [], addressed: [] };
+    const keys = [...new Set([...group.keys, ...part.keys])];
+    if (keys.length > MAX_DELETE_KEYS) throw tooMany(keys.length);
+    scenes.set(scene.path, { scene, keys, addressed: [...group.addressed, ...part.addressed] });
     recKeys.push(...part.recKeys);
     gone.push(...part.gone);
   }
   const svgOps = [...scenes.values()].map(({ scene, keys }) => {
-    deleteSvgParts(scene, keys); // refuses here what talk.edit would (too many keys, a scene root)
+    deleteSvgParts(scene, keys); // refuses here what talk.edit would (a scene root)
     return { op: 'deleteSvgParts' as const, args: { keys } };
   });
-  const rest = htmlDeletes(talk, html);
-  const steps = removeStepsOps(talk.raw, [...gone, ...rest.gone]) as LeafEditParams[];
-  const refs = jsRefs(talk, recKeys, new Set([...gone, ...rest.gone]));
+  const rest = htmlDeletes(talk, html.filter((id) => !gone.includes(id)));
+  const all = [...gone, ...rest.gone];
+  const steps = removeStepsOps(talk.raw, all) as LeafEditParams[];
+  const refs = jsRefs(talk, recKeys, new Set(all));
   const ops = [...svgOps, ...rest.ops, ...steps];
-  return { op: ops.length === 1 ? svgOps[0]! : { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: refs };
+  const groups = [...scenes.values()];
+  const stepRefs = groups.some((g) => g.addressed.length) ? { stepRefs: svgStepRefs(talk, groups, all) } : {};
+  return { op: ops.length === 1 ? svgOps[0]! : { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: refs, ...stepRefs };
 }
 
 function remove(talk: LoadedTalk, intent: ComposeDeleteIntent): ComposeDeleteResult {
