@@ -11,7 +11,11 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { parseTheme, type Theme } from '@sage/core';
+import {
+  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
+  checkBuildStep, cssProblem, parsePreset, parseTheme,
+  type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
+} from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -302,6 +306,14 @@ export interface Inverse { patches: WirePatch[]; digests: Record<string, string>
  * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
  * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
  */
+export interface ArrowPoint { x: number; y: number }
+export type ArrowHead = 'end' | 'both' | 'none';
+export const ARROW_HEADS: readonly ArrowHead[] = ['end', 'both', 'none'];
+export const MIN_ARROW_WIDTH = 1;
+export const MAX_ARROW_WIDTH = 24;
+/** An insertElement arrow: endpoints in stage px, head (default end) and width (default 2). */
+export interface InsertArrow { from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number }
+
 export interface StyleArgs {
   left?: number | string | null; top?: number | string | null; width?: number | string | null; height?: number | string | null; fontSize?: number | string | null;
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
@@ -314,22 +326,42 @@ export interface StyleArgs {
  * `id` may be an element address (`g1>div.t`: an element without an id under #g1; see core
  * edit-html.ts): the edit gives it an id first, returned as `assigned`.
  */
-export interface EditOps {
+export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  /** Moves the endpoints of the x-arrow #id (stage px); head and width change only when given. */
+  setArrow: { id: string; from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
   moveBeat: { ref: string; chapter: string; index: number };
   setHold: { ref: string; hold: number | null };
   setNotes: { ref: string; notes: string | null };
+  /** Replaces the beat's builds array (each step `{sel, t?, effect | preset, ...}`); null removes it. */
+  setBuilds: { ref: string; builds: BuildStepArgs[] | null };
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /**
+   * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
+   * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
+   */
+  insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
+}
+/** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
+export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
+export type LeafOpName = keyof LeafEditOps;
+export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
+export const MAX_BATCH_OPS = 200;
+
+/** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
+export interface EditOps extends LeafEditOps {
+  batch: { title: string; ops: LeafEditParams[] };
 }
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const EDIT_OPS: readonly EditOpName[] = [...LEAF_OPS, 'batch'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -366,6 +398,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const optStr = (v: unknown) => v === undefined || isStr(v);
 const nullable = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
 const isBool = (v: unknown) => typeof v === 'boolean';
+const isId = (v: unknown) => isStr(v) && /^[^\s>]+$/.test(v);
+const isOneOf = (values: readonly string[]) => (v: unknown) => isStr(v) && values.includes(v);
 
 function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: boolean, ok: (v: unknown) => boolean, what: string]>): Problems {
   if (!isObj(a)) return [`${at}: expected an object`];
@@ -377,6 +411,13 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
 const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
+const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
+const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
+const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
+const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'], ['head', 'width']).length === 0 &&
+  isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
+const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
+const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
 const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
@@ -384,10 +425,25 @@ const STYLE_PROPS = {
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
 };
 
-const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
+const isFiniteJson = (v: unknown): boolean =>
+  typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every(isFiniteJson)
+    : isObj(v) ? Object.values(v).every(isFiniteJson)
+    : true;
+// t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
+const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
+  && isFiniteJson(v) && checkBuildStep(v).errors.length === 0;
+
+const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  setArrow: {
+    id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
+    head: [false, isHead, 'end, both or none'],
+    width: [false, isArrowWidth, `a number from ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`], scene: [false, isStr, 'a string'],
+  },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],
@@ -397,9 +453,16 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
   moveBeat: { ref: [true, isStr, 'a string'], chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'] },
   setHold: { ref: [true, isStr, 'a string'], hold: [true, nullable((v) => isNum(v) && v >= 0), 'a non-negative number or null'] },
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
+  setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  insertElement: {
+    kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
+    arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
+    box: [false, isBox, '{x, y, w, h} as finite numbers'],
+    text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
 };
 
 export function checkPatch(v: unknown, at: string): Problems {
@@ -444,13 +507,37 @@ export function checkEditResult(r: unknown): Problems {
   ];
 }
 
+/** Checks `{op, args}` at `at`; a batch's steps (`inBatch`) are leaf ops only. */
+function checkEditOp(p: unknown, at: string, inBatch = false): Problems {
+  if (!isObj(p)) return [`${at}: expected an object`];
+  const problems = keys(p, at, ['op', 'args']);
+  if (p.op === 'batch') return [...problems, ...(inBatch ? [`${at}.op: a batch cannot contain a batch`] : checkBatchArgs(p.args, `${at}.args`))];
+  if (!LEAF_OPS.includes(p.op as LeafOpName)) return [...problems, `${at}.op: expected one of ${(inBatch ? LEAF_OPS : EDIT_OPS).join(', ')}`];
+  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName]), ...(p.op === 'insertElement' ? checkInsertGeometry(p.args, `${at}.args`) : [])];
+}
+
+/** insertElement: kind arrow takes `arrow` and no box, every other kind `box` and no arrow. */
+function checkInsertGeometry(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [];
+  return a.kind === 'arrow'
+    ? want('arrow' in a && !('box' in a), `${at}: an arrow takes arrow {from, to} and no box`)
+    : want('box' in a && !('arrow' in a), `${at}: a ${String(a.kind)} takes a box and no arrow`);
+}
+
+function checkBatchArgs(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [`${at}: expected an object`];
+  const ops = a.ops;
+  return [
+    ...keys(a, at, ['title', 'ops']),
+    ...('title' in a ? want(isStr(a.title) && a.title.trim().length > 0, `${at}.title: expected a non-empty string`) : []),
+    ...(!('ops' in a) ? [] : Array.isArray(ops) && ops.length >= 1 && ops.length <= MAX_BATCH_OPS
+      ? ops.flatMap((o, i) => checkEditOp(o, `${at}.ops[${i}]`, true))
+      : [`${at}.ops: expected 1 to ${MAX_BATCH_OPS} ops`]),
+  ];
+}
+
 export const editParamCheckers: { [M in keyof EditMethods]: (p: unknown) => Problems } = {
-  'talk.edit': (p) => {
-    if (!isObj(p)) return ['params: expected an object'];
-    const problems = keys(p, 'params', ['op', 'args']);
-    if (!EDIT_OPS.includes(p.op as EditOpName)) return [...problems, `params.op: expected one of ${EDIT_OPS.join(', ')}`];
-    return [...problems, ...checkArgsShape(p.args, 'params.args', EDIT_ARGS[p.op as EditOpName])];
-  },
+  'talk.edit': (p) => checkEditOp(p, 'params'),
   'talk.revert': (p) => checkInverse(p, 'params'),
 };
 
@@ -1341,4 +1428,329 @@ export const themeResultCheckers: { [M in ThemeMethodName]: (r: unknown) => Prob
     ...strList(f.styles, `${at}.styles`),
     ...fontFiles(f.files, `${at}.files`, 'assets/fonts/'),
   ]))),
+};
+
+// =======================================================================================
+// Build (docs/rpc.md "Build"): reading one element of the open talk, and adding image bytes
+// to its assets/, and talk.compose turning an intent into exact EditParams. Fixtures: tests/rpc/build/, checked
+// by build-protocol.test.ts. These are not in METHOD_NAMES; their failures are EditFailed
+// with a data.code (no-element, unsupported-image, unsafe-svg, unsafe-asset-dir).
+// =======================================================================================
+
+export interface ElementParams {
+  /** An element id in some scene file, without '#'. */
+  id: string;
+}
+/** A talk.json build step whose sel names the element or one of its descendants. */
+export interface ElementBuild {
+  /** `chapter.beat`. */
+  beat: string;
+  /** Index of the step in that beat's builds. */
+  index: number;
+  step: { sel: string; [key: string]: unknown };
+}
+export interface ElementResult {
+  /** Talk-relative scene file holding the element. */
+  scene: string;
+  /** Id of that scene's root element. */
+  root: string;
+  /** The element's outerHTML as written in the scene file. */
+  html: string;
+  /** The element's id and its descendants' ids, in document order. */
+  ids: string[];
+  /** Its data-made value: made in the app, by Claude, or by hand (null). */
+  made: 'app' | 'claude' | null;
+  builds: ElementBuild[];
+}
+
+export interface AssetsAddParams {
+  /** The original file name, used for the slug only; never read as a path. */
+  name: string;
+  /** The file's bytes, base64. The app reads the file the person chose. */
+  data: string;
+}
+export interface AssetsAddResult {
+  /** Talk-relative: assets/<slug>-<sha8>.<ext>. */
+  path: string;
+  /** Natural size in CSS pixels (an SVG may give fractions). */
+  width: number;
+  height: number;
+  /** The same bytes were already there; nothing was written. */
+  existed: boolean;
+}
+
+/** A new element, entering at `beat` and leaving at the first beat of the next chapter in its cut. */
+export interface ComposeInsertIntent {
+  intent: 'insert'; kind: PrimitiveKind | 'arrow';
+  /** `chapter.beat`; root defaults to the only .scene root of that chapter's scene. */
+  beat: string; root?: string; box?: PrimitiveBox;
+  /** Arrow only: both endpoints or neither. `at` centres a default box or arrow; `natural` fits an image. */
+  from?: ArrowPoint; to?: ArrowPoint; head?: ArrowHead; at?: ArrowPoint; natural?: { w: number; h: number };
+  text?: string; src?: string; alt?: string;
+}
+/** A fresh id for a new element of `kind` under `root`, unused in every scene. */
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent;
+/** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
+export type ComposeParams = ComposeIntent & { made?: 'app' };
+/** op (insert only) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
+
+export interface BuildMethods {
+  'talk.element': { params: ElementParams; result: ElementResult };
+  'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
+  'talk.compose': { params: ComposeParams; result: ComposeResult };
+}
+export type BuildMethodName = keyof BuildMethods;
+export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add', 'talk.compose'];
+
+const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+// Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** The 20 MB decoded cap of an added asset. */
+export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
+const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
+const base64 = (v: unknown) =>
+  typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
+/** An id the wire carries: at most 128 chars. */
+export const elementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
+const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
+const posNum = (v: unknown) => isNum(v) && v > 0;
+const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
+  ...strs(b, ['beat'], at),
+  ...want(isInt(b.index) && b.index >= 0, `${at}.index: expected an index`),
+  ...(isObj(b.step) ? want(typeof b.step.sel === 'string', `${at}.step.sel: expected a string`) : [`${at}.step: expected an object`]),
+]);
+
+const isSize = (v: unknown) => isObj(v) && keys(v, 'size', ['w', 'h']).length === 0 && posNum(v.w) && posNum(v.h);
+type ArgSpec = Record<string, [boolean, (v: unknown) => boolean, string]>;
+const COMPOSE_COMMON: ArgSpec = {
+  intent: [true, isStr, 'insert or id'], kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')],
+  made: [false, (v) => v === 'app', "'app' (only in-process callers pass 'claude')"],
+};
+const COMPOSE_INSERT: ArgSpec = {
+  ...COMPOSE_COMMON, beat: [true, isStr, 'a beat ref'], root: [false, elementId, 'an element id'], box: [false, isBox, '{x, y, w, h} as finite numbers'],
+  from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
+  text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
+};
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+
+const checkComposeInsert = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_INSERT),
+  ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
+  ...want(v.kind !== 'arrow' || !['box', 'natural'].some((k) => k in v), 'params: an arrow takes no box or natural'),
+  ...want(v.kind === 'image' || !['src', 'alt'].some((k) => k in v), 'params: only an image takes src and alt'),
+  ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
+  ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
+];
+/** The composed op exactly as talk.edit checks it, and a batch. */
+const checkComposedBatch = (v: unknown): Problems => [
+  ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
+];
+
+export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
+  'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
+    : p.intent === 'insert' ? checkComposeInsert(p)
+      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID) : ['params.intent: expected insert or id'],
+  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
+  'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
+    ...want(fileName(v.name), "params.name: expected a file name without '/'"),
+    ...want(base64(v.data), 'params.data: expected base64 of at most 20 MB'),
+  ]),
+};
+
+export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
+  'talk.compose': (r) => shape(r, 'result', ['ids'], ['op'], (v) => [
+    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...(v.op === undefined ? [] : checkComposedBatch(v.op)),
+  ]),
+  'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
+    ...strs(v, ['scene', 'root', 'html'], 'result'),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
+    ...checkList(v.builds, 'result.builds', checkElementBuild),
+  ]),
+  'assets.add': (r) => shape(r, 'result', ['path', 'width', 'height', 'existed'], [], (v) => [
+    ...want(typeof v.path === 'string' && /^assets\/[^/]+$/.test(v.path) && !v.path.includes('..'), 'result.path: expected assets/<file>'),
+    ...want(posNum(v.width), 'result.width: expected a positive number'),
+    ...want(posNum(v.height), 'result.height: expected a positive number'),
+    ...want(typeof v.existed === 'boolean', 'result.existed: expected a boolean'),
+  ]),
+};
+
+// =======================================================================================
+// Presets (sage-preset/1): the built-in, talk and personal library presets the Timing picker
+// offers, one document, and its expansion into the calls the runtime and the preview play.
+// Fixtures: tests/rpc/presets/ (a subfolder: the Mac app has no preset UI), checked by
+// presets-protocol.test.ts and app-core's preset-protocol.ts. Implementation: src/presets/.
+// =======================================================================================
+
+/** Where a preset lives: built into the app, the open talk's presets member, or the personal library.
+ *  The single definition: presets/library.ts aliases it as LibraryScope. */
+export type PresetWireScope = PresetScope | 'library';
+export const PRESET_SCOPES: readonly PresetWireScope[] = ['builtin', 'talk', 'library'];
+
+export interface PresetSummary {
+  id: string;
+  scope: PresetWireScope;
+  name: string;
+  category: Preset['category'];
+  dur: number;
+  description?: string;
+  made?: 'app' | 'claude';
+  /** Library presets: the absolute .sagepreset file. */
+  path?: string;
+}
+export interface PresetsListResult {
+  /** Built-in, then talk, then library presets; a talk preset shadows a built-in of the same id. */
+  presets: PresetSummary[];
+  /** The talk's presets member: `presets.<id>.field: message` for documents that do not parse. */
+  problems: string[];
+  /** Library files skipped, and why. */
+  notes: string[];
+}
+export interface PresetsGetParams { id: string; scope: PresetWireScope }
+export interface PresetsGetResult { id: string; scope: PresetWireScope; doc: Preset; path?: string }
+export interface PresetsExpandParams {
+  /** A preset by id and scope, or ... */
+  id?: string;
+  scope?: PresetWireScope;
+  /** ... a draft document (the preset editor). Exactly one of id, doc. */
+  doc?: unknown;
+  /** Step overrides; bad values fall back to defaults with a problem. */
+  params?: Record<string, unknown>;
+  dur?: number;
+}
+export interface PresetsSaveParams { doc: unknown; replace: boolean }
+export interface PresetsImportParams { text: string }
+export interface PresetsWriteResult { id: string; scope: 'library'; doc: Preset; path: string }
+export interface PresetsExportResult { text: string; filename: string }
+export interface PresetsExpandResult {
+  /** null when any call fails to evaluate (problems say why). */
+  calls: LoweredCall[] | null;
+  problems: string[];
+}
+
+export interface PresetMethods {
+  /** Works with no talk open (built-in and library presets only). */
+  'presets.list': { params: Empty | undefined; result: PresetsListResult };
+  /** PresetInvalid when no preset has that id in that scope. */
+  'presets.get': { params: PresetsGetParams; result: PresetsGetResult };
+  /** PresetInvalid (data.problems) for an unknown id or a doc that does not parse. */
+  'presets.expand': { params: PresetsExpandParams; result: PresetsExpandResult };
+  /** Writes doc into the library. PresetInvalid for an invalid doc, or a taken id with replace false. */
+  'presets.save': { params: PresetsSaveParams; result: PresetsWriteResult };
+  /** Preset text (never a path) into the library; a taken id becomes id-2, id-3 and so on. */
+  'presets.import': { params: PresetsImportParams; result: PresetsWriteResult };
+  /** The canonical text of a preset, for the main process to write where the user chose. */
+  'presets.export': { params: PresetsGetParams; result: PresetsExportResult };
+}
+export type PresetMethodName = keyof PresetMethods;
+export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = [
+  'presets.list', 'presets.get', 'presets.expand', 'presets.save', 'presets.import', 'presets.export',
+];
+/** The preview expands on every debounced change, so it must not wait behind a build. list and get
+ *  are queued so they see the talk's presets after an earlier edit. expand by id with scope 'talk'
+ *  may therefore run against the talk as it was before an edit still in the queue: it can be one
+ *  edit stale, and the preview re-expands on its next debounce. The doc form has no such dependency. */
+export const PRESET_CONCURRENT: readonly PresetMethodName[] = ['presets.expand'];
+
+export const PresetErrorCode = {
+  /** An unknown preset id, or a document that is not valid sage-preset/1. data.problems. */
+  PresetInvalid: -32040,
+} as const;
+
+/** Keeps <id>.sagepreset well under the 255 byte filename limit. */
+export const MAX_PRESET_ID = 128;
+/** The largest preset text import takes and export gives, as for a library file. */
+export const MAX_PRESET_TEXT = 64 * 1024;
+const presetText = (v: unknown, at: string) => (!isStr(v) ? [`${at}: expected a string`]
+  : want(Buffer.byteLength(v, 'utf8') <= MAX_PRESET_TEXT, `${at}: expected at most 64 KB of text`));
+const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
+const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
+const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
+const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
+  ...want(presetId(v.id), `${at}.id: expected a preset id`),
+  ...oneOf(v.scope, PRESET_SCOPES, `${at}.scope`),
+  ...want(v.path === undefined || presetPath(v.path), `${at}.path: expected an absolute .sagepreset path`),
+];
+/** Results carry path exactly for library presets. */
+const checkResultPath = (v: Record<string, unknown>, at: string) => v.scope === 'library'
+  ? want(v.path !== undefined, `${at}.path: required for library presets`)
+  : want(v.path === undefined, `${at}.path: only for library presets`);
+const checkGetResult = (v: Record<string, unknown>) => [
+  ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+  ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
+];
+const checkWriteResult = (r: unknown) => shape(r, 'result', ['id', 'scope', 'doc', 'path'], [], (v) => [
+  ...want(v.scope === 'library', 'result.scope: expected library'), ...(v.scope === 'library' ? checkGetResult(v) : []),
+]);
+const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
+  ...checkScopeAndPath(s, at), ...checkResultPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
+  ...oneOf(s.category, CATEGORIES, `${at}.category`),
+  ...want(isNum(s.dur) && s.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(s.made === undefined || s.made === 'app' || s.made === 'claude', `${at}.made: bad value`),
+]);
+/** A CSS-bound string must pass the same cssProblem guard the expander applies. */
+const safeCss = (v: unknown, at: string): Problems => {
+  if (!isStr(v)) return [`${at}: expected a string`];
+  const problem = cssProblem(v);
+  return problem === null ? [] : [`${at}: ${problem}`];
+};
+const checkKfValue = (x: unknown, at: string) => (isNum(x) ? [] : isStr(x) ? safeCss(x, at) : [`${at}: expected numbers and strings`]);
+const checkKeyframe = (k: unknown, at: string) => shape(k, at, [], [...KEYFRAME_PROPS], (f) =>
+  Object.entries(f).flatMap(([prop, x]) => checkKfValue(x, `${at}.${prop}`)));
+const isSub = (v: unknown) => isStr(v) && v.length <= MAX_SUB && SUB_SELECTOR.test(v);
+const checkLoweredCall = (x: unknown, at: string) => shape(x, at, ['fn', 'at', 'dur', 'kf', 'kind', 'rel'], ['sub', 'ease', 'stagger'], (c) => [
+  ...oneOf(c.fn, LOWERED_FNS, `${at}.fn`),
+  ...want(isNum(c.at) && c.at >= 0, `${at}.at: expected seconds >= 0`),
+  ...want(isNum(c.dur) && c.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(!Array.isArray(c.kf) || c.kf.length > 0, `${at}.kf: expected at least one keyframe`),
+  ...checkList(c.kf, `${at}.kf`, checkKeyframe),
+  ...oneOf(c.kind, CATEGORIES, `${at}.kind`),
+  ...checkList(c.rel, `${at}.rel`, (r, a) => oneOf(r, RELATIVE_PROPS, a)),
+  ...want(!Array.isArray(c.rel) || new Set(c.rel).size === c.rel.length, `${at}.rel: duplicate entries`),
+  ...want(c.sub === undefined || isSub(c.sub), `${at}.sub: expected a class suffix like " .w"`),
+  ...(c.ease === undefined ? [] : safeCss(c.ease, `${at}.ease`)),
+  ...want(c.stagger === undefined || (isNum(c.stagger) && c.stagger >= 0), `${at}.stagger: expected seconds >= 0`),
+]);
+
+export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Problems } = {
+  'presets.list': (p) => checkEmpty(p),
+  'presets.get': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
+  'presets.expand': (p) => shape(p, 'params', [], ['id', 'scope', 'doc', 'params', 'dur'], (v) => {
+    if ((v.id === undefined) === (v.doc === undefined)) return ['params: expected exactly one of id, doc'];
+    return [
+      ...(v.doc === undefined ? checkScopeAndPath(v, 'params') : [
+        ...want(isObj(v.doc), 'params.doc: expected an object'),
+        ...want(v.scope === undefined, 'params.scope: only with id'),
+      ]),
+      ...want(v.params === undefined || isObj(v.params), 'params.params: expected an object'),
+      ...want(v.dur === undefined || (isNum(v.dur) && v.dur > 0 && v.dur <= MAX_SECONDS), `params.dur: expected seconds in (0, ${MAX_SECONDS}]`),
+    ];
+  }),
+  'presets.save': (p) => shape(p, 'params', ['doc', 'replace'], [], (v) => [
+    ...want(isObj(v.doc), 'params.doc: expected an object'),
+    ...want(typeof v.replace === 'boolean', 'params.replace: expected a boolean'),
+  ]),
+  'presets.import': (p) => shape(p, 'params', ['text'], [], (v) => presetText(v.text, 'params.text')),
+  'presets.export': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
+};
+
+export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Problems } = {
+  'presets.list': (r) => shape(r, 'result', ['presets', 'problems', 'notes'], [], (v) => [
+    ...checkList(v.presets, 'result.presets', checkSummary),
+    ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
+  ]),
+  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], checkGetResult),
+  'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
+    ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
+    ...strList(v.problems, 'result.problems'),
+  ]),
+  'presets.save': checkWriteResult,
+  'presets.import': checkWriteResult,
+  'presets.export': (r) => shape(r, 'result', ['text', 'filename'], [], (v) => [
+    ...presetText(v.text, 'result.text'),
+    ...want(isStr(v.filename) && v.filename.endsWith('.sagepreset') && presetId(v.filename.slice(0, -'.sagepreset'.length)), 'result.filename: expected <id>.sagepreset'),
+  ]),
 };
