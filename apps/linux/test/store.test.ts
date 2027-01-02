@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import { MAX_CANVAS_ITEMS } from '@sage/app-core/inspector-canvas';
 import { Store } from '../src/main/state/store.ts';
 import { commandSchema } from '../src/shared/commands.ts';
@@ -108,4 +109,11 @@ describe('layers commands', () => {
   ])('rejects %j', (cmd) => {
     expect(commandSchema.safeParse(cmd).success).toBe(false);
   });
+
+  it.each(['a', 'x'.repeat(128), 'x'.repeat(129), '_a-1', '1a', 'g1>div.t'])(
+    'follows the build protocol element id rule for %s',
+    (id) => {
+      expect(commandSchema.safeParse({ type: 'layers.select', id }).success).toBe(ELEMENT_ID.test(id));
+    },
+  );
 });

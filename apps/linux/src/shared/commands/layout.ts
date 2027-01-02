@@ -1,6 +1,7 @@
 // Layout tools: align, distribute and match size over the editing selection (or the slide).
 // This feature's commands (validated by the main process before they run); each acts on the
 // current editing selection, which main owns, except the layers.* commands, which act on a Layers row.
+import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import { z } from 'zod';
 import { cmd } from './common.ts';
 
@@ -19,7 +20,7 @@ export const MATCH_DIMENSIONS = ['width', 'height', 'size'] as const;
 export type MatchDimension = (typeof MATCH_DIMENSIONS)[number];
 
 /** An element id as the talk writes it (the build protocol's pattern); Layers acts on one row. */
-const layerId = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+const layerId = z.string().regex(ELEMENT_ID);
 
 export const layoutCommands = [
   cmd('layout.align', { edge: z.enum(ALIGN_EDGES), to: z.enum(ALIGN_TARGETS) }),
