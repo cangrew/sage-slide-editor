@@ -81,9 +81,10 @@ export function unsafeCssUrl(css: string): string | null {
 function checkAttr(tag: string, name: string, value: string, names: Set<string>): SafeHtmlResult {
   if (!isSafeAttrName(name, names)) return refuse(`attribute ${name} on <${tag}>`);
   if (URL_ATTRS.has(name) && !isSafeUrl(value)) return refuse(`${name}="${value}" on <${tag}>`);
-  const danger = name === 'style' ? styleDanger(value) : null;
-  if (danger) return refuse(`style with ${danger} on <${tag}>`);
-  const badUrl = name === 'style' || PAINT_URL_ATTRS.has(name) ? unsafeCssUrl(value) : null;
+  const isCss = name === 'style' || PAINT_URL_ATTRS.has(name);
+  const danger = isCss ? styleDanger(value) : null;
+  if (danger) return refuse(`${name} with ${danger} on <${tag}>`);
+  const badUrl = isCss ? unsafeCssUrl(value) : null;
   return badUrl === null ? { ok: true } : refuse(`${name} with url(${badUrl}) on <${tag}>`);
 }
 

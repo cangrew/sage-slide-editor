@@ -135,6 +135,12 @@ describe('checkFragment refuses unsafe markup', () => {
     expect(checkFragment('<div style="background:image-set(\'https://e/t.png\' 1x)"></div>', 'element')).toMatchObject({ code: 'unsafe-html' });
   });
 
+  it('refuses CSS escapes and image-set() in paint attributes, as in style', () => {
+    expect(checkFragment('<svg><rect fill="\\75rl(https://evil.example/#a)"></rect></svg>', 'element')).toEqual({ code: 'unsafe-html', detail: 'fill with a CSS escape on <rect>' });
+    expect(checkFragment('<svg><rect stroke="u\\rl(https://e/#a)"></rect></svg>', 'element')).toMatchObject({ code: 'unsafe-html' });
+    expect(checkFragment('<svg><rect mask="image-set(&quot;https://e/x.png&quot;)"></rect></svg>', 'element')).toMatchObject({ code: 'unsafe-html' });
+  });
+
   it('accepts url() targets that are fragments or assets', () => {
     const ok = '<svg><rect fill="url(#g1)" clip-path="url( \'#c\' )"></rect></svg><div style="background:url(assets/bg.png)"></div>';
     expect(checkFragment(ok, 'element')).toEqual({ ok: true });
