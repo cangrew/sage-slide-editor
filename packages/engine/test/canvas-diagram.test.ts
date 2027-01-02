@@ -436,7 +436,7 @@ describe('connector geometry (C5.1)', () => {
 
 describe('connector tool mode (C5.8)', () => {
   const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
-  /** Arms the connect tool, presses at stage point a and drags to b holding `keys`; returns the HUD text and the hover before release. */
+  /** Arms the connect tool, presses at stage point a and drags to b holding `keys`; returns the HUD text, the hover and its outline rect before release. */
   async function press(p: Page, a: [number, number], b: [number, number], keys: string[] = []) {
     await C(p, 'setTool', 'connect');
     const s = await at(p, ...a), e = await at(p, ...b);
@@ -445,7 +445,11 @@ describe('connector tool mode (C5.8)', () => {
     await p.mouse.down();
     await p.mouse.move((s.x + e.x) / 2, (s.y + e.y) / 2, { steps: 3 });
     await p.mouse.move(e.x, e.y, { steps: 3 });
-    return p.evaluate(() => ({ hud: document.querySelector('.sage-canvas-overlay .sc-hud')!.textContent, hover: (window as any).SageCanvas.hover }));
+    return p.evaluate(() => {
+      const o = document.querySelector('.sage-canvas-overlay')!, hv = o.querySelector<HTMLElement>('.sc-hover')!.style;
+      const outline = hv.display === 'block' ? [hv.left, hv.top, hv.width, hv.height].join(' ') : null;
+      return { hud: o.querySelector('.sc-hud')!.textContent, hover: (window as any).SageCanvas.hover, outline };
+    });
   }
   async function release(p: Page, keys: string[] = []) {
     await p.mouse.up();
@@ -460,7 +464,7 @@ describe('connector tool mode (C5.8)', () => {
 
   it('posts connect from A to B with auto anchors facing each other and a head at B', async () => {
     const p = await page();
-    expect((await press(p, [200, 150], [750, 500])).hover).toBe('b'); // the rubber band shows the end's target
+    expect(await press(p, [200, 150], [750, 500])).toMatchObject({ hover: 'b', outline: '600px 400px 300px 200px' }); // the band's target is outlined
     await release(p);
     expect(await msgs(p)).toEqual([{ type: 'connect', root: 's1', from: 'a', to: 'b', anchors: { from: 'auto', to: 'auto' },
       d: 'M 278.57 200 L 600 404.55', heads: ['to'] }]);

@@ -935,7 +935,8 @@
       o.style.setProperty('--sc-px', `${1 / k}px`);
       const el = this.el(this.sel), box = o.querySelector('.sc-box');
       const hs = o.querySelectorAll('.sc-h');
-      const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
+      const drawTarget = this.drag?.kind === 'connect'; // a connect draw outlines the head's target, even the selection
+      const hv = this.hover && !this.editing && (drawTarget || (this.hover !== this.sel && !this.drag)) ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
