@@ -799,6 +799,22 @@ describe('add and remove vertices (C2.14)', () => {
     await p.close();
   });
 
+  it('a double-click on a vertex, or on a fill far from every segment, posts nothing', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await onD(p, 'M 60 25 L 80 25');
+    await click2(p, 420, 200);
+    const [x, y] = (await nodes(p))[1] as [number, number];
+    await p.mouse.dblclick(x + 5, y);
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => {
+      const e = document.querySelector('#dia svg > path')!;
+      e.setAttribute('d', 'M 50 25 L 90 25 L 90 60 A 20 10 0 0 1 50 60 Z'); e.setAttribute('fill', '#0c0'); (window as any).SageCanvas.update();
+    });
+    await click2(p, 380, 240);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
   it('Delete removes the selected vertex; curves on both sides merge into one C from the outer handles', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await onD(p, 'M 60 25 L 70 35 L 80 25');

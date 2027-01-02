@@ -263,6 +263,35 @@
   /** De Casteljau: the levels of polygon q at t (the last level is the point on the curve). */
   const pdCast = (q, t) => (q.length === 1 ? [q] : [q, ...pdCast(q.slice(1).map((b, k) => pdLerp(q[k], b, t)), t)]);
   const pdAt = (s, f, t) => { const q = pdPoly(s, f); return q && pdCast(q, t).at(-1)[0]; };
+  const pdRound = (dp) => (q) => ({ x: Number(q.x.toFixed(dp)) || 0, y: Number(q.y.toFixed(dp)) || 0 });
+  /** The point at t on an arc from f to e with numbers v (rx ry rotation large sweep), as SVG's F.6.5. */
+  const pdArcAt = (f, [rx0, ry0, rot, large, sweep], e, t) => {
+    const c = Math.cos((rot * Math.PI) / 180), sn = Math.sin((rot * Math.PI) / 180), dx = (f.x - e.x) / 2, dy = (f.y - e.y) / 2;
+    const x1 = c * dx + sn * dy, y1 = c * dy - sn * dx, l = Math.hypot(x1 / rx0, y1 / ry0);
+    if (!rx0 || !ry0 || !(l > 0)) return pdLerp(f, e, t);
+    const rx = Math.abs(rx0) * Math.max(1, l), ry = Math.abs(ry0) * Math.max(1, l), u = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+    const k = (large !== sweep ? 1 : -1) * Math.sqrt(Math.max(0, (rx * rx * ry * ry - u) / u)), cx = (k * rx * y1) / ry, cy = (-k * ry * x1) / rx;
+    const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    const th = ang(1, 0, (x1 - cx) / rx, (y1 - cy) / ry), d = ang((x1 - cx) / rx, (y1 - cy) / ry, (-x1 - cx) / rx, (-y1 - cy) / ry);
+    const a = th + t * (!sweep && d > 0 ? d - 2 * Math.PI : sweep && d < 0 ? d + 2 * Math.PI : d), px = rx * Math.cos(a), py = ry * Math.sin(a);
+    return { x: c * px - sn * py + (f.x + e.x) / 2 + c * cx - sn * cy, y: sn * px + c * py + (f.y + e.y) / 2 + sn * cx + c * cy };
+  };
+  /** The first control each S and T of g implies (the reflection of the control before it), else null. */
+  const pdImplied = (g) => {
+    const fs = pdFroms(g);
+    let last = null;
+    return g.map((s, i) => {
+      const f = fs[i], pu = g[i - 1]?.U ?? '', fam = s.U === 'S' ? 'CS' : 'QT';
+      const imp = 'ST'.includes(s.U) ? (pu && fam.includes(pu) ? { x: 2 * f.x - last.x, y: 2 * f.y - last.y } : f) : null;
+      last = s.U === 'C' ? s.pts[1] : 'SQ'.includes(s.U) ? s.pts[0] : imp;
+      return imp;
+    });
+  };
+  /** Refuses (smooth) an edit from g to h whose last n segments are an S or T with a moved implied control. */
+  const pdKeepSmooth = (g, h, n) => {
+    const a = pdImplied(g).slice(g.length - n), b = pdImplied(h).slice(h.length - n);
+    if (a.some((q, k) => q && Math.hypot(q.x - b[k].x, q.y - b[k].y) > PD_EPS)) throw pdRefuse('smooth');
+  };
   /** Segment text for command U (cased by rel) through absolute points pts from pen f. */
   const pdSegText = (kind, U, rel, f, pts, sep) => {
     const n = (v, o) => String(svgRound(rel ? v - o : v));
@@ -364,8 +393,13 @@
     geomOf(p, closed) { const g = pdGeom(p); return closed ? [...g, { U: 'Z', rel: false, pts: [g[0].pts[0]] }] : g; },
     /** The segment count and at(seg, t): a point in user units, or null where it cannot be split. */
     sampler(text, kind, closed) {
-      const g = this.geomOf(this.parse(text, kind), closed), fs = pdFroms(g);
-      return { count: g.length, at: (seg, t) => (g[seg] ? pdAt(g[seg], fs[seg], t) : null) };
+      const p = this.parse(text, kind), g = this.geomOf(p, closed), fs = pdFroms(g), imp = pdImplied(g);
+      const at = (seg, t) => { // S and T through their implied controls, so the nearest one refuses
+        const s = g[seg];
+        if (s?.U === 'A') return pdArcAt(fs[seg], p.segs[seg].nums.map((i) => p.tokens[i].v), s.pts[0], t);
+        return s ? pdAt('ST'.includes(s.U) ? { U: s.U === 'S' ? 'C' : 'Q', pts: [imp[seg], ...s.pts] } : s, fs[seg], t) : null;
+      };
+      return { count: g.length, at };
     },
     /** Splits segment seg at t (de Casteljau for C and Q), new numbers to dp decimals. */
     split(text, kind, seg, t, dp = 2, closed = false) {
@@ -373,36 +407,42 @@
       if (!s || !(t > 0 && t < 1)) throw new Error(`pathd: cannot split segment ${seg} at ${t}`);
       if (s.U === 'A') throw pdRefuse('arc');
       if (!pdAt(s, f, t)) throw pdRefuse('smooth');
-      const r = (q) => ({ x: Number(q.x.toFixed(dp)) || 0, y: Number(q.y.toFixed(dp)) || 0 });
-      const lv = pdCast(pdPoly(s, f), t).map((l) => l.map(r)), m = lv.at(-1)[0];
+      const lv = pdCast(pdPoly(s, f), t).map((l) => l.map(pdRound(dp))), m = lv.at(-1)[0];
+      if ([f, s.pts.at(-1)].some((q) => Math.hypot(q.x - m.x, q.y - m.y) < 10 ** -dp)) throw new Error('pathd: the split point rounds onto an end');
       const halves = [lv.slice(1).map((l) => l[0]), [...lv.slice(1, -1).map((l) => l.at(-1)).reverse(), s.pts.at(-1)]];
       const sep = pdPairSep(p), w = (h, from) => pdSegText(kind, s.U, s.rel, from, h, sep);
       if (s.U === 'Z') { // a line to m before the close, or a last point before a polygon's implicit one
         const L = pdSegText(kind, 'L', s.rel, f, [m], sep), v = String(text), end = v.trimEnd().length;
         return p.segs[seg] ? pdSplice(p, seg, seg, `${L} ${p.segs[seg].cmd}`, p.segs[seg].cmd) : `${v.slice(0, end)} ${L}${v.slice(end)}`;
       }
-      return pdSplice(p, seg, seg, `${w(halves[0], f)} ${w(halves[1], m)}`, p.segs[seg].cmd);
+      const out = pdSplice(p, seg, seg, `${w(halves[0], f)} ${w(halves[1], m)}`, p.segs[seg].cmd);
+      if (kind === 'd') pdKeepSmooth(g, pdGeom(this.parse(out, kind)), g.length - seg - 1);
+      return out;
     },
     /** Removes vertex n; curves on both sides merge into one C from the outer handles. The
      *  segments after the edit keep their absolute points: a relative one whose pen moved is rewritten. */
-    remove(text, kind, n) {
+    remove(text, kind, n, dp = 6) {
       const p = this.parse(text, kind), g = pdGeom(p), fs = pdFroms(g), all = this.nodesOf(g), v = all[n];
       if (!v) throw new Error(`pathd: no vertex ${n}`);
-      if (all.length - 1 < 2) throw pdRefuse('min-vertices');
+      const sub = (u) => g.slice(0, u.seg + 1).filter((s) => s.U === 'M').length; // the subpath u is in
+      if (all.length - 1 < 2 || all.filter((u) => sub(u) === sub(v)).length === 2) throw pdRefuse('min-vertices');
       const i = v.seg, s = g[i], nx = g[i + 1], drawn = nx && !'MZ'.includes(nx.U);
       const sep = pdPairSep(p), w = (U, rel, pts) => pdSegText(kind, U, rel, fs[i], pts, sep);
       const cut = (a, b, text, last) => { // the tail after b keeps its geometry
         const q = this.parse(pdSplice(p, a, b, text, last), kind), h = pdGeom(q), tail = g.slice(b + 1);
-        return pdWrite(q, [...h.slice(0, h.length - tail.length), ...tail]);
+        const out = [...h.slice(0, h.length - tail.length), ...tail];
+        pdKeepSmooth(g, out, tail.length);
+        return pdWrite(q, out);
       };
       if (!drawn) return cut(i, s.U === 'M' && nx?.U === 'Z' ? i + 1 : i, '', p.segs[i - 1]?.cmd); // an end vertex goes
       const ne = nx.pts[nx.pts.length - 1];
       if (s.U === 'M') return cut(i, i + 1, w('M', s.rel, [ne]), p.segs[i].cmd);
       if (s.U === 'A' || nx.U === 'A') throw pdRefuse('arc');
       if ('ST'.includes(s.U) || 'ST'.includes(nx.U)) throw pdRefuse('smooth');
-      if (nx.U === 'L' && !nx.rel) return cut(i, i, '', p.segs[i - 1].cmd); // the next line keeps its bytes
       const line = 'LHV'.includes(s.U) && 'LHV'.includes(nx.U);
-      const pts = line ? [ne] : [pdHandle(s, fs[i], false), pdHandle(nx, fs[i + 1], true), ne];
+      if (line && nx.U === 'L' && !nx.rel) return cut(i, i, '', p.segs[i - 1].cmd); // the next line keeps its bytes
+      const hd = (u, f, end) => (u.U === 'Q' ? pdRound(dp)(pdHandle(u, f, end)) : pdHandle(u, f, end)); // a Q's new cubic handle
+      const pts = line ? [ne] : [hd(s, fs[i], false), hd(nx, fs[i + 1], true), ne];
       const U = line ? 'L' : 'C';
       return cut(i, i + 1, w(U, nx.rel, pts), nx.rel ? U.toLowerCase() : U);
     },
@@ -1599,7 +1639,7 @@
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
       const p = this.toStage(e.clientX, e.clientY);
-      if (this.nodes && this.splitAt(p)) return;
+      if (this.nodes && (e.target?.closest?.('.sage-canvas-overlay .sc-node') || this.splitAt(p))) return;
       if (this.sel && this.chainAt(p.x, p.y).at(-1) === this.el(this.sel) && this.enterNodes()) return;
       if (this.diveAt(p)) return;
       const chain = this.chainAt(p.x, p.y);
@@ -1895,6 +1935,7 @@
         const q = sm.at(seg, t), c = q && new DOMPoint(q.x, q.y).matrixTransform(m), s = c && this.toStage(c.x, c.y);
         return s ? Math.hypot(s.x - p.x, s.y - p.y) : Infinity;
       };
+      if (Array.from({ length: sm.count }, (_, seg) => [dist(seg, 0), dist(seg, 1)]).flat().some((d) => d < NODE_SNAP / k)) return true; // on a vertex
       let best = { d: NODE_SNAP / k, seg: -1, t: 0 };
       for (let seg = 0; seg < sm.count; seg++) {
         for (let i = 1; i < SPLIT_STEPS; i++) { const d = dist(seg, i / SPLIT_STEPS); if (d < best.d) best = { d, seg, t: i / SPLIT_STEPS }; }
@@ -1902,10 +1943,7 @@
       for (let h = 1 / SPLIT_STEPS; h > 1e-4; h /= 2) { // refine about the best sample
         for (const t of [best.t - h, best.t + h]) { const d = t > 0 && t < 1 ? dist(best.seg, t) : Infinity; if (d < best.d) best = { ...best, d, t }; }
       }
-      if (best.seg < 0) {
-        const why = /a/i.test(from) ? 'arc' : /[st]/i.test(from) ? 'smooth' : null; // on a part no split reaches
-        return !!why && this.chainAt(p.x, p.y).at(-1) === el && this.applyNodeEdit(el, a, () => { throw pdRefuse(why); });
-      }
+      if (best.seg < 0) return false;
       const dp = this.svgDp(m.inverse(), k);
       return this.applyNodeEdit(el, a, () => PATHD.split(from, a, best.seg, best.t, dp, closed),
         (text) => PATHD.nodes(text, a).findIndex((v) => v.seg === best.seg));
@@ -1915,7 +1953,8 @@
       const el = this.el(this.sel), { attr: a, sel: n } = this.nodes;
       if (this.drag || n == null) return true;
       this.flushNudge();
-      return this.applyNodeEdit(el, a, () => PATHD.remove(el.getAttribute(a), a, n), () => null);
+      const m = el.getScreenCTM(), dp = m ? this.svgDp(m.inverse(), this.geom().k) : undefined;
+      return this.applyNodeEdit(el, a, () => PATHD.remove(el.getAttribute(a), a, n, dp), () => null);
     },
     /** Moves the nudged vertex by (dx, dy) stage px now; one svg message once the keys settle. */
     nudgeNode(dx, dy) {
