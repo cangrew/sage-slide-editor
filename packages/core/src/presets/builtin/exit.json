@@ -1,0 +1,72 @@
+[
+  {
+    "format": "sage-preset/1", "id": "disappear", "name": "Disappear", "category": "exit",
+    "description": "Hides the element at once.",
+    "dur": 0.01,
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "steps(1, start)", "kf": [{ "opacity": 0 }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "fade-out", "name": "Fade Out", "category": "exit",
+    "description": "Fades the element out.",
+    "dur": 0.6,
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "in", "kf": [{ "opacity": 0 }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "sink", "name": "Sink", "category": "exit",
+    "description": "Fades out while sinking down.",
+    "dur": 0.8,
+    "params": { "distance": { "type": "number", "label": "Distance (px)", "default": 40, "min": 0, "max": 400, "step": 1 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "in", "kf": [{ "opacity": 0, "translate": "0px {distance}px" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "fly-out", "name": "Fly Out", "category": "exit",
+    "description": "Flies out to one side.",
+    "dur": 0.6,
+    "params": {
+      "direction": {
+        "type": "enum", "label": "To", "default": "left",
+        "values": { "left": { "x": -1, "y": 0 }, "right": { "x": 1, "y": 0 }, "up": { "x": 0, "y": -1 }, "down": { "x": 0, "y": 1 } }
+      },
+      "distance": { "type": "number", "label": "Distance (px)", "default": 200, "min": 0, "max": 2000, "step": 10 }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "in",
+      "kf": [{ "opacity": 0, "translate": "{direction.x * distance}px {direction.y * distance}px" }]
+    }]
+  },
+  {
+    "format": "sage-preset/1", "id": "zoom-out", "name": "Zoom Out", "category": "exit",
+    "description": "Fades out while shrinking.",
+    "dur": 0.6,
+    "params": { "to": { "type": "number", "label": "End scale", "default": 0.5, "min": 0, "max": 1, "step": 0.05 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "in", "kf": [{ "opacity": 0, "scale": "{to}" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "blur-out", "name": "Blur Out", "category": "exit",
+    "description": "Fades out while going out of focus.",
+    "dur": 0.8,
+    "params": { "amount": { "type": "number", "label": "Blur (px)", "default": 12, "min": 0, "max": 64, "step": 1 } },
+    "calls": [{ "fn": "anim", "dur": "dur", "ease": "in", "kf": [{ "opacity": 0, "filter": "blur({amount}px)" }] }]
+  },
+  {
+    "format": "sage-preset/1", "id": "wipe-out", "name": "Wipe Out", "category": "exit",
+    "description": "Hides the element edge to edge.",
+    "dur": 0.8,
+    "params": {
+      "direction": {
+        "type": "enum", "label": "To", "default": "left",
+        "values": {
+          "left": { "t": 0, "r": 1, "b": 0, "l": 0 }, "right": { "t": 0, "r": 0, "b": 0, "l": 1 },
+          "up": { "t": 0, "r": 0, "b": 1, "l": 0 }, "down": { "t": 1, "r": 0, "b": 0, "l": 0 }
+        }
+      }
+    },
+    "calls": [{
+      "fn": "anim", "dur": "dur", "ease": "inOut",
+      "kf": [
+        { "clipPath": "inset(0% 0% 0% 0%)" },
+        { "opacity": 0, "clipPath": "inset({direction.t * 100}% {direction.r * 100}% {direction.b * 100}% {direction.l * 100}%)" }
+      ]
+    }]
+  }
+]

@@ -1,0 +1,52 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`expandPreset > is deterministic 1`] = `
+{
+  "calls": [
+    {
+      "at": 0,
+      "dur": 1.2,
+      "ease": "out",
+      "fn": "anim",
+      "kf": [
+        {
+          "opacity": 0,
+          "rotate": "-10deg",
+          "scale": 0.5,
+          "translate": "120px 0px",
+        },
+        {
+          "opacity": 1,
+          "rotate": "0deg",
+          "scale": 1,
+          "translate": "0px 0px",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [
+        "opacity",
+        "rotate",
+        "scale",
+      ],
+      "stagger": 0.05,
+    },
+    {
+      "at": 0.6,
+      "dur": 0.3,
+      "fn": "anim",
+      "kf": [
+        {
+          "filter": "drop-shadow(0 0 4px var(--a1))",
+        },
+        {
+          "filter": "none",
+        },
+      ],
+      "kind": "entrance",
+      "rel": [],
+      "sub": " .w",
+    },
+  ],
+  "problems": [],
+}
+`;

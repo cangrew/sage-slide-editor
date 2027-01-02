@@ -1,7 +1,9 @@
 // The window's keys outside text fields (the Mac app's Play menu shortcuts): →, ← and Return go
-// to the canvas overlay first, then the film; Space plays to the next hold. Focus in a text
+// to the canvas overlay first, then the film; Delete, Backspace and Escape go to the overlay
+// only (this is Escape's single owner); Space plays to the next hold. Focus in a text
 // field is reported so Ctrl+Z goes to the field.
 import { send } from '../store.ts';
+import { isCanvasKey } from '../../../shared/commands/canvas.ts';
 
 const TEXT = 'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
 const isText = (t: EventTarget | null) => t instanceof Element && !!t.closest(TEXT);
@@ -9,10 +11,10 @@ const isText = (t: EventTarget | null) => t instanceof Element && !!t.closest(TE
 export function installWindowKeys(): () => void {
   const key = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isText(e.target)) return;
-    // A sheet or popover is open: its keys never drive the canvas behind it.
-    if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+    // A sheet, popover or permission card is open: its keys (the card's Esc denies) never drive the canvas.
+    if (document.querySelector('[aria-modal="true"], [role="menu"], [role="alertdialog"]')) return;
     if (e.target instanceof Element && e.target.closest('webview')) return; // the film has its own keys
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Enter') {
+    if (isCanvasKey(e.key)) {
       if (e.key === 'Enter' && e.target instanceof HTMLButtonElement) return;
       e.preventDefault();
       send({ type: 'canvas.key', name: e.key, shift: e.shiftKey });
