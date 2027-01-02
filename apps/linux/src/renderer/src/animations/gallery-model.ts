@@ -47,6 +47,9 @@ export function gallerySections(catalog: readonly PresetCardView[], category: st
     .filter((s) => s.cards.length > 0);
 }
 
+/** A card's identity across renders: cards are rebuilt each render, so compare keys, not objects. */
+export const cardKey = (c: GalleryCard): string => `${c.scope}.${c.id}`;
+
 /** The cards in focus order. */
 export const galleryCards = (sections: readonly GallerySection[]): GalleryCard[] => sections.flatMap((s) => s.cards);
 
@@ -67,12 +70,28 @@ export function previewCommand(card: GalleryCard, elementId: string | null): Com
   return elementId ? { type: 'anim.preview', target: elementId, preset: card.id, scope: card.scope } : null;
 }
 
-/** Answers once per animations.show that asked for the gallery, so a tab switch (which remounts the pane) does not reopen it. */
-export function galleryRequests(): (a: { gallery: boolean; shown: number }) => boolean {
+/** The card previewing after the mouse or focus leaves card left: the card that still has focus, or none. */
+export function nextPreview(previewed: string | null, left: string, focused: string | null): string | null {
+  return previewed === left ? focused : previewed;
+}
+
+/** The previewed card is no longer shown (filtered out by the search, or the catalog reloaded). */
+export const previewGone = (previewed: string | null, keys: readonly string[]): boolean =>
+  previewed !== null && !keys.includes(previewed);
+
+const OWN_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ']);
+/** The gallery handles this key itself: it must not reach the window keys that drive the canvas. */
+export const galleryKeyIsOwn = (key: string): boolean => OWN_KEYS.has(key);
+
+/**
+ * Answers once per animations.show that asked for the gallery, so a tab switch (which remounts the pane)
+ * does not reopen it. Without a beat and a named element (canPick false) the request is taken but refused.
+ */
+export function galleryRequests(): (a: { gallery: boolean; shown: number }, canPick: boolean) => boolean {
   let takenAt = -1;
-  return ({ gallery, shown }) => {
+  return ({ gallery, shown }, canPick) => {
     if (!gallery || shown === takenAt) return false;
     takenAt = shown;
-    return true;
+    return canPick;
   };
 }
