@@ -289,7 +289,10 @@ describe('connector geometry (C5.1)', () => {
   /** anchorPoint of the element at sel for each anchor, toward an optional stage point. */
   const points = (p: Page, sel: string, anchors: (string | null)[], toward?: { x: number; y: number }) => p.evaluate(([sel, anchors, toward]) =>
     (anchors as (string | null)[]).map((a) => (window as any).SageCanvas.wires.anchorPoint(document.querySelector(sel as string), a, toward)), [sel, anchors, toward] as const);
-  const restBox = (p: Page, id: string) => p.evaluate((id) => (window as any).SageCanvas.wires.restBox(document.getElementById(id)), id);
+  const restBox = (p: Page, id: string) => p.evaluate((id) => {
+    const { w, h, angle, m } = (window as any).SageCanvas.wires.restBox(document.getElementById(id));
+    return { x: m.e, y: m.f, w, h, angle };
+  }, id);
   const route = (p: Page, id: string) => p.evaluate((id) => (window as any).SageCanvas.wires.routeOf(document.getElementById(id)), id);
   const addWires = (p: Page, html: string) => p.evaluate((html) => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend', html), html);
 
@@ -338,6 +341,9 @@ describe('connector geometry (C5.1)', () => {
     expect(await route(p, 'w2')).toBe('M 250 100 L 600 100');
     expect(await route(p, 'w4')).toBe('M 237.5 150 L 500 300');
     expect(await p.evaluate(() => (window as any).SageCanvas.wires.toLayer(document.getElementById('w2'), { x: 1920, y: 1080 }))).toEqual({ x: 960, y: 540 });
+    // a hidden layer draws nothing
+    await p.evaluate(() => { document.getElementById('s1-x-wires')!.style.display = 'none'; });
+    for (const id of ['w2', 'w4']) expect(await route(p, id)).toBeNull();
     await p.close();
   });
 
@@ -351,6 +357,10 @@ describe('connector geometry (C5.1)', () => {
     expect(moved).toBeLessThan(400);
     expect(await restBox(p, 'dia')).toMatchObject({ x: 100, y: 100, w: 400, h: 200, angle: 0 });
     expect(await points(p, '#dia', ['top-right'])).toEqual([{ x: 500, y: 100 }]);
+    // a part inside the moving drawing, and an outermost svg under its own entrance, stay put too
+    expect(await points(p, '#dia circle', ['top-right', 'bottom'])).toEqual([{ x: 408.28, y: 111.72 }, { x: 380, y: 180 }]);
+    await p.evaluate(() => document.getElementById('bare')!.animate([{ transform: 'translate(30px,40px) scale(0.5)' }, { transform: 'none' }], { duration: 1000, fill: 'both' }).pause());
+    expect(await points(p, '#bare', ['top-left', 'bottom-right'])).toEqual([{ x: 1200, y: 150 }, { x: 1300, y: 250 }]);
     await p.close();
   });
 
@@ -358,7 +368,7 @@ describe('connector geometry (C5.1)', () => {
     const p = await bare();
     // #rot: left 700, top 700, 200 x 200, transform rotate(30deg) about its centre (800, 800)
     const box = await restBox(p, 'rot');
-    expect(box).toMatchObject({ x: 700, y: 700, w: 200, h: 200 });
+    expect(box).toMatchObject({ w: 200, h: 200 });
     expect(box.angle).toBeCloseTo(30, 3);
     expect(await points(p, '#rot', ['right', 'top-left', 'center'])).toEqual([{ x: 886.6, y: 850 }, { x: 763.4, y: 663.4 }, { x: 800, y: 800 }]);
     await p.evaluate(() => { // D's rotate key, under an entrance that animates transform
@@ -367,6 +377,22 @@ describe('connector geometry (C5.1)', () => {
       el.animate([{ transform: 'translate(0px,40px)' }, { transform: 'none' }], { duration: 1000, fill: 'both' }).pause();
     });
     expect(await points(p, '#rot', ['right', 'top'])).toEqual([{ x: 800, y: 900 }, { x: 900, y: 800 }]);
+    // a part of a drawing turned half way round about its centre (300, 200)
+    await p.evaluate(() => { document.getElementById('dia')!.style.rotate = '180deg'; });
+    expect(await points(p, '#dia circle', ['center', 'bottom'])).toEqual([{ x: 220, y: 260 }, { x: 220, y: 220 }]);
+    await p.close();
+  });
+
+  it('composes the rest transforms of scaled and turned ancestors', async () => {
+    const p = await bare();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div style="position:absolute;left:0;top:0;width:1920px;height:1080px;transform:scale(0.5);transform-origin:0 0">' +
+      '<div id="cam" style="position:absolute;left:200px;top:100px;width:100px;height:100px"></div></div>' +
+      '<div style="position:absolute;left:1000px;top:0;width:200px;height:200px;rotate:90deg">' +
+      '<div id="kid" style="position:absolute;left:0;top:0;width:100px;height:100px"></div></div>'));
+    expect(await points(p, '#cam', ['top-left', 'bottom-right'])).toEqual([{ x: 100, y: 50 }, { x: 150, y: 100 }]);
+    expect(await points(p, '#kid', ['top-left', 'bottom-right'])).toEqual([{ x: 1200, y: 0 }, { x: 1100, y: 100 }]);
+    expect((await restBox(p, 'kid')).angle).toBeCloseTo(90, 3);
     await p.close();
   });
 
