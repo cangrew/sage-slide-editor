@@ -83,8 +83,10 @@ not list is a warning and never runs.
 ### Literal cues and the GUI
 
 The SAGE app lists every motion call of a beat as a cue row, and the person tunes a direct call
-(`B.in(…)`, `B.out(…)`, `B.count(…)` and the other B methods, called straight in the
-registration) in place. Its edits touch only literal tokens or whole lines:
+of one of the tunable methods (`B.in`, `B.out`, `B.words`, `B.show`, `B.hide`, `B.anim`,
+`B.count`, `B.type`, `B.draw`, `B.tween`, called straight in the registration) in place. A
+`B.set` step and a call with spread arguments (`B.in(...args)`) are locked even when every
+argument is literal. Its edits touch only literal tokens or whole lines:
 
 - it rewrites a literal `t`, `dur`, positional ease or key in the options object (`y`, `blur`,
   `stagger`, …), and swaps a method within its family (`in`, `out`, `words`; `show`, `hide`);
@@ -93,9 +95,12 @@ registration) in place. Its edits touch only literal tokens or whole lines:
 - it writes only literal values: numbers, strings and booleans, never an expression, a variable
   or a helper call.
 
-Comments, formatting and every other line stay as you wrote them. A row that is not a direct
-call with literal arguments is locked in the GUI (see `references/gotchas.md`); the person asks
-Claude to change it.
+Comments, formatting and every other line stay as you wrote them, with two exceptions: deleting
+a call also removes a comment on its line and one adjacent blank line (so put a note about a
+tunable call on the line above it), and a beat with no registration gets a new `Talk.beat`
+block in the app's own layout. A row that is not a direct call of a tunable method with
+literal arguments is locked in the GUI (see `references/gotchas.md`); the person asks Claude to
+change it.
 
 ### B methods (t = seconds from the beat's start)
 
