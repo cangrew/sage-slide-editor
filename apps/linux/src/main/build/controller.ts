@@ -11,7 +11,8 @@ import {
   type ElementResult,
 } from '@sage/app-core/build-protocol';
 import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { selectedIds, type AppState } from '../../shared/state.ts';
+import type { CanvasBoxToolKind, CanvasPlaceBox, CanvasPlaceEnds } from '@sage/app-core/inspector-canvas';
+import { selectedBeat, selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
@@ -49,6 +50,7 @@ export const NO_BEAT_STATUS = 'Select a hold of the talk to insert at.';
 export const NO_ID_STATUS = 'Give the object an id to copy or duplicate it.';
 export const TEXT_DUPLICATE_STATUS = 'Finish editing the text before duplicating the object.';
 export const NO_SCENE_STATUS = 'Show a scene to paste into.';
+export const IMAGE_TOOL_STATUS = 'Use Insert Image to place an image for now.';
 export const ONE_OBJECT_CLIP_STATUS = 'Cut and Copy take one object for now.';
 /** A set larger than one batch can write is refused before composing. */
 export const tooManyStatus = (verb: string): string => `Select at most ${MAX_BATCH_OPS} objects to ${verb} them.`;
@@ -67,10 +69,8 @@ function insertShape(kind: InsertKind): Pick<InsertParams, 'kind' | 'head' | 'te
   return kind === 'text' ? { kind, text: NEW_TEXT } : { kind };
 }
 
-/** The beat of the selected hold, where an insert lands (undefined when no hold with a beat is selected). */
-export function selectedBeat(s: AppState): string | undefined {
-  return s.document.holds.find((h) => h.index === s.playback.selectedHold)?.beat;
-}
+/** `a box`, `an ellipse`: the kind with its article, for error lines. */
+const aKind = (kind: string): string => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
 
 /** The refs named in the status line; the rest are counted. */
 export const MAX_LISTED_JS_REFS = 3;
@@ -110,8 +110,37 @@ export class BuildController {
     if (!beat) return this.refuse(NO_BEAT_STATUS);
     const root = await this.opts.activeRoot();
     const shape = insertShape(kind);
-    const what = `insert ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
+    const what = `insert ${aKind(kind)}`;
     return this.place(what, shape.kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) }));
+  }
+  /**
+   * Inserts `kind` where the armed tool drew it, in scene `root` at the selected hold's beat, as one
+   * undo step. A zero box (a click) asks talk.compose for the kind's default size centred there.
+   */
+  async placeAt(kind: CanvasBoxToolKind, root: string, box: CanvasPlaceBox): Promise<boolean> {
+    if (!this.ready()) return false;
+    // An image needs a src, which only the Insert Image file dialog picks so far.
+    if (kind === 'image') return this.refuse(IMAGE_TOOL_STATUS);
+    await this.opts.saveText();
+    const beat = selectedBeat(this.opts.store.state);
+    if (!beat) return this.refuse(NO_BEAT_STATUS);
+    const shape = insertShape(kind);
+    const where = box.width && box.height
+      ? { box: { x: box.left, y: box.top, w: box.width, h: box.height } }
+      : { at: { x: box.left, y: box.top } };
+    return this.place(`place ${aKind(kind)}`, kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, root, ...where }));
+  }
+  /**
+   * Inserts an arrow from the drawn tail (x1, y1) to its head (x2, y2) in scene `root`, as one undo
+   * step. A zero length (a click) asks talk.compose for its default arrow centred there.
+   */
+  async placeArrow(root: string, { x1, y1, x2, y2 }: CanvasPlaceEnds): Promise<boolean> {
+    if (!this.ready()) return false;
+    await this.opts.saveText();
+    const beat = selectedBeat(this.opts.store.state);
+    if (!beat) return this.refuse(NO_BEAT_STATUS);
+    const ends = x1 === x2 && y1 === y2 ? { at: { x: x1, y: y1 } } : { from: { x: x1, y: y1 }, to: { x: x2, y: y2 } };
+    return this.place('place an arrow', false, () => this.opts.composeInsert({ intent: 'insert', kind: 'arrow', beat, root, ...ends }));
   }
   /** Deletes `ids` (default: every selected object) and what they hold, with their build steps, as one undo step. */
   async delete(ids: readonly string[] = selectedIds(this.opts.store.state.editing)): Promise<boolean> {

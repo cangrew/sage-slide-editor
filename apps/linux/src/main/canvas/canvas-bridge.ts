@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ArrangeItem } from '@sage/app-core/arrange';
 import {
   canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
-  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
+  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry, type CanvasToolKind,
 } from '@sage/app-core/inspector-canvas';
 import type { SelectionItem } from '../../shared/state.ts';
 import type { FilmHost } from '../films/film-host.ts';
@@ -150,6 +150,11 @@ export class CanvasBridge {
   async layers(times: readonly number[]): Promise<unknown> {
     const body = 'if (!window.SageCanvas || !SageCanvas.layers) return null; const r = SageCanvas.layers([...times]); return r ? JSON.stringify(r) : null;';
     return parsed(await this.safe(body, { times }));
+  }
+
+  /** Arms a draw-to-place kind on the overlay (null disarms); false when the overlay is off. */
+  async setTool(kind: CanvasToolKind | null): Promise<boolean> {
+    return (await this.safe('if (!window.SageCanvas || !SageCanvas.on) return false; SageCanvas.setTool(kind); return true;', { kind })) === true;
   }
 
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */

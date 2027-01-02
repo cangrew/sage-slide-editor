@@ -1,8 +1,9 @@
 // The canvas (CanvasHost.swift): the film's <webview>, which the main process loads and drives,
-// with the format bar floating over the selected object.
+// with the build toolbar over its corner and the format bar floating over the selected object.
 import { useEffect, useRef } from 'react';
 import type { WebviewElement } from '../env.d.ts';
 import { send, useAppState } from '../store.ts';
+import { BuildToolbar } from './BuildToolbar.tsx';
 import { FormatBar } from './FormatBar.tsx';
 
 export function CanvasHost() {
@@ -25,6 +26,7 @@ export function CanvasHost() {
   return (
     <div className="canvas-host">
       <webview ref={ref} className="canvas-film" src="about:blank" partition="film" />
+      {s.editing.canEdit && <BuildToolbar />}
       {showBar && sel?.rect && <FormatBar rect={sel.rect} host={ref} />}
     </div>
   );
