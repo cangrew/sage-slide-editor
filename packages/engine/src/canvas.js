@@ -62,8 +62,10 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
-// SVG text (editSvgText): an input over the text's client box retypes it live; Enter or a press
-// elsewhere commits one text message (the characters HTML-escaped), Escape restores it.
+// SVG text (editSvgText): an input over the text's client box retypes it live; Enter, Tab or a
+// press elsewhere commits one text message (the characters HTML-escaped), Escape restores it. A
+// double-click on a text in a drawing, Enter or typing on a selected one starts the edit, and
+// commitText and takeText end it as they end an HTML text edit.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -156,6 +158,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.refusedSel = null; // the SVG text a keystroke was refused on (the refusal is posted once)
       this.scope = null;
       this.hover = null;
       this.drag = null;
@@ -207,8 +210,7 @@
     /** Ends text editing (committing it) and settles nudges, before the film moves. */
     leaveText() {
       this.flushNudge();
-      if (this.editing) this.commitText();
-      if (this.svgEdit) this.commitSvgText();
+      this.commitText();
     },
 
     /** After every engine render: redraw, and while paused keep the selection honest. */
@@ -298,11 +300,11 @@
      * True when an SVG element shows ink. A shape shows ink with a visible fill, or with a
      * stroke that is not dashed away: B.draw hides a line it has not drawn yet behind a dash
      * offset, so an undrawn icon is there and opaque but shows nothing. An <svg> or a group
-     * shows ink when a shape inside it does.
+     * shows ink when a shape inside it does; a tspan or textPath shows ink as its text does.
      */
     inks(el) {
       const tag = el.tagName.toLowerCase();
-      if (tag === 'image' || tag === 'use' || tag === 'text' || tag === 'foreignobject') return true;
+      if (/^(image|use|text|tspan|textpath|foreignobject)$/.test(tag)) return true;
       if (!(el instanceof SVGGeometryElement)) {
         return [...el.querySelectorAll('path, line, polyline, polygon, rect, circle, ellipse, text, image, use, foreignObject')]
           .some((n) => this.visible(n) && this.inks(n));
@@ -528,6 +530,7 @@
       if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) this.leaveText();
       this.sel = id;
+      this.refusedSel = null;
       this._selecting = true; // the select message carries the rect: no separate rect message
       this.update();
       this._selecting = false;
@@ -931,8 +934,9 @@
         const svg = this.drawingAt(p);
         if (!svg || !this.enterDiagram(this.keyOf(svg))) return false;
       }
-      const chain = this.chainAt(p.x, p.y);
-      this.select(chain.length ? this.keyOf(chain[chain.length - 1]) : null);
+      const chain = this.chainAt(p.x, p.y), part = chain[chain.length - 1];
+      this.select(part ? this.keyOf(part) : null);
+      if (part && this.isSvgText(part)) this.editSvgText(this.keyOf(part));
       return true;
     },
 
@@ -1003,6 +1007,14 @@
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
       const el = this.el(this.sel);
+      if (e.key !== ' ' && el && this.isSvgText(el) && !e.altKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (this.refusedSel === this.sel) return; // refused once for this selection: said once
+        if (this.editSvgText(this.sel)) this.typeSvgText(e.key);
+        else this.refusedSel = this.sel;
+        return;
+      }
       if (e.key !== ' ' && el && this.editable(el) && !e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1028,6 +1040,7 @@
         }
         return false;
       }
+      if (name === 'Enter' && this.sel && this.isSvgText(this.el(this.sel)) && this.editSvgText(this.sel)) return true; // before the drawing keys: Enter on a text retypes it
       if (name === 'Tab') {
         const objs = this.objects();
         if (!objs.length) return true;
@@ -1038,7 +1051,7 @@
       }
       if (!this.sel) return false;
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
-      if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
+      if (name === 'Enter') return (this.isSvgText(this.el(this.sel)) ? this.editSvgText(this.sel) : this.beginText(this.sel, 'all')) || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
@@ -1177,6 +1190,7 @@
      * markup (posting it unless `post` is false), a refusal (posted), or null.
      */
     commitText({ post = true } = {}) {
+      if (this.svgEdit) return this.commitSvgText({ post });
       if (!this.editing) return null;
       const ed = this.endText(), el = ed.el;
       this.sanitize(el, ed);
@@ -1198,7 +1212,7 @@
       return msg;
     },
 
-    /** The host ends text editing before an edit of its own: the text message, or null. */
+    /** The host ends text editing (HTML or SVG) before an edit of its own: the text message, or null. */
     takeText() { return this.commitText({ post: false }); },
 
     cancelText() {
@@ -1311,10 +1325,18 @@
       return t.replace(/^\s*[\r\n]\s*|\s*[\r\n]\s*$/g, '').replace(/\s*[\r\n]\s*/g, ' ');
     },
 
-    /** Escape restores, Enter commits, and the arrows move (Shift: extend) the caret, which the Mac menu would take. */
+    /** Types characters at the end of the SVG text input (typing on a selected text starts with them). */
+    typeSvgText(chars) {
+      const i = this.svgEdit.input, n = i.value.length;
+      i.setSelectionRange(n, n);
+      document.execCommand('insertText', false, chars);
+    },
+
+    /** Escape restores, Enter and Tab commit (Tab then moves on), and the arrows move (Shift: extend) the caret, which the Mac menu would take. */
     svgKey(name, shift) {
       if (name === 'Escape') { this.cancelSvgText(); return true; }
       if (name === 'Enter') { this.commitSvgText(); return true; }
+      if (name === 'Tab') { const el = this.svgEdit.el; this.commitSvgText(); this.select(this.keyOf(this.nextSvgText(el, shift))); return true; }
       if (name !== 'ArrowLeft' && name !== 'ArrowRight') return false;
       const i = this.svgEdit.input, d = name === 'ArrowLeft' ? -1 : 1, s = i.selectionStart, e = i.selectionEnd;
       const back = i.selectionDirection === 'backward', anchor = back ? e : s;
@@ -1322,6 +1344,17 @@
       if (shift) i.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
       else i.setSelectionRange(focus, focus);
       return true;
+    },
+
+    /**
+     * The text after `el` (before it with `back`) in its drawing (the scope, else the outermost
+     * svg), in document order and wrapping: a shown text or tspan holding only characters.
+     */
+    nextSvgText(el, back) {
+      const top = this.scopeEl()?.contains(el) ? this.scopeEl() : el.closest('svg:not(svg svg)') || el.ownerSVGElement;
+      const all = [...top.querySelectorAll('text, tspan')].filter((t) => t === el || (!t.children.length && !t.closest('defs') && this.visible(t)));
+      const i = all.indexOf(el);
+      return all[(i + (back ? -1 : 1) + all.length) % all.length];
     },
 
     /**
@@ -1340,14 +1373,17 @@
       });
     },
 
-    /** Ends the SVG text edit: posts and returns the text message when the typing changed it, else null. */
-    commitSvgText() {
+    /**
+     * Ends the SVG text edit: returns the text message when the typing changed it (posting it
+     * unless `post` is false), else null.
+     */
+    commitSvgText({ post = true } = {}) {
       const ed = this.endSvgText();
       if (!ed) return null;
       const text = ed.input.value;
       if (text === ed.start) return this.cancelSvgText(ed);
       const msg = { type: 'text', id: this.keyOf(ed.el), html: escapeText(text) };
-      this.post(msg);
+      if (post) this.post(msg);
       this.update();
       return msg;
     },
