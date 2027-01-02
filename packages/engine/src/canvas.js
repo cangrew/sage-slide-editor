@@ -71,7 +71,9 @@
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 // An axis-aligned rect, image, ellipse or circle there shows handles (a circle only its corners,
-// always keeping its aspect) that rewrite its sizing attributes.
+// always keeping its aspect) that rewrite its sizing attributes. A line shows a round handle on
+// each end (Shift keeps its angle to 45 degree steps); a path, polyline, polygon or g shows handles
+// that scale it about the opposite edge (or, with Alt, its centre) by a merged transform.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -111,6 +113,8 @@
     return !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
   };
   const r2 = (v) => Math.round(v * 100) / 100;
+  /** A transform number to 6 decimals (-0 writes as 0). */
+  const svgRound = (v) => Number(v.toFixed(6)) || 0;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** A computed paint string within the select schema's bound ("other" past it). */
   const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
@@ -457,15 +461,54 @@
      */
     svgTranslate(transform, ux, uy) {
       if (ux === 0 && uy === 0) return {};
-      const n = (v) => Number(v.toFixed(6)) || 0; // -0 writes as 0
       const t = SVG_TRANSLATE.exec(transform ?? ''), num = (v) => parseFloat(v) || 0; // double precision, as written
-      if (t) return { transform: `translate(${n(num(t[1]) + ux)} ${n(num(t[2]) + uy)})` };
+      if (t) return { transform: `translate(${svgRound(num(t[1]) + ux)} ${svgRound(num(t[2]) + uy)})` };
+      return this.svgPrepend(transform, new DOMMatrix([1, 0, 0, 1, ux, uy]));
+    },
+    /**
+     * The transform attrs that put parent-space matrix m ahead of `transform`, merged into one
+     * translate() or matrix(); {} when m rounds to no change.
+     */
+    svgPrepend(transform, m) {
+      if ([m.a - 1, m.b, m.c, m.d - 1, m.e, m.f].every((v) => svgRound(v) === 0)) return {};
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       if (transform) g.setAttribute('transform', transform);
-      const m = g.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix();
-      const [a, b, c, d, e, f] = [m.a, m.b, m.c, m.d, m.e + ux, m.f + uy].map(n);
+      const t = m.multiply(g.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix());
+      const [a, b, c, d, e, f] = [t.a, t.b, t.c, t.d, t.e, t.f].map(svgRound);
       const plain = a === 1 && b === 0 && c === 0 && d === 1;
       return { transform: plain ? `translate(${e} ${f})` : `matrix(${a} ${b} ${c} ${d} ${e} ${f})` };
+    },
+    /** True when a path, polyline, polygon or g moves by its transform, so its handles scale it. */
+    svgScalable(el) { return SVG_BY_TRANSFORM.has(el.tagName.toLowerCase()) && this.svgMovable(el); },
+    /** True when a line moves by its ends, so it shows end handles. */
+    svgLine(el) { return el.tagName.toLowerCase() === 'line' && this.svgMovable(el); },
+    /** What a press on el (or its handle h) drags from: svgPos, svgSize, or null for no drawing drag. */
+    svgDragFrom(el, h) {
+      if (!h) return this.svgMovable(el) ? this.svgPos(el) : null;
+      if (h.startsWith('end')) return this.svgLine(el) ? this.svgPos(el) : null;
+      return this.svgResizable(el) ? this.svgSize(el) : this.svgScalable(el) ? this.svgPos(el) : null;
+    },
+    /** A line's two ends in stage px. */
+    svgEnds(el) {
+      const m = el.getScreenCTM(), p = this.svgPos(el);
+      return [1, 2].map((n) => { const c = new DOMPoint(p[`x${n}`], p[`y${n}`]).matrixTransform(m); return this.toStage(c.x, c.y); });
+    },
+    /** The setSvgAttrs attrs that move line end n (1 or 2) of svgPos `from` by (dx, dy) stage px. */
+    svgEndAttrs(el, n, dx, dy, from) {
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
+      const u = [[`x${n}`, (inv.a * dx + inv.c * dy) * k], [`y${n}`, (inv.b * dx + inv.d * dy) * k]].map(([a, v]) => [a, Number(v.toFixed(dp))]);
+      return Object.fromEntries(u.filter(([, v]) => v !== 0).map(([a, v]) => [a, Number((from[a] + v).toFixed(6))]));
+    },
+    /**
+     * The transform attrs that scale a by-transform part from stage box R to the unrounded stage box
+     * r from resizeTo (so the edges the gesture leaves stay put): the stage-space scale, taken into
+     * its parent's user units, merged ahead of `transform`.
+     */
+    svgScaleAttrs(el, transform, R, r) {
+      const g = this.geom(), mp = DOMMatrix.fromMatrix(el.parentNode.getScreenCTM()); // an SVGMatrix does not multiply a DOMMatrix
+      const sx = R.w > 0 ? r.width / R.w : 1, sy = R.h > 0 ? r.height / R.h : 1;
+      const c = new DOMMatrix().translate(g.x + r.left * g.k, g.y + r.top * g.k).scale(sx, sy).translate(-(g.x + R.x * g.k), -(g.y + R.y * g.k));
+      return this.svgPrepend(transform, mp.inverse().multiply(c).multiply(mp));
     },
     /** Posts a settled drawing move; a part with an inline dash (B.draw's) asks the host to reload. */
     postSvg(el, attrs) {
@@ -754,6 +797,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
+        '<div class="sc-end" data-h="end1"></div><div class="sc-end" data-h="end2"></div>' +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
@@ -763,8 +807,10 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
-        .sage-canvas-overlay .sc-h { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
-        .sage-canvas-overlay .sc-h::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
+        .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
+        .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
+        .sage-canvas-overlay .sc-end { cursor:move; }
+        .sage-canvas-overlay .sc-end::after { border-radius:50%; }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
         .sage-canvas-overlay .sc-h[data-h=ne], .sage-canvas-overlay .sc-h[data-h=sw] { cursor:nesw-resize; }
         .sage-canvas-overlay .sc-h[data-h=n], .sage-canvas-overlay .sc-h[data-h=s] { cursor:ns-resize; }
@@ -800,11 +846,13 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
+      const ends = el instanceof SVGElement && !this.editing && this.svgLine(el) ? this.svgEnds(el) : [];
+      o.querySelectorAll('.sc-end').forEach((h, i) => Object.assign(h.style, ends[i] ? { display: 'block', left: `${ends[i].x}px`, top: `${ends[i].y}px` } : { display: 'none' }));
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
       const svgEl = el instanceof SVGElement, cornersOnly = svgEl && el.tagName.toLowerCase() === 'circle';
-      const show = !this.editing && (svgEl ? this.svgResizable(el) : this.movable(el));
+      const show = !this.editing && (svgEl ? this.svgResizable(el) || this.svgScalable(el) : this.movable(el));
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -897,7 +945,7 @@
 
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
-      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h');
+      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
@@ -973,8 +1021,9 @@
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
-        svg: handle ? (this.svgResizable(el) ? this.svgSize(el) : null) : this.svgMovable(el) ? this.svgPos(el) : null,
+        svg: this.svgDragFrom(el, handle),
       };
+      if (handle && this.drag.svg && handle.startsWith('end')) this.drag.ends = this.svgEnds(el);
       // a part's handles size its stage box, whose edges map to its attributes
       if (handle && this.drag.svg) { const R = this.drag.rect; Object.assign(this.drag, { box: { left: R.x, top: R.y, width: R.w, height: R.h }, unit: 1 }); }
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
@@ -999,6 +1048,7 @@
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
       if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
+      if (d.svg && d.handle.startsWith('end')) return this.endSvg(d, dx, dy, mods, e);
       if (d.svg) return this.resizeSvg(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
@@ -1019,12 +1069,29 @@
       this.update();
     },
 
-    /** A drawing part's handle drag: its sizing attributes follow (a circle always keeps its aspect). */
+    /**
+     * A drawing part's handle drag: its sizing attributes follow (a circle always keeps its aspect),
+     * or, for a part placed by its transform, a scale merges into it.
+     */
     resizeSvg(d, dx, dy, mods, e) {
       const r = this.resizeTo(d, dx, dy, { ...mods, shift: mods.shift || 'r' in d.svg, exact: true });
-      d.attrs = this.svgResizeAttrs(d.el, d.svg, d.rect, r);
+      d.attrs = 'transform' in d.svg ? this.svgScaleAttrs(d.el, d.svg.transform, d.rect, r) : this.svgResizeAttrs(d.el, d.svg, d.rect, r);
       this.applySvgAttrs(d.el, d.attrs, d.svg);
       this.hud(`W ${round(r.width)}   H ${round(r.height)}`, e.clientX, e.clientY);
+      this.update();
+    },
+
+    /** A line end handle's drag: that end follows the pointer; Shift keeps the line to 45 degree steps. */
+    endSvg(d, dx, dy, mods, e) {
+      const n = d.handle === 'end1' ? 1 : 2, p = d.ends[n - 1], o = d.ends[2 - n];
+      if (mods.shift) {
+        const vx = p.x + dx - o.x, vy = p.y + dy - o.y, len = Math.hypot(vx, vy);
+        const t = Math.round(Math.atan2(vy, vx) / (Math.PI / 4)) * (Math.PI / 4);
+        dx = o.x + len * Math.cos(t) - p.x; dy = o.y + len * Math.sin(t) - p.y;
+      }
+      d.attrs = this.svgEndAttrs(d.el, n, dx, dy, d.svg);
+      this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(Object.entries(d.attrs).map(([a, v]) => `${a} ${v}`).join('   ') || null, e.clientX, e.clientY);
       this.update();
     },
 

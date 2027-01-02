@@ -520,7 +520,7 @@ describe('resize handles for rect, image, ellipse and circle (C2.4)', () => {
     await p.close();
   });
 
-  it('shows no handles on a rotated part, a path or a part sized with units', async () => {
+  it('shows no handles on a rotated part or a part sized with units', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => {
       document.querySelector('#dia rect')!.setAttribute('transform', 'rotate(20 20 10)');
@@ -529,10 +529,70 @@ describe('resize handles for rect, image, ellipse and circle (C2.4)', () => {
     await enter(p, 180, 140);
     expect(await p.evaluate(() => (window as any).SageCanvas.sel)).toBe('dia>svg>g>rect');
     expect(await shown(p)).toEqual([]);
-    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>path'));
-    expect(await shown(p)).toEqual([]);
     await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>g>circle'));
     expect(await shown(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('line endpoint handles and path/g scale (C2.9)', () => {
+  const svgMsgs = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'svg');
+  const enter = async (p: Page, x: number, y: number) => { const c = await at(p, x, y); await p.mouse.dblclick(c.x, c.y); await msgs(p); };
+  const shown = (p: Page, q: string) => p.evaluate((q) => Array.from(document.querySelectorAll(`.sage-canvas-overlay ${q}`))
+    .filter((h) => (h as HTMLElement).style.display !== 'none').map((h) => (h as HTMLElement).dataset.h), q);
+  const end = (p: Page, h: string) => p.evaluate((h) => {
+    const r = document.querySelector(`.sage-canvas-overlay .sc-end[data-h="${h}"]`)!.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, h);
+  const pull = async (p: Page, from: { x: number; y: number }, dx: number, dy: number, keys: string[] = []) => {
+    for (const k of keys) await p.keyboard.down(k);
+    await drag(p, from, dx, dy, true);
+    for (const k of keys) await p.keyboard.up(k);
+  };
+  const attr = (p: Page, q: string, name: string) => p.evaluate(([q, name]) => document.querySelector(q)!.getAttribute(name), [q, name] as const);
+  const box = (p: Page, q: string) => p.evaluate((q) => { const b = document.querySelector(q)!.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map((v) => Math.round(v * 100) / 100); }, q);
+
+  it('a line shows two end handles and no box handles, and an endpoint drag writes only that end', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<line x1="10" y1="30" x2="30" y2="30" stroke="#000" stroke-width="4"/>'));
+    await enter(p, 160, 220);
+    expect([await shown(p, '.sc-h'), await shown(p, '.sc-end')]).toEqual([[], ['end1', 'end2']]);
+    expect([await end(p, 'end1'), await end(p, 'end2')]).toEqual([{ x: 140, y: 220 }, { x: 220, y: 220 }]);
+    await pull(p, await end(p, 'end2'), 40, -20); // the viewBox scales by 4
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>line', attrs: { x2: 40, y2: 25 } }]);
+    expect([await attr(p, '#dia line', 'x1'), await attr(p, '#dia line', 'y1')]).toEqual(['10', '30']);
+    expect(await end(p, 'end2')).toEqual({ x: 260, y: 200 });
+    await pull(p, await end(p, 'end1'), -20, 8, ['Shift']); // Shift snaps the angle to 45 degree steps
+    const [m] = await svgMsgs(p);
+    expect(m?.attrs).toMatchObject({ y1: 25 });
+    expect(Object.keys(m?.attrs ?? {}).sort()).toEqual(['x1', 'y1']);
+    await p.close();
+  });
+
+  it('a path edge handle scales it about the opposite edge, which stays fixed', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await enter(p, 382, 235);
+    expect(await shown(p, '.sc-h')).toHaveLength(8);
+    expect(await box(p, '#dia svg > path')).toEqual([300, 235, 480, 280]);
+    await pull(p, await handle(p, 'w'), -90, 0);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { transform: 'matrix(1.5 0 0 1 -47.5 0)' } }]);
+    expect(await box(p, '#dia svg > path')).toEqual([210, 235, 480, 280]);
+    await p.close();
+  });
+
+  it('a corner scale merges into the part\'s transform as one value, and a dashed part asks for a reload', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { const el = document.querySelector('#dia svg > path') as SVGElement; el.setAttribute('transform', 'translate(10 5)'); el.style.strokeDasharray = '80'; });
+    await enter(p, 422, 255);
+    expect(await box(p, '#dia svg > path')).toEqual([340, 255, 520, 300]);
+    await pull(p, await handle(p, 'se'), 180, 45);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>path', attrs: { transform: 'matrix(2 0 0 2 -40 -28.75)' }, reload: true }]);
+    expect(await box(p, '#dia svg > path')).toEqual([340, 255, 700, 345]);
+    expect(await p.evaluate(() => (window as any).SageCanvas.svgMoveAttrs(document.querySelector('#dia svg > path'), 8, -4))).toEqual({ transform: 'matrix(2 0 0 2 -38 -29.75)' });
+    await p.evaluate(() => (window as any).SageCanvas.select('dia>svg>g'));
+    await msgs(p);
+    await pull(p, await handle(p, 'e'), 0, 0); // a press that does not drag writes nothing
+    expect(await svgMsgs(p)).toEqual([]);
     await p.close();
   });
 });
