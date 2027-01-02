@@ -1,8 +1,9 @@
-// talk_compose (F5.11): Claude's insert, delete and duplicate intents run the GUI's compose in
-// process with made 'claude', then talk.edit as Claude; an image comes from assets/ or is copied in.
+// talk_compose (F5.11, F5.13): Claude's insert, delete, duplicate and connect intents run the GUI's compose
+// in process with made 'claude', then talk.edit as Claude; an image comes from assets/ or is copied in.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadTalk, validateRendered } from '@sage/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { composeAt } from '../src/build/compose.ts';
 import { addAsset } from '../src/build/assets.ts';
@@ -124,8 +125,51 @@ describe('talk_compose', () => {
     const root = talk(), before = read(root, 'scenes/tools.html');
     for (const intent of ['id', 'move', undefined]) {
       const r = await composeTool(root)({ intent, root: 'c5', kind: 'box' });
-      expect(r).toEqual({ isError: true, text: expect.stringMatching(/^intent: expected insert, delete or duplicate/) });
+      expect(r).toEqual({ isError: true, text: expect.stringMatching(/^intent: expected insert, delete, duplicate or connect/) });
     }
     expect(read(root, 'scenes/tools.html')).toBe(before);
+  });
+});
+
+describe('talk_compose connect', () => {
+  const ends = { beat: 'dfb.needs', root: 'c4', from: 'c4-eye', to: 'bugchip' };
+  const guiConnect = (root: string, d: string) => composeAt(root, { intent: 'connect', ...ends, anchors: { from: 'auto', to: 'auto' }, d, heads: ['to'] });
+  const pointsOf = (d: string) => {
+    const n = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+    return Array.from({ length: n.length >> 1 }, (_, i) => ({ x: n[2 * i]!, y: n[2 * i + 1]! }));
+  };
+  const stale = async (root: string) => (await validateRendered(loadTalk(root))).filter((d) => d.code === 'connector-stale');
+
+  it('connect bytes equal the GUI composite apart from data-made', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const mine = talk(), gui = talk();
+    const r = await composeTool(mine)({ intent: 'connect', ...ends, points: [{ x: 100, y: 100 }, { x: 400, y: 100 }] });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n')[0]).toBe('Connected #c4-eye to #bugchip as #c4-x-wire-0000 at beat dfb.needs.');
+    applyEdit(gui, null, guiConnect(gui, 'M 100 100 L 400 100').op as EditParams);
+    for (const f of ['scenes/dfb.html', 'talk.json']) {
+      expect(read(mine, f).replaceAll('data-made="claude"', 'data-made="app"'), f).toBe(read(gui, f));
+    }
+    expect(read(mine, 'scenes/dfb.html').match(/data-made="claude"/g)).toHaveLength(2);
+  });
+
+  it('validate --render is clean for points on the route', async () => {
+    const probe = talk();
+    applyEdit(probe, null, guiConnect(probe, 'M 100 100 L 400 100').op as EditParams);
+    const [off] = await stale(probe); // a d off the route is caught, and its message quotes the route
+    const route = off!.message.match(/its route is "([^"]+)"/)![1]!;
+    const root = talk();
+    const r = await composeTool(root)({ intent: 'connect', ...ends, points: pointsOf(route), head: 'both' });
+    expect(r.isError, r.text).toBe(false);
+    expect(await stale(root)).toEqual([]);
+  }, 120_000);
+
+  it('an unknown endpoint id is refused', async () => {
+    const root = talk(), before = read(root, 'scenes/dfb.html');
+    const r = await composeTool(root)({ intent: 'connect', ...ends, to: 'nope', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] });
+    expect(r).toEqual({ isError: true, text: expect.stringContaining('(no-target)') });
+    const few = await composeTool(root)({ intent: 'connect', ...ends, points: [{ x: 0, y: 0 }] });
+    expect(few).toEqual({ isError: true, text: expect.stringContaining('points: expected') });
+    expect(read(root, 'scenes/dfb.html')).toBe(before);
   });
 });
