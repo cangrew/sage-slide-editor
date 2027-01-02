@@ -233,6 +233,8 @@ actor FakeEditService: EditService {
         #expect(CanvasMessage.parse(["type": "rebind"]) == .rebind)
         #expect(CanvasMessage.rebind.editOp == nil && CanvasMessage.rebind.needsReload)
         #expect(CanvasMessage.parse(["type": "refused", "id": "blk", "reason": "block-children"]) == .refused(id: "blk", reason: "block-children"))
+        #expect(CanvasObject.refusalStatus("blk", reason: "block-children").hasPrefix("#blk holds other blocks"))
+        #expect(CanvasObject.refusalStatus("w1", reason: "connector-attached") == "#w1 is attached at both ends: drag an end handle to move it.")
         #expect(CanvasMessage.parse(["type": "move", "id": "a"]) == nil)
         #expect(CanvasMessage.parse(["kind": "ready"]) == nil)
     }
