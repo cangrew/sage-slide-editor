@@ -1,4 +1,4 @@
-// The layout feature: its commands and the Format > Arrange submenu.
+// The layout feature: its commands and the Format > Align and Distribute submenu.
 import { describe, expect, it, vi } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
 import { arrangeItem, type AlignEdge, type ArrangeItem } from '@sage/app-core/arrange';
@@ -6,7 +6,7 @@ import type { EditOp } from '@sage/app-core/edit-protocol';
 import { ArrangeController } from '../src/main/layout/arrange-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { menuTemplate } from '../src/main/menu.ts';
-import { layoutMenu } from '../src/main/layout/menu.ts';
+import { LAYOUT_SUBMENU, layoutMenu } from '../src/main/layout/menu.ts';
 import type { MenuHost } from '../src/main/menu-types.ts';
 import { commandSchema } from '../src/shared/commands.ts';
 import { initialState, type AppState, type SelectionItem } from '../src/shared/state.ts';
@@ -53,12 +53,12 @@ function selected(n: number): AppState {
   const items = Array.from({ length: n }, (_, i) => object(`o${i}`));
   return { ...initialState, editing: { ...initialState.editing, canEdit: true, selection: items[0] ?? null, multi: n > 1 ? items : [] } };
 }
-const arrangeOf = (s: AppState) => (layoutMenu(host, s).format ?? []).find((i) => i.label === 'Arrange');
+const arrangeOf = (s: AppState) => (layoutMenu(host, s).format ?? []).find((i) => i.label === LAYOUT_SUBMENU);
 const itemsOf = (s: AppState) => (arrangeOf(s)?.submenu ?? []) as MenuItemConstructorOptions[];
 const sub = (s: AppState, label: string) => (itemsOf(s).find((i) => i.label === label)?.submenu ?? []) as MenuItemConstructorOptions[];
 const enabled = (s: AppState, label: string) => itemsOf(s).find((i) => i.label === label)?.enabled;
 
-describe('the Format > Arrange submenu', () => {
+describe('the Format > Align and Distribute submenu', () => {
   it('starts its Format group with a separator', () => {
     // Act
     const format = layoutMenu(host, initialState).format ?? [];
@@ -98,7 +98,15 @@ describe('the Format > Arrange submenu', () => {
     const format = menuTemplate(host, initialState).find((m) => m.label === 'F&ormat');
     // Assert
     const items = (format?.submenu ?? []) as MenuItemConstructorOptions[];
-    expect(items.find((i) => i.label === 'Arrange')?.enabled).toBe(false);
+    expect(items.find((i) => i.label === LAYOUT_SUBMENU)?.enabled).toBe(false);
+  });
+
+  it('leaves the Arrange label to the stacking submenu', () => {
+    // Act
+    const labels = (layoutMenu(host, selected(3)).format ?? []).map((i) => i.label);
+    // Assert
+    expect(LAYOUT_SUBMENU).toBe('Align and Distribute');
+    expect(labels).not.toContain('Arrange');
   });
 });
 
