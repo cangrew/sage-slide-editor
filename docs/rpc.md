@@ -188,6 +188,8 @@ interface EditResult {
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
 | `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
+| `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |
@@ -197,6 +199,7 @@ interface EditResult {
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
+| `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
   `#id`. `scene` names it explicitly. An id that only exists in generated DOM is EditFailed
@@ -207,7 +210,7 @@ interface EditResult {
   (0-based) sibling with that tag and class: `g1>div.t`, `c4>p.sub:1`, `g1>div.mini>div.ico`.
   The edit gives the element a readable id unique across the talk's scenes (`g1-t`, then
   `g1-t-2`, ...) inserted right after its tag name, applies the op to it, and returns the id
-  as `assigned`; one patch, so one undo removes both. An address the source does not have
+  as `assigned` (`deleteElement` returns none: the element is gone); one patch, so one undo removes both. An address the source does not have
   (the film generated the element, or the source changed) is EditFailed `stale-path`; one
   whose element has an id is `stale-path` too (use the id). The runtime-text guard applies.
 - The edit is computed against the files as they are on disk. Every touched file is announced
@@ -228,6 +231,27 @@ interface EditResult {
 |---|---|---|
 | -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
+
+### Batch
+
+`batch` applies its `ops` in order, each against the talk as the earlier steps left it (in
+memory: nothing is written until every step succeeds), across scene files, `talk.json` and
+motion files. It returns one inverse over every touched file, so one undo takes the whole batch
+back; `title` is the undo menu's name for it and must not be empty or whitespace only
+(InvalidParams at `params.args.title`; the app's schema and the Swift decoder refuse it too, and
+all three count blank by JS `String.prototype.trim`). The params checker reports a bad step at
+`params.args.ops[i]`. A step that fails is EditFailed with its message prefixed `step i` (from
+1) and the step's own `data.code`; these are refused with codes:
+
+- `batch-nested`: a step is itself a batch (also InvalidParams at the checker)
+- `batch-op`: a `stretchBeat` step
+- `batch-address`: a step whose element `id` is an element address (give it an id first);
+  steps without an element id, or whose id is not an address, pass
+- `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
+  schema and the Swift decoder refuse it too)
+
+The runtime-text guard records the talk once per batch, and again only after a step changed a
+motion file.
 
 Fixtures: `talk.edit.request.<op>[-variant].json` (one per op), `talk.edit.response[.variant].json`,
 `talk.revert.{request,response}.json`, `talk.built.notification.edit.json`,
