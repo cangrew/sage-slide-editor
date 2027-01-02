@@ -71,8 +71,14 @@ export const retime = (cue: Cue, t: number): EditOp => setCue(cue, { t: finite('
 /** Changes the cue's duration (a positional dur or the dur option; the sidecar picks). */
 export const setDur = (cue: Cue, dur: number): EditOp => setCue(cue, { dur: finite('dur', dur) });
 
-/** Sets one option key; null removes it. */
-export const setOpt = (cue: Cue, name: string, value: CueOptValue): EditOp => setCue(cue, { opts: { [name]: value } });
+const OPT_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** Sets one option key; null removes it. A NaN would serialize as null, so numbers must be finite. */
+export function setOpt(cue: Cue, name: string, value: CueOptValue): EditOp {
+  if (!OPT_NAME.test(name)) throw new Error(`${JSON.stringify(name)} is not an option name`);
+  const v = typeof value === 'number' ? finite(name, value) : value;
+  return setCue(cue, { opts: { [name]: v } });
+}
 
 /** Swaps the cue's method within its effect family (in, out, words; show, hide). */
 export function swapEffect(cue: Cue, method: string): EditOp {

@@ -32,6 +32,9 @@ describe('cue op builders', () => {
     expect(() => M.removeCue(build)).toThrow(/build step/);
     expect(() => M.retime(js, Number.NaN)).toThrow(/finite/);
     expect(() => M.setDur(js, Infinity)).toThrow(/finite/);
+    expect(() => M.setOpt(js, 'y', Number.NaN)).toThrow(/finite/);
+    expect(() => M.setOpt(js, 'y', -Infinity)).toThrow(/finite/);
+    expect(() => M.setOpt(js, 'a-b', 1)).toThrow(/not an option name/);
     expect(() => M.swapEffect(js, 'show')).toThrow(/cannot become show/);
     expect(() => M.swapEffect({ ...js, method: 'anim', key: { ...key, method: 'anim' } }, 'in')).toThrow(/cannot become/);
   });
