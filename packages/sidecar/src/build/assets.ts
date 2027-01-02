@@ -7,6 +7,7 @@ import path from 'node:path';
 import { checkFragment, imageSize } from '@sage/core';
 import { ErrorCode, RpcError, buildParamCheckers, type AssetsAddParams, type AssetsAddResult } from '../protocol.ts';
 import type { Session } from '../session.ts';
+import type { WriteAuthor } from '../watcher.ts';
 
 export type AssetHost = Pick<Session, 'root' | 'kind' | 'computedEdit'>;
 
@@ -64,7 +65,8 @@ function pickTarget(root: string, base: string, ext: string, content: Buffer) {
   return refuse('asset-name-taken', `assets/ already holds ${MAX_VARIANTS} other files named ${base}.${ext}`);
 }
 
-export async function addAsset(host: AssetHost, p: AssetsAddParams): Promise<AssetsAddResult> {
+/** Writes as `author`: 'app' over RPC, 'claude' when talk_compose copies a materials image. */
+export async function addAsset(host: AssetHost, p: AssetsAddParams, author: WriteAuthor = 'app'): Promise<AssetsAddResult> {
   const problems = buildParamCheckers['assets.add'](p);
   if (problems.length) throw new RpcError(ErrorCode.InvalidParams, problems.join('; '), { problems });
   const root = host.root;
@@ -76,6 +78,6 @@ export async function addAsset(host: AssetHost, p: AssetsAddParams): Promise<Ass
   const sha = createHash('sha256').update(content).digest('hex').slice(0, SHA_CHARS);
   guardReal(root, path.join(root, ASSETS_DIR), true);
   const { rel, existed } = pickTarget(root, `${assetSlug(p.name)}-${sha}`, ext, content);
-  if (!existed) await host.computedEdit('assets.add', [], () => [], [{ rel, content }], 'app');
+  if (!existed) await host.computedEdit('assets.add', [], () => [], [{ rel, content }], author);
   return { path: rel, width, height, existed };
 }

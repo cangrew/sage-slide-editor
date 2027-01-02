@@ -41,7 +41,7 @@ export const EDIT_OP_NAMES: readonly EditOpName[] = [
 export const MAX_BATCH_OPS = 200;
 /** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
 export const MAX_PASTE_HTML = 256 * 1024;
-const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
+export const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
 
 /** The most keys one deleteSvgParts takes: core's MAX_DELETE_KEYS (rpc-fixtures.test ties the two). */
 export const MAX_DELETE_KEYS = 200;

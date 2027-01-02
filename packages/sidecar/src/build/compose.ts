@@ -2,12 +2,14 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, defaultArrow, defaultBox, fitImage, insertElement, insertLifetimeOps, loadTalk, newElementId, sceneElements,
-  type LoadedTalk, type MadeBy, type PrimitiveBox, type SourceFile,
+  EditError, PASTE_OFFSET, PRIMITIVE_KINDS, applyPatches, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps,
+  insertSvgElement, isAddress, loadTalk, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues,
+  type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
-import { takenIds } from '../edit.ts';
+import { sceneFor, takenIds } from '../edit.ts';
 import {
-  ErrorCode, RpcError, elementId, type ArrowPoint, type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type LeafEditOps, type LeafEditParams,
+  ErrorCode, RpcError, elementId, type ArrowPoint, type ComposeConnectIntent, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeDuplicateIntent, type ComposeIdIntent,
+  type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type ConnectEnd, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
 } from '../protocol.ts';
 
 /** made is written as data-made (default 'app'); rand, in [0, 1), picks where the id search starts. */
@@ -21,6 +23,10 @@ const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Objec
 function placed<T>(fn: () => T): T {
   try { return fn(); } catch (e) { throw e instanceof EditError ? e : new EditError('bad-intent', (e as Error).message); }
 }
+
+const chapterScenes = (talk: LoadedTalk): SourceFile[] =>
+  [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].flatMap((c) => (c.scene ? [c.scene] : []));
+const classes = (e: SceneElement) => (e.attrs.get('class') ?? '').split(/\s+/);
 
 /** The scene file of the beat's chapter; a chapter with no scene (backup) is refused. */
 function beatScene(talk: LoadedTalk, beat: string): SourceFile {
@@ -59,8 +65,8 @@ function geometry(i: ComposeInsertIntent): Pick<InsertArgs, 'box' | 'arrow'> {
 }
 
 /** A fresh id under root, refused with bad-id when it is longer than the wire carries. */
-function freshId(talk: LoadedTalk, root: string, kind: ComposeIntent['kind'], rand?: () => number): string {
-  const id = placed(() => newElementId(root, kind, takenIds(talk), rand));
+function freshId(talk: LoadedTalk, root: string, kind: ComposeIdIntent['kind'], rand?: () => number, taken = takenIds(talk)): string {
+  const id = placed(() => newElementId(root, kind, taken, rand));
   if (!elementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
   return id;
 }
@@ -76,17 +82,259 @@ function insert(talk: LoadedTalk, i: ComposeInsertIntent, made: MadeBy, rand?: (
   return { op: { op: 'batch', args: { title: `Insert ${i.kind}`, ops } }, ids: [id] };
 }
 
-/** An intent as exact EditParams (insert) or a fresh id (id). Throws EditError for a refused intent. */
-export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult {
+type End = ConnectEnd;
+
+const LAYER_STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+const WIRE_STROKE = 2, HEAD_LEN = 12, WIRE_IDS = 0x10000;
+const ABSOLUTE_ROUTE = /^\s*M[\d\s.,eE+-]*(?:[LC][\d\s.,eE+-]*)*$/;
+const headId = (wire: string, end: End) => `${wire}-head-${end}`;
+// The wire anchor grammar (engine wires.parseAnchor, the canvas connect message): a name or an x,y fraction pair.
+const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${FRACTION}\\s*,\\s*${FRACTION})$`);
+
+/** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
+/** The routes canvas.js redraws a connector along. */
+export const CONNECT_ROUTES: readonly unknown[] = ['straight', 'elbow', 'curve'];
+
+function checkConnect(i: ComposeConnectIntent): void {
+  const bad = (m: string): never => { throw new EditError('bad-intent', m); };
+  const { heads, anchors } = i;
+  if (!Array.isArray(heads) || heads.some((e) => e !== 'from' && e !== 'to') || new Set(heads).size !== heads.length) bad('heads must be distinct ends, from or to');
+  if (typeof anchors !== 'object' || anchors === null) bad('anchors must be an object');
+  const badAnchor = (['from', 'to'] as const).find((e) => anchors[e] !== undefined && (typeof anchors[e] !== 'string' || !ANCHOR.test(anchors[e])));
+  if (badAnchor) bad(`the ${badAnchor} anchor must be auto, a named anchor or an x,y fraction pair`);
+  if (i.route !== undefined && !CONNECT_ROUTES.includes(i.route)) bad('route must be straight, elbow or curve');
+  if (i.from === undefined && i.to === undefined) bad('a connector needs at least one attached end; place a free arrow instead');
+  if (i.from === i.to) bad('a connector cannot join an element to itself');
+}
+
+/** The ids a connector may attach to: the scene's elements but the root, the wire layer, and wires and heads. */
+function targets(scene: SourceFile, root: string, layer: string): Set<string> {
+  const wired = (e: ReturnType<typeof sceneElements>[number]) => ['data-from', 'data-to', 'data-head-of'].some((a) => e.attrs.has(a));
+  return new Set(sceneElements(scene.text).flatMap((e) => (e.id && e.id !== root && e.id !== layer && !wired(e) ? [e.id] : [])));
+}
+
+/** A wire id under root free in every scene, with its head ids free too; rand picks where the search starts. */
+function freshWireId(talk: LoadedTalk, root: string, heads: readonly End[], rand: () => number = Math.random): string {
+  const taken = takenIds(talk), start = Math.floor(rand() * WIRE_IDS);
+  for (let i = 0; i < WIRE_IDS; i++) {
+    const id = `${root}-x-wire-${((start + i) % WIRE_IDS).toString(16).padStart(4, '0')}`;
+    if (![id, ...heads.map((e) => headId(id, e))].some((x) => taken.has(x))) {
+      if (!heads.every((e) => elementId(headId(id, e))) || !elementId(id)) throw new EditError('bad-id', `"${id}" is longer than an element id may be; use a shorter root`);
+      return id;
+    }
+  }
+  throw new EditError('bad-id', `no free id left for ${root}-x-wire`);
+}
+
+/** The head triangle's d at one end of an absolute M, L and C route, pointing along the route's end tangent. */
+function headD(d: string, end: End): string {
+  if (!ABSOLUTE_ROUTE.test(d)) throw new EditError('bad-intent', 'a connector with heads needs a route of absolute M, L and C commands');
+  const n = (d.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number);
+  const pts = Array.from({ length: n.length >> 1 }, (_, i) => ({ x: n[2 * i]!, y: n[2 * i + 1]! }));
+  const [tip, inward] = end === 'to' ? [pts.at(-1), pts.slice(0, -1).reverse()] : [pts[0], pts.slice(1)];
+  const prev = tip && inward.find((p) => p.x !== tip.x || p.y !== tip.y); // a zero-length handle has no direction of its own
+  const len = tip && prev ? Math.hypot(tip.x - prev.x, tip.y - prev.y) : 0;
+  if (!tip || !prev || !(len > 0)) throw new EditError('bad-intent', `the route has no direction at its ${end} end`);
+  const ux = (tip.x - prev.x) / len, uy = (tip.y - prev.y) / len, bx = tip.x - ux * HEAD_LEN, by = tip.y - uy * HEAD_LEN, half = HEAD_LEN / 2;
+  const corners = [[tip.x, tip.y], [bx - uy * half, by + ux * half], [bx + uy * half, by - ux * half]];
+  return `${corners.map(([x, y], i) => `${i ? 'L' : 'M'}${round(x!)} ${round(y!)}`).join(' ')} Z`;
+}
+
+/** Folds the insertSvgElement steps over the scene, so each is refused here as talk.edit would refuse it. */
+function checkSteps(scene: SourceFile, steps: readonly InsertSvgArgs[]): void {
+  steps.reduce((s, a) => ({ ...s, text: applyPatches(s.text, insertSvgElement(s, a).patches, s.path) }), scene);
+}
+
+type LifetimeOp = ReturnType<typeof insertLifetimeOps>[number];
+/** The path's lifetime retargeted at the path and its heads together, so a head never shows outside it. */
+function lifetimeOf(ops: readonly LifetimeOp[], ids: readonly string[]): LifetimeOp[] {
+  const sel = ids.map((x) => `#${x}`).join(', ');
+  return ops.map((o) => ({ ...o, args: { ...o.args, builds: (o.args.builds ?? []).map((b, k, all) => (k === all.length - 1 ? { ...(b as object), sel } : b)) } }));
+}
+
+/** The wire-layer steps for one connector: the layer if absent, the path, its heads; then the path's lifetime. */
+function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?: () => number): ComposeResult {
+  checkConnect(i);
+  const scene = beatScene(talk, i.beat), root = sceneRoot(scene, i.root), layer = `${root}-x-wires`;
+  const here = new Set(sceneElements(scene.text).flatMap((e) => (e.id ? [e.id] : []))), ok = targets(scene, root, layer);
+  const missing = [i.from, i.to].find((t) => t !== undefined && !here.has(t));
+  if (missing !== undefined) throw new EditError('no-target', `#${missing} is not in ${scene.path}`);
+  const wrong = [i.from, i.to].find((t) => t !== undefined && !ok.has(t));
+  if (wrong !== undefined) throw new EditError('bad-intent', `#${wrong} is the root, the wire layer or a wire, which a connector cannot attach to`);
+  const hasLayer = here.has(layer);
+  if (!hasLayer && takenIds(talk).has(layer)) throw new EditError('duplicate-id', `#${layer} already exists in another scene`);
+  const id = freshWireId(talk, root, i.heads, rand);
+  const anchor = (e: End) => (i[e] === undefined ? undefined : (i.anchors[e] ?? 'auto').replace(/\s+/g, ''));
+  const wire: InsertSvgArgs = { parent: layer, tag: 'path', attrs: defined({
+    id, d: i.d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': WIRE_STROKE, 'data-from': i.from, 'data-to': i.to,
+    'data-from-anchor': anchor('from'), 'data-to-anchor': anchor('to'), 'data-route': i.route ?? 'straight', 'data-made': made,
+  }) };
+  const base = [...(hasLayer ? [] : [{ parent: root, tag: 'svg', attrs: { id: layer, class: 'x-wires', style: LAYER_STYLE }, index: 0 }]), wire];
+  checkSteps(scene, base); // d passes C2.1's path grammar before the heads read it
+  const heads = i.heads.map((e): InsertSvgArgs => ({ parent: layer, tag: 'path', attrs: {
+    id: headId(id, e), d: headD(i.d, e), fill: 'var(--ink)', 'data-head-of': id, 'data-head': e, 'data-made': made,
+  } }));
+  const steps = [...base, ...heads];
+  checkSteps(scene, steps);
+  const svgOps = steps.map((args) => ({ op: 'insertSvgElement' as const, args: args as LeafEditOps['insertSvgElement'] }));
+  const ids = [id, ...i.heads.map((e) => headId(id, e))];
+  const ops = [...svgOps, ...lifetimeOf(insertLifetimeOps(talk.raw, i.beat, id), ids) as LeafEditParams[]];
+  return { op: { op: 'batch', args: { title: 'Insert Connector', ops } }, ids };
+}
+
+/** The elements inside el (itself included), which a delete takes with it. */
+function subtree(scene: SourceFile, el: SceneElement): SceneElement[] {
+  const { startOffset: s, endOffset: e } = el.loc;
+  return sceneElements(scene.text).filter((x) => x.loc.startOffset >= s && x.loc.endOffset <= e);
+}
+const idsOf = (els: readonly SceneElement[]) => els.flatMap((x) => (x.id ? [x.id] : []));
+
+/** The scene file that holds #id, refused as EditError like every other compose refusal. */
+function sceneOf(talk: LoadedTalk, id: string): SourceFile {
+  try { return sceneFor(talk, id); } catch (e) {
+    const code = e instanceof RpcError ? (e.data as { code?: unknown } | undefined)?.code : undefined;
+    throw typeof code === 'string' ? new EditError(code, (e as Error).message) : e;
+  }
+}
+
+/** The JS sites whose recorded calls animate one of the recording keys or an element with one of the ids. */
+function jsRefs(talk: LoadedTalk, keys: readonly string[], ids: ReadonlySet<string>): JsRef[] {
+  const hit = (k: string) => keys.some((key) => k === key || k.startsWith(`${key}/`)) || ids.has(/^#([^/]+)/.exec(k)?.[1] ?? '');
+  return talkCues(talk, recordTalk(talk)).filter((r) => r.origin === 'js' && r.targets.some(hit))
+    .map((r) => ({ beat: r.beat, file: r.file!, range: r.range!, method: r.method, sel: r.sel }));
+}
+
+/** The beats setBuilds can reach (the first of a repeated chapter or beat id), with their chapter. */
+function spineBeats(talk: LoadedTalk): { chapter: string; ref: string; builds: readonly { sel: string }[] }[] {
+  const { chapters, public: pub } = talk.spine!;
+  const all = [...chapters, ...(pub ? [{ ...pub, id: pub.id ?? 'public' }] : [])];
+  const first = <T>(xs: T[], id: (x: T) => string) => xs.filter((x, i) => xs.findIndex((y) => id(y) === id(x)) === i);
+  return first(all, (c) => c.id).flatMap((c) => first(c.beats, (b) => b.id).map((b) => ({ chapter: c.id, ref: `${c.id}.${b.id}`, builds: b.builds ?? [] })));
+}
+
+/**
+ * The build steps a plain address delete leaves behind: those targeting an id inside the subtree
+ * (in any beat), and those in the scene's own beats whose selector names a class in the subtree.
+ */
+function addressStepRefs(talk: LoadedTalk, scene: SourceFile, els: readonly SceneElement[]): StepRef[] {
+  const byId = new Set(findSteps(talk.raw, idsOf(els)).map((f) => `${f.ref}:${f.index}`));
+  const classes = [...new Set(els.flatMap((e) => (e.attrs.get('class') ?? '').split(/\s+/)).filter((c) => /^[A-Za-z_][\w-]*$/.test(c)))];
+  const names = classes.length ? new RegExp(`\\.(?:${classes.join('|')})(?![\\w-])`) : null;
+  const inScene = new Set([...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].filter((c) => c.scene?.path === scene.path).map((c) => c.id));
+  return spineBeats(talk).flatMap(({ chapter, ref, builds }) => builds.flatMap((step, index) => (
+    byId.has(`${ref}:${index}`) || (inScene.has(chapter) && names?.test(step.sel)) ? [{ beat: ref, index, sel: step.sel }] : [])));
+}
+
+/** One id-less element by address: a plain deleteElement (a batch cannot hold an address). */
+function deleteAddress(talk: LoadedTalk, address: string): ComposeDeleteResult {
+  const parsed = parseAddress(address);
+  if (!parsed) throw new EditError('bad-address', `"${address}" is not an element address`);
+  const scene = sceneOf(talk, parsed.base);
+  const { el, key } = resolveAddress(scene, address);
+  const named = assignId(scene, address, takenIds(talk));
+  deleteElement(named.scene, named.id); // refuses here what talk.edit would (the scene root)
+  const els = subtree(scene, el);
+  const op = { op: 'deleteElement' as const, args: { id: address } };
+  return { op, jsRefs: jsRefs(talk, [key], new Set(idsOf(els))), stepRefs: addressStepRefs(talk, scene, els) };
+}
+
+/** Elements by id: one batch deleting each (an id inside another one's subtree goes with it) and removing their steps. */
+function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResult {
+  const trees = keys.map((id) => {
+    const scene = sceneOf(talk, id);
+    deleteElement(scene, id);
+    return { id, inside: idsOf(subtree(scene, sceneElements(scene.text).find((e) => e.id === id)!)) };
+  });
+  const roots = trees.filter((t) => !trees.some((o) => o !== t && o.inside.includes(t.id)));
+  const gone = new Set(roots.flatMap((t) => t.inside));
+  const ops = [
+    ...roots.map((t) => ({ op: 'deleteElement' as const, args: { id: t.id } })),
+    ...removeStepsOps(talk.raw, [...gone]) as LeafEditParams[],
+  ];
+  return { op: { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: jsRefs(talk, [], gone) };
+}
+
+function remove(talk: LoadedTalk, intent: ComposeDeleteIntent): ComposeDeleteResult {
+  const ids = [...new Set(intent.ids)];
+  if (!ids.length) throw new EditError('bad-intent', 'delete needs at least one id');
+  if (!ids.some(isAddress)) return deleteIds(talk, ids);
+  if (ids.length > 1) throw new EditError('compose-address-multi', 'an element address is deleted alone; give the elements ids to delete them together');
+  return deleteAddress(talk, ids[0]!);
+}
+
+interface Source { html: string; root: string }
+
+/** An element of a chapter scene: its outerHTML and the .scene root holding it. */
+function sourceOf(talk: LoadedTalk, id: string): Source {
+  for (const scene of chapterScenes(talk)) {
+    const els = sceneElements(scene.text);
+    const at = els.findIndex((e) => e.id === id);
+    if (at < 0) continue;
+    let up = els[at]!.parent;
+    while (up >= 0 && !classes(els[up]!).includes('scene')) up = els[up]!.parent;
+    if (up < 0) throw new EditError('no-root', `#${id} is not inside a .scene root`);
+    return { html: scene.text.slice(els[at]!.loc.startOffset, els[at]!.loc.endOffset), root: els[up]!.id! };
+  }
+  throw new EditError('no-element', `no element #${id} in a chapter scene`);
+}
+
+/** The x-<kind> of a fragment's top element, so a copy is named like its source (box for plain markup). */
+function kindOf(html: string): ComposeIdIntent['kind'] {
+  const top = sceneElements(html.trim())[0];
+  const own = top ? classes(top) : [];
+  return (['arrow', ...PRIMITIVE_KINDS] as const).find((k) => own.includes(`x-${k}`)) ?? 'box';
+}
+
+/** The chapter scene holding the .scene element #root. */
+function rootScene(talk: LoadedTalk, root: string): SourceFile {
+  const scene = chapterScenes(talk).find((f) => sceneElements(f.text).some((e) => e.id === root && classes(e).includes('scene')));
+  if (!scene) throw new EditError('no-root', `no chapter scene has a .scene element #${root}`);
+  return scene;
+}
+
+/** One pasteElement per source, with ids unused across every scene and the batch, then the copied steps
+ *  (only of an old id in the copy's scene: another chapter's beats could not show the copy). */
+function duplicate(talk: LoadedTalk, i: ComposeDuplicateIntent, made: MadeBy, rand?: () => number): ComposeResult {
+  if (i.ids ? i.ids.length === 0 || i.html !== undefined : i.html === undefined || i.root === undefined) throw new EditError('bad-intent', 'a duplicate takes ids or html with a root');
+  const sources = i.ids ? i.ids.map((id) => sourceOf(talk, id)) : [{ html: i.html ?? '', root: i.root ?? '' }];
+  const taken = takenIds(talk), seen = new Set<string>(), pairs: [string, string][] = [];
+  const pastes = sources.map((src) => {
+    const root = i.root ?? src.root, scene = rootScene(talk, root);
+    const here = new Set(sceneElements(scene.text).map((e) => e.id));
+    const id = freshId(talk, root, kindOf(src.html), rand, taken);
+    const args = { id, root, html: src.html, dx: i.dx ?? PASTE_OFFSET, dy: i.dy ?? PASTE_OFFSET, made };
+    pasteElement(scene, args); // refuses here what talk.edit would (unsafe html, more than one element)
+    for (const [old, now] of pasteIdMap(id, src.html)) {
+      if (!elementId(now)) throw new EditError('bad-id', `"${now}" is not an id the wire can address; rename #${old} in the html`);
+      if (taken.has(now)) throw new EditError('duplicate-id', `#${now} already exists in a scene of this talk`);
+      if (old !== null && seen.has(old)) throw new EditError('bad-intent', `#${old} is duplicated twice in one intent`);
+      taken.add(now);
+      if (old !== null) seen.add(old);
+      if (old !== null && here.has(old)) pairs.push([old, now]);
+    }
+    return { op: 'pasteElement' as const, args };
+  });
+  const steps = i.steps === false ? [] : copyStepsOps(talk.raw, Object.fromEntries(pairs)) as LeafEditParams[];
+  return { op: { op: 'batch', args: { title: i.ids ? 'Duplicate' : 'Paste', ops: [...pastes, ...steps] } }, ids: pastes.map((p) => p.args.id) };
+}
+
+/** An intent as exact EditParams (insert, connect, delete, duplicate) or a fresh id (id). Throws EditError for a refused intent. */
+export function compose(talk: LoadedTalk, intent: ComposeDeleteIntent, o?: ComposeOptions): ComposeDeleteResult;
+export function compose(talk: LoadedTalk, intent: Exclude<ComposeIntent, ComposeDeleteIntent>, o?: ComposeOptions): ComposeResult;
+export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
+  if (intent.intent === 'connect') return connect(talk, intent, made, rand);
+  if (intent.intent === 'delete') return remove(talk, intent);
+  if (intent.intent === 'duplicate') return duplicate(talk, intent, made, rand);
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };
 }
 
-/** talk.compose over RPC: against the talk on disk, with made 'app'; refusals are EditFailed. */
-export function composeAt(root: string, intent: ComposeIntent): ComposeResult {
+/** talk.compose against the talk on disk, with made 'app' over RPC ('claude' from Claude's tools); refusals are EditFailed. */
+export function composeAt(root: string, intent: ComposeIntent, o: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return compose(talk, intent); } catch (e) {
+  try { return intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }

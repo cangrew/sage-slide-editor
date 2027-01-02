@@ -144,19 +144,12 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
   return p.op === 'deleteElement' ? e : { ...e, assigned: r.id };
 }
 
-/**
- * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
- * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
- */
-function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
-  const scene = sceneFor(talk, a.root);
-  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
-  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
-  const ids = pasteIds(a.id, a.html).map(([, n]) => n);
-  const taken = takenIds(talk);
-  const hit = ids.find((id) => taken.has(id));
-  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
-  return pasteElement(scene, a);
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
 }
 
 /** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
@@ -167,18 +160,25 @@ function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertEle
   return insertElement(scene, args);
 }
 
+/**
+ * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
+ * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
+ */
+function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
+  const scene = sceneFor(talk, a.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
+  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
+  const ids = pasteIds(a.html, a.id);
+  const taken = takenIds(talk);
+  const hit = ids.find((id) => taken.has(id));
+  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
+  return pasteElement(scene, a);
+}
+
 /** A group or ungroup edit, once guardMotionTargets accepts it (for every author). */
 function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
   guardMotionTargets(talk, e, wrapper);
   return e;
-}
-
-/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
-function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
-  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
-  const id = a.attrs?.id;
-  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
-  return insertSvgElement(scene, a);
 }
 
 /** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
@@ -191,7 +191,6 @@ function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
   if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);
   return deleteSvgParts([...scenes.values()][0]!, a.keys);
 }
-
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),

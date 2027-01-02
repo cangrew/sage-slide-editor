@@ -679,12 +679,12 @@ describe('pasteIds', () => {
   const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
 
   it('lists the root id, then each remapped descendant id', () => {
-    expect(pasteIds('pz', '  <div id="card"><p id="t">x</p><b id="">y</b><i>z</i></div>\n')).toEqual([['card', 'pz'], ['t', 'pz-t']]);
+    expect(pasteIds('  <div id="card"><p id="t">x</p><b id="">y</b><i>z</i></div>\n', 'pz')).toEqual(['pz', 'pz-t']);
   });
 
   it('refuses an unsafe or many-rooted fragment as unsafe-html before naming any id', () => {
-    expect(code(() => pasteIds('c1', '<div><iframe id="eye" srcdoc="x"></iframe></div>'))).toBe('unsafe-html');
-    expect(code(() => pasteIds('c1', '<div></div><span id="eye">x</span>'))).toBe('unsafe-html');
-    expect(code(() => pasteIds('n', '<div><b id="x"></b><i id="x"></i></div>'))).toBe('duplicate-id');
+    expect(code(() => pasteIds('<div><iframe id="eye" srcdoc="x"></iframe></div>', 'c1'))).toBe('unsafe-html');
+    expect(code(() => pasteIds('<div></div><span id="eye">x</span>', 'c1'))).toBe('unsafe-html');
+    expect(code(() => pasteIds('<div><b id="x"></b><i id="x"></i></div>', 'n'))).toBe('duplicate-id');
   });
 });

@@ -191,6 +191,29 @@ When Claude edits the talk through `talk_edit`, the group and SVG part ops are t
   inserted part is always `data-made="claude"`; `script`, `foreignObject`, `on*` attributes,
   `href` and `javascript:` values are refused.
 
+## Connectors and the x-wires layer
+
+A connector is an SVG `<path>` whose ends name elements, so it stays attached when they move. It
+lives in its scene root's wire layer, `<svg id="<root>-x-wires" class="x-wires">`, the root's
+first child (full-stage, no pointer events, z-index 5), which the first connector creates:
+
+```html
+<svg id="c4-x-wires" class="x-wires" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5">
+  <path id="c4-x-wire-3a7f" d="M 100 100 L 400 100" fill="none" stroke="var(--ink)" stroke-width="2"
+        data-from="c4-eye" data-to="bugchip" data-from-anchor="auto" data-to-anchor="auto" data-route="straight" data-made="claude"/>
+  <path id="c4-x-wire-3a7f-head-to" d="M400 100 L388 106 L388 94 Z" fill="var(--ink)" data-head-of="c4-x-wire-3a7f" data-head="to" data-made="claude"/>
+</svg>
+```
+
+- `data-from` and `data-to` are element ids (at least one; a missing end is free where `d` ends).
+  Anchors are `auto` (facing the other end), a side or corner (`top`, `bottom-left`) or an `x,y`
+  fraction of the box; `data-route` is `straight`, `elbow` or `curve`.
+- `d` is stage px and must be the route the canvas draws between the anchors; a head is its own
+  path, `data-head-of` the wire. The wire and its heads enter at their beat like an insert.
+- Draw one with `talk_compose` `connect` (beat, root, from/to ids, points, head, route), never by
+  hand: it writes exactly what the app's Connector tool writes. `straight` and `elbow` join the
+  points with `L`; `curve` takes exactly four points (a, c1, c2, b) and writes `M a C c1 c2 b`.
+
 ## Playback, keys, URL parameters
 
 Space / → play to the next hold (again while playing: jump there) · ← previous hold · Enter play
@@ -219,7 +242,7 @@ talkc publish talk/ [slug]                         # build/public/<slug>.html, s
 Diagnostic codes (`talkc validate`): errors `json-syntax`, `file-missing`, `schema-invalid`,
 `script-syntax`, `duplicate-chapter-id`, `duplicate-beat-id`, `duplicate-element-id`,
 `asset-missing`, `ghost-entrance`, `ghost-visible` and `render-page-error` (with `--render`);
-warnings `schema-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
+warnings `connector-stale` (with `--render`: a connector's `d` no longer meets its elements), `schema-unknown-key`, `selector-no-match`, `asset-not-in-build`, `notes-missing`,
 `hold-before-motion-end`, `first-owner-opacity`, `beat-not-in-spine`, `beat-registered-twice`,
 `record-script-failed`, `record-beat-failed`; infos `escape-hatch`, `beat-no-motion`. Each
 diagnostic names the file, line and beat.

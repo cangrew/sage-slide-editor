@@ -6,8 +6,8 @@
 
 import { resolve } from 'node:path';
 import {
-  ClaudeNotification, STANDARD_MODEL, isModel, schemas,
-  type AskDecision, type AskParams, type ClaudeState, type Effort, type Model, type SendParams, type ToolParams,
+  CONTEXT_ID_RE, ClaudeNotification, MAX_CONTEXT_SELECTION, STANDARD_MODEL, isModel, schemas,
+  type AskDecision, type AskParams, type ClaudeState, type Effort, type Model, type SendContext, type SendParams, type ToolParams,
 } from './claude-protocol.ts';
 import type { JSONValue } from './json.ts';
 import { tryDecode } from './json.ts';
@@ -17,7 +17,8 @@ import type { KeyValueStore } from './platform.ts';
 export type ToolRow = Readonly<ToolParams>;
 
 export type ChatEntry =
-  | { readonly kind: 'user'; readonly id: number; readonly text: string }
+  /** `context` is the hidden context the message carried (the chip shown on the entry). */
+  | { readonly kind: 'user'; readonly id: number; readonly text: string; readonly context?: SendContext }
   | { readonly kind: 'assistant'; readonly id: number; readonly text: string }
   | { readonly kind: 'tool'; readonly row: ToolRow }
   /** A status line in the transcript: a stop, an error, the budget. */
@@ -74,15 +75,36 @@ export interface ChatState {
   readonly attachmentBase: string | undefined;
   /** Rows the user expanded. */
   readonly expanded: ReadonlySet<string>;
+  /** The context the next message carries (the chip above the composer): the selection, or a pinned one. */
+  readonly context: SendContext | undefined;
+  /** True when Ask Claude pinned the context: selection changes do not replace it until it is sent or removed. */
+  readonly contextPinned: boolean;
+  /** True when the user removed the chip: nothing is sent until the context changes. */
+  readonly contextDismissed: boolean;
 }
 
 /** Tools whose finished row names a beat Claude changed: file edits and the app's spine tools. */
-export const EDITING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'talk_insert_beat', 'talk_set_notes', 'talk_edit']);
+export const EDITING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'talk_insert_beat', 'talk_set_notes', 'talk_edit', 'talk_compose']);
 
 /** The KeyValueStore key remembering the chosen model across launches. */
 export const MODEL_KEY = 'claude.model';
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** A copy of `c`, so a caller's later changes to its selection array do not reach the state. */
+const copyContext = (c: SendContext): SendContext => ({ ...c, selection: [...c.selection] });
+
+/** A copy of `c` the sidecar accepts: ids it would refuse are dropped and the rest capped. */
+const acceptedContext = (c: SendContext): SendContext =>
+  ({ ...c, selection: c.selection.filter((id) => CONTEXT_ID_RE.test(id)).slice(0, MAX_CONTEXT_SELECTION) });
+
+function sameContext(a: SendContext | undefined, b: SendContext | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.beat === b.beat && a.hold === b.hold && a.label === b.label && a.topic === b.topic
+    && a.selection.length === b.selection.length && a.selection.every((s, i) => s === b.selection[i]);
+}
+
+const NO_CONTEXT = { context: undefined, contextPinned: false, contextDismissed: false } as const;
 
 export class ClaudeChat {
   /** Sends commands to the sidecar; without it nothing can be sent. */
@@ -94,6 +116,8 @@ export class ClaudeChat {
   private readonly listeners = new Set<(s: ChatState) => void>();
   private nextId = 0;
   private readonly waiting = new Map<number, (d: AskDecision) => void>();
+  /** The context the selection last implied, kept while a pin hides it so sending the pin restores it. */
+  private followed: SendContext | undefined;
 
   /** `store` remembers the chosen model (the app passes its settings; tests pass none or their own). */
   constructor(private readonly store?: KeyValueStore) {
@@ -102,7 +126,7 @@ export class ClaudeChat {
       entries: [], phase: 'idle', statusMessage: undefined, model: undefined, sessionId: undefined, skillLoaded: undefined,
       lastCost: undefined, sessionCost: 0, contextTokens: undefined, permissions: [], lastEditedBeat: undefined,
       followsClaude: true, draft: '', effort: 'high', chosenModel: isModel(saved) ? saved : STANDARD_MODEL,
-      attachments: [], attachmentBase: undefined, expanded: new Set(),
+      attachments: [], attachmentBase: undefined, expanded: new Set(), ...NO_CONTEXT,
     };
   }
 
@@ -134,6 +158,30 @@ export class ClaudeChat {
   setChosenModel(chosenModel: Model): void {
     this.store?.set(MODEL_KEY, chosenModel);
     this.update({ chosenModel });
+  }
+
+  // Context (the chip)
+
+  /**
+   * The context the selection implies (undefined for none). A pinned context ignores it. A
+   * dismissed chip stays dismissed while the context is the same, and comes back when it changes.
+   */
+  setContext(context: SendContext | undefined): void {
+    const next = context && acceptedContext(context);
+    this.followed = next;
+    const c = this.current;
+    if (c.contextPinned || sameContext(c.context, next)) return;
+    this.update({ context: next, contextDismissed: false });
+  }
+
+  /** The user removed the chip: the next message carries no context, and a pin is released. */
+  removeContext(): void {
+    this.update({ contextPinned: false, contextDismissed: this.current.context !== undefined });
+  }
+
+  /** Ask Claude: shows `context` and keeps it until it is sent or removed, whatever the selection does. */
+  pinContext(context: SendContext): void {
+    this.update({ context: acceptedContext(context), contextPinned: true, contextDismissed: false });
   }
 
   /** Expands the row `id`, or collapses it when it is expanded. */
@@ -261,13 +309,19 @@ export class ClaudeChat {
     const text = this.current.draft.trim();
     const commands = this.commands;
     if (text === '' || !commands) return;
-    const { attachments, effort, chosenModel } = this.current;
+    const { attachments, effort, chosenModel, contextDismissed, contextPinned } = this.current;
+    const context = contextDismissed ? undefined : this.current.context;
+    const carried = context === undefined ? {} : { context: copyContext(context) };
     const shown = attachments.length === 0 ? text : `${text}\n\nAttached: ${attachments.join(', ')}`;
+    // Sending a pin releases it: the chip goes back to what the selection implies now.
+    const unpinned = contextPinned ? { context: this.followed, contextPinned: false, contextDismissed: false } : {};
     this.update({
-      draft: '', attachments: [], phase: 'running',
-      entries: [...this.current.entries, { kind: 'user', id: this.take(), text: shown }],
+      ...unpinned, draft: '', attachments: [], phase: 'running',
+      entries: [...this.current.entries, { kind: 'user', id: this.take(), text: shown, ...carried }],
     });
-    const params: SendParams = { text, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }), effort, model: chosenModel };
+    const params: SendParams = {
+      text, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }), effort, model: chosenModel, ...carried,
+    };
     try {
       await commands.send(params);
     } catch (e) {
@@ -293,7 +347,7 @@ export class ClaudeChat {
     } catch {
       // The sidecar is gone: the transcript is cleared anyway, and the next send starts fresh.
     }
-    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined });
+    this.update({ entries: [], lastCost: undefined, contextTokens: undefined, lastEditedBeat: undefined, ...NO_CONTEXT });
   }
 
   /** Empties the transcript and the status (self-test, previews). */
@@ -301,7 +355,7 @@ export class ClaudeChat {
     this.denyAll();
     this.update({
       entries: [], phase: 'idle', statusMessage: undefined, lastCost: undefined, sessionCost: 0, contextTokens: undefined,
-      lastEditedBeat: undefined, expanded: new Set(), attachments: [],
+      lastEditedBeat: undefined, expanded: new Set(), attachments: [], ...NO_CONTEXT,
     });
   }
 }

@@ -220,7 +220,7 @@ describe('insertSvgElement', () => {
 
   it('refuses forbidden tags, a nested svg, on* attributes, bad values, duplicate ids and non-svg parents', () => {
     const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    for (const tag of ['script', 'foreignObject', 'a', 'use', 'image', 'animate', 'set', 'style', 'iframe', 'svg', 'div']) {
+    for (const tag of ['script', 'foreignObject', 'a', 'use', 'image', 'animate', 'set', 'style', 'iframe', 'div']) {
       expect(code(() => insertSvgElement(need, { parent: 'lines', tag }))).toBe('bad-tag');
     }
     for (const name of ['onclick', 'onload', 'OnMouseOver']) {
@@ -261,5 +261,58 @@ describe('insertSvgElement', () => {
     const src = '<div id="d">\r\n  <svg id="s">\r\n    <g id="g"></g>\r\n  </svg>\r\n</div>';
     const crlf = insertSvgElement({ path: 'scenes/c4.html', text: src }, { parent: 'g', tag: 'text', text: 'a\nb\rc' });
     expect(applyPatches(src, crlf.patches)).toContain('<text>a\r\nb\r\nc</text>');
+  });
+});
+
+describe('insertSvgElement wire layer', () => {
+  const C4 = '<div class="scene" id="c4">\n  <div class="n" id="g1">PDF</div>\n  <p>two</p>\n</div>\n';
+  const c4 = { path: 'scenes/c4.html', text: C4 };
+  const STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+  const layer = (attrs: Record<string, SvgAttrValue>, parent = 'c4') => insertSvgElement(c4, { parent, tag: 'svg', attrs });
+  const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+
+  it('puts an x-wires svg at index 0 of #c4 with an end tag, takes a path, and round trips', () => {
+    const e = insertSvgElement(c4, { parent: 'c4', tag: 'svg', attrs: { id: 'c4-x-wires', class: 'x-wires', style: STYLE }, index: 0 });
+    const out = applyPatches(C4, e.patches);
+    expect(out).toBe(C4.replace('  <div class="n"', `  <svg id="c4-x-wires" class="x-wires" style="${STYLE}"></svg>\n  <div class="n"`));
+    expect(applyPatches(out, e.inverse)).toBe(C4);
+    const path = insertSvgElement({ path: c4.path, text: out }, { parent: 'c4-x-wires', tag: 'path', attrs: { d: 'M0 0L1 1' } });
+    expect(applyPatches(out, path.patches)).toContain(`style="${STYLE}">\n    <path d="M0 0L1 1"/>\n  </svg>`);
+    expect(applyPatches(C4, layer({ id: 'w2', class: 'a x-wires' }).patches)).toContain('<p>two</p>\n  <svg id="w2" class="a x-wires"></svg>\n</div>');
+  });
+
+  it('refuses a nested svg', () => {
+    const need = { path: 'scenes/c4.html', text: NEED };
+    for (const parent of ['lines', 'nl1', 'need1>svg']) {
+      expect(code(() => insertSvgElement(need, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+    const raw = { path: 'scenes/c4.html', text: '<div id="c4">\n  <script id="sc">var a=1;</script>\n  <template id="tp"><p>x</p></template>\n</div>\n' };
+    for (const parent of ['sc', 'tp']) {
+      expect(code(() => insertSvgElement(raw, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+  });
+
+  it('refuses parents where the parser moves, drops, renames or hides the layer', () => {
+    const text = '<div id="c4">\n  <table id="t"><tr id="tr"><td id="td">a</td></tr></table>\n  <select id="s"><option>a</option></select>\n'
+      + '  <math id="m"><mi id="mi">x</mi></math>\n  <canvas id="cv"></canvas>\n  <video id="vd"></video>\n</div>\n';
+    const odd = { path: 'scenes/c4.html', text };
+    for (const parent of ['t', 'tr', 's', 'm', 'mi', 'cv', 'vd']) {
+      expect(code(() => insertSvgElement(odd, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
+    expect(applyPatches(text, insertSvgElement(odd, { parent: 'td', tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }).patches)).toMatch(/<td id="td">[^<]*<svg id="w9" class="x-wires"><\/svg>[^<]*<\/td>/);
+  });
+
+  it('refuses a missing id or x-wires class, other attributes, text and a wider style', () => {
+    expect(code(() => layer({ class: 'x-wires' }))).toBe('bad-value');
+    expect(code(() => layer({ id: 'w', class: 'wires' }))).toBe('bad-value');
+    expect(code(() => layer({ id: 'w' }))).toBe('bad-value');
+    expect(code(() => layer({ id: 'g1', class: 'x-wires' }))).toBe('duplicate-id');
+    for (const attrs of [{ viewBox: '0 0 1 1' }, { onload: 'x()' }, { fill: '#fff' }]) {
+      expect(code(() => layer({ id: 'w', class: 'x-wires', ...attrs }))).toBe('bad-attr');
+    }
+    expect(code(() => insertSvgElement(c4, { parent: 'c4', tag: 'svg', attrs: { id: 'w', class: 'x-wires' }, text: 'x' }))).toBe('bad-element');
+    for (const style of ['fill:red', 'position:absolute;background:url(x)', 'inset:expression(1)', 'z-index:1.5', 'position', 5]) {
+      expect(code(() => layer({ id: 'w', class: 'x-wires', style: style as string }))).toBe('bad-style');
+    }
   });
 });
