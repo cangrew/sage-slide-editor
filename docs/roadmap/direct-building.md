@@ -7003,7 +7003,7 @@ A path drag writes params.points as one undo step.
 **Estimate:** about 170 changed lines.
 
 ##### Scope
-Draggable handles; Shift locks an axis; Alt-click adds a point; Delete removes one. Posts path. parseCanvasMessage accepts it only with at most 64 finite points within four stage sizes (the page runs talk JS). The host maps it to anim.set params.points with the title 'Edit Motion Path'.
+Draggable handles; Shift locks an axis; Alt-click adds a point; Delete removes one. Posts path. parseCanvasMessage accepts it only with at most 64 finite points within four stage sizes (the page runs talk JS). The host maps it to anim.set params.points with the title 'Edit Motion Path'. The animations controller also makes B7.5's pending host call: CanvasBridge.showPath(id, params.points, closed) when a row with a path preset is selected, and hidePath when that row selection clears (the Linux app had no Animations pane when B7.5 landed).
 
 ##### Files
 - `packages/engine/src/canvas.js`

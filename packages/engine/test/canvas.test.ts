@@ -1095,6 +1095,43 @@ describe('motion-path overlay (showPath)', () => {
     await p.close();
   });
 
+  it('scales the route by a scaled ancestor (a camera), as a translate moves the element', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const centre = () => p.evaluate(() => { const r = (window as any).SageCanvas.rectOf(document.getElementById('z')); return [r.x + r.w / 2, r.y + r.h / 2]; });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div style="position:absolute;left:0;top:0;width:500px;height:500px;scale:2;transform-origin:0 0"><div id="z" style="position:absolute;left:50px;top:50px;width:25px;height:25px"></div></div>'));
+    expect(await show(p, 'z', [[0, 0], [100, 0]])).toBe(true);
+    expect((await drawn(p))?.points).toBe('125,125 325,125');
+    await p.evaluate(() => { document.getElementById('z')!.style.translate = '100px 0px'; });
+    expect(await centre()).toEqual([325, 125]); // where the played path really takes it
+    await p.close();
+  });
+
+  it('follows the selection when adopt() gives a structural key its id', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    expect(await show(p, 'card>div.ttl', [[0, 0], [100, 0]])).toBe(true);
+    await p.evaluate(() => { const S = (window as any).SageCanvas; S.adopt('card>div.ttl', 'card-ttl'); S.update(); });
+    expect(await p.evaluate(() => (window as any).SageCanvas.selection())).toBe('card-ttl');
+    expect(await drawn(p)).not.toBeNull();
+    expect(await p.evaluate(() => (window as any).SageCanvas.hidePath())).toBe(true);
+    await p.close();
+  });
+
+  it('leaves CSS animations attached to their style, and takes null options', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const duration = () => p.evaluate(() => {
+      const e = document.getElementById('b')!; e.style.animationDuration = '2s';
+      return e.getAnimations()[0]!.effect!.getTiming().duration;
+    });
+    await p.evaluate(() => {
+      document.head.insertAdjacentHTML('beforeend', '<style>@keyframes mv { to { translate: 100px 0px } }</style>');
+      document.getElementById('b')!.style.animation = 'mv 10s linear forwards paused';
+    });
+    expect(await show(p, 'b', [[0, 0], [100, 0]], null as never)).toBe(true);
+    expect(await duration()).toBe(2000);
+    await p.close();
+  });
+
   it('selects the element it is shown for and refuses bad points', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     expect(await show(p, 'b', [[0, 0], [100, 0]])).toBe(true);

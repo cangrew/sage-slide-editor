@@ -543,6 +543,7 @@
       if (!el || !id) return false;
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
+      if (this.path?.key === key) this.path = { ...this.path, key: id };
       if (this.hover === key) this.hover = id;
       return true;
     },
@@ -626,12 +627,13 @@
      * marker at each point; closed joins the last point to the first. Deselecting, selecting
      * another object or playing removes it. True when shown; a refused call clears the old one.
      */
-    showPath(id, points, { closed = false } = {}) {
+    showPath(id, points, opts) {
+      const closed = !!opts?.closed;
       this.hidePath();
       if (!this.on || this.suspended || !this.el(id) || !this.validPath(points)) return false;
       if (id !== this.sel) this.select(id);
       if (!this.sel) return false;
-      this.path = { key: this.sel, points: points.map(([x, y]) => [x, y]), closed: !!closed };
+      this.path = { key: this.sel, points: points.map(([x, y]) => [x, y]), closed };
       this.update();
       return true;
     },
@@ -650,9 +652,13 @@
         points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coord));
     },
 
-    /** el's box (stage px) at rest: its own animations (a played path or build) left out. */
+    /**
+     * el's box (stage px) at rest: its own script animations (a played path or build) left out.
+     * CSS animations and transitions stay: setting their effect detaches them from their style.
+     */
     restRect(el) {
-      const anims = el.getAnimations?.() ?? [], effects = anims.map((a) => a.effect);
+      const css = (a) => (window.CSSAnimation && a instanceof CSSAnimation) || (window.CSSTransition && a instanceof CSSTransition);
+      const anims = (el.getAnimations?.() ?? []).filter((a) => !css(a)), effects = anims.map((a) => a.effect);
       anims.forEach((a) => { a.effect = null; });
       try { return this.rectOf(el); } finally { anims.forEach((a, i) => { a.effect = effects[i]; }); }
     },
@@ -662,8 +668,9 @@
       const p = this.path;
       if (!svg) return;
       if (!p || !el || p.key !== this.sel) { svg.style.display = 'none'; svg.innerHTML = ''; return; }
-      const r = this.restRect(el), [x0, y0] = p.points[0];
-      const pts = p.points.map(([x, y]) => [r2(r.x + r.w / 2 + x - x0), r2(r.y + r.h / 2 + y - y0)]);
+      // A translate moves el in its parent's CSS px: a scaled ancestor (a camera) scales the route.
+      const r = this.restRect(el), u = this.unit(el), [x0, y0] = p.points[0];
+      const pts = p.points.map(([x, y]) => [r2(r.x + r.w / 2 + (x - x0) * u), r2(r.y + r.h / 2 + (y - y0) * u)]);
       const shape = p.closed ? 'polygon' : 'polyline';
       svg.innerHTML = `<${shape} points="${pts.map((q) => q.join(',')).join(' ')}"></${shape}>` +
         pts.map(([x, y]) => `<circle class="sc-pm" cx="${x}" cy="${y}" r="${r2(5 / k)}"></circle>`).join('');
