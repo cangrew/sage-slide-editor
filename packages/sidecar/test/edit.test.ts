@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadTalk, sceneElements } from '@sage/core';
-import { applyEdit, applyInverse, sha256, takenIds } from '../src/edit.ts';
+import { applyEdit, applyInverse, computeEdit, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
@@ -221,6 +221,34 @@ describe('the motion guard on group and ungroup', () => {
       const endTop: EditParams = { op: 'groupElements', args: { ids: ['end-eye', 'end-h'], id: 'endtop', box: { left: 200, top: 200, width: 1500, height: 300 },
         children: { 'end-eye': { left: 0, top: 0 }, 'end-h': { left: 0, top: 60 } } } };
       expect(() => applyEdit(t.root, null, endTop, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-selection-changed' }) }));
+    } finally { t.cleanup(); }
+  });
+
+  it('refuses grouping when a motion script cannot run headless, instead of passing vacuously', () => {
+    const t = copyWith((js) => `new ResizeObserver(() => {});\n${bySelector(js)}`);
+    try {
+      expect(() => applyEdit(t.root, null, NEEDS, 'claude')).toThrow(expect.objectContaining({ data: expect.objectContaining({ code: 'motion-unverifiable' }) }));
+    } finally { t.cleanup(); }
+  });
+
+  it('refuses a group that reorders what a call selects, and keeps the refusal short', () => {
+    const t = tempTalk();
+    try {
+      const n13: EditParams = { op: 'groupElements', args: { ids: ['need1', 'need3'], id: 'n13', box: { left: 330, top: 300, width: 1000, height: 600 },
+        children: { need1: { left: 90, top: 0 }, need3: { left: 0, top: 300 } } } };
+      let message = '';
+      try { applyEdit(t.root, null, n13, 'claude'); } catch (e) { message = (e as Error).message; expect(e).toMatchObject({ data: { code: 'motion-selection-changed' } }); }
+      expect(message).toContain('dfb.sources#0');
+      expect(message.length).toBeLessThan(400);
+    } finally { t.cleanup(); }
+  });
+
+  it('passes the guard when the spine names the scene by a path that is not normalized', () => {
+    const t = tempTalk();
+    try {
+      const spine = path.join(t.root, 'talk.json');
+      fs.writeFileSync(spine, fs.readFileSync(spine, 'utf8').replace('"scene": "scenes/dfb.html"', '"scene": "./scenes/dfb.html"'));
+      expect(computeEdit(loadTalk(t.root), NEEDS).patches[0]?.file).toBe('./scenes/dfb.html');
     } finally { t.cleanup(); }
   });
 
