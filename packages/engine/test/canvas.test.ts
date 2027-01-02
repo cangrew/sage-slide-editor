@@ -962,6 +962,22 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('forgets the set on disable and drops members gone from the DOM', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.SageCanvas.disable();
+      w.SageCanvas.enable({ build: true, post: (m: unknown) => w.__msgs.push(m) });
+    });
+    expect(await C(p, 'items')).toEqual([]);
+    expect(ids(await C(p, 'toggle', 'b'))).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await p.evaluate(() => document.getElementById('b')!.remove());
+    expect(ids(await C(p, 'toggle', 'h'))).toEqual({ type: 'selection', id: 'h', ids: ['a', 'h'] });
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);

@@ -156,6 +156,7 @@
       this.on = false;
       this.suspended = false;
       this.sel = null;
+      this.set = [];
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
@@ -533,7 +534,7 @@
       if (!this.on || !this.opts.build) return null;
       const id = this.memberOf(key);
       if (!id) return null;
-      const ids = this.set.length ? this.set : [this.memberOf(this.sel)].filter(Boolean);
+      const ids = (this.set.length ? this.set : [this.memberOf(this.sel)]).filter((m) => m && this.el(m)); // drops members gone from the DOM
       const next = ids.includes(id) ? ids.filter((m) => m !== id) : this.withMember(ids, id);
       if (next === ids) return null;
       const primary = next.includes(id) ? id : next.includes(this.sel) ? this.sel : next.at(-1);
