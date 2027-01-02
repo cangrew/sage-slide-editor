@@ -163,6 +163,19 @@ describe('BuildController.delete', () => {
     expect(store.state.status).toBeNull();
   });
 
+  it('deletes every selected object with one compose delete', async () => {
+    // Arrange
+    const { store, ctl, calls, composed } = setup(true);
+    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+    store.patch('editing', { selection: SELECTED, multi: [item('c5-eye'), item('c5-box')] });
+    // Act
+    const done = await ctl.delete();
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['compose', 'apply']);
+    expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye', 'c5-box'] }]);
+  });
+
   it('lists the JS references the delete leaves in the status line', async () => {
     // Arrange
     const refs = [
@@ -171,7 +184,7 @@ describe('BuildController.delete', () => {
     ];
     const { store, ctl } = setup(true, refs);
     // Act
-    await ctl.delete('c5-eye');
+    await ctl.delete(['c5-eye']);
     // Assert
     expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: tools.rr beats/tools.js in(#c5-eye), results.rq1 beats/results.js out');
   });
@@ -193,7 +206,7 @@ describe('BuildController.delete', () => {
     const ref = { beat: 'b', file: 'beats/b.js', range: [0, 1] as [number, number], method: 'in', sel: null };
     const { store, ctl } = setup(true, Array.from({ length: MAX_LISTED_JS_REFS + 2 }, () => ref));
     // Act
-    await ctl.delete('c5-eye');
+    await ctl.delete(['c5-eye']);
     // Assert
     expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: b beats/b.js in, b beats/b.js in, b beats/b.js in, and 2 more');
   });
@@ -202,7 +215,7 @@ describe('BuildController.delete', () => {
     // Arrange
     const { store, ctl, applied } = setup(true, [], '#stage is a scene root');
     // Act
-    const done = await ctl.delete('stage');
+    const done = await ctl.delete(['stage']);
     // Assert
     expect(done).toBe(false);
     expect(applied).toEqual([]);
@@ -359,7 +372,7 @@ function editing() {
   } as unknown as EditingOptions;
   const ctl = new EditingController(opts);
   const asked: string[] = [];
-  ctl.onDelete((id) => { asked.push(id); });
+  ctl.onDelete((ids) => { asked.push(...ids); });
   return { store, ctl, asked };
 }
 
@@ -384,6 +397,17 @@ describe('the canvas delete message', () => {
     ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
     // Assert
     expect(asked).toEqual([]);
+  });
+
+  it('asks for the whole set when the primary is deleted', () => {
+    // Arrange
+    const { store, ctl, asked } = editing();
+    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+    store.patch('editing', { selection: SELECTED, multi: [item('c5-box'), item('c5-eye')] });
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual(['c5-box', 'c5-eye']);
   });
 
   it('is believed after a select of the same id (talk JS can post both; it is one undo step)', () => {

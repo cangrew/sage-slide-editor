@@ -124,6 +124,7 @@ export class App {
       .on('canvas.key', (m) => canvas.key(m.name, m.shift))
       .on('canvas.format', (m) => editing.format(m.format))
       .on('canvas.selectObject', (m) => editing.selectObject(m.id))
+      .on('canvas.selectMany', (m) => editing.selectMany(m.ids))
       .on('edit.apply', async (m) => { await editing.apply(m.op); })
       // Ctrl+Z in another app window (Themes, Settings, the presenter) undoes typing there; only
       // the talk window undoes the talk's edits.

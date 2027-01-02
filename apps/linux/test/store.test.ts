@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_CANVAS_ITEMS } from '@sage/app-core/inspector-canvas';
 import { Store } from '../src/main/state/store.ts';
+import { commandSchema } from '../src/shared/commands.ts';
+import { emptyEditing, selectedIds, type EditingState } from '../src/shared/state.ts';
 
 describe('Store', () => {
   it('replaces state immutably and coalesces notifications into one per microtask', async () => {
@@ -36,5 +39,40 @@ describe('Store', () => {
     s.set('n', 3);
     s.flush();
     expect(seen).toEqual([2]);
+  });
+});
+
+describe('the editing slice', () => {
+  const sel = { id: 'a', tag: 'div', left: 0, top: 0, width: 1, height: 1, fontSize: 16, movable: true, editable: false };
+  const item = (id: string) => ({ id, left: 0, top: 0, width: 1, height: 1, movable: true });
+
+  it('starts with no multi-selection and no selected ids', () => {
+    expect(emptyEditing.multi).toEqual([]);
+    expect(selectedIds(emptyEditing)).toEqual([]);
+  });
+
+  it('selectedIds is the set when two or more are selected, else the one selection', () => {
+    const one: EditingState = { ...emptyEditing, selection: sel };
+    expect(selectedIds(one)).toEqual(['a']);
+    expect(selectedIds({ ...one, multi: [item('b'), item('a')] })).toEqual(['b', 'a']);
+  });
+});
+
+describe('canvas.selectMany', () => {
+  it.each([
+    { type: 'canvas.selectMany', ids: ['a', 'b'] },
+    { type: 'canvas.selectMany', ids: [] },
+  ])('accepts $ids', (cmd) => {
+    expect(commandSchema.safeParse(cmd).success).toBe(true);
+  });
+
+  it.each([
+    { type: 'canvas.selectMany' },
+    { type: 'canvas.selectMany', ids: 'a' },
+    { type: 'canvas.selectMany', ids: [''] },
+    { type: 'canvas.selectMany', ids: [1] },
+    { type: 'canvas.selectMany', ids: Array.from({ length: MAX_CANVAS_ITEMS + 1 }, (_, i) => `o${i}`) },
+  ])('rejects %j', (cmd) => {
+    expect(commandSchema.safeParse(cmd).success).toBe(false);
   });
 });

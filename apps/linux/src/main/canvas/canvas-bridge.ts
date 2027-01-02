@@ -1,9 +1,11 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
+import { z } from 'zod';
 import {
-  canvasCommand, canvasCommandValue, parseCanvasMessage, parseCanvasStack,
+  canvasCommand, canvasCommandValue, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
 } from '@sage/app-core/inspector-canvas';
+import type { SelectionItem } from '../../shared/state.ts';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
@@ -16,6 +18,22 @@ const objectFrom = (json: unknown): CanvasObject | null => {
     return null;
   }
 };
+
+// The page runs talk JS, so the items it reports are checked like its messages.
+const itemsSchema = z.array(z.object({
+  id: z.string().min(1), left: z.number(), top: z.number(), width: z.number(), height: z.number(), movable: z.boolean(),
+})).max(MAX_CANVAS_ITEMS);
+
+const itemsFrom = (json: unknown): SelectionItem[] | null => {
+  if (typeof json !== 'string') return null;
+  try { return itemsSchema.parse(JSON.parse(json)); } catch { return null; }
+};
+
+/** What selectMany left selected: the primary's object and every member's box. */
+export interface CanvasSelection {
+  object: CanvasObject | null;
+  items: SelectionItem[];
+}
 
 export class CanvasBridge {
   constructor(private readonly film: FilmHost) {}
@@ -38,6 +56,26 @@ export class CanvasBridge {
   async select(id: string | null, silent = false): Promise<CanvasObject | null> {
     const body = 'if (!window.SageCanvas) return null; const m = SageCanvas.select(id, { silent }); return m && m.id ? JSON.stringify(m) : null;';
     return objectFrom(await this.safe(body, { id, silent }));
+  }
+
+  /** Selects the objects (ids or addresses; the first is the primary); null when the overlay is off. */
+  async selectMany(ids: readonly string[], silent = false): Promise<CanvasSelection | null> {
+    const body = `if (!window.SageCanvas || !SageCanvas.on || !SageCanvas.selectMany([...ids], { silent })) return null;
+      const id = SageCanvas.selection();
+      return [id ? JSON.stringify(SageCanvas.info(id)) : null, JSON.stringify(SageCanvas.items())];`;
+    const r = await this.safe(body, { ids, silent });
+    const items = Array.isArray(r) ? itemsFrom(r[1]) : null;
+    return items && Array.isArray(r) ? { object: objectFrom(r[0]), items } : null;
+  }
+
+  /** The selected objects' boxes (the set, else the one selection); empty when the overlay is off. */
+  async items(): Promise<SelectionItem[]> {
+    return itemsFrom(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.items()) : null;')) ?? [];
+  }
+
+  /** Selects every object the canvas shows (it posts the selection); false when it did not. */
+  async selectAll(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.selectAll && SageCanvas.selectAll());')) === true;
   }
 
   async adopt(key: string, id: string): Promise<void> {

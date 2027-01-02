@@ -34,7 +34,7 @@ export function installBuild(app: App): void {
     apply: (op) => app.editing.apply(op),
   });
   features.set(app, build);
-  app.editing.onDelete((id) => { void build.delete(id); });
+  app.editing.onDelete((ids) => { void build.delete(ids); });
 
   app.commands
     .on('build.insert', async (m) => { await build.insert(m.kind); })

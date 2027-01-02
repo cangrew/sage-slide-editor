@@ -5,7 +5,7 @@
 // for now each one only answers whether it would have run.
 import type { ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
-import type { AppState } from '../../shared/state.ts';
+import { selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
 import type { Store } from '../state/store.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
@@ -69,12 +69,15 @@ export const MAX_LISTED_JS_REFS = 3;
 
 const describeRef = (r: ComposeDeleteResult['jsRefs'][number]) => `${r.beat} ${r.file} ${r.method}${r.sel === null ? '' : `(${r.sel})`}`;
 
+/** `#a, #b`: the objects an action named. */
+const describeIds = (ids: readonly string[]): string => ids.map((id) => `#${id}`).join(', ');
+
 /** The status after a delete whose element JS still animates (the motion files are left alone). */
-export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): string | null {
+export function jsRefsStatus(ids: readonly string[], refs: ComposeDeleteResult['jsRefs']): string | null {
   if (!refs.length) return null;
   const listed = refs.slice(0, MAX_LISTED_JS_REFS).map(describeRef).join(', ');
   const more = refs.length > MAX_LISTED_JS_REFS ? `, and ${refs.length - MAX_LISTED_JS_REFS} more` : '';
-  return `Deleted #${id}; JS still refers to it: ${listed}${more}`;
+  return `Deleted ${describeIds(ids)}; JS still refers to ${ids.length > 1 ? 'them' : 'it'}: ${listed}${more}`;
 }
 
 export class BuildController {
@@ -99,31 +102,32 @@ export class BuildController {
     const what = `insert ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
     return this.place(what, shape.kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) }));
   }
-  /** Deletes `id` (default: the selection) and what it holds, with its build steps, as one undo step. */
-  async delete(id = this.opts.store.state.editing.selection?.id): Promise<boolean> {
+  /** Deletes `ids` (default: every selected object) and what they hold, with their build steps, as one undo step. */
+  async delete(ids: readonly string[] = selectedIds(this.opts.store.state.editing)): Promise<boolean> {
     if (!this.ready()) return false;
     if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_EDITING_STATUS);
-    if (!id) return this.refuse(NO_SELECTION_STATUS);
+    if (!ids.length) return this.refuse(NO_SELECTION_STATUS);
     let composed: ComposeDeleteResult;
     try {
-      composed = await this.opts.compose({ intent: 'delete', ids: [id] });
+      composed = await this.opts.compose({ intent: 'delete', ids: [...ids] });
     } catch (e) {
-      this.opts.store.set('error', `Could not delete #${id}: ${(e as Error).message}`);
+      this.opts.store.set('error', `Could not delete ${describeIds(ids)}: ${(e as Error).message}`);
       return false;
     }
     if (!(await this.opts.apply(composed.op))) return false;
-    const status = jsRefsStatus(id, composed.jsRefs);
+    const status = jsRefsStatus(ids, composed.jsRefs);
     if (status) this.opts.store.set('status', status);
     return true;
   }
-  /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the copy. */
+  /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the (first) copy. */
   async duplicate(): Promise<boolean> {
     if (!this.ready()) return false;
     // Ctrl+D with the caret in canvas text stays with the text, as Cut, Copy and Paste do.
     if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_DUPLICATE_STATUS);
-    const id = this.selectedId();
-    if (!id) return false;
-    return this.place(`duplicate #${id}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids: [id] }));
+    const ids = selectedIds(this.opts.store.state.editing);
+    if (!ids.length) return this.refuse(NO_OBJECT_STATUS);
+    if (!ids.every(isElementId)) return this.refuse(NO_ID_STATUS);
+    return this.place(`duplicate ${describeIds(ids)}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids }));
   }
   async arrange(_to: ArrangeDirection): Promise<boolean> { return this.ready(); }
   async insertImage(): Promise<boolean> { return this.ready(); }
@@ -132,7 +136,7 @@ export class BuildController {
   async cut(): Promise<boolean> {
     const id = this.ready() && this.selectedId();
     const clip = id && (await this.read(id));
-    if (!id || !clip || !(await this.delete(id))) return false;
+    if (!id || !clip || !(await this.delete([id]))) return false;
     this.opts.clipboard.set(clip);
     return true;
   }

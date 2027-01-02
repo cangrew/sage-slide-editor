@@ -164,6 +164,19 @@ describe('object clipboard', () => {
     expect(selected).toEqual(['c5-x-box-0000']);
   });
 
+  it('duplicates every selected object with one compose duplicate', async () => {
+    // Arrange
+    const { store, ctl, composed, calls } = objects();
+    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+    store.patch('editing', { multi: [item('c5-eye'), item('c5-box')] });
+    // Act
+    const ok = await ctl.duplicate();
+    // Assert
+    expect(ok).toBe(true);
+    expect(composed).toEqual([{ intent: 'duplicate', ids: ['c5-eye', 'c5-box'] }]);
+    expect(calls).toEqual(['duplicate', 'apply']);
+  });
+
   it('copies from talk.element and pastes the html into the shown root', async () => {
     // Arrange: the canvas now shows another scene than the one copied from.
     const { ctl, clipboard, composed } = objects('c4');

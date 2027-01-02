@@ -177,6 +177,14 @@ describe('talk_state selected', () => {
     });
   });
 
+  test('a multi-selection lists every id; selected describes the primary', () => {
+    const item = (id: string) => ({ id, left: 0, top: 0, width: 10, height: 10, movable: true });
+    const s = withSelection(eye);
+    const r = canvasStateResult({ ...s, editing: { ...s.editing, multi: [item('c5-box'), item('c5-eye')] } }, true, spine);
+    expect(r.selection).toEqual(['c5-box', 'c5-eye']);
+    expect(r.selected?.map((o) => o.id)).toEqual(['c5-eye']);
+  });
+
   test('html is stripped of tags and capped at 200 chars', () => {
     const long = { ...eye, html: `<p>${'a'.repeat(150)}<br><span class="x">${'b'.repeat(150)}</span></p>` };
     const text = canvasStateResult(withSelection(long), true, spine).selected?.[0]?.text ?? '';
