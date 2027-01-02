@@ -48,6 +48,8 @@
 //                                                               from and to are {x, y} in the CSS px of its left and top
 //   {type: 'rotate', id, rotate}                                (opts.build) a rotate handle drag ended; rotate
 //                                                               in degrees above -180 up to 180, null at 0
+//   {type: 'rotateMany', items: [{id, left, top, rotate[, position]}]}  (opts.build) the union rotate
+//                                                               handle drag ended; rotate as for rotate
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -94,7 +96,9 @@
 // shaft (Shift: 45 degree steps about the other end; the noSnapKey: no smart guides).
 // A single movable, rotatable selection has a round rotate handle above its top edge (.sc-rot):
 // dragging it turns the object about its centre (Shift: 15 degree steps; else it snaps to 0, 90,
-// 180 and 270 within 4 degrees unless the noSnapKey is held), Escape puts it back.
+// 180 and 270 within 4 degrees unless the noSnapKey is held), Escape puts it back. A set whose
+// members all move and turn has one above its union: each member's centre turns about the union
+// centre and its rotate gains the same snapped delta.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 (function () {
@@ -901,8 +905,9 @@
       const turned = !members.length && this.drawnTurned(el); // resizing a turned object is D8.8's
       this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
       // an outermost svg is not movable (only an x-arrow is) but turns as a box
-      const rot = this.opts.build && !members.length && !this.editing && this.rotatable(el) && (this.movable(el) || el instanceof SVGSVGElement);
-      this.placeRot(rot ? el : null);
+      const rot = this.opts.build && !this.editing && (members.length ? members.every((m) => this.movable(m) && this.rotatable(m))
+        : this.rotatable(el) && (this.movable(el) || el instanceof SVGSVGElement));
+      this.placeRot(rot ? (members.length ? this.setFrame(members) : this.frameOf(el)) : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -914,12 +919,20 @@
       if (!this.suspended && !this._selecting) this.reportRect(el);
     },
 
-    /** Puts the rotate handle ROT_GAP screen px above the top edge of el's frame, turned with it (null hides it). */
-    placeRot(el) {
+    /** Puts the rotate handle ROT_GAP screen px above the top edge of frame f, turned with it (null hides it). */
+    placeRot(f) {
       const n = this.overlay.querySelector('.sc-rot');
-      if (!el) { n.style.display = 'none'; return; }
-      const f = this.frameOf(el), t = (f.angle * Math.PI) / 180, dist = f.h / 2 + ROT_GAP / this.geom().k;
+      if (!f) { n.style.display = 'none'; return; }
+      const t = (f.angle * Math.PI) / 180, dist = f.h / 2 + ROT_GAP / this.geom().k;
       Object.assign(n.style, { display: 'block', left: `${f.cx + dist * Math.sin(t)}px`, top: `${f.cy - dist * Math.cos(t)}px` });
+    },
+
+    /** A set's rotate frame: its union box, or while it turns the start union turned by the delta. */
+    setFrame(members) {
+      const r = this.drag?.rot?.set;
+      if (r) return { ...r.frame, angle: this.drag.result?.rotate ?? 0 };
+      const u = this.unionRect(members);
+      return { cx: u.x + u.w / 2, cy: u.y + u.h / 2, w: u.w, h: u.h, angle: 0 };
     },
 
     /** (opts.build) Outlines each member of the set from a pool of .sc-m boxes; the rest hide. */
@@ -1079,7 +1092,7 @@
       if (handle && sel && (this.set.length || lone)) return this.startDrag(e, sel, handle.dataset.h, { was: true, group: true });
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
-      if (rot && this.sel) return this.startRotDrag(e, this.el(this.sel));
+      if (rot && this.sel) return this.set.length ? this.startSetRotDrag(e, this.el(this.sel)) : this.startRotDrag(e, this.el(this.sel));
       const p = this.toStage(e.clientX, e.clientY);
       const left = this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -1176,28 +1189,62 @@
     startRotDrag(e, el) {
       const f = this.frameOf(el), own = turnDeg(getComputedStyle(el).rotate);
       this.startDrag(e, el, null, { was: true });
-      this.drag = { ...this.drag, canMove: true, rot: { cx: f.cx, cy: f.cy, offset: f.angle - own, own, style: el.getAttribute('style') } };
+      this.drag = { ...this.drag, canMove: true, rot: { cx: f.cx, cy: f.cy, offset: f.angle - own, own, styles: [{ el, style: el.getAttribute('style') }] } };
+    },
+    /**
+     * A press on a set's union rotate handle: keeps the union centre and, per member, its frame
+     * centre, box, unit, flow, own rotate and style attribute.
+     */
+    startSetRotDrag(e, el) {
+      const members = this.set.map((id) => ({ id, el: this.el(id) })).filter((m) => m.el).map((m) => {
+        const f = this.frameOf(m.el);
+        return { ...m, cx: f.cx, cy: f.cy, box: this.box(m.el), unit: this.unit(m.el), flow: this.inFlow(m.el), own: turnDeg(getComputedStyle(m.el).rotate) };
+      });
+      const frame = this.setFrame(members.map((m) => m.el));
+      this.startDrag(e, el, null, { was: true });
+      const styles = members.map((m) => ({ el: m.el, style: m.el.getAttribute('style') }));
+      this.drag = { ...this.drag, canMove: true, rot: { cx: frame.cx, cy: frame.cy, offset: 0, own: 0, styles, set: { frame, members } } };
     },
     /** A rotate drag step: the angle from the frame centre to the pointer, snapped, previewed in el.style.rotate. */
     dragRot(d, mods, e) {
       const p = this.toStage(e.clientX, e.clientY), r = d.rot;
       const rotate = snapRotate((Math.atan2(p.x - r.cx, r.cy - p.y) * 180) / Math.PI - r.offset, mods);
-      d.result = { rotate };
-      d.el.style.rotate = `${rotate}deg`;
+      d.result = r.set ? { rotate, items: this.turnSet(r, rotate) } : { rotate };
+      if (r.set) r.set.members.forEach((m, i) => { this.placeAt(m.el, d.result.items[i].left, d.result.items[i].top, m.flow); m.el.style.rotate = `${d.result.items[i].rotate}deg`; });
+      else d.el.style.rotate = `${rotate}deg`;
       this.hud(`${rotate}°`, e.clientX, e.clientY);
       this.update();
     },
-    /** A rotate drag's element gets its style attribute back exactly as it was. */
-    restoreStyle(d) {
-      if (d.rot.style == null) d.el.removeAttribute('style'); else d.el.setAttribute('style', d.rot.style);
+    /** Each member's left, top and rotate after the set turns `delta` degrees about its union centre. */
+    turnSet(r, delta) {
+      const t = (delta * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
+      return r.set.members.map((m) => {
+        const vx = m.cx - r.cx, vy = m.cy - r.cy;
+        const dx = r.cx + vx * cos - vy * sin - m.cx, dy = r.cy + vx * sin + vy * cos - m.cy;
+        return { left: round(m.box.left + dx / m.unit) || 0, top: round(m.box.top + dy / m.unit) || 0, rotate: r2(normDeg(m.own + delta)) }; // no -0
+      });
     },
-    /** Rotate release: nothing at the start angle; at 0, null unless a stylesheet turn would then show. */
+    /** A rotate drag's elements get their style attributes back exactly as they were. */
+    restoreStyle(d) {
+      d.rot.styles.forEach(({ el, style }) => (style == null ? el.removeAttribute('style') : el.setAttribute('style', style)));
+    },
+    /** The rotate to post for el ending at `rotate`: null at 0, unless a stylesheet turn would then show (0, kept inline). */
+    rotValue(el, rotate) {
+      if (rotate !== 0) return rotate;
+      el.style.rotate = '';
+      const keep = turnDeg(getComputedStyle(el).rotate) !== 0;
+      if (keep) el.style.rotate = '0deg';
+      return keep ? 0 : null;
+    },
+    /** Rotate release: nothing at the start angle; a set posts one rotateMany. */
     releaseRot(d, rotate, id) {
       if (rotate === normDeg(d.rot.own)) return this.restoreStyle(d);
-      if (rotate === 0) d.el.style.rotate = '';
-      const keep = rotate === 0 && turnDeg(getComputedStyle(d.el).rotate) !== 0;
-      if (keep) d.el.style.rotate = '0deg';
-      this.post({ type: 'rotate', id, rotate: rotate || (keep ? 0 : null) });
+      if (!d.rot.set) return this.post({ type: 'rotate', id, rotate: this.rotValue(d.el, rotate) });
+      const items = d.rot.set.members.map((m, i) => {
+        const it = d.result.items[i];
+        return { id: m.id, left: it.left, top: it.top, rotate: this.rotValue(m.el, it.rotate), ...(m.flow ? { position: 'relative' } : {}) };
+      });
+      this.post({ type: 'rotateMany', items });
     },
     /** Escape during a rotate drag: the style attribute goes back exactly as it was. */
     cancelRot() {
