@@ -1,5 +1,6 @@
-// Layout tools' menu items, merged into the application menu (main/menu.ts): Format > Arrange,
-// Group and Ungroup. Each item is enabled when the canvas takes edits and enough objects are selected for it.
+// Layout tools' menu items, merged into the application menu (main/menu.ts): Format > Align and
+// Distribute, Group and Ungroup. Each item is enabled when the canvas takes edits and enough objects are selected for it.
+// The submenu has a label of its own: Format > Arrange is direct building's stacking submenu.
 import type { MenuItemConstructorOptions } from 'electron';
 import {
   ALIGN_EDGES, ALIGN_EDGE_LABELS, arrangeCount, layoutCommand, minObjects, type AlignTarget, type LayoutCommand,
@@ -7,6 +8,9 @@ import {
 import type { AppState } from '../../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 import { canGroup, canUngroup } from './group-controller.ts';
+
+/** The Format submenu holding Align, Distribute and Match. */
+export const LAYOUT_SUBMENU = 'Align and Distribute';
 
 export function layoutMenu(host: MenuHost, s: AppState): MenuExtras {
   const n = arrangeCount(s);
@@ -27,7 +31,7 @@ export function layoutMenu(host: MenuHost, s: AppState): MenuExtras {
   return {
     format: [
       { type: 'separator' },
-      { label: 'Arrange', enabled: n > 0, submenu: arrange },
+      { label: LAYOUT_SUBMENU, enabled: n > 0, submenu: arrange },
       { label: 'Group', accelerator: 'CmdOrCtrl+G', enabled: canGroup(s), click: run(host, { type: 'layout.group' }) },
       { label: 'Ungroup', accelerator: 'CmdOrCtrl+Shift+G', enabled: canUngroup(s), click: run(host, { type: 'layout.ungroup' }) },
     ],
