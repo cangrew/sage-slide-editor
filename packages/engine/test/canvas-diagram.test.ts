@@ -520,3 +520,26 @@ describe('connector routes, gap and heads (C5.14)', () => {
     await p.close();
   });
 });
+
+describe('stale connectors (C5.10)', () => {
+  const connectors = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'connectors');
+  const outlines = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-stale')).filter((n) => n.style.display !== 'none').length);
+
+  it('posts the connectors whose d no longer meets their elements, by id or address, with dashed outlines', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { enable: false });
+    const w1 = await p.evaluate(() => (window as any).SageCanvas.wires.routeOf(document.getElementById('w1')));
+    await p.evaluate((d) => document.getElementById('s1-x-wires')!.insertAdjacentHTML('beforeend',
+      `<path data-from="dia" data-to="rot" d="M 0 0 L 5 5"/><path id="ok" data-from="dia" data-to="rot" d="${d.replace(/(\d+)\.\d+/g, '$1.3')}"/>`), w1);
+    expect(await p.evaluate(() => (window as any).SageCanvas.wires.stale().map((s: any) => s.el.id || s.el.localName))).toEqual(['w1', 'path']);
+    await p.evaluate(() => { (window as any).__msgs = []; (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m) }); });
+    expect(await connectors(p)).toEqual([{ type: 'connectors', stale: [{ id: 'w1', d: w1 }, { id: 's1-x-wires>path:1', d: w1 }] }]);
+    expect(await outlines(p)).toBe(2);
+    // fixed by hand: the next check posts an empty list and the outlines go
+    await p.evaluate((d) => { for (const n of Array.from(document.querySelectorAll('#s1-x-wires path:not(#ok)'))) n.setAttribute('d', d); (window as any).SageCanvas.checkStale(); }, w1);
+    expect(await connectors(p)).toEqual([{ type: 'connectors', stale: [] }]);
+    expect(await outlines(p)).toBe(0);
+    await p.evaluate(() => (window as any).SageCanvas.checkStale());
+    expect(await connectors(p)).toEqual([]); // unchanged: not posted again
+    await p.close();
+  });
+});

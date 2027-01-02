@@ -37,6 +37,9 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'connectors', stale: [{id, d}]}                      the connectors (by id or address) whose d no
+//                                                               longer meets their elements, d their route;
+//                                                               posted when the list changes (drawn dashed)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -218,6 +221,14 @@
   const HEAD_SIZE = 10;
   const HEAD_D = /^[\s,MLC\d.eE+-]*$/;
   const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+  /** How far (a connector's user units) a number in d may sit from its route before it counts as stale (core STALE_TOLERANCE). */
+  const STALE_TOLERANCE = 0.5;
+  const D_TOKEN = /[a-df-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+  /** Two d strings draw the same: the same commands, every number within tolerance. */
+  const sameD = (a, b, tolerance) => {
+    const x = String(a).match(D_TOKEN) ?? [], y = String(b).match(D_TOKEN) ?? [];
+    return x.length === y.length && x.every((t, i) => (/^[a-z]$/i.test(t) ? t === y[i] : Math.abs(+t - +y[i]) <= tolerance));
+  };
 
   const wires = {
     /** {kind: 'auto'} (also when missing), {kind: 'named', name, fx, fy}, {kind: 'fraction', fx, fy}, or null when invalid. */
@@ -300,6 +311,13 @@
       const axes = ends.map((e) => (e.el && !e.auto ? legAxis(path, e.el, wires.parseAnchor(e.anchor)) : null));
       return p && q ? dOf(withGaps(draw(p, q, axes), ends.map((e) => (e.el ? gap : 0)))) : null;
     },
+    /** The rendered connectors under root whose d differs from their route: [{el, d}], d the route. */
+    stale(root = document, tolerance = STALE_TOLERANCE) {
+      return [...root.querySelectorAll('path[data-from], path[data-to]')].flatMap((el) => {
+        const d = wires.routeOf(el);
+        return d !== null && !sameD(el.getAttribute('d') ?? '', d, tolerance) ? [{ el, d }] : [];
+      });
+    },
     /**
      * A triangle head (size long and wide, in d's units) at the 'to' or 'from' end of a route's d,
      * pointing out along its last leg (a cubic's control); null when d has no leg; throws on a size that is not a positive number, or a d with other commands.
@@ -339,6 +357,9 @@
     nudge: null,
     prev: null,
     lastRect: '',
+    /** The stale connectors drawn dashed, and the last list posted. */
+    staleEls: [],
+    lastStale: '[]',
 
     // --- lifecycle ---------------------------------------------------------------------
 
@@ -366,7 +387,7 @@
       }
       this.suspended = !!T?.playing;
       this.film.classList.toggle('sage-canvas-on', !this.suspended);
-      this.update();
+      this.checkStale();
     },
 
     disable() {
@@ -391,6 +412,8 @@
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
+      this.staleEls = [];
+      this.lastStale = '[]';
     },
 
     listeners() {
@@ -446,7 +469,7 @@
       this.update();
       if (this.suspended || window.T?.playing) return;
       clearTimeout(this._rv);
-      this._rv = setTimeout(() => this.revalidate(), 0);
+      this._rv = setTimeout(() => { this.revalidate(); this.checkStale(); }, 0);
     },
 
     /**
@@ -463,6 +486,18 @@
       const msg = this.info(this.sel);
       const key = JSON.stringify(msg);
       if (key !== this._lastInfo) { this._lastInfo = key; this.post(msg); }
+    },
+
+    /** The stale connectors on the stage: outlined dashed, and posted when the list changed. */
+    checkStale() {
+      if (!this.on) return;
+      const found = wires.stale(this.stage).map((s) => ({ el: s.el, id: this.keyOf(s.el), d: s.d })).filter((s) => s.id);
+      this.staleEls = found.map((s) => s.el);
+      const stale = found.map(({ id, d }) => ({ id, d })), key = JSON.stringify(stale);
+      this.update();
+      if (key === this.lastStale) return;
+      this.lastStale = key;
+      this.post({ type: 'connectors', stale });
     },
 
     // --- geometry ----------------------------------------------------------------------
@@ -829,7 +864,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
+        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div><div class="sc-stales"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
@@ -838,6 +873,7 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
+        .sage-canvas-overlay .sc-stale { position:absolute; box-sizing:border-box; outline:var(--sc-px) dashed #ff9f0a; }
         .sage-canvas-overlay .sc-h { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
         .sage-canvas-overlay .sc-h::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
@@ -875,6 +911,7 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
+      this.placeStale(o.querySelector('.sc-stales'));
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
@@ -888,6 +925,13 @@
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
+    },
+
+    /** One dashed box over each stale connector. */
+    placeStale(holder) {
+      if (!holder) return;
+      while (holder.children.length < this.staleEls.length) holder.appendChild(Object.assign(document.createElement('div'), { className: 'sc-stale' }));
+      [...holder.children].forEach((n, i) => this.place(n, this.staleEls[i]?.isConnected ? this.staleEls[i] : null));
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */

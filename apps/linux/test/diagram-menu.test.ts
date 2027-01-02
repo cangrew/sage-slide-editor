@@ -26,7 +26,7 @@ describe('diagram commands', () => {
     // Arrange
     const commands = new CommandRegistry();
     // Act
-    installDiagram({ commands });
+    installDiagram({ commands, editing: {} as never });
     // Assert
     expect(commands.has('diagram.enterDrawing')).toBe(true);
     expect(commands.has('diagram.leaveDrawing')).toBe(true);
