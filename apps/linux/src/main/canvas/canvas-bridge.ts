@@ -14,27 +14,69 @@ const objectFrom = (json: unknown): CanvasObject | null => {
   }
 };
 
+/** Where a new part goes in the entered drawing (canvas.js diagramInfo). */
+export interface DiagramInfo {
+  scope: string;
+  parent: string;
+  centre: { x: number; y: number };
+  /** The parent's user units per stage px along its x axis. */
+  scale: number;
+}
+
+// The page runs talk JS, so its answer is untrusted: C4.5 turns it straight into an insert op.
+const MAX_KEY = 512, MAX_COORD = 1e7, MIN_SCALE = 1e-6, MAX_SCALE = 1e6;
+/** An id, then address steps as canvas.js resolve() and core's parseAddress take them. */
+const KEY_RE = /^[^\s<>"'&]+(?:>[a-z][a-z0-9-]*(?:\.[A-Za-z_][\w-]*)?(?::\d+)?)*$/;
+
+const isCoord = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_COORD;
+const isKey = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_KEY && KEY_RE.test(v);
+const isScale = (v: unknown): v is number => typeof v === 'number' && v >= MIN_SCALE && v <= MAX_SCALE;
+
+const diagramInfoFrom = (json: unknown): DiagramInfo | null => {
+  if (typeof json !== 'string') return null;
+  try {
+    const d = JSON.parse(json) as Partial<DiagramInfo> | null;
+    const ok = isKey(d?.scope) && isKey(d.parent) && isCoord(d.centre?.x) && isCoord(d.centre?.y) && isScale(d.scale);
+    return ok ? { scope: d.scope!, parent: d.parent!, centre: { x: d.centre!.x, y: d.centre!.y }, scale: d.scale! } : null;
+  } catch {
+    return null;
+  }
+};
+
 export class CanvasBridge {
   constructor(private readonly film: FilmHost) {}
 
-  /** Injects canvas.js (once per page load), enables it and restores `select` silently. */
-  async enable(src: string, select: string | null): Promise<CanvasObject | null> {
+  /**
+   * Injects canvas.js (once per page load), enables it and restores `select` silently. A
+   * `scope` (a drawing's key entered before the reload, or null for none) is entered first; an
+   * omitted one leaves the canvas's scope as it is, as select() does.
+   */
+  async enable(src: string, select: string | null, scope?: string | null): Promise<CanvasObject | null> {
     const body = `
       if (!window.SageCanvas) { (0, eval)(src); }
       if (!window.SageCanvas) return null;
       SageCanvas.enable(opts);
-      const m = id ? SageCanvas.select(id, { silent: true }) : null;
+      const m = id || (!keep && scope) ? SageCanvas.select(id, keep ? { silent: true } : { silent: true, scope }) : null;
       return m && m.id ? JSON.stringify(m) : null;`;
-    return objectFrom(await this.safe(body, { src, id: select, opts: CANVAS_OPTIONS }));
+    return objectFrom(await this.safe(body, { src, id: select, scope: scope ?? null, keep: scope === undefined, opts: CANVAS_OPTIONS }));
   }
 
   disable(): void {
     void this.safe('if (window.SageCanvas) SageCanvas.disable(); return null;');
   }
 
-  async select(id: string | null, silent = false): Promise<CanvasObject | null> {
-    const body = 'if (!window.SageCanvas) return null; const m = SageCanvas.select(id, { silent }); return m && m.id ? JSON.stringify(m) : null;';
-    return objectFrom(await this.safe(body, { id, silent }));
+  /** Selects `id`; a `scope` (a drawing's key, or null for none) is entered first. */
+  async select(id: string | null, silent = false, scope?: string | null): Promise<CanvasObject | null> {
+    const body = `if (!window.SageCanvas) return null;
+      const m = SageCanvas.select(id, keep ? { silent } : { silent, scope });
+      return m && m.id ? JSON.stringify(m) : null;`;
+    return objectFrom(await this.safe(body, { id, silent, scope: scope ?? null, keep: scope === undefined }));
+  }
+
+  /** The entered drawing's insert context, or null outside one (or before canvas.js). */
+  async diagramInfo(): Promise<DiagramInfo | null> {
+    const r = await this.safe('if (!window.SageCanvas || !SageCanvas.on) return null; const d = SageCanvas.diagramInfo(); return d ? JSON.stringify(d) : null;');
+    return diagramInfoFrom(r);
   }
 
   async adopt(key: string, id: string): Promise<void> {
