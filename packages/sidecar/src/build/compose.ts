@@ -3,13 +3,13 @@
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
   EditError, PASTE_OFFSET, PRIMITIVE_KINDS, applyPatches, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps,
-  insertSvgElement, isAddress, loadTalk, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues,
+  insertSvgElement, isAddress, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues,
   type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
 import {
   ErrorCode, RpcError, elementId, type ArrowPoint, type ComposeConnectIntent, type ComposeDeleteIntent, type ComposeDeleteResult, type ComposeDuplicateIntent, type ComposeIdIntent,
-  type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type ConnectEnd, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
+  type ComposeArrowToConnectorIntent, type ComposeInsertIntent, type ComposeIntent, type ComposeResult, type ConnectEnd, type JsRef, type LeafEditOps, type LeafEditParams, type StepRef,
 } from '../protocol.ts';
 
 /** made is written as data-made (default 'app'); rand, in [0, 1), picks where the id search starts. */
@@ -93,7 +93,8 @@ const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
 const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${FRACTION}\\s*,\\s*${FRACTION})$`);
 
 /** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
-function checkConnect(i: ComposeConnectIntent): void {
+type WireSpec = Omit<ComposeConnectIntent, 'intent' | 'beat' | 'root'>;
+function checkConnect(i: WireSpec): void {
   const bad = (m: string): never => { throw new EditError('bad-intent', m); };
   const { heads, anchors } = i;
   if (!Array.isArray(heads) || heads.some((e) => e !== 'from' && e !== 'to') || new Set(heads).size !== heads.length) bad('heads must be distinct ends, from or to');
@@ -149,10 +150,11 @@ function lifetimeOf(ops: readonly LifetimeOp[], ids: readonly string[]): Lifetim
   return ops.map((o) => ({ ...o, args: { ...o.args, builds: (o.args.builds ?? []).map((b, k, all) => (k === all.length - 1 ? { ...(b as object), sel } : b)) } }));
 }
 
-/** The wire-layer steps for one connector: the layer if absent, the path, its heads; then the path's lifetime. */
-function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?: () => number): ComposeResult {
-  checkConnect(i);
-  const scene = beatScene(talk, i.beat), root = sceneRoot(scene, i.root), layer = `${root}-x-wires`;
+interface Look { stroke: string; width: number }
+
+/** The wire-layer steps for one connector in scene: the layer if absent, the path #id, its heads. */
+function wireSteps(talk: LoadedTalk, scene: SourceFile, root: string, i: WireSpec, id: string, made: MadeBy, look: Look): InsertSvgArgs[] {
+  const layer = `${root}-x-wires`;
   const here = new Set(sceneElements(scene.text).flatMap((e) => (e.id ? [e.id] : []))), ok = targets(scene, root, layer);
   const missing = [i.from, i.to].find((t) => t !== undefined && !here.has(t));
   if (missing !== undefined) throw new EditError('no-target', `#${missing} is not in ${scene.path}`);
@@ -160,23 +162,47 @@ function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?:
   if (wrong !== undefined) throw new EditError('bad-intent', `#${wrong} is the root, the wire layer or a wire, which a connector cannot attach to`);
   const hasLayer = here.has(layer);
   if (!hasLayer && takenIds(talk).has(layer)) throw new EditError('duplicate-id', `#${layer} already exists in another scene`);
-  const id = freshWireId(talk, root, i.heads, rand);
   const anchor = (e: End) => (i[e] === undefined ? undefined : (i.anchors[e] ?? 'auto').replace(/\s+/g, ''));
   const wire: InsertSvgArgs = { parent: layer, tag: 'path', attrs: defined({
-    id, d: i.d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': WIRE_STROKE, 'data-from': i.from, 'data-to': i.to,
+    id, d: i.d, fill: 'none', stroke: look.stroke, 'stroke-width': look.width, 'data-from': i.from, 'data-to': i.to,
     'data-from-anchor': anchor('from'), 'data-to-anchor': anchor('to'), 'data-route': i.route ?? 'straight', 'data-made': made,
   }) };
   const base = [...(hasLayer ? [] : [{ parent: root, tag: 'svg', attrs: { id: layer, class: 'x-wires', style: LAYER_STYLE }, index: 0 }]), wire];
   checkSteps(scene, base); // d passes C2.1's path grammar before the heads read it
   const heads = i.heads.map((e): InsertSvgArgs => ({ parent: layer, tag: 'path', attrs: {
-    id: headId(id, e), d: headD(i.d, e), fill: 'var(--ink)', 'data-head-of': id, 'data-head': e, 'data-made': made,
+    id: headId(id, e), d: headD(i.d, e), fill: look.stroke, 'data-head-of': id, 'data-head': e, 'data-made': made,
   } }));
   const steps = [...base, ...heads];
   checkSteps(scene, steps);
-  const svgOps = steps.map((args) => ({ op: 'insertSvgElement' as const, args: args as LeafEditOps['insertSvgElement'] }));
-  const ids = [id, ...i.heads.map((e) => headId(id, e))];
-  const ops = [...svgOps, ...lifetimeOf(insertLifetimeOps(talk.raw, i.beat, id), ids) as LeafEditParams[]];
+  return steps;
+}
+const svgOps = (steps: readonly InsertSvgArgs[]) => steps.map((args) => ({ op: 'insertSvgElement' as const, args: args as LeafEditOps['insertSvgElement'] }));
+const INK: Look = { stroke: 'var(--ink)', width: WIRE_STROKE };
+
+/** One connector: its wire-layer steps, then the path's lifetime. */
+function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?: () => number): ComposeResult {
+  checkConnect(i);
+  const scene = beatScene(talk, i.beat), root = sceneRoot(scene, i.root);
+  const id = freshWireId(talk, root, i.heads, rand), ids = [id, ...i.heads.map((e) => headId(id, e))];
+  const ops = [...svgOps(wireSteps(talk, scene, root, i, id, made, INK)), ...lifetimeOf(insertLifetimeOps(talk.raw, i.beat, id), ids) as LeafEditParams[]];
   return { op: { op: 'batch', args: { title: 'Insert Connector', ops } }, ids };
+}
+
+const COLOR = /(?:^|;)\s*color\s*:\s*([^;]+)/;
+
+/** A free arrow as a connector: delete it, then its wire-layer steps with the path under its id; steps naming it stay. */
+function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, made: MadeBy): ComposeResult {
+  checkConnect(i);
+  const scene = sceneOf(talk, i.id), { html, root } = sourceOf(talk, i.id), arrow = readArrow(html);
+  if (!arrow) throw new EditError('bad-intent', `#${i.id} is not a free arrow as the app places it (an x-arrow not edited by hand)`);
+  const ids = [i.id, ...i.heads.map((e) => headId(i.id, e))], taken = takenIds(talk);
+  const clash = ids.slice(1).find((h) => taken.has(h) || !elementId(h));
+  if (clash !== undefined) throw new EditError('bad-id', `#${clash} is taken or longer than an element id may be`);
+  const stroke = COLOR.exec(sceneElements(html)[0]!.attrs.get('style') ?? '')?.[1]!.trim() ?? INK.stroke;
+  const gone = { ...scene, text: applyPatches(scene.text, deleteElement(scene, i.id).patches, scene.path) };
+  const steps = wireSteps(talk, gone, root, i, i.id, made, { stroke, width: arrow.width });
+  const ops = [{ op: 'deleteElement' as const, args: { id: i.id } }, ...svgOps(steps)];
+  return { op: { op: 'batch', args: { title: 'Convert to Connector', ops } }, ids };
 }
 
 /** The elements inside el (itself included), which a delete takes with it. */
@@ -315,12 +341,13 @@ function duplicate(talk: LoadedTalk, i: ComposeDuplicateIntent, made: MadeBy, ra
   return { op: { op: 'batch', args: { title: i.ids ? 'Duplicate' : 'Paste', ops: [...pastes, ...steps] } }, ids: pastes.map((p) => p.args.id) };
 }
 
-/** An intent as exact EditParams (insert, connect, delete, duplicate) or a fresh id (id). Throws EditError for a refused intent. */
+/** An intent as exact EditParams (insert, connect, arrowToConnector, delete, duplicate) or a fresh id (id). Throws EditError for a refused intent. */
 export function compose(talk: LoadedTalk, intent: ComposeDeleteIntent, o?: ComposeOptions): ComposeDeleteResult;
 export function compose(talk: LoadedTalk, intent: Exclude<ComposeIntent, ComposeDeleteIntent>, o?: ComposeOptions): ComposeResult;
 export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app', rand }: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   if (intent.intent === 'insert') return insert(talk, intent, made, rand);
   if (intent.intent === 'connect') return connect(talk, intent, made, rand);
+  if (intent.intent === 'arrowToConnector') return arrowToConnector(talk, intent, made);
   if (intent.intent === 'delete') return remove(talk, intent);
   if (intent.intent === 'duplicate') return duplicate(talk, intent, made, rand);
   return { ids: [freshId(talk, intent.root, intent.kind, rand)] };

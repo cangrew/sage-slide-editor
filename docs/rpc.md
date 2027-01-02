@@ -564,6 +564,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (connect) | `{intent: 'connect', beat, root, from?, to?, anchors: {from?, to?}, d, heads: ('from' \| 'to')[], route?, made?: 'app'}` (`from` or `to`) | `{op: {op: 'batch', args: {title, ops}}, ids: [path, ...heads]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (arrowToConnector) | `{intent: 'arrowToConnector', id, from?, to?, anchors: {from?, to?}, d, heads: ('from' \| 'to')[], route?, made?: 'app'}` (`from` or `to`) | `{op: {op: 'batch', args: {title, ops}}, ids: [id, ...heads]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
@@ -612,7 +613,12 @@ Direct building: reading one element of the open talk, adding image bytes to its
   `beat` and leaving like an insert. `ids` are the path and its heads, never the layer, and the
   result checker holds them to the batch's `insertSvgElement` ids. A connect with no attached end,
   a self loop, bad heads or anchors, or an end on the root, the layer or a wire is `bad-intent`;
-  a missing end is `no-target`. The Linux app applies the batch and selects the path. Over RPC `made` can only be `'app'`; Claude's tools
+  a missing end is `no-target`. The Linux app applies the batch and selects the path. An arrowToConnector turns the free arrow `id` (an `x-arrow` that
+  core `readArrow` still reads; anything else, a hand-edited arrow included, is `bad-intent`) into
+  `batch[deleteElement, insertSvgElement...]`, titled `Convert to Connector`: the arrow goes, then
+  the layer when absent, a path under the same `id` with the arrow's color as `stroke` and its width,
+  and its heads. It checks like a connect, writes no steps, and the builds and cues naming `id` still
+  target it. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
 
 ## Setup (Phase 6)

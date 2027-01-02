@@ -74,7 +74,7 @@ describe('compose insert', () => {
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'app' })).toEqual([]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', made: 'claude' })).toEqual(["params.made: expected 'app' (only in-process callers pass 'claude')"]);
     expect(check({ intent: 'insert', kind: 'box', beat: 'tools.d4c', from: { x: 0, y: 0 }, to: { x: 1, y: 1 } })).toEqual(['params: only an arrow takes from, to and head']);
-    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete, duplicate or connect']);
+    expect(check({ intent: 'nope' })).toEqual(['params.intent: expected insert, id, delete, duplicate, connect or arrowToConnector']);
   });
 
   it('refuses an image intent talk.edit would refuse', () => {
@@ -199,6 +199,66 @@ describe('compose connect', () => {
     const fixture = (f: string) => JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'build', f), 'utf8'));
     const request = fixture('talk.compose.request.connect.json'), response = fixture('talk.compose.response.connect.json');
     expect(compose(talk, request.params, { rand: () => 0x3a7f / 0x10000 })).toEqual(response.result);
+  });
+});
+
+describe('compose arrowToConnector', () => {
+  const place = () => {
+    const r = compose(talk, { intent: 'insert', kind: 'arrow', beat: 'dfb.needs', root: 'c4', from: { x: 100, y: 100 }, to: { x: 400, y: 100 } }, { rand: zero });
+    applyEdit(t.root, null, r.op as EditParams);
+    return loadTalk(t.root);
+  };
+  const id = 'c4-x-arrow-0000';
+  const toChip = { intent: 'arrowToConnector', id, to: 'bugchip', anchors: { to: 'auto' }, d: 'M 100 100 L 400 100', heads: ['to'] } as const;
+  const builds = (f: string) => JSON.stringify(JSON.parse(f).chapters);
+
+  it('deletes the arrow and inserts the layer, a path keeping its id, stroke and width, and its head; steps are untouched', () => {
+    const next = place();
+    const r = compose(next, toChip);
+    expect(r.ids).toEqual([id, `${id}-head-to`]);
+    const [del, layer, wire, head, ...rest] = opsOf(r);
+    expect(rest).toEqual([]);
+    expect(del).toEqual({ op: 'deleteElement', args: { id } });
+    expect(layer).toMatchObject({ op: 'insertSvgElement', args: { parent: 'c4', attrs: { id: 'c4-x-wires', class: 'x-wires' }, index: 0 } });
+    expect(wire).toEqual({ op: 'insertSvgElement', args: { parent: 'c4-x-wires', tag: 'path', attrs: {
+      id, d: 'M 100 100 L 400 100', fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2, 'data-to': 'bugchip', 'data-to-anchor': 'auto', 'data-route': 'straight', 'data-made': 'app',
+    } } });
+    expect(head).toMatchObject({ args: { attrs: { id: `${id}-head-to`, fill: 'var(--ink)', 'data-head-of': id } } });
+    expect(paramCheckers['talk.edit'](r.op)).toEqual([]);
+    expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+    const spine = read('talk.json');
+    expect(spine).toContain(`"#${id}"`);
+    applyEdit(t.root, null, r.op as EditParams);
+    expect(builds(read('talk.json'))).toEqual(builds(spine));
+    expect(read('scenes/dfb.html')).toMatch(new RegExp(`<path id="${id}" d="M 100 100 L 400 100"`));
+    expect(read('scenes/dfb.html')).not.toContain('class="x-arrow"');
+  });
+
+  it('reuses the wire layer when the scene has one', () => {
+    applyEdit(t.root, null, compose(talk, { intent: 'connect', beat: 'dfb.needs', root: 'c4', from: 'c4-eye', to: 'bugchip', anchors: {}, d: 'M 0 0 L 9 9', heads: [] }, { rand: zero }).op as EditParams);
+    const ops = opsOf(compose(place(), toChip));
+    expect(ops.map((o) => o.op)).toEqual(['deleteElement', 'insertSvgElement', 'insertSvgElement']);
+    expect(ops[1]!.args).toMatchObject({ parent: 'c4-x-wires', attrs: { id } });
+  });
+
+  it('refuses a box and a hand-edited arrow', () => {
+    const next = place(), bad = expect.objectContaining({ code: 'bad-intent' });
+    expect(() => compose(next, { ...toChip, id: 'c4-eye', to: 'bugchip' })).toThrow(bad);
+    const f = path.join(t.root, 'scenes/dfb.html');
+    fs.writeFileSync(f, read('scenes/dfb.html').replace(/(class="shaft"[^>]*stroke-width=")2"/, '$13"'));
+    expect(read('scenes/dfb.html')).toMatch(/class="shaft"[^>]*stroke-width="3"/);
+    expect(() => compose(loadTalk(t.root), toChip)).toThrow(bad);
+  });
+
+  it('the batch reverts byte-identically, and the wire fixtures are what compose returns', () => {
+    const next = place(), files = ['talk.json', 'scenes/dfb.html'], original = files.map(read);
+    const fixture = (f: string) => JSON.parse(fs.readFileSync(path.join(RPC_FIXTURES, 'build', f), 'utf8'));
+    const request = fixture('talk.compose.request.arrowToConnector.json'), response = fixture('talk.compose.response.arrowToConnector.json');
+    const r = compose(next, request.params);
+    expect(r).toEqual(response.result);
+    const applied = applyEdit(t.root, null, r.op as EditParams);
+    applyInverse(t.root, null, applied.inverse);
+    expect(files.map(read)).toEqual(original);
   });
 });
 
