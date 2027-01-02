@@ -39,8 +39,8 @@ export interface ClaudeControllerOptions {
   seek: (t: number) => void;
   roots: FilmRoots;
   shell: MaterialsShell;
-  /** Applies a turn's inverse as one undoable step (EditSession.performRevert). */
-  revert: (inverse: Inverse) => Promise<EditResult>;
+  /** Applies a turn's inverse as one undoable step (EditSession.performRevert). Without it, reverting is refused. */
+  revert?: (inverse: Inverse) => Promise<EditResult>;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -132,25 +132,29 @@ export class ClaudeController implements TalkHooks {
   async revertTurn(turn: number, file?: string): Promise<void> {
     const t = this.chat.reviewTurn;
     if (t?.turn.turn !== turn) throw new Error(`Turn ${turn} is not waiting for review.`);
+    const revert = this.opts.revert;
+    if (revert === undefined) throw new Error('Reverting is not available here.');
     if (file !== undefined && !t.turn.files.includes(file)) throw new Error(`${file} is not one of turn ${turn}'s files.`);
     if (file !== undefined && t.reverted.includes(file)) throw new Error(`${file} is already reverted.`);
     const files = file !== undefined ? [file] : t.turn.files.filter((f) => !t.reverted.includes(f));
     const missing = files.filter((f) => t.turn.inverse.digests[f] === undefined);
     if (missing.length > 0) throw new Error(`Turn ${turn} has no inverse for ${missing.join(', ')}.`);
-    await this.revertFiles(turn, t.turn.inverse, files);
+    await this.revertFiles(turn, t.turn.inverse, files, revert);
   }
 
-  private async revertFiles(turn: number, inverse: Inverse, files: readonly string[]): Promise<void> {
+  private async revertFiles(
+    turn: number, inverse: Inverse, files: readonly string[], revert: (inverse: Inverse) => Promise<EditResult>,
+  ): Promise<void> {
     if (files.length === 0) return;
     try {
-      await this.opts.revert(inverseForFiles(inverse, files));
+      await revert(inverseForFiles(inverse, files));
       this.chat.markReverted(turn, files);
     } catch (e) {
       if (!EditSession.isConflict(e)) throw e;
       const named = (EditSession.conflictFiles(e) ?? []).filter((f) => files.includes(f));
       const refused = named.length > 0 ? named : files;
       this.chat.markConflict(turn, refused);
-      await this.revertFiles(turn, inverse, files.filter((f) => !refused.includes(f)));
+      await this.revertFiles(turn, inverse, files.filter((f) => !refused.includes(f)), revert);
     }
   }
 

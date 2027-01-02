@@ -64,7 +64,8 @@ export type MaterialPreview =
   | { readonly kind: 'none'; readonly path: string; readonly name: string; readonly message: string };
 
 export type TurnStatusView = 'review' | 'accepted' | 'reverted';
-export type TurnExcludedReasonView = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external';
+/** A superset of the wire's TurnExcludedReason (chat-view assigns one to the other, so a new wire reason fails to compile here). */
+export type TurnExcludedReasonView = 'mixed' | 'created' | 'deleted' | 'tooLarge' | 'binary' | 'external';
 
 /** Claude's last turn that wrote talk files, under review (ClaudeChat's LastTurn without the inverse). */
 export interface LastTurnView {

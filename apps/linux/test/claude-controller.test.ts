@@ -24,7 +24,7 @@ const holds: Hold[] = [
   { index: 2, at: 13.5, label: 'Second', backup: false, beat: 'line.two' },
 ];
 
-function setup() {
+function setup({ canRevert = true } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'sage-claudectl-')));
   cleanup.push(() => rmSync(base, { recursive: true, force: true }));
   const talk = join(base, 'talk');
@@ -49,7 +49,7 @@ function setup() {
     return { inverse: { patches: [], digests: {} }, changed: Object.keys(inv.digests), ok: true, diagnostics: [] };
   };
   const ctl = new ClaudeController({
-    store, settings, client: async () => client, roots: new FilmRoots(), shell, revert,
+    store, settings, client: async () => client, roots: new FilmRoots(), shell, ...(canRevert ? { revert } : {}),
     seek: (t) => { seeks.push(t); store.patch('playback', { t }); },
   });
   return { base, talk, store, calls, seeks, shell, settings, ctl, reverts, changedSince };
@@ -152,6 +152,14 @@ describe('last turn', () => {
     await expect(ctl.revertTurn(3)).rejects.toThrow(/no inverse/);
     expect(reverts).toEqual([]);
     expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: [] });
+  });
+
+  test('without a revert option, reverting is refused and the turn stays under review', async () => {
+    const { ctl, store, reverts } = setup({ canRevert: false });
+    ctl.notification('claude.turn', turn);
+    await expect(ctl.revertTurn(3)).rejects.toThrow(/not available/);
+    expect(reverts).toEqual([]);
+    expect(store.state.claude.lastTurn).toMatchObject({ status: 'review', reverted: [], conflicts: [] });
   });
 
   test('opening another talk drops the turn under review', async () => {
