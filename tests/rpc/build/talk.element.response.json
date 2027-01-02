@@ -1,0 +1,25 @@
+{
+  "jsonrpc": "2.0",
+  "id": 70,
+  "result": {
+    "scene": "scenes/tools.html",
+    "root": "c5",
+    "html": "<div class=\"eyebrow\" id=\"c5-eye\" data-a style=\"position:absolute;left:120px;top:60px\">Five repair techniques</div>",
+    "ids": [
+      "c5-eye"
+    ],
+    "made": null,
+    "builds": [
+      {
+        "beat": "tools.rr",
+        "index": 0,
+        "step": {
+          "sel": "#c5-eye",
+          "effect": "in",
+          "t": 0,
+          "dur": 0.4
+        }
+      }
+    ]
+  }
+}

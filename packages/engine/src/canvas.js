@@ -42,10 +42,33 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused;
-//                                                               'connector-attached': a body drag, both ends attached
+//                                                               'connector-attached': a body drag, both ends attached;
+//                                                               'no-scene' (id null): a tool draw
+//                                                               outside every visible .scene[id]
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
+//   {type: 'selection', id, ids, items}                         (opts.build) two or more objects are
+//                                                               selected; id is the primary, items
+//                                                               [{id, left, top, width, height, movable}]
+//   Under opts.build a select message with an id also carries ids: [id].
+//   {type: 'place', tool, root, box}                            a draw with the armed tool ended; root
+//                                                               is the visible .scene under the press,
+//                                                               box {left, top, width, height} in stage
+//                                                               px (a click, or a side drawn to 0:
+//                                                               width and height 0)
+//   {type: 'place', tool: 'arrow', root, x1, y1, x2, y2}        an arrow draw ended: the tail (x1, y1)
+//                                                               is the press, the head the release,
+//                                                               in stage px
+//   {type: 'connect', root, from?, to?, anchors, d, heads}      a connect draw ended with an end on an
+//                                                               element: from and to name the ids under
+//                                                               the press and the release (a free end has
+//                                                               none), anchors {from?, to?} theirs ('auto'),
+//                                                               d the straight route in stage px, heads
+//                                                               the ends with an arrowhead (['to'])
+//   {type: 'refused', id, reason: 'same-target'}                a connect draw began and ended on #id
+//   {type: 'refused', id, reason: 'bad-id'}                     a connect end is on an id the host cannot take
+//   {type: 'tool', tool: null}                                  Escape or a text edit disarmed the tool
 //   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
 //                                                               from and to are {x, y} in the CSS px of its left and top
 //   {type: 'convert', id, end, target, anchor}                  (opts.build and opts.diagram) an x-arrow end ('tail' or
@@ -76,16 +99,37 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
-// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
-// the host to delete the selected object. A selected free arrow (svg.x-arrow) moves as a box and
-// shows two round endpoint handles in place of the box handles; dragging one previews the new
-// shaft (Shift: 45 degree steps about the other end; the noSnapKey: no smart guides).
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
+// and then leaves with the drawing selected, Tab cycles the drawing's parts.
 // Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
 // data-to-anchor data-route data-gap]> whose ends name element or drawing part ids (route straight, elbow or
 // curve; gap pulls attached ends back, in the path's units); anchors follow the rest transforms
 // (scales, turns) of the element and its ancestors, not an entrance's (an opacity fade changes nothing).
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// Shift or Ctrl-click toggles an object in a set of
+// selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
+// always ids (an address stands for its nearest ancestor with an id) and never nest: an added
+// object replaces the members inside it, and one inside a member is refused.
+// Tool mode: setTool(kind) (text, box, ellipse or image; null disarms) shows a crosshair, and a
+// press on the stage draws a box instead of selecting: both corners snap like a move, a HUD shows
+// W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
+// disarms, so one arming places one element. setTool('arrow') draws an endpoint drag instead: the
+// press is the tail and the release the head, each snapped to target edges and centres, Shift keeps
+// the angle on LINE_ANGLE_STEP (15) degree steps and the HUD shows length and angle. endpointDrag(e, done) is
+// the reusable drag. setTool('connect') uses it too: a draw with an end on an element posts connect,
+// the element under the head is outlined while dragging, and one between two free points posts the
+// arrow's place.
+// planGroup(ids) and planUngroup(id) plan core groupElements and ungroupElement by a trial
+// wrap or unwrap in the live DOM that every rect and computed style must survive (0.5 px); the
+// nodes are put back exactly, and nothing is posted.
+// A selected free arrow (svg.x-arrow) moves as a box and shows two round endpoint handles in
+// place of the box handles; dragging one previews the new shaft (Shift: 45 degree steps about
+// the other end; the noSnapKey: no smart guides).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -112,9 +156,44 @@
   const WIRE_ID = /^[A-Za-z_][\w-]*$/; // the ids core's setSvgAttrs takes for data-from and data-to
   const WIRE_MAX_HEADS = 4; // app-core's bound on a wire message's heads
   const MIN_OPACITY = 0.05;
+  /** SVG containers whose contents are never drawn where they stand. */
+  const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter, title, desc, metadata, style, script';
   const DRAG_START = 3; // screen px before a press becomes a drag
   const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
+  const LINE_KINDS = new Set(['arrow']);
+  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
+  const CONNECT_ID = /^[A-Za-z_][\w-]{0,127}$/; // ids talk.compose connect accepts
+  const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
+  /** Within this many px a trial keeps a rect or a length. */
+  const TRIAL_PX = 0.5;
+  /** Computed style a group or ungroup trial changes by design (the members' placement). */
+  const PLACE_KEYS = /^(left|top|right|bottom|inset)/;
+  const refusal = (reason, message) => ({ ok: false, reason, message });
+  const nameOf = (el) => (el.id ? `#${el.id}` : `<${el.tagName.toLowerCase()}>`);
+  /** A wrapper's own paint and stacking at their initial values: any other value shows, clips or stacks. */
+  const PAINT = { opacity: '1', filter: 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', isolation: 'auto',
+    transform: 'none', 'clip-path': 'none', 'mask-image': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible',
+    'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'box-shadow': 'none', 'outline-style': 'none', 'z-index': 'auto',
+    ...Object.fromEntries(['top', 'right', 'bottom', 'left'].map((e) => [`border-${e}-style`, 'none'])) };
+  /** The first paint or stacking effect of its own el has ('' is an unknown property), or null. */
+  const paintOf = (el) => {
+    const cs = getComputedStyle(el), k = Object.keys(PAINT).find((n) => ![PAINT[n], ''].includes(cs.getPropertyValue(n)));
+    return k ? `${k} ${cs.getPropertyValue(k)}` : ['::before', '::after'].find((p) => !['none', 'normal'].includes(getComputedStyle(el, p).content)) ?? null;
+  };
+  const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  /** Moves a connected node keeping its state where the engine can (moveBefore), else inserts it. */
+  const move = (parent, node, ref) => (parent.moveBefore ? parent.moveBefore(node, ref) : parent.insertBefore(node, ref));
+  /** True when the two values differ only in px lengths, each by at most TRIAL_PX (other numbers exact). */
+  const near = (a, b) => {
+    const num = /-?\d*\.?\d+(?:e[-+]?\d+)?(?=px)/gi, na = a.match(num) || [], nb = b.match(num) || [];
+    return a.replace(num, '#') === b.replace(num, '#') && na.length === nb.length && na.every((n, i) => Math.abs(+n - +nb[i]) <= TRIAL_PX);
+  };
+  /** The name of the first rect or style value that changed between two looks, or null. */
+  const lookDiff = (a, b) => {
+    if (!near(a.rect, b.rect)) return 'its box';
+    return Object.keys(a.style).find((k) => a.style[k] !== b.style[k] && !near(a.style[k], b.style[k] ?? '')) ?? null;
+  };
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -321,14 +400,12 @@
       const ends = [[m.from, m.fromAnchor, 0], [m.to, m.toAnchor, 1]].map(([id, anchor, last]) => {
         const el = id ? document.getElementById(id) : null;
         if (id && !el?.getClientRects().length) return null; // missing, or not rendered
-        if (el) return { el, anchor, auto: !['named', 'fraction'].includes(wires.parseAnchor(anchor)?.kind) };
+        if (el) return { el, anchor };
         const q = path.getTotalLength() > 0 && fromUser(path, path.getPointAtLength(last ? path.getTotalLength() : 0));
         return q ? { free: q } : null;
       });
       if (ends.includes(null) || ends.every((e) => e.free)) return null; // a free end needs a drawn d
-      const ref = (e) => e.free ?? wires.anchorPoint(e.el, e.auto ? 'center' : e.anchor);
-      const [a, b] = ends.map((e, i) => (e.auto ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
-      const [p, q] = [a, b].map((e) => wires.toLayer(path, e));
+      const [p, q] = wires.endPoints(ends).map((e) => wires.toLayer(path, e));
       const gap = gapOf(path);
       const axes = ends.map((e) => (e.el && !e.auto ? legAxis(path, e.el, wires.parseAnchor(e.anchor)) : null));
       return p && q ? dOf(withGaps(draw(p, q, axes), ends.map((e) => (e.el ? gap : 0)))) : null;
@@ -350,6 +427,12 @@
       const bx = tip.x - ux * size, by = tip.y - uy * size, nx = (-uy * size) / 2, ny = (ux * size) / 2;
       return `M ${r2(tip.x)} ${r2(tip.y)} L ${r2(bx + nx)} ${r2(by + ny)} L ${r2(bx - nx)} ${r2(by - ny)} Z`;
     },
+    /** The stage points of two ends, each {el, anchor} or {free: point}: an auto anchor faces the other end. */
+    endPoints(ends) {
+      const auto = (e) => !!e.el && !['named', 'fraction'].includes(wires.parseAnchor(e.anchor)?.kind);
+      const ref = (e) => e.free ?? wires.anchorPoint(e.el, auto(e) ? 'center' : e.anchor);
+      return ends.map((e, i) => (auto(e) ? wires.anchorPoint(e.el, 'auto', ref(ends[1 - i])) : ref(e)));
+    },
   };
 
   const C = {
@@ -357,6 +440,8 @@
     /** The film is playing: the overlay is hidden and every event goes to the engine. */
     suspended: false,
     sel: null,
+    /** (opts.build) The ids of a set of two or more selected objects, else empty. */
+    set: [],
     /** The object a click would select (its light outline), while paused. */
     hover: null,
     editing: null,
@@ -370,6 +455,8 @@
     overlay: null,
     drag: null,
     nudge: null,
+    /** The armed draw-to-place kind, else null. */
+    toolKind: null,
     prev: null,
     lastRect: '',
 
@@ -381,9 +468,9 @@
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
-      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). build: building is on.
-      // diagram: a drawing's parts can be entered and selected (the drawing scope); off, a drawing is one object.
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', build: false, diagram: false }, opts);
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). diagram: a drawing's parts
+      // can be entered and selected (the drawing scope); off, a drawing is one object. build: building is on.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false, build: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -416,13 +503,15 @@
       this.prev = null;
       this.overlay?.remove();
       this.overlay = null;
-      this.film.classList.remove('sage-canvas-on');
+      this.film.classList.remove('sage-canvas-on', 'sc-tool');
       this.on = false;
       this.suspended = false;
       this.sel = null;
       this.scope = null;
+      this.set = [];
       this.hover = null;
       this.drag = null;
+      this.toolKind = null;
       this.lastRect = '';
     },
 
@@ -461,6 +550,8 @@
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
+        this.drawBox(null);
+        this.drawLine(null);
         this.hover = null;
       }
       this.film.classList.toggle('sage-canvas-on', !playing);
@@ -492,11 +583,18 @@
       const s = this.scopeEl(); // an entered drawing that stopped showing is left, clearing its part
       if (this.scope && !(s && this.visible(s))) { this.exitScope(); this.select(null); return; }
       if (!this.sel) return;
+      if (this.set.length) { this.revalidateSet(); return; }
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
-      const msg = this.info(this.sel);
+      const msg = this.selectMsg(this.sel);
       const key = JSON.stringify(msg);
       if (key !== this._lastInfo) { this._lastInfo = key; this.post(msg); }
+    },
+
+    /** Drops the set's members that are gone or hidden; the rest stay selected. */
+    revalidateSet() {
+      const kept = this.set.filter((m) => { const el = this.el(m); return el && this.visible(el); });
+      if (kept.length !== this.set.length) this.selectSet(kept, kept.includes(this.sel) ? this.sel : kept[0] ?? null);
     },
 
     // --- geometry ----------------------------------------------------------------------
@@ -724,6 +822,7 @@
      */
     candidate(el) {
       if (!el || el === this.stage || !this.stage.contains(el)) return false;
+      if (this.inScope(el) && el.closest(NON_RENDERING)) return false; // defs, clip paths: never drawn
       if (el.id) return this.selectable(el);
       if (this.inScope(el)) return this.visible(el) && this.inks(el) && !!this.addressOf(el);
       if (el.closest('#slideno') || (el.closest('svg') && el.tagName.toLowerCase() !== 'svg')) return false;
@@ -853,6 +952,7 @@
         movable: this.movable(el) && !(el instanceof SVGElement),
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
         rect: this.clientRect(el), text: this.textInfo(el), ...this.scopeField(), ...this.svgField(el),
+        ...(this.opts.build ? this.buildInfo(el) : {}),
       };
     },
     /** The select message's svg field: a drawing part's info, only under opts.diagram. */
@@ -895,6 +995,49 @@
     /** The select message's scope field: only under opts.diagram, so messages are unchanged without it. */
     scopeField() { return this.opts?.diagram ? { scope: this.scope } : {}; },
 
+    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    buildInfo(el) {
+      const cs = getComputedStyle(el);
+      return {
+        cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
+        paint: {
+          fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
+        },
+        root: el.closest('.scene')?.id || null,
+      };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
+    },
+
+    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    activeRoot() {
+      const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
+      return shown.length ? shown[shown.length - 1].id : null;
+    },
+
+    /**
+     * The element siblings of #id (it included), in document order, each with its key, its
+     * z-index (a number, or 'auto') and its position; null when #id is not there.
+     */
+    stack(id) {
+      const el = this.el(id);
+      if (!el || !el.parentElement) return null;
+      return [...el.parentElement.children].map((c) => {
+        const cs = getComputedStyle(c), z = parseInt(cs.zIndex, 10);
+        return { id: this.keyOf(c), z: Number.isFinite(z) ? z : 'auto', position: cs.position };
+      });
+    },
+
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
     select(id, { silent = false } = {}) {
       if (!this.on) return null;
@@ -903,10 +1046,9 @@
       if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
       this.sel = id;
-      this._selecting = true; // the select message carries the rect: no separate rect message
-      this.update();
-      this._selecting = false;
-      const msg = id ? this.info(id) : { type: 'select', id: null, ...this.scopeField() };
+      this.set = [];
+      this.redraw();
+      const msg = id ? this.selectMsg(id) : { type: 'select', id: null, ...this.scopeField() };
       this.lastRect = id ? this.rectKey(msg.rect) : '';
       this._lastInfo = JSON.stringify(msg);
       if (!silent) this.post(msg);
@@ -914,6 +1056,79 @@
     },
 
     selection() { return this.sel; },
+
+    /** The select message for #id; under opts.build it names the selected ids too. */
+    selectMsg(id) {
+      const msg = this.info(id);
+      return this.opts.build ? { ...msg, ids: [id] } : msg;
+    },
+
+    /** Redraws the chrome for a new selection; its message carries the rect, so no rect message. */
+    redraw() {
+      this._selecting = true;
+      this.update();
+      this._selecting = false;
+    },
+
+    /** The selected objects' boxes: the set's members, else the one selection. */
+    items() {
+      const keys = this.set.length ? this.set : this.sel ? [this.sel] : [];
+      return keys.map((id) => [id, this.el(id)]).filter(([, el]) => el).map(([id, el]) => {
+        const b = this.box(el);
+        return { id, left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height), movable: this.movable(el) };
+      });
+    },
+
+    /** The id a set holds for an id or address (its nearest ancestor with an id), when selectable, else null. */
+    memberOf(key) {
+      let n = this.el(key);
+      while (n && n !== this.stage && !n.id) n = n.parentElement;
+      return this.selectable(n) ? n.id : null;
+    },
+
+    /** ids with id added, without nesting: it replaces the members inside it; inside a member, ids as they are. */
+    withMember(ids, id) {
+      const el = this.el(id);
+      if (ids.some((m) => this.el(m).contains(el))) return ids;
+      return [...ids.filter((m) => !el.contains(this.el(m))), id];
+    },
+
+    /** (opts.build) Adds the object to the selected set, or takes it out. Null when nothing changes. */
+    toggle(key) {
+      if (!this.on || !this.opts.build) return null;
+      const id = this.memberOf(key);
+      if (!id) return null;
+      if (!this.set.length && this.sel !== id && this.memberOf(this.sel) === id) return null; // inside the drilled-in object
+      const ids = (this.set.length ? this.set : [this.memberOf(this.sel)]).filter((m) => m && this.el(m)); // drops members gone from the DOM
+      const next = ids.includes(id) ? ids.filter((m) => m !== id) : this.withMember(ids, id);
+      if (next === ids) return null;
+      const primary = next.includes(id) ? id : next.includes(this.sel) ? this.sel : next.at(-1);
+      return this.selectSet(next, primary);
+    },
+
+    /** (opts.build) Selects the objects (ids or addresses; the first is the primary). `silent` as for select. */
+    selectMany(keys, { silent = false } = {}) {
+      if (!this.on || !this.opts.build) return null;
+      if (!Array.isArray(keys) || !keys.every((k) => typeof k === 'string')) throw new TypeError('selectMany: ids must be an array of strings');
+      const members = keys.map((k) => this.memberOf(k)).filter(Boolean);
+      const ids = members.reduce((acc, id) => this.withMember(acc, id), []);
+      const primary = ids.find((m) => this.el(m).contains(this.el(members[0]))) ?? null; // the member covering the first
+      return this.selectSet(ids, primary, { silent });
+    },
+
+    /** Selects the set ids with its primary; fewer than two is a plain selection. */
+    selectSet(ids, primary, { silent = false } = {}) {
+      if (ids.length < 2) return this.select(ids[0] ?? null, { silent });
+      if (primary !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      this.sel = primary;
+      this.set = ids;
+      this.redraw();
+      const msg = { type: 'selection', id: primary, ids, items: this.items() };
+      this.lastRect = this.rectKey(this.clientRect(this.el(primary)));
+      this._lastInfo = '';
+      if (!silent) this.post(msg);
+      return msg;
+    },
 
     /**
      * The host's edit gave an addressed element an id (talk.edit's `assigned`): the element
@@ -929,6 +1144,151 @@
       return true;
     },
 
+    // --- group and ungroup plans (a live-DOM trial; core groupElements and ungroupElement write them) ---
+
+    /**
+     * Plans wrapping the objects (ids; by default the selected set) in an x-group div as core
+     * groupElements writes it: the wrapper takes the last member's place at the members' union
+     * box, and each member's left and top become offsets in it. {ok: true, ids, box, children}
+     * (ids in document order), or {ok: false, reason, message}. Posts nothing.
+     */
+    planGroup(ids = this.set.length ? this.set : this.sel ? [this.sel] : []) {
+      const found = this.groupMembers(ids);
+      if (!found.ok) return found;
+      const els = found.els, places = els.map((el) => this.placeOf(el));
+      const left = r2(Math.min(...places.map((b) => b.left))), top = r2(Math.min(...places.map((b) => b.top)));
+      const up = (v) => Math.ceil(v * 100 - 1e-6) / 100; // never narrower than the members: text would wrap
+      const box = { left, top, width: up(Math.max(...places.map((b) => b.right)) - left), height: up(Math.max(...places.map((b) => b.bottom)) - top) };
+      const children = Object.fromEntries(els.map((el, i) => [el.id, { left: r2(places[i].cssLeft - left), top: r2(places[i].cssTop - top) }]));
+      const sibs = [...els[0].parentElement.children], end = sibs.indexOf(els[els.length - 1]);
+      for (const m of els.slice(0, -1)) { // each earlier member moves above the siblings up to the last one
+        const under = sibs.slice(sibs.indexOf(m) + 1, end).find((s) => !els.includes(s) && overlap(this.rectOf(m), this.rectOf(s)));
+        if (under) return refusal('layout-changed', `#${m.id} would paint over ${nameOf(under)}`);
+      }
+      const w = document.createElement('div');
+      let paint = null;
+      const changed = this.trial(els[0].parentElement, () => this.wrapTrial(els, w, box, children), () => (paint = paintOf(w)));
+      if (paint) return refusal('layout-changed', `the x-group wrapper would take ${paint}`);
+      return changed ? refusal('layout-changed', changed) : { ok: true, ids: els.map((el) => el.id), box, children };
+    },
+
+    /** Plans removing the wrapper #id (by default the selection): each child's left and top in the wrapper's parent. */
+    planUngroup(id = this.set.length ? null : this.sel) {
+      const w = typeof id === 'string' ? this.el(id) : null;
+      if (!w || w.id !== id || !this.stage.contains(w) || w === this.stage) return refusal('no-element', `no object #${id}`);
+      const kids = [...w.children];
+      if (!kids.length) return refusal('no-members', `#${id} has no child elements`);
+      const bare = kids.find((k) => !k.id);
+      if (bare) return refusal('child-no-id', `a <${bare.tagName.toLowerCase()}> child of #${id} has no id`);
+      if ([...w.childNodes].some((n) => n.nodeType !== 1 && (n.nodeType !== 3 || /\S/.test(n.data)))) return refusal('group-text', `#${id} holds text or a comment`);
+      const paint = paintOf(w);
+      if (paint) return refusal('layout-changed', `#${id} paints ${paint}, which ungrouping would drop`);
+      const wp = this.placeOf(w), dx = wp.left + (w.clientLeft || 0), dy = wp.top + (w.clientTop || 0);
+      const children = Object.fromEntries(kids.map((k) => { const b = this.box(k); return [k.id, { left: r2(dx + b.left), top: r2(dy + b.top) }]; }));
+      const changed = this.trial(w.parentElement, () => this.unwrapTrial(w, kids, children));
+      return changed ? refusal('layout-changed', changed) : { ok: true, id, children };
+    },
+
+    /** The members as elements in document order, or a refusal: unknown ids, repeats, not siblings. */
+    groupMembers(ids) {
+      if (!Array.isArray(ids) || !ids.length) return refusal('no-members', 'nothing to group');
+      const els = ids.map((id) => (typeof id === 'string' ? this.el(id) : null));
+      const bad = ids.findIndex((id, i) => !els[i] || els[i].id !== id || !this.stage.contains(els[i]) || els[i] === this.stage);
+      if (bad >= 0) return refusal('no-element', `no object #${ids[bad]}`);
+      if (new Set(els).size !== els.length) return refusal('duplicate-member', 'a member is named twice');
+      const parent = els[0].parentElement;
+      if (els.some((el) => el.parentElement !== parent)) return refusal('not-siblings', `${ids.map((i) => `#${i}`).join(', ')} are not siblings`);
+      return { ok: true, els: [...els].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) };
+    },
+
+    /** The element's CSS left and top and its border box edges (unrounded), in its containing block's px. */
+    placeOf(el) {
+      const b = this.box(el), cs = getComputedStyle(el), r = this.rectOf(el), u = this.unit(el);
+      const left = b.left + (parseFloat(cs.marginLeft) || 0), top = b.top + (parseFloat(cs.marginTop) || 0);
+      return { cssLeft: b.left, cssTop: b.top, left, top, right: left + Math.max(b.width, r.w / u), bottom: top + Math.max(b.height, r.h / u) };
+    },
+
+    /** Wraps the members in a trial x-group div; returns the undo that puts every node back. */
+    wrapTrial(els, w, box, children) {
+      const parent = els[0].parentNode, nexts = els.map((el) => el.nextSibling);
+      w.className = 'x-group';
+      w.dataset.made = 'app';
+      w.style.cssText = `position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+      parent.insertBefore(w, els[els.length - 1]);
+      for (const el of els) move(w, el, null);
+      const unplace = this.trialPlace(els, children);
+      return () => {
+        unplace();
+        for (let i = els.length - 1; i >= 0; i--) move(parent, els[i], nexts[i]);
+        w.remove();
+      };
+    },
+
+    /** Moves the wrapper's children out in its place and removes it; returns the undo. */
+    unwrapTrial(w, kids, children) {
+      const parent = w.parentNode, next = w.nextSibling, nodes = [...w.childNodes];
+      for (const k of kids) move(parent, k, w);
+      w.remove();
+      const unplace = this.trialPlace(kids, children);
+      return () => {
+        unplace();
+        parent.insertBefore(w, next);
+        for (const n of nodes) move(w, n, null);
+      };
+    },
+
+    /**
+     * Sets each element's left and top; returns the undo that restores its style attribute exactly.
+     * The attribute is written as text: after a CSSOM write Chromium can bring back style="".
+     */
+    trialPlace(els, children) {
+      const saved = els.map((el) => el.getAttribute('style'));
+      els.forEach((el, i) => el.setAttribute('style', `${saved[i] ? `${saved[i]};` : ''}left:${children[el.id].left}px;top:${children[el.id].top}px`));
+      return () => els.forEach((el, i) => (saved[i] === null ? el.removeAttribute('style') : el.setAttribute('style', saved[i])));
+    },
+
+    /**
+     * Applies a trial change under root, runs check while it stands, then undoes it (even when
+     * measuring throws). Null when every element under root keeps its rect and computed style
+     * within 0.5 px, else what changed. Scroll offsets and animation times are put back (WebKit
+     * has no moveBefore); an iframe moved there still reloads.
+     */
+    trial(root, apply, check = () => null) {
+      const els = [root, ...root.querySelectorAll('*')];
+      const before = els.map((el) => this.looks(el)), state = this.keepState(els);
+      const undo = apply();
+      try {
+        state();
+        check();
+        for (let i = 0; i < els.length; i++) {
+          if (!els[i].isConnected) continue; // the removed wrapper, in an ungroup
+          const diff = lookDiff(before[i], this.looks(els[i]));
+          if (diff) return `${nameOf(els[i])} ${diff} would change`;
+        }
+        return null;
+      } finally {
+        undo();
+        state();
+      }
+    },
+
+    /** Records each element's scroll offsets and animation times; returns what puts them back. */
+    keepState(els) {
+      const saved = els.map((el) => ({ x: el.scrollLeft, y: el.scrollTop, times: el.getAnimations().map((a) => a.currentTime) }));
+      return () => els.forEach((el, i) => {
+        const { x, y, times } = saved[i];
+        if (el.scrollLeft !== x || el.scrollTop !== y) el.scrollTo({ left: x, top: y, behavior: 'instant' });
+        el.getAnimations().forEach((a, j) => { if (j < times.length && a.currentTime !== times[j]) a.currentTime = times[j]; });
+      });
+    },
+
+    /** The element's stage box and computed style, less its left, top, right and bottom. */
+    looks(el) {
+      const cs = getComputedStyle(el), style = {}, r = this.rectOf(el);
+      for (const name of cs) if (!PLACE_KEYS.test(name)) style[name] = cs.getPropertyValue(name);
+      return { rect: `${r.x}px ${r.y}px ${r.w}px ${r.h}px`, style };
+    },
+
     // --- overlay -------------------------------------------------------------------------
 
     buildOverlay() {
@@ -938,12 +1298,16 @@
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
         `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg>` + END_HANDLES.map((h) => `<div class="sc-end" data-end="${h}"></div>`).join('') +
-        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
+        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
+        `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
         .sage-canvas-overlay { --sc-accent: #0a84ff; }
-        .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover { position:absolute; display:none; box-sizing:border-box; }
+        .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover, .sage-canvas-overlay .sc-draw { position:absolute; display:none; box-sizing:border-box; }
+        .sage-canvas-overlay .sc-draw { outline:var(--sc-px) solid var(--sc-accent); background:rgba(10,132,255,0.08); }
+        .sage-canvas-overlay .sc-line { position:absolute; left:0; top:0; display:none; overflow:visible; }
+        .sage-canvas-overlay .sc-line line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 2); }
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
@@ -961,7 +1325,8 @@
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-hud { position:absolute; display:none; white-space:pre; font:500 calc(var(--sc-px) * 11)/1.2 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric:tabular-nums; color:#fff; background:rgba(28,28,30,0.86); padding:calc(var(--sc-px) * 3) calc(var(--sc-px) * 6); border-radius:calc(var(--sc-px) * 4); }
         .film.sage-canvas-on .stage [contenteditable] { outline: none; cursor: text; user-select: text; -webkit-user-select: text; caret-color: #0a84ff; }
-        .film.sage-canvas-on .stage { cursor: default; }`;
+        .film.sage-canvas-on .stage { cursor: default; }
+        .film.sage-canvas-on.sc-tool .stage, .film.sage-canvas-on.sc-tool .stage * { cursor: crosshair; }`;
       o.appendChild(css);
       this.film.appendChild(o);
       this.overlay = o;
@@ -985,7 +1350,8 @@
       o.style.setProperty('--sc-px', `${1 / k}px`);
       const el = this.el(this.sel), box = o.querySelector('.sc-box');
       const hs = o.querySelectorAll('.sc-h');
-      const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
+      const drawTarget = this.drag?.kind === 'connect'; // a connect draw outlines the head's target, even the selection
+      const hv = this.hover && !this.editing && (drawTarget || (this.hover !== this.sel && !this.drag)) ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
       const r = this.place(box, el);
@@ -1023,7 +1389,7 @@
     hoverAt(cx, cy) {
       cancelAnimationFrame(this._hv);
       this._hv = requestAnimationFrame(() => {
-        if (!this.on || this.suspended || this.drag || this.editing) return this.setHover(null);
+        if (!this.on || this.suspended || this.drag || this.editing || this.toolKind) return this.setHover(null);
         const p = this.toStage(cx, cy);
         if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return this.setHover(null);
         this.setHover(this.keyOf(this.pick(this.chainFor(p)).el));
@@ -1066,7 +1432,7 @@
     targets(exclude) {
       const xs = [0, W / 2, W], ys = [0, H / 2, H];
       for (const o of this.objects()) {
-        if (o === exclude || o.contains(exclude) || exclude.contains(o)) continue;
+        if (exclude && (o === exclude || o.contains(exclude) || exclude.contains(o))) continue;
         const r = this.rectOf(o);
         xs.push(r.x, r.x + r.w / 2, r.x + r.w);
         ys.push(r.y, r.y + r.h / 2, r.y + r.h);
@@ -1105,14 +1471,17 @@
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
+      if (this.toolKind) return this.startDraw(e);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
       const p = this.toStage(e.clientX, e.clientY), locked = this.bodyLocked(e, p);
       const left = !locked && this.scope && !this.pointInScope(p) ? this.exitScope() : null;
       const hit = locked ? { el: this.connector(), deeper: null, was: true } : this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
-      if (key !== this.sel || left) this.select(key);
-      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked });
+      // (opts.build) Shift or Ctrl: a click toggles the object in the set; a drag selects and moves it
+      const toggle = this.opts.build && (e.shiftKey || e.ctrlKey);
+      if ((key !== this.sel || left) && !toggle) this.select(key);
+      if (hit.el) this.startDrag(e, hit.el, null, { ...hit, locked, toggle });
     },
 
     /**
@@ -1168,9 +1537,9 @@
       this.textDrag = { node: s.anchorNode, offset: s.anchorOffset };
     },
 
-    startDrag(e, el, handle, { was = false, deeper = null, locked = false } = {}) {
+    startDrag(e, el, handle, { was = false, deeper = null, locked = false, toggle = false } = {}) {
       this.drag = {
-        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked,
+        el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, locked, toggle,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
         svg: this.svgMovable(el) ? this.svgPos(el) : null, end: END_HANDLES.includes(handle) && wires.model(el) ? handle : null,
       };
@@ -1198,11 +1567,13 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
+      if (d.draw) return this.moveDraw(d, e);
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       if (d.locked) return this.refuseBody(d);
       if (!d.canMove && !d.end) return;
       d.moved = true;
       if (d.end && !d.ends) return this.dragWireEnd(d, e);
+      if (d.toggle && this.keyOf(d.el) !== this.sel) this.select(this.keyOf(d.el));
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
@@ -1413,6 +1784,7 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
+      if (d.draw) return this.endDraw(d);
       if (d.end && !d.ends) return this.dropEnd(d);
       if (d.svg && d.moved && !d.handle) {
         if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
@@ -1423,7 +1795,8 @@
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
-        if (!d.handle && !d.end && d.wasSelected && !d.moved) {
+        if (d.toggle) this.toggle(this.keyOf(d.el));
+        else if (!d.handle && !d.end && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
         }
@@ -1524,6 +1897,152 @@
       return out;
     },
 
+    // --- draw-to-place tool -------------------------------------------------------------
+
+    /** Arms a draw-to-place kind (text, box, ellipse, image, or arrow, which uses endpointDrag), or disarms with null. */
+    setTool(kind) {
+      if (kind != null && !TOOL_KINDS.has(kind)) throw new Error(`setTool: unknown kind ${kind}`);
+      if (!this.on) return;
+      if (kind) this.leaveText();
+      if (this.drag?.draw) { this.drag = null; this.guides(null, null); this.hud(null); this.drawBox(null); this.drawLine(null); }
+      this.toolKind = kind ?? null;
+      this.film.classList.toggle('sc-tool', !!kind);
+      this.setHover(null);
+    },
+    tool() { return this.toolKind; },
+
+    /** The id of the topmost visible scene containing a stage point, else null. */
+    rootAt(p) {
+      const scenes = [...this.stage.querySelectorAll('.scene[id]')].reverse();
+      const inside = (s) => { const r = this.rectOf(s); return p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h; };
+      return scenes.find((s) => this.visible(s) && inside(s))?.id ?? null;
+    },
+
+    /** A stage point with each axis snapped to the nearest smart guide (unless `snap` is off). */
+    snapPoint(p, snap) {
+      const t = snap ? this.targets(null) : null;
+      const sx = t && this.nearest([p.x], t.xs), sy = t && this.nearest([p.y], t.ys);
+      return { x: sx ? sx.line : p.x, y: sy ? sy.line : p.y, gx: sx ? sx.line : null, gy: sy ? sy.line : null };
+    },
+
+    startDraw(e) {
+      if (this.toolKind === 'connect') return this.endpointDrag(e, (d) => this.placeConnect(d));
+      if (LINE_KINDS.has(this.toolKind)) return this.endpointDrag(e, (d) => this.placeLine(d));
+      const d = this.pressDraw(e);
+      this.drag = { ...d, result: { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } };
+    },
+
+    /** The drag state a draw press starts (its snapped point a in stage px); captures the pointer. */
+    pressDraw(e) {
+      const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
+      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+      return { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false };
+    },
+
+    /** The drawn box (stage px) from press corner a to pointer b: Shift squares it, Alt centres it on a. */
+    drawRect(a, b, { shift = false, alt = false } = {}) {
+      let dx = b.x - a.x, dy = b.y - a.y, gx = b.gx, gy = b.gy;
+      if (shift) {
+        const s = Math.max(Math.abs(dx), Math.abs(dy));
+        if (Math.abs(dx) !== s) gx = null; else if (Math.abs(dy) !== s) gy = null;
+        dx = Math.sign(dx || 1) * s; dy = Math.sign(dy || 1) * s;
+      }
+      const f = alt ? 2 : 1, w = Math.abs(dx) * f, h = Math.abs(dy) * f;
+      const left = round(alt ? a.x - w / 2 : Math.min(a.x, a.x + dx)), top = round(alt ? a.y - h / 2 : Math.min(a.y, a.y + dy));
+      return { box: { left, top, width: round(left + w) - left, height: round(top + h) - top }, gx, gy };
+    },
+
+    moveDraw(d, e) {
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      d.moved = true;
+      if (d.done) return this.moveLine(d, e);
+      const b = this.snapPoint(this.toStage(e.clientX, e.clientY), !e[this.opts.noSnapKey]);
+      const r = this.drawRect(d.a, b, { shift: e.shiftKey, alt: e.altKey });
+      d.result = r.box;
+      this.guides(r.gx, r.gy);
+      this.drawBox(r.box);
+      this.hud(`W ${r.box.width}   H ${r.box.height}`, e.clientX, e.clientY);
+    },
+
+    /** Shows the box being drawn (stage px), or hides it. */
+    drawBox(b) {
+      const n = this.overlay?.querySelector('.sc-draw');
+      if (!n) return;
+      if (!b) { n.style.display = 'none'; return; }
+      Object.assign(n.style, { display: 'block', left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
+    },
+
+    /**
+     * Starts an endpoint drag: the press (snapped) is the tail a, the drag moves the head b, and
+     * the release calls done(d) with d.root, d.a and d.b in stage px after disarming the tool.
+     */
+    endpointDrag(e, done) {
+      const d = this.pressDraw(e);
+      this.drag = { ...d, done, b: d.a };
+    },
+
+    /** Head b turned about tail a to the nearest LINE_ANGLE_STEP degree step, keeping its length. */
+    stepHead(a, b) {
+      const len = Math.hypot(b.x - a.x, b.y - a.y), step = (LINE_ANGLE_STEP * Math.PI) / 180;
+      const t = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
+      return { x: a.x + len * Math.cos(t), y: a.y + len * Math.sin(t), gx: null, gy: null };
+    },
+
+    moveLine(d, e) {
+      const p = this.toStage(e.clientX, e.clientY);
+      const b = e.shiftKey ? this.stepHead(d.a, p) : this.snapPoint(p, !e[this.opts.noSnapKey]);
+      d.b = b;
+      if (d.kind === 'connect') this.setHover(this.connectTarget(b)?.id ?? null); // the target under the drawn head
+      this.guides(b.gx, b.gy);
+      this.drawLine(d.a, b);
+      const len = Math.hypot(b.x - d.a.x, b.y - d.a.y), deg = (Math.atan2(b.y - d.a.y, b.x - d.a.x) * 180) / Math.PI;
+      this.hud(`L ${round(len)}   ${round(deg) || 0}\u00b0`, e.clientX, e.clientY);
+    },
+
+    /** Shows the line being drawn from a to b (stage px), or hides it with null. */
+    drawLine(a, b) {
+      const n = this.overlay?.querySelector('.sc-line');
+      if (!n) return;
+      n.style.display = a ? 'block' : 'none';
+      if (!a) return;
+      const l = n.querySelector('line');
+      for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) l.setAttribute(k, String(v));
+    },
+
+    placeLine(d) {
+      const { a, b } = d;
+      this.post({ type: 'place', tool: d.kind, root: d.root, x1: r2(a.x), y1: r2(a.y), x2: r2(b.x), y2: r2(b.y) });
+    },
+
+    /** The element with an id a connector end at a stage point attaches to (the outermost under it), else null. */
+    connectTarget(p) {
+      return this.chainFor(p).find((n) => n.id) ?? null;
+    },
+
+    /** A connect draw ended: an end on an element posts connect (straight, head at the release); none posts the arrow's place. */
+    placeConnect(d) {
+      const [from, to] = [d.a, d.b].map((p) => this.connectTarget(p));
+      if (!from && !to) return this.placeLine({ ...d, kind: 'arrow' });
+      if (from === to) return this.post({ type: 'refused', id: from.id, reason: 'same-target' });
+      const bad = [from, to].find((n) => n && !CONNECT_ID.test(n.id)); // the host drops ids it cannot resolve
+      if (bad) return this.post({ type: 'refused', id: bad.id, reason: 'bad-id' });
+      const free = (q) => ({ free: { x: r2(q.x), y: r2(q.y) } });
+      const [a, b] = wires.endPoints([from ? { el: from } : free(d.a), to ? { el: to } : free(d.b)]);
+      const ids = { ...(from ? { from: from.id } : {}), ...(to ? { to: to.id } : {}) };
+      const anchors = Object.fromEntries(Object.keys(ids).map((k) => [k, 'auto']));
+      this.post({ type: 'connect', root: d.root, ...ids, anchors, d: ROUTES.straight(a, b), heads: ['to'] });
+    },
+
+    endDraw(d) {
+      this.drawBox(null);
+      this.drawLine(null);
+      this.setTool(null);
+      if (!d.root) return this.post({ type: 'refused', id: null, reason: 'no-scene' });
+      if (d.done) return d.done(d);
+      const b = d.result, flat = !b.width || !b.height;
+      this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
+    },
+
     // --- keyboard -------------------------------------------------------------------------
 
     onKey(e) {
@@ -1552,6 +2071,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
+      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', tool: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -1563,14 +2083,8 @@
         }
         return false;
       }
-      if (name === 'Tab') {
-        const objs = this.objects();
-        if (!objs.length) return true;
-        const i = objs.indexOf(this.el(this.sel));
-        const n = i < 0 ? (shift ? objs.length - 1 : 0) : (i + (shift ? -1 : 1) + objs.length) % objs.length;
-        this.select(this.keyOf(objs[n]));
-        return true;
-      }
+      if (this.diagramKey(name, shift)) return true;
+      if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
       if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
@@ -1579,6 +2093,70 @@
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
+      return true;
+    },
+
+    /** Selects the next (Shift: previous) element of a list after the selection; true. */
+    cycle(list, shift) {
+      if (!list.length) return true;
+      const i = list.indexOf(this.el(this.sel));
+      const n = i < 0 ? (shift ? list.length - 1 : 0) : (i + (shift ? -1 : 1) + list.length) % list.length;
+      this.select(this.keyOf(list[n]));
+      return true;
+    },
+
+    /**
+     * Drawing keys (opts.diagram, not while editing text): Enter descends into the selected
+     * drawing or g, Escape climbs one level and then leaves the scope, Tab cycles the scope's
+     * parts. A selection outside the drawing (a host select, a text edit), or a drawing that is
+     * gone, leaves the scope first and tells the host, so the object keys run. True when handled.
+     */
+    diagramKey(name, shift) {
+      if (!this.opts.diagram) return false;
+      if (this.scope && (!this.scopeEl() || this.strayed())) { this.leaveDiagram(); this.select(this.sel); }
+      if (name === 'Enter') return this.descend();
+      if (!this.scope) return false;
+      if (name === 'Tab') return this.cycle(this.parts(), shift);
+      if (name === 'Escape') return this.climb();
+      return false;
+    },
+    /** True when the selection is neither the entered drawing nor a part of it. */
+    strayed() {
+      const el = this.el(this.sel);
+      return !!el && el !== this.scopeEl() && !this.inScope(el);
+    },
+    /** The entered drawing's parts, in document order. */
+    parts() { return [...this.scopeEl().querySelectorAll('*')].filter((n) => this.candidate(n)); },
+    /** The drawing a selected object stands for: itself when an svg, or its only child svg. */
+    drawingOf(el) {
+      if (el instanceof SVGSVGElement) return el;
+      const c = el.firstElementChild;
+      return el.children.length === 1 && c instanceof SVGSVGElement ? c : null;
+    },
+    /** Enter: selects the first part of the selected part, entering the selected drawing first. */
+    descend() {
+      const el = this.el(this.sel);
+      if (!el) return false;
+      const inside = this.inScope(el);
+      const svg = inside ? null : this.drawingOf(el);
+      if (!inside && !(svg && this.enterDiagram(this.keyOf(svg)))) return false;
+      const first = [...(svg || el).children].find((n) => this.candidate(n));
+      if (first) this.select(this.keyOf(first));
+      else if (svg) this.leaveDiagram(); // nothing to select in it
+      return inside || !!first;
+    },
+    /**
+     * Escape in a scope: the enclosing part, or else leave the scope with the drawing selected
+     * (one select message). The drawing is selected even when a click would take the object
+     * holding it, so Escape climbs one level at a time; the next Escape reaches that object.
+     */
+    climb() {
+      const el = this.el(this.sel);
+      const up = el && this.parentCandidate(el);
+      if (up && this.inScope(up)) { this.select(this.keyOf(up)); return true; }
+      const drawing = this.scopeEl();
+      this.exitScope();
+      this.select(el ? this.keyOf(drawing) : null);
       return true;
     },
 
@@ -1646,6 +2224,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
+      if (this.toolKind) { this.setTool(null); this.post({ type: 'tool', tool: null }); }
       if (id !== this.sel) this.select(id);
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));

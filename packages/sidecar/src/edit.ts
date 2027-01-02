@@ -10,11 +10,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, sceneElements, setAttr,
-  setBeatProps, setChapterProps, setHold, setNotes, setStyle, setSvgAttrs, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, deleteElement, groupElements, insertElement, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setHold, setNotes, setStyle, setSvgAttrs, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
-import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { guardMotionTargets } from './edit-guards.ts';
+import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -41,8 +42,15 @@ function sceneFiles(talk: LoadedTalk): Map<string, SourceFile> {
   return files;
 }
 
+/** Every element id across the talk's scene files, so a new id never collides with one in another scene. */
+export function takenIds(talk: LoadedTalk): Set<string> {
+  const taken = new Set<string>();
+  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
+  return taken;
+}
+
 /** The scene file that holds #id. */
-function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
+export function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
   const files = sceneFiles(talk);
   if (scene !== undefined) {
     const f = files.get(scene);
@@ -65,7 +73,7 @@ export function runtimeTextKeys(talk: LoadedTalk): string[] {
   const keys = new Set<string>();
   for (const b of rec.beats.values()) for (const c of b.calls) {
     const m = c.method.replace(/^T\./, '');
-    if (m === 'count' || m === 'type' || (m === 'set' && c.keys?.includes('text'))) {
+    if (m === 'count' || m === 'type' || c.fn === 'type' || (m === 'set' && c.keys?.includes('text'))) {
       for (const i of c.targets) { const el = rec.elements[i]; if (el) keys.add(el.key); }
     }
   }
@@ -91,21 +99,22 @@ function guardRuntimeText(keys: readonly string[], id: string, html: string, key
 export type RuntimeGuard = (id: string, html: string, key?: string) => void;
 const guardNow = (talk: LoadedTalk): RuntimeGuard => (id, html, key) => guardRuntimeText(runtimeTextKeys(talk), id, html, key);
 
+type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'setSvgAttrs' | 'deleteElement' | 'reorderElement' }>;
+const ELEMENT_OPS: ReadonlySet<string> = new Set(['setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'deleteElement', 'reorderElement']);
+
+/** The element an element op names (an id or an address), or undefined for other ops. */
+const elementOp = (p: EditParams): ElementParams | undefined => (ELEMENT_OPS.has(p.op) ? (p as ElementParams) : undefined);
+
 /**
  * An element op on an address (an element without an id, `g1>div.t`): in one edit, the
  * element gets a readable unique id and the op runs on it. The edit is a single patch from the
- * new id to the op's change, so one undo takes both back.
+ * new id to the op's change, so one undo takes both back. A deleted element names no id.
  */
-type ElementParams = Extract<EditParams, { op: 'setText' | 'setStyle' | 'setAttr' | 'setSvgAttrs' }>;
-const isElementOp = (p: EditParams): p is ElementParams => p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr' || p.op === 'setSvgAttrs';
-
-function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard): Edit & { assigned: string } {
+function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard): Edit & { assigned?: string } {
   const base = parseAddress(p.args.id)?.base;
   if (!base) throw new EditError('bad-address', `"${p.args.id}" is not an element address`);
   const scene = sceneFor(talk, base, p.args.scene);
-  const taken = new Set<string>();
-  for (const f of sceneFiles(talk).values()) for (const e of sceneElements(f.text)) if (e.id) taken.add(e.id);
-  const r = assignId(scene, p.args.id, taken);
+  const r = assignId(scene, p.args.id, takenIds(talk));
   let op: Edit;
   switch (p.op) {
     case 'setText':
@@ -115,9 +124,50 @@ function addressedEdit(talk: LoadedTalk, p: ElementParams, guard: RuntimeGuard):
     case 'setStyle': op = setStyle(r.scene, r.id, p.args.style); break;
     case 'setAttr': op = setAttr(r.scene, r.id, p.args.name, p.args.value); break;
     case 'setSvgAttrs': op = setSvgAttrs(r.scene, r.id, p.args.attrs); break;
+    case 'deleteElement': op = deleteElement(r.scene, r.id); break;
+    case 'reorderElement': op = reorderElement(r.scene, r.id, p.args.to); break;
   }
+  if (p.op === 'reorderElement' && !op.patches.length) return makeEdit({ [scene.path]: scene.text }, []); // already there: no id written
   const next = applyPatches(r.scene.text, op.patches, scene.path);
-  return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
+  const e = makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]);
+  return p.op === 'deleteElement' ? e : { ...e, assigned: r.id };
+}
+
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
+}
+
+/** insertElement: into the scene holding #root (never the layers file), with an id no scene has yet. */
+function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertElement' }>['args']): Edit {
+  const scene = sceneFor(talk, args.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${args.root} is in the layers file; insert into a chapter's .scene root`);
+  if (takenIds(talk).has(args.id)) throw new EditError('duplicate-id', `#${args.id} already exists in a scene of this talk`);
+  return insertElement(scene, args);
+}
+
+/**
+ * pasteElement: in the chapter scene holding #root (never the layers file), refusing a new id
+ * (the root's or a remapped descendant's) that any scene of the talk already has. The core checks the html first.
+ */
+function pasteEdit(talk: LoadedTalk, a: EditOps['pasteElement']): Edit {
+  const scene = sceneFor(talk, a.root);
+  if (scene === talk.layers) throw new EditError('layers-root', `#${a.root} is in the layers file; paste into a chapter's .scene root`);
+  // the core's own parse: an unsafe or many-rooted fragment is unsafe-html before any id is checked
+  const ids = pasteIds(a.html, a.id);
+  const taken = takenIds(talk);
+  const hit = ids.find((id) => taken.has(id));
+  if (hit !== undefined) throw new EditError('duplicate-id', `#${hit} already exists in a scene of this talk`);
+  return pasteElement(scene, a);
+}
+
+/** A group or ungroup edit, once guardMotionTargets accepts it (for every author). */
+function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
+  guardMotionTargets(talk, e, wrapper);
+  return e;
 }
 
 /** Computes the core Edit for an op against the talk as loaded from disk. */
@@ -126,7 +176,8 @@ export function computeEdit(
 ): Edit & { stretch?: Applied['stretch']; assigned?: string } {
   try {
     const spine = () => spineSources(talk);
-    if (isElementOp(p) && isAddress(p.args.id)) return addressedEdit(talk, p, guard);
+    const el = elementOp(p);
+    if (el && isAddress(el.args.id)) return addressedEdit(talk, el, guard);
     switch (p.op) {
       case 'batch': return foldEdits(talk, p.args.ops);
       case 'setText': {
@@ -137,18 +188,30 @@ export function computeEdit(
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
       case 'setSvgAttrs': return setSvgAttrs(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.attrs);
+      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
+      case 'setArrow': {
+        const { id, scene, ...props } = p.args;
+        return setArrow(sceneFor(talk, id, scene), id, props);
+      }
+      case 'deleteElement': return deleteElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id);
+      case 'reorderElement': return reorderElement(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.to);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);
       case 'moveBeat': return moveBeat(spine(), p.args.ref, p.args.chapter, p.args.index);
       case 'setHold': return setHold(spine(), p.args.ref, p.args.hold);
       case 'setNotes': return setNotes(spine(), p.args.ref, p.args.notes);
+      case 'setBuilds': return setBuilds(spine(), p.args.ref, p.args.builds);
       case 'stretchBeat': {
         const r = stretchBeat(spine(), p.args.ref, p.args.factor);
         return { patches: r.patches, inverse: r.inverse, stretch: { stretched: r.stretched, skipped: r.skipped } };
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
+      case 'groupElements': return guarded(talk, groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk)), p.args.id);
+      case 'ungroupElement': return guarded(talk, ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args), p.args.id);
+      case 'insertElement': return insertEdit(talk, p.args);
+      case 'pasteElement': return pasteEdit(talk, p.args);
     }
   } catch (e) { return failed(e); }
 }
@@ -169,7 +232,7 @@ function refuseStep(p: EditParams) {
   const op = (p as { op: string }).op;
   if (op === 'batch') throw new EditError('batch-nested', 'a batch cannot contain a batch');
   if (op === 'stretchBeat') throw new EditError('batch-op', 'stretchBeat cannot run inside a batch');
-  const id = p.op === 'setText' || p.op === 'setStyle' || p.op === 'setAttr' ? p.args.id : undefined;
+  const id = elementOp(p)?.args.id;
   if (id !== undefined && isAddress(id)) throw new EditError('batch-address', `"${id}" is an element address; give the element an id first`);
 }
 

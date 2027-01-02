@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": 63,
+  "method": "talk.edit",
+  "params": {
+    "op": "ungroupElement",
+    "args": {
+      "id": "needs",
+      "children": {
+        "need1": { "left": 120, "top": 300 },
+        "need2": { "left": 120, "top": 440 }
+      }
+    }
+  }
+}
