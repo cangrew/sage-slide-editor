@@ -72,7 +72,7 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   /** SVG containers whose contents are never drawn where they stand. */
-  const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter';
+  const NON_RENDERING = 'defs, clipPath, mask, symbol, marker, pattern, linearGradient, radialGradient, filter, title, desc, metadata, style, script';
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
@@ -1079,13 +1079,17 @@
       else if (svg) this.leaveDiagram(); // nothing to select in it
       return inside || !!first;
     },
-    /** Escape in a scope: the enclosing part, or else leave the scope with the drawing selected. */
+    /**
+     * Escape in a scope: the enclosing part, or else leave the scope with the drawing selected
+     * (one select message). The drawing is selected even when a click would take the object
+     * holding it, so Escape climbs one level at a time; the next Escape reaches that object.
+     */
     climb() {
       const el = this.el(this.sel);
       const up = el && this.parentCandidate(el);
       if (up && this.inScope(up)) { this.select(this.keyOf(up)); return true; }
       const drawing = this.scopeEl();
-      this.leaveDiagram();
+      this.exitScope();
       this.select(el ? this.keyOf(drawing) : null);
       return true;
     },

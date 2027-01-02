@@ -199,8 +199,11 @@ describe('keyboard navigation in a drawing (C1.3b)', () => {
     await dbl(p, 180, 140);
     expect(await canvas(p)).toEqual({ sel: 'dia>svg>g>rect', scope: 'dia>svg' });
     expect(await press(p, 'Escape')).toEqual({ sel: 'dia>svg>g', scope: 'dia>svg' });
+    await msgs(p);
     expect(await press(p, 'Escape')).toEqual({ sel: 'dia>svg', scope: null });
-    expect((await msgs(p)).filter((m) => m.type === 'select').pop()).toMatchObject({ id: 'dia>svg', scope: null });
+    const left = (await msgs(p)).filter((m) => m.type === 'select');
+    expect(left).toHaveLength(1); // one select per key press, never the object holding it first
+    expect(left[0]).toMatchObject({ id: 'dia>svg', scope: null });
     expect(await press(p, 'Escape')).toEqual({ sel: 'dia', scope: null });
     expect(await press(p, 'Escape')).toEqual({ sel: null, scope: null });
     await p.close();
@@ -274,10 +277,11 @@ describe('keyboard navigation in a drawing (C1.3b)', () => {
     await p.close();
   });
 
-  it('Enter and Tab skip parts that never render (defs, clip paths)', async () => {
+  it('Enter and Tab skip parts that never render (defs, clip paths, title, style)', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => {
       document.getElementById('bare')!.insertAdjacentHTML('afterbegin',
+        '<title id="ttl">Icon</title><style id="st">.x{}</style>' +
         '<defs><clipPath id="cp"><rect width="10" height="10"/></clipPath><rect width="5" height="5" fill="red"/></defs>');
       (window as any).SageCanvas.select('bare');
     });
