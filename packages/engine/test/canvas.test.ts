@@ -1243,7 +1243,8 @@ describe('multi-selection (opts.build)', () => {
       g.className = 'x-group';
       g.style.cssText = 'position:absolute;left:600px;top:50px;width:400px;height:200px';
       g.innerHTML = '<div id="c1" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>'
-        + '<div id="c2" style="position:absolute;left:200px;top:100px;width:200px;height:100px;background:#3cc"></div>';
+        + '<div id="c2" class="x-group" style="position:absolute;left:200px;top:100px;width:200px;height:100px">'
+        + '<div id="c3" style="position:absolute;left:100px;top:0;width:100px;height:50px;background:#3cc"></div></div>';
       document.getElementById('s1')!.appendChild(g);
     });
     await C(p, 'selectMany', ['a', 'g']); // union 100,50 900 x 200
@@ -1254,6 +1255,7 @@ describe('multi-selection (opts.build)', () => {
       { id: 'g', left: 650, top: 50, width: 440, height: 220 },
       { id: 'c1', left: 0, top: 0, width: 110, height: 55 },
       { id: 'c2', left: 220, top: 110, width: 220, height: 110 },
+      { id: 'c3', left: 110, top: 0, width: 110, height: 55 }, // a nested group's children scale too
     ] }]);
     expect(await style(p, 'c2')).toEqual({ left: '220px', top: '110px', width: '220px', height: '110px' });
     await C(p, 'select', 'g'); // a lone group resizes with its children too
@@ -1263,6 +1265,49 @@ describe('multi-selection (opts.build)', () => {
       { id: 'g', left: 650, top: 50, width: 660, height: 330 },
       { id: 'c1', left: 0, top: 0, width: 165, height: 83 },
       { id: 'c2', left: 330, top: 165, width: 330, height: 165 },
+      { id: 'c3', left: 165, top: 0, width: 165, height: 83 },
+    ] }]);
+    await p.close();
+  });
+
+  it('a lone x-group without an id, or rotated, resizes alone with a plain resize', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const key = await p.evaluate(() => {
+      const g = document.createElement('div'), r = document.createElement('div');
+      g.className = r.className = 'x-group';
+      r.id = 'rg';
+      g.style.cssText = 'position:absolute;left:1000px;top:100px;width:400px;height:200px';
+      r.style.cssText = 'position:absolute;left:1000px;top:600px;width:400px;height:200px;rotate:90deg';
+      g.innerHTML = '<div id="k1" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>';
+      r.innerHTML = '<div id="k2" style="position:absolute;left:0;top:0;width:100px;height:50px;background:#c3c"></div>';
+      document.getElementById('s1')!.append(g, r);
+      return (window as any).SageCanvas.keyOf(g);
+    });
+    await C(p, 'select', key);
+    await msgs(p);
+    await resizeSet(p, 'se', 40, 20);
+    expect(await msgs(p)).toEqual([{ type: 'resize', id: key, left: 1000, top: 100, width: 440, height: 220 }]);
+    await C(p, 'select', 'rg');
+    await msgs(p);
+    await resizeSet(p, 'e', 40, 0);
+    expect((await msgs(p)).map((m) => [m.type, m.width])).toEqual([['resize', 440]]);
+    await p.close();
+  });
+
+  it('an image in the set keeps the union aspect on a corner drag', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const img = document.createElement('img');
+      img.id = 'im';
+      img.style.cssText = 'position:absolute;left:1000px;top:100px;width:100px;height:100px';
+      document.getElementById('s1')!.appendChild(img);
+    });
+    await C(p, 'selectMany', ['a', 'im']); // union 100,100 1000 x 100
+    await msgs(p);
+    await resizeSet(p, 'se', 100, 0); // x 1.1 leads, y follows
+    expect(await msgs(p)).toEqual([{ type: 'resizeMany', items: [
+      { id: 'a', left: 100, top: 100, width: 220, height: 110 },
+      { id: 'im', left: 1090, top: 100, width: 110, height: 110 },
     ] }]);
     await p.close();
   });
@@ -1273,6 +1318,15 @@ describe('multi-selection (opts.build)', () => {
     await p.evaluate(() => { document.getElementById('b')!.style.rotate = '0deg'; (window as any).SageCanvas.update(); });
     expect((await chrome(p)).h).toHaveLength(8); // a zero angle keeps them
     await p.evaluate(() => { document.getElementById('b')!.style.rotate = '30deg'; (window as any).SageCanvas.update(); });
+    expect((await chrome(p)).h).toEqual([]);
+    await p.evaluate(() => { // a member in a rotated frame hides them too
+      const f = document.createElement('div');
+      f.style.cssText = 'position:absolute;left:0;top:0;width:1920px;height:1080px;rotate:30deg';
+      document.getElementById('b')!.style.rotate = '';
+      f.append(document.getElementById('b')!);
+      document.getElementById('s1')!.appendChild(f);
+      (window as any).SageCanvas.update();
+    });
     expect((await chrome(p)).h).toEqual([]);
     await msgs(p);
     await drag(p, await at(p, 150, 150), 20, 10, true);

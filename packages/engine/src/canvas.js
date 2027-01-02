@@ -89,6 +89,7 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const GROUP_DEPTH = 8; // x-group levels whose children scale with a group resize
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -661,7 +662,7 @@
       // a set's box and handles go around the union of its members; they resize only if all move
       const r = members.length ? this.placeRect(box, this.unionRect(members)) : this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = (members.length ? members.every((m) => this.movable(m) && !this.rotated(m)) : this.movable(el)) && !this.editing;
+      const show = (members.length ? members.every((m) => this.movable(m) && !this.tilted(m)) : this.movable(el)) && !this.editing;
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
@@ -691,10 +692,25 @@
       return !!r && r !== 'none' && parseFloat(r.split(' ').pop()) !== 0;
     },
 
-    /** (opts.build) An .x-group's positioned children with an id, which scale with it. */
-    groupKids(el) {
-      if (!this.opts.build || !el.classList?.contains('x-group')) return [];
-      return [...el.children].filter((c) => c.id && this.movable(c) && !this.inFlow(c)).map((c) => ({ el: c, box: this.box(c), flow: false }));
+    /** True when the element or an ancestor up to the stage is rotated: it sits in a turned frame. */
+    turned(el) {
+      for (let n = el; n && n !== this.stage; n = n.parentElement) if (this.rotated(n)) return true;
+      return false;
+    },
+
+    /** (opts.build) True when a union resize cannot map the element's box: it or a scaled child is turned. */
+    tilted(el) {
+      return this.turned(el) || this.groupKids(el).some((c) => this.rotated(c.el));
+    },
+
+    /**
+     * (opts.build) An .x-group's positioned children with an id, which scale with it, and those of
+     * the x-groups among them (each in its own px, by the same factor), to GROUP_DEPTH levels.
+     */
+    groupKids(el, depth = 0) {
+      if (!this.opts.build || depth >= GROUP_DEPTH || !el.classList?.contains('x-group')) return [];
+      return [...el.children].filter((c) => c.id && this.movable(c) && !this.inFlow(c))
+        .flatMap((c) => [{ el: c, box: this.box(c), flow: false }, ...this.groupKids(c, depth + 1)]);
     },
 
     /** The stage px rect {x, y, w, h} around the elements' boxes. */
@@ -796,9 +812,11 @@
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
-      // the union handles scale the set; a lone x-group's scale its children too
+      // the union handles scale the set; a lone x-group's scale its children too (one with an id:
+      // a batch cannot carry addresses; an upright one: a turned one resizes alone, as before)
       const sel = this.sel && this.el(this.sel);
-      if (handle && sel && (this.set.length || this.groupKids(sel).length)) return this.startDrag(e, sel, handle.dataset.h, { was: true, group: true });
+      const lone = sel && !this.set.length && sel.id && this.groupKids(sel).length && !this.tilted(sel);
+      if (handle && sel && (this.set.length || lone)) return this.startDrag(e, sel, handle.dataset.h, { was: true, group: true });
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -982,7 +1000,9 @@
       const R = d.rect, els = new Set(d.members.map((m) => m.el));
       // the rounded union box: resizeTo rounds its result, so an untouched axis maps onto itself
       const B = { left: round(R.x), top: round(R.y), width: Math.max(1, round(R.x + R.w) - round(R.x)), height: Math.max(1, round(R.y + R.h) - round(R.y)) };
-      const u = this.resizeTo({ ...d, el: els, box: B, unit: 1 }, dx, dy, mods);
+      // an image keeps its aspect alone, so a set or group holding one does too
+      const img = d.members.some((m) => m.el.tagName === 'IMG' || m.kids.some((c) => c.el.tagName === 'IMG'));
+      const u = this.resizeTo({ ...d, el: els, box: B, unit: 1 }, dx, dy, { ...mods, shift: mods.shift || img });
       const fx = u.width / B.width, fy = u.height / B.height;
       const scaled = (b, left, top) => ({ left: round(left), top: round(top), width: Math.max(1, round(b.width * fx)), height: Math.max(1, round(b.height * fy)) });
       const sized = d.members.flatMap((m) => {
