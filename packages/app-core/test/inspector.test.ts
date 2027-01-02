@@ -169,6 +169,10 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
     expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
+    const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
+    expect(del).toStrictEqual({ type: 'delete', id: 'b' });
+    expect(canvasMessageEditOp(del)).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();

@@ -36,6 +36,9 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
+//                                                               #id selected and no text being edited
+//                                                               (once per press; then selects nothing)
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -66,6 +69,8 @@
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 // Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
 // and then leaves with the drawing selected, Tab cycles the drawing's parts.
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -129,8 +134,8 @@
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
       // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). diagram: a drawing's parts
-      // can be entered and selected (the drawing scope); off, a drawing is one object.
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false }, opts);
+      // can be entered and selected (the drawing scope); off, a drawing is one object. build: building is on.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', diagram: false, build: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -1042,6 +1047,7 @@
         if (cmd && this.sel && this.editable(this.el(this.sel))) { e.preventDefault(); e.stopImmediatePropagation(); this.format(cmd); }
         return; // other app shortcuts
       }
+      if (e.repeat && this.opts.build && !this.editing && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return; } // one delete per press
       if (this.key(e.key, { shift: e.shiftKey, alt: e.altKey })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
@@ -1073,6 +1079,7 @@
       if (this.diagramKey(name, shift)) return true;
       if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
@@ -1143,6 +1150,16 @@
       const drawing = this.scopeEl();
       this.exitScope();
       this.select(el ? this.keyOf(drawing) : null);
+      return true;
+    },
+
+    /** Posts delete for the selection (after any pending move) and clears it; ignored mid-drag. */
+    deleteSelection() {
+      if (this.drag) return true;
+      const id = this.sel;
+      this.flushNudge();
+      this.post({ type: 'delete', id });
+      this.select(null); // a second Delete needs a new selection, not a stale address
       return true;
     },
 

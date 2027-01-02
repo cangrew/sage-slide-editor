@@ -79,12 +79,13 @@
       return this;
     }
 
-    in(sel, t, { dur = 1, y = 40, x = 0, scale = 1, blur = 12, stagger = 0, ease = 'out' } = {}) {
+    // op is the target opacity the entrance ends at (an inline opacity a build preserves).
+    in(sel, t, { dur = 1, y = 40, x = 0, scale = 1, blur = 12, stagger = 0, ease = 'out', op = 1 } = {}) {
       return this.anim(
         sel, t, dur,
         [
           { opacity: 0, transform: `translate(${x}px,${y}px) scale(${scale})`, filter: `blur(${blur}px)` },
-          { opacity: 1, transform: 'translate(0,0) scale(1)', filter: 'blur(0px)' },
+          { opacity: op, transform: 'translate(0,0) scale(1)', filter: 'blur(0px)' },
         ],
         { ease, stagger }
       );
@@ -95,9 +96,9 @@
     }
 
     // Hold an element visible (for things that should simply exist from t on).
-    show(sel, t) {
+    show(sel, t, { op = 1 } = {}) {
       // From-zero keyframe so the backwards fill keeps the element hidden before t.
-      return this.anim(sel, t, 0.01, [{ opacity: 0 }, { opacity: 1 }]);
+      return this.anim(sel, t, 0.01, [{ opacity: 0 }, { opacity: op }]);
     }
     hide(sel, t) {
       return this.anim(sel, t, 0.01, [{ opacity: 0 }, { opacity: 0 }]);

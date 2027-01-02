@@ -130,6 +130,8 @@ export type CanvasMessage =
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
+  /** Building: Delete or Backspace asked to delete the selected object. */
+  | { type: 'delete'; id: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -225,6 +227,7 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;
   }
