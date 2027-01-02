@@ -2,10 +2,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { styleArgsPx } from '../src/edit-protocol.ts';
+import { editOpTitle, MAX_BATCH_OPS, styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
-  InspectorFormat, parseCanvasMessage, SpineSnapshot,
+  InspectorFormat, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack, pluralTitle, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
@@ -217,6 +217,10 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'refused', id: 'blk', reason: 'block-children' })).toStrictEqual({ type: 'refused', id: 'blk', reason: 'block-children' });
     expect(parseCanvasMessage({ type: 'refused', id: 'blk' })).toStrictEqual({ type: 'refused', id: 'blk', reason: '' });
     expect(parseCanvasMessage({ type: 'refused' })).toBeUndefined();
+    const del = parseCanvasMessage({ type: 'delete', id: 'b' })!;
+    expect(del).toStrictEqual({ type: 'delete', id: 'b' });
+    expect(canvasMessageEditOp(del)).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'delete' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -225,6 +229,27 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage(null)).toBeUndefined();
     expect(parseCanvasMessage([1])).toBeUndefined();
     expect(canvasMessageNeedsReload(move)).toBe(false);
+  });
+
+  it('parses the build info and stack (opts.build)', () => {
+    const base = { type: 'select', id: 'a', tag: 'div', left: 1, top: 2, width: 3, height: 4, fontSize: 16, movable: true, editable: false };
+    const paint = { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 };
+    expect(parseCanvasMessage({ ...base, cls: 'x-box', made: 'app', paint, root: 's1' })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: 'x-box', made: 'app', paint, root: 's1' }),
+    });
+    // made and root null: left out
+    expect(parseCanvasMessage({ ...base, cls: '', made: null, paint, root: null })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
+    });
+    expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    const elliptical = { ...paint, radius: null };
+    expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
+    });
+    const stack = [{ id: 'a', z: 'auto', position: 'absolute' }, { id: 'b', z: 2, position: 'absolute' }, { id: null, z: 'auto', position: 'static' }];
+    expect(parseCanvasStack(stack)).toStrictEqual(stack);
+    expect(parseCanvasStack([{ id: 'a', z: 'top', position: 'static' }])).toBeUndefined();
+    expect(parseCanvasStack(null)).toBeUndefined();
   });
 
   it('parses the format-bar messages', () => {
@@ -259,6 +284,75 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'playing', playing: true })).toStrictEqual({ type: 'playing', playing: true });
     expect(parseCanvasMessage({ type: 'playing' })).toBeUndefined();
     expect(canvasMessageEditOp({ type: 'playing', playing: false })).toBeUndefined();
+  });
+
+  it('parses selection, moveMany and resizeMany', () => {
+    expect(parseCanvasMessage({ type: 'selection', ids: ['need1', 'need2'] })).toStrictEqual({ type: 'selection', ids: ['need1', 'need2'] });
+    expect(parseCanvasMessage({ type: 'selection', ids: [] })).toStrictEqual({ type: 'selection', ids: [] });
+    const move = { type: 'moveMany', items: [{ id: 'need1', left: 10, top: 20 }, { id: 'need2', left: 30, top: 40, position: 'relative' }] };
+    expect(parseCanvasMessage(move)).toStrictEqual({ type: 'moveMany', items: move.items });
+    const resize = { type: 'resizeMany', items: [{ id: 'a', left: 1, top: 2, width: 3, height: 4 }] };
+    expect(parseCanvasMessage(resize)).toStrictEqual({ type: 'resizeMany', items: resize.items });
+  });
+
+  it('rejects hostile multi-selection payloads', () => {
+    const item = (i: number) => ({ id: `o${i}`, left: i, top: i });
+    const many = (n: number) => Array.from({ length: n }, (_, i) => item(i));
+    expect(parseCanvasMessage({ type: 'selection', ids: many(MAX_CANVAS_ITEMS).map((o) => o.id) })).toBeDefined();
+    expect(parseCanvasMessage({ type: 'selection', ids: many(MAX_CANVAS_ITEMS + 1).map((o) => o.id) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany', items: [] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: Number.NaN, top: 0 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: Infinity, top: 0 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resizeMany', items: [{ id: 'a', left: 0, top: 0, width: Number.NaN, height: 1 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resizeMany', items: [item(1)] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany', items: [item(1), item(1)] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'selection', ids: ['a', 'a'] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'g1>div.t', left: 0, top: 0 }] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'selection', ids: ['g1>div.t'] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'selection', ids: [''] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'selection', ids: [1] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: '1', top: 0 }] })).toBeUndefined();
+    const fixed = { id: 'b', left: 1, top: 2, position: 'fixed' };
+    expect(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: 1, top: 2 }, fixed] })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resizeMany', items: [{ ...fixed, width: 3, height: 4 }] })).toBeUndefined();
+  });
+
+  it('maps moveMany and resizeMany to one batch of setStyle', () => {
+    const move = parseCanvasMessage({ type: 'moveMany', items: [{ id: 'need1', left: 10, top: 20 }, { id: 'need2', left: 30, top: 40, position: 'relative' }] })!;
+    const op = canvasMessageEditOp(move);
+    expect(op).toStrictEqual({ op: 'batch', args: { title: 'Move 2 Objects', ops: [
+      { op: 'setStyle', args: { id: 'need1', style: { left: 10, top: 20 } } },
+      { op: 'setStyle', args: { id: 'need2', style: { left: 30, top: 40, position: 'relative' } } },
+    ] } });
+    expect(editOpTitle(op!)).toBe('Move 2 Objects');
+    const resize = parseCanvasMessage({ type: 'resizeMany', items: [{ id: 'a', left: 1, top: 2, width: 3, height: 4 }, { id: 'b', left: 5, top: 6, width: 7, height: 8 }] })!;
+    expect(canvasMessageEditOp(resize)).toStrictEqual({ op: 'batch', args: { title: 'Resize 2 Objects', ops: [
+      { op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, width: 3, height: 4 } } },
+      { op: 'setStyle', args: { id: 'b', style: { left: 5, top: 6, width: 7, height: 8 } } },
+    ] } });
+    expect(canvasMessageEditOp(parseCanvasMessage({ type: 'selection', ids: ['a'] })!)).toBeUndefined();
+  });
+
+  it('maps a single item to a plain setStyle', () => {
+    const move = parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: 1, top: 2 }] })!;
+    expect(canvasMessageEditOp(move)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2 } } });
+    const resize = parseCanvasMessage({ type: 'resizeMany', items: [{ id: 'a', left: 1, top: 2, width: 3, height: 4 }] })!;
+    expect(canvasMessageEditOp(resize)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, width: 3, height: 4 } } });
+  });
+
+  it('refuses a move or resize set larger than a batch holds', () => {
+    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `o${i}`, left: i, top: i, width: 1, height: 1 }));
+    const full = parseCanvasMessage({ type: 'moveMany', items: items(MAX_BATCH_OPS) })!;
+    expect(canvasMessageEditOp(full)).toMatchObject({ op: 'batch', args: { title: `Move ${MAX_BATCH_OPS} Objects` } });
+    expect(parseCanvasMessage({ type: 'moveMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'resizeMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
+  });
+
+  it('titles plural edits', () => {
+    expect(pluralTitle('Move', 2)).toBe('Move 2 Objects');
+    expect(pluralTitle('Resize', 12)).toBe('Resize 12 Objects');
+    expect(pluralTitle('Move', 1)).toBe('Move');
   });
 
   it('names the format commands', () => {

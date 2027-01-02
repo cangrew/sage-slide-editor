@@ -27,21 +27,35 @@ export function emit(value: unknown, base: string, unit: string): string {
   return reindent(JSON.stringify(value, null, unit), '', base);
 }
 
-/** Patch that sets `key` on an object (replace value, or append a member in the object's style). */
+/** The file's line ending: CRLF when it has any, else LF. */
+const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
+
+/**
+ * Patch that sets `key` on an object (replace value, or append a member in the object's style).
+ * An object written on one line gets compact JSON, so it stays on one line; new line breaks use
+ * the file's own line ending.
+ */
 export function setMemberPatch(file: string, text: string, obj: JsonObject, key: string, value: unknown): Patch {
+  const p = memberPatch(text, obj, key, value);
+  return { file, range: p.range, newText: p.newText.replace(/\n/g, eolOf(text)) };
+}
+
+function memberPatch(text: string, obj: JsonObject, key: string, value: unknown): Pick<Patch, 'range' | 'newText'> {
   const unit = indentUnit(text);
+  const oneLine = obj.members.length > 0 && !text.slice(obj.start, obj.end).includes('\n');
+  const val = (base: string) => (oneLine ? JSON.stringify(value) : emit(value, base, unit));
   const m = obj.members.find((x) => x.key === key);
-  if (m) return { file, range: [m.value.start, m.value.end], newText: emit(value, lineIndent(text, m.keyStart), unit) };
+  if (m) return { range: [m.value.start, m.value.end], newText: val(lineIndent(text, m.keyStart)) };
   const last = obj.members[obj.members.length - 1];
   if (!last) {
     const base = lineIndent(text, obj.start);
-    return { file, range: [obj.start, obj.end], newText: `{\n${base}${unit}${JSON.stringify(key)}: ${emit(value, base + unit, unit)}\n${base}}` };
+    return { range: [obj.start, obj.end], newText: `{\n${base}${unit}${JSON.stringify(key)}: ${val(base + unit)}\n${base}}` };
   }
   const sep = text.slice(last.keyEnd, last.value.start);
   const multi = ownLine(text, last.keyStart);
   const ind = lineIndent(text, last.keyStart);
   const lead = multi ? `,\n${ind}` : ', ';
-  return { file, range: [last.value.end, last.value.end], newText: `${lead}${JSON.stringify(key)}${sep}${emit(value, multi ? ind : '', unit)}` };
+  return { range: [last.value.end, last.value.end], newText: `${lead}${JSON.stringify(key)}${sep}${val(multi ? ind : '')}` };
 }
 
 /** Patch that removes `key` (and its separator); null when absent. */
@@ -79,4 +93,25 @@ export function rewriteArrayPatch(file: string, text: string, arr: JsonArray, it
 /** Raw text of an array item, re-indented for a target item indent. */
 export function itemText(text: string, node: JsonNode, targetIndent: string): string {
   return reindent(text.slice(node.start, node.end), lineIndent(text, node.start), targetIndent);
+}
+
+/** Deepest nesting isPlainJson accepts (also how it rejects cycles). */
+const MAX_JSON_DEPTH = 32;
+
+/**
+ * True when JSON.stringify writes `v` back as the same value: null, strings, booleans, finite
+ * numbers, dense plain arrays and plain objects without toJSON, nested at most MAX_JSON_DEPTH.
+ */
+export function isPlainJson(v: unknown, depth = 0): boolean {
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (typeof v !== 'object' || depth >= MAX_JSON_DEPTH) return false;
+  const proto = Object.getPrototypeOf(v);
+  if (Array.isArray(v)) {
+    if (proto !== Array.prototype) return false;
+    for (let i = 0; i < v.length; i++) if (!(i in v) || !isPlainJson(v[i], depth + 1)) return false;
+    return true;
+  }
+  if ((proto !== Object.prototype && proto !== null) || 'toJSON' in v) return false;
+  return Object.values(v).every((x) => isPlainJson(x, depth + 1));
 }
