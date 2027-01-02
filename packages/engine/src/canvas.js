@@ -419,7 +419,7 @@
       for (const e of document.elementsFromPoint(g.x + x * g.k, g.y + y * g.k)) {
         if (!this.stage.contains(e) || e === this.stage) continue;
         // invisible at this time, or an empty container whose content is hidden: look beneath it
-        if (!this.visible(e) || !this.paints(e) || this.hitBlocked(e)) continue;
+        if (!this.visible(e) || !this.paints(e) || this.blockedAt(e)) continue;
         const out = [];
         for (let n = e; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) out.unshift(n);
         const leaf = out.findIndex((n) => this.editable(n));
@@ -463,13 +463,19 @@
      */
     hitBlocked(el) { return false; },
 
+    /** True when `el` or any ancestor below the stage is hit-blocked (a locked group blocks its children). */
+    blockedAt(el) {
+      for (let n = el; n && n !== this.stage; n = n.parentElement) if (this.hitBlocked(n)) return true;
+      return false;
+    },
+
     /** The objects among `els` that no other one of them contains. */
     outermost(els) { return els.filter((el) => !els.some((o) => o !== el && o.contains(el))); },
 
     /** The outermost objects that show and are not hit-blocked, whose box lies inside `r` (stage px; null: anywhere). */
     objectsIn(r) {
       const inside = (b) => !r || (b.x >= r.x - 0.5 && b.y >= r.y - 0.5 && b.x + b.w <= r.x + r.w + 0.5 && b.y + b.h <= r.y + r.h + 0.5);
-      return this.outermost(this.objects().filter((el) => !this.hitBlocked(el) && inside(this.rectOf(el))));
+      return this.outermost(this.objects().filter((el) => !this.blockedAt(el) && inside(this.rectOf(el))));
     },
 
     // --- selection -----------------------------------------------------------------------

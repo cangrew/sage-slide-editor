@@ -1092,6 +1092,21 @@ describe('marquee and selectAll (opts.build)', () => {
     await p.close();
   });
 
+  it('a blocked container blocks its children in clicks, the marquee and selectAll', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      document.querySelector('#card .ttl')!.id = 'ttl';
+      (window as any).SageCanvas.hitBlocked = (el: Element) => el.id === 'card';
+    });
+    expect(await hit(p, 1520, 525)).toBeNull(); // the title falls through with its card
+    await marquee(p, 1450, 420, 1900, 750); // neither the card nor its titled child
+    expect(await msgs(p)).toEqual([]);
+    const all = (await C(p, 'selectAll')).ids;
+    expect(all).not.toContain('card');
+    expect(all).not.toContain('ttl');
+    await p.close();
+  });
+
   it('draws no marquee and has no selectAll without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await C(p, 'select', 'a');
