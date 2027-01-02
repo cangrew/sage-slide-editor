@@ -106,29 +106,45 @@ function beatSpan(holds: readonly Hold[], ref: string): BeatSpan | undefined {
   return { start: sorted[i - 1]?.at ?? 0, hold: sorted[i]!.at };
 }
 
+/** Where a play starts, or the refusal a command shows when its span is empty. */
+type PlayStart = (span: BeatSpan) => { start: number; empty: string };
+
 /**
  * anim.playBeat and anim.playFrom (B7.4): both play through the canvas film and stop at the
  * beat's hold. playBeat starts at the previous hold; playFrom starts PLAY_FROM_LEAD_S before the
- * row's beat-relative start. Nothing plays while presenting. A play waits in the edits' queue
- * and then for the reloaded film, so it reads the holds the edits before it wrote.
+ * row's beat-relative start. Nothing plays while presenting. A play reads its span in the edits'
+ * queue, so it sees the holds the edits before it wrote (they come from the edit reply), then
+ * waits for the reloaded film outside the queue, so a film that never boots blocks no edit.
  */
 export function installAnimationPlayback(app: App, run: TaskQueue = serialized()): void {
   const status = refusalStatus(app);
-  const play = (ref: string, from: (span: BeatSpan) => number): Promise<void> => run(async () => {
+  const play = async (ref: string, from: PlayStart): Promise<void> => {
+    let range: { start: number; hold: number } | undefined;
+    await run(async () => { range = playRange(app, status, ref, from); });
     const host = app.canvas.filmHost;
-    if (!host || app.canvas.suspended) return;
+    if (!range || !host) return;
     if (!(await host.waitUntilReady())) return status.refuse('The film is not ready to play.');
-    const span = beatSpan(app.store.state.document.holds, ref);
-    if (!span) return status.refuse(`There is no beat ${ref} in the film.`);
-    const start = Math.max(0, from(span));
-    if (start >= span.hold) return status.refuse(`This row starts after the hold of ${ref}, so nothing plays.`);
+    if (app.canvas.suspended || app.canvas.filmHost !== host) return; // presenting began, or the film was replaced
     status.accepted();
     await app.commands.dispatch({ type: 'anim.previewStop' }); // supersedes a pending preview too
-    host.playRange(start, span.hold);
-  });
+    host.playRange(range.start, range.hold);
+  };
   app.commands
-    .on('anim.playBeat', (m) => play(m.ref, (s) => s.start))
-    .on('anim.playFrom', (m) => play(m.ref, (s) => s.start + m.start - PLAY_FROM_LEAD_S));
+    .on('anim.playBeat', (m) => play(m.ref, (s) => ({ start: s.start, empty: `${m.ref} has no time to play before its hold.` })))
+    .on('anim.playFrom', (m) => play(m.ref, (s) => ({
+      start: s.start + m.start - PLAY_FROM_LEAD_S, empty: `This row starts after the hold of ${m.ref}, so nothing plays.`,
+    })));
+}
+
+/** The range a play covers, or undefined after refusing (or while presenting, silently). */
+function playRange(app: App, status: RefusalStatus, ref: string, from: PlayStart): { start: number; hold: number } | undefined {
+  if (!app.canvas.filmHost || app.canvas.suspended) return undefined;
+  const span = beatSpan(app.store.state.document.holds, ref);
+  if (!span) { status.refuse(`There is no beat ${ref} in the film.`); return undefined; }
+  const { start, empty } = from(span);
+  const clamped = Math.max(0, start);
+  if (clamped >= span.hold) { status.refuse(empty); return undefined; }
+  return { start: clamped, hold: span.hold };
 }
 
 /** Runs tasks one after another, so each edit reads the builds the previous one wrote. */

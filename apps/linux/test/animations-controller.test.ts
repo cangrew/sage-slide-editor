@@ -514,6 +514,34 @@ describe('anim.playBeat ordering and supersession', () => {
     expect(app.store.state.animations.status).toBe('This row starts after the hold of c.b, so nothing plays.');
   });
 
+  it('plays nothing when presenting starts while the film is still booting', async () => {
+    const { app, playRange, waitUntilReady } = setup();
+    let ready: (v: unknown) => void = () => {};
+    waitUntilReady.mockImplementationOnce(() => new Promise((r) => { ready = r; }));
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await settle();
+    Object.assign(app.canvas, { suspended: true });
+    ready({});
+    await play;
+    expect(playRange).not.toHaveBeenCalled();
+  });
+
+  it('applies an edit dispatched after a play whose film never boots', async () => {
+    const { app, editing, waitUntilReady } = setup();
+    waitUntilReady.mockImplementationOnce(() => new Promise(() => {}));
+    void app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a beat whose hold equals the previous one with its own message', async () => {
+    const { app, playRange } = setup();
+    app.store.patch('document', { holds: holdsOf(4) });
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    expect(playRange).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('c.b has no time to play before its hold.');
+  });
+
   it('supersedes a preview whose expand is still in flight', async () => {
     vi.useFakeTimers();
     try {
