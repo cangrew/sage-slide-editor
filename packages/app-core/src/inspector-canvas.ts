@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, styleArgsPx, styleArgsSchema, type EditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -51,6 +51,35 @@ export interface CanvasStackEntry {
   position: string;
 }
 
+/** An SVG part's computed paint (inherited values included), as the canvas reports it. */
+export interface CanvasSvgPaint {
+  /** "#rrggbb", "none", or the browser's CSS value (a url() paint server). */
+  fill: string;
+  stroke: string;
+  /** In px, or the CSS value when it keeps another unit ("10%"). */
+  strokeWidth: number | string;
+  /** The computed stroke-dasharray ("none" or "4px, 2px"). */
+  dash: string;
+  cap: string;
+}
+
+/** A selected SVG part (opts.diagram): what the Shape inspector edits. */
+export interface CanvasSvgInfo {
+  /** The tag (rect, circle, path, text, g, svg, ...), or "other". */
+  kind: string;
+  /** The element's own attributes (geometry and paint first when the count cap bites). */
+  attrs: Record<string, string>;
+  /** Some attributes were left out (oversized, prototype-named, or past the count cap). */
+  truncated: boolean;
+  paint: CanvasSvgPaint;
+  /** Maps to the stage without rotation or skew, so geometry rows apply. */
+  axisAligned: boolean;
+  /** A text with no tspan parts: it can be retyped in place. */
+  textEditable: boolean;
+  /** A connector path's ends (element ids), anchors and route; null for any other part. */
+  connector: { from: string | null; to: string | null; fromAnchor: string; toAnchor: string; route: string } | null;
+}
+
 /** The selected object as the canvas reports it (stage px). */
 export interface CanvasObject {
   id: string;
@@ -78,6 +107,8 @@ export interface CanvasObject {
   paint?: CanvasPaint;
   /** Under opts.build: the id of its .scene; absent outside a scene. */
   root?: string;
+  /** Set for an SVG part under opts.diagram. */
+  svg?: CanvasSvgInfo;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -89,6 +120,17 @@ export interface CanvasTextState {
   color: string;
   /** A range is selected (format commands apply to it inline), not just a caret. */
   range: boolean;
+}
+
+/** One member of a multi-selection edit (stage px). Members are ids, never addresses. */
+export interface CanvasItem {
+  id: string;
+  left: number;
+  top: number;
+  width?: number;
+  height?: number;
+  /** "relative" when the object sat in the page flow. */
+  position?: string;
 }
 
 /** A CanvasObject with the same defaults as the Swift initializer. */
@@ -119,8 +161,31 @@ export const canvasCommand = (f: CanvasFormat): string => f.kind;
 /** The command's value (a CSS string or a px number), or undefined for the toggles. */
 export const canvasCommandValue = (f: CanvasFormat): string | number | undefined => ('value' in f ? f.value : undefined);
 
+/** The kinds canvas.js setTool arms for draw-to-place. */
+export const CANVAS_TOOL_KINDS = ['text', 'box', 'ellipse', 'arrow', 'image'] as const;
+export type CanvasToolKind = (typeof CANVAS_TOOL_KINDS)[number];
+/** The kinds drawn as a box; an arrow is drawn from its tail to its head. */
+export type CanvasBoxToolKind = Exclude<CanvasToolKind, 'arrow'>;
+
+/** A drawn arrow in stage px: the tail (x1, y1) is the press, the head (x2, y2) the release. */
+export interface CanvasPlaceEnds {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** A drawn box in stage px; a click (or a side drawn to nothing) has width and height 0. */
+export interface CanvasPlaceBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export type CanvasMessage =
-  | { type: 'select'; object?: CanvasObject }
+  /** `scope` (opts.diagram only): the entered drawing's key, or null outside any drawing. */
+  | { type: 'select'; object?: CanvasObject; scope?: string | null }
   /** `position` is "relative" when the object sat in the page flow. */
   | { type: 'move'; id: string; left: number; top: number; position?: string }
   | { type: 'resize'; id: string; left: number; top: number; width: number; height: number; position?: string }
@@ -144,7 +209,34 @@ export type CanvasMessage =
   /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
   | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
-  | { type: 'playing'; playing: boolean };
+  | { type: 'playing'; playing: boolean }
+  /** The multi-selection changed (empty: cleared). */
+  | { type: 'selection'; ids: string[] }
+  /** The set was dragged or nudged: one message for every member. */
+  | { type: 'moveMany'; items: CanvasItem[] }
+  /** The set was resized by its union handles; every item has width and height. */
+  | { type: 'resizeMany'; items: CanvasItem[] }
+  /** A draw with the armed tool ended in the scene `root` (the overlay disarmed itself). */
+  | { type: 'place'; tool: CanvasBoxToolKind; root: string; box: CanvasPlaceBox }
+  /** An arrow draw ended in the scene `root`. */
+  | ({ type: 'place'; tool: 'arrow'; root: string } & CanvasPlaceEnds)
+  /** The overlay's armed tool changed (null: Escape or text editing disarmed it). */
+  | { type: 'tool'; tool: CanvasToolKind | null }
+  /** A draw with the armed tool ended outside any visible scene (the overlay disarmed itself). */
+  | { type: 'placeRefused' }
+  /** A connector drawn with the tool: from and to (at least one) the ids its ends attach to, d its route in stage px. */
+  | { type: 'connect' } & CanvasConnect;
+
+export interface CanvasConnect {
+  root: string;
+  from?: string;
+  to?: string;
+  /** The attached ends' anchors ('auto', a name or a fraction), keyed like from and to. */
+  anchors: { from?: string; to?: string };
+  d: string;
+  /** The ends that carry an arrowhead. */
+  heads: ('from' | 'to')[];
+}
 
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -155,6 +247,26 @@ const paintSchema = z.object({
   fill: z.string(), borderWidth: z.number(), borderStyle: z.string(), borderColor: z.string(), radius: z.number().nullable(), opacity: z.number(),
 });
 const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.number(), z.literal('auto')]), position: z.string() }));
+// The page runs talk JS, so an svg block is bounded: short names, values and paint strings, and
+// no more attributes than an edit op may carry.
+const SVG_MAX_ATTRS = 32;
+const SVG_MAX_NAME = 64;
+const SVG_MAX_VALUE = 4096;
+const SVG_MAX_PAINT = 256;
+const SVG_MAX_KIND = 32;
+const paintText = z.string().max(SVG_MAX_PAINT);
+const svgInfoSchema = z.object({
+  kind: z.string().max(SVG_MAX_KIND),
+  attrs: z.record(z.string().max(SVG_MAX_NAME), z.string().max(SVG_MAX_VALUE))
+    .refine((a) => Object.keys(a).length <= SVG_MAX_ATTRS, 'too many attributes'),
+  paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
+  truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(),
+  connector: z.object({ from: z.string().max(SVG_MAX_VALUE).nullable(), to: z.string().max(SVG_MAX_VALUE).nullable(),
+    fromAnchor: paintText, toAnchor: paintText, route: paintText }).nullable(),
+});
+/** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
+const attrsFit = (svg: unknown): boolean =>
+  isObject(svg) && isObject(svg.attrs) && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
@@ -164,6 +276,55 @@ const objectSchema = z.object({
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
+
+// A connect message is bounded too: short keys and anchors, and a d of M, L and C commands over
+// plain numbers (so always finite) within an attribute value's length.
+const CONNECT_MAX_KEY = 128;
+const CONNECT_MAX_ANCHOR = 64;
+const CONNECT_NUMBER = String.raw`(?: -?\d{1,9}(?:\.\d{1,6})?)`;
+const CONNECT_D = new RegExp(`^M${CONNECT_NUMBER}{2}(?: L(?:${CONNECT_NUMBER}{2})+| C(?:${CONNECT_NUMBER}{6})+)*$`);
+// Ids talk.compose connect takes (its elementId), and the engine's anchor grammar (wires.parseAnchor).
+const CONNECT_ID = /^[A-Za-z_][\w-]*$/;
+const CONNECT_FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+const CONNECT_ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${CONNECT_FRACTION}\\s*,\\s*${CONNECT_FRACTION})$`);
+const connectKey = z.string().max(CONNECT_MAX_KEY).regex(CONNECT_ID);
+const connectAnchor = z.string().max(CONNECT_MAX_ANCHOR).regex(CONNECT_ANCHOR);
+const connectSchema = z.object({
+  root: connectKey, from: connectKey.exactOptional(), to: connectKey.exactOptional(),
+  anchors: z.strictObject({ from: connectAnchor.exactOptional(), to: connectAnchor.exactOptional() }),
+  d: z.string().max(SVG_MAX_VALUE).regex(CONNECT_D),
+  heads: z.array(z.enum(['from', 'to'])).max(2).refine((h) => new Set(h).size === h.length, 'each end once'),
+}).refine((c) => (c.from !== undefined || c.to !== undefined) &&
+  (c.from !== undefined) === (c.anchors.from !== undefined) && (c.to !== undefined) === (c.anchors.to !== undefined), 'an anchor for each attached end');
+/**
+ * The most ids a selection message may carry. The page runs talk JS Claude wrote, so the parser
+ * refuses larger sets, non-finite numbers, duplicate ids, addresses (a batch cannot carry
+ * addresses) and positions setStyle refuses. A moveMany or resizeMany holds at most
+ * MAX_BATCH_OPS members, so a set that could not be written is refused rather than dropped.
+ */
+export const MAX_CANVAS_ITEMS = 500;
+const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
+const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
+const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
+const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
+/** True when `ids` could be a selected set: at most MAX_CANVAS_ITEMS distinct element ids, no addresses. */
+export const isCanvasMemberIds = (ids: unknown): ids is string[] => idsSchema.safeParse(ids).success;
+const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: itemPosition });
+const resizeItemSchema = moveItemSchema.extend({ width: z.number(), height: z.number() });
+const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
+  z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
+const moveItemsSchema = itemsSchema(moveItemSchema);
+const resizeItemsSchema = itemsSchema(resizeItemSchema);
+
+const toolKind = z.enum(CANVAS_TOOL_KINDS);
+const finiteNumber = z.number().finite();
+const placeSchema = z.union([
+  z.object({
+    tool: toolKind.exclude(['arrow']), root: z.string().min(1),
+    box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
+  }),
+  z.object({ tool: z.literal('arrow'), root: z.string().min(1), x1: finiteNumber, y1: finiteNumber, x2: finiteNumber, y2: finiteNumber }),
+]);
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -181,6 +342,8 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
   const { html, src, alt, rect, text: info, cls, made, paint, root, ...rest } = r.data;
+  // A malformed or oversized svg block is dropped; the selection itself still stands.
+  const svg = body.svg == null || !attrsFit(body.svg) ? undefined : svgInfoSchema.safeParse(body.svg);
   return {
     ...rest,
     ...(cls != null ? { cls } : {}),
@@ -192,6 +355,7 @@ function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
     ...(alt != null ? { alt } : {}),
     ...(rect != null ? { rect } : {}),
     ...(info != null ? { text: info } : {}),
+    ...(svg?.success ? { svg: svg.data } : {}),
   };
 }
 
@@ -210,9 +374,11 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
   const withPosition = position === undefined ? {} : { position };
   switch (type) {
     case 'select': {
-      if (id === undefined) return { type: 'select' };
+      const scope = body.scope === null ? null : text(body.scope);
+      const withScope = scope === undefined ? {} : { scope };
+      if (id === undefined) return { type: 'select', ...withScope };
       const object = parseObject(body);
-      return object ? { type: 'select', object } : undefined;
+      return object ? { type: 'select', object, ...withScope } : undefined;
     }
     case 'move': {
       const left = finite(body.left), top = finite(body.top);
@@ -242,7 +408,9 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return id !== undefined && rect?.success ? { type: 'rect', id, rect: rect.data } : undefined;
     }
     case 'rebind': return { type: 'rebind' };
-    case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'refused':
+      if (id === undefined) return body.reason === 'no-scene' ? { type: 'placeRefused' } : undefined;
+      return { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'menu': {
       const x = finite(body.x), y = finite(body.y);
@@ -260,6 +428,26 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
     }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
+    case 'connect': {
+      const c = connectSchema.safeParse(body);
+      return c.success ? { type: 'connect', ...c.data } : undefined;
+    }
+    case 'selection': {
+      const ids = idsSchema.safeParse(body.ids);
+      return ids.success ? { type: 'selection', ids: ids.data } : undefined;
+    }
+    case 'moveMany': case 'resizeMany': {
+      const items = (type === 'moveMany' ? moveItemsSchema : resizeItemsSchema).safeParse(body.items);
+      return items.success ? { type, items: items.data } : undefined;
+    }
+    case 'place': {
+      const p = placeSchema.safeParse(body);
+      return p.success ? { type: 'place', ...p.data } : undefined;
+    }
+    case 'tool': {
+      const t = toolKind.nullable().safeParse(body.tool);
+      return t.success ? { type: 'tool', tool: t.data } : undefined;
+    }
     default: return undefined;
   }
 }
@@ -271,6 +459,23 @@ export function canvasMessageNeedsReload(m: CanvasMessage): boolean {
 
 const positionOf = (m: { position?: string }): { position?: string } => (m.position === undefined ? {} : { position: m.position });
 
+/** The undo menu's name for an edit of `count` objects: 'Move 2 Objects' (one object: 'Move'). */
+export function pluralTitle(verb: string, count: number): string {
+  return count === 1 ? verb : `${verb} ${count} Objects`;
+}
+
+/** The setStyle for one member of a moveMany or resizeMany. */
+function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
+  const { id, ...box } = i;
+  return { op: 'setStyle', args: { id, style: styleArgsPx(box) } };
+}
+
+/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
+function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+  if (items.length === 1) return itemSetStyle(items[0]!);
+  return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
+}
+
 /** The source edit a canvas change asks for. */
 export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
   switch (m.type) {
@@ -279,6 +484,8 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
       return { op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } };
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
+    case 'moveMany': return itemsEditOp('Move', m.items);
+    case 'resizeMany': return itemsEditOp('Resize', m.items);
     default: return undefined;
   }
 }

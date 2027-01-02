@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { EDIT_COMMANDS, ObjectClipboard, objectsHaveFocus, routeEditCommand, setObjectEditHandler, type EditCommand } from '../src/main/build/clipboard.ts';
-import { BuildController, NO_ID_STATUS, NO_SCENE_STATUS, TEXT_DUPLICATE_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, NO_ID_STATUS, NO_SCENE_STATUS, ONE_OBJECT_CLIP_STATUS, TEXT_DUPLICATE_STATUS, tooManyStatus } from '../src/main/build/controller.ts';
 import { canDuplicate } from '../src/main/build/menu.ts';
 import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
@@ -164,6 +164,46 @@ describe('object clipboard', () => {
     expect(calls).toEqual(['duplicate', 'apply']);
     expect(applied).toHaveLength(1);
     expect(selected).toEqual(['c5-x-box-0000']);
+  });
+
+  it('duplicates every selected object with one compose duplicate', async () => {
+    // Arrange
+    const { store, ctl, composed, calls } = objects();
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { multi: [item('c5-eye'), item('c5-box')] });
+    // Act
+    const ok = await ctl.duplicate();
+    // Assert
+    expect(ok).toBe(true);
+    expect(composed).toEqual([{ intent: 'duplicate', ids: ['c5-eye', 'c5-box'] }]);
+    expect(calls).toEqual(['duplicate', 'apply']);
+  });
+
+  it('refuses to duplicate more objects than one batch holds, composing nothing', async () => {
+    // Arrange
+    const { store, ctl, calls } = objects();
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { multi: Array.from({ length: 201 }, (_, i) => item(`o${i}`)) });
+    // Act
+    const ok = await ctl.duplicate();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(tooManyStatus('duplicate'));
+  });
+
+  it.each(['cut', 'copy'] as const)('%s refuses a set rather than taking only its primary', async (action) => {
+    // Arrange
+    const { store, ctl, calls, clipboard } = objects();
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { multi: [item('c5-eye'), item('c5-box')] });
+    // Act
+    const ok = await ctl[action]();
+    // Assert
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(clipboard.get()).toBeNull();
+    expect(store.state.status).toBe(ONE_OBJECT_CLIP_STATUS);
   });
 
   it('copies from talk.element and pastes the html into the shown root', async () => {

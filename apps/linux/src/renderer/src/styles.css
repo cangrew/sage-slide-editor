@@ -36,6 +36,8 @@ button:disabled { opacity: .45; cursor: default; }
 .build-toolbar { position: absolute; z-index: 9; top: 8px; left: 8px; display: flex; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px #0008; }
 .build-toolbar button { padding: 2px 10px; background: transparent; border-color: transparent; }
 .build-toolbar button:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
+.build-toolbar button[aria-pressed="true"] { background: var(--panel-2); border-color: var(--line); }
+.scope-pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 11; display: flex; gap: 8px; align-items: center; padding: 3px 4px 3px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 4px 14px #0008; }
 .format-bar { position: absolute; z-index: 10; display: flex; gap: 2px; align-items: center; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #000a; }
 .format-bar button { padding: 2px 8px; min-width: 28px; background: transparent; border-color: transparent; }
 .format-bar button.on { background: var(--accent); color: #fff; }

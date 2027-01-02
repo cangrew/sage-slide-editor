@@ -8,12 +8,16 @@
 import path from 'node:path';
 import { z } from 'zod';
 import type {
-  AppGotoParams, AppGotoResult, AppStateResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
+  AppGotoParams, AppGotoResult, AppStateResult, AssetsAddParams, AssetsAddResult, BuildResult, Diagnostic, EditParams, EditResult, Hold, LayoutResult,
 } from '../protocol.ts';
 import type { FrameRenderer } from './frames.ts';
 import { inventory, type Materials } from './materials.ts';
+import { realWithin } from './paths.ts';
 import type { Themer } from '../themes/index.ts';
 import { RpcError } from '../protocol.ts';
+import { editReport, elementTools } from './element-tools.ts';
+import { composeTools } from './compose-tools.ts';
+import { editTools } from './edit-tools.ts';
 
 export interface ToolContext {
   talkRoot: string;
@@ -24,6 +28,8 @@ export interface ToolContext {
   spine?(): Promise<{ chapters?: { id: string; beats?: { id: string }[] }[] }>;
   /** The sidecar's talk.edit, writing as Claude. Absent: the spine tools report an error. */
   edit?(p: EditParams): Promise<EditResult>;
+  /** The checked assets.add, writing as Claude (talk_compose copies an image in). */
+  addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts; absent: the theme tools report an error. */
   themer?: Themer;
   app: {
@@ -42,10 +48,16 @@ export interface TalkTool {
   name: string;
   description: string;
   shape: z.ZodRawShape;
+  /**
+   * The tool changes the talk at one beat, so the canvas follows it: it must then be in
+   * SPINE_TOOLS (translate.ts), app-core's EDITING_TOOLS and the Mac app's ClaudeChat.editingTools
+   * (apps/mac/Sources/SageTalkCore/ClaudeChat.swift), as test/claude-tool-lists.test.ts checks.
+   */
+  writes?: boolean;
   handler: (args: Record<string, unknown>) => Promise<ToolResult>;
 }
 
-const text = (t: string, isError = false): ToolResult => (isError ? { content: [{ type: 'text', text: t }], isError } : { content: [{ type: 'text', text: t }] });
+export const text = (t: string, isError = false): ToolResult => (isError ? { content: [{ type: 'text', text: t }], isError } : { content: [{ type: 'text', text: t }] });
 
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -81,24 +93,13 @@ export function resolveTarget(lay: LayoutResult, args: { beat?: unknown; time?: 
   return null;
 }
 
-const fmtDiag = (d: Diagnostic) => `${d.severity} ${d.code}: ${d.message}${d.file ? ` [${d.file}]` : ''}${d.beat ? ` (${d.beat})` : ''}`;
+export const fmtDiag = (d: Diagnostic) => `${d.severity} ${d.code}: ${d.message}${d.file ? ` [${d.file}]` : ''}${d.beat ? ` (${d.beat})` : ''}`;
 
 export function formatLayout(lay: LayoutResult): string {
   const lines = [`${lay.holds.length} holds, duration ${r3(lay.duration)} s. Columns: hold, time (s), beat, label.`];
   for (const h of lay.holds) lines.push(`${h.index}\t${r3(h.at)}\t${h.beat}\t${h.label}${h.backup ? ' [backup]' : ''}${h.auto ? ' [auto hold]' : ''}`);
   lines.push('', lay.diagnostics.length ? `Diagnostics (${lay.diagnostics.length}):` : 'Diagnostics: none.');
   for (const d of lay.diagnostics) lines.push(fmtDiag(d));
-  return lines.join('\n');
-}
-
-/** What a spine edit did: changed files, the beat's new hold, and diagnostics worth reading. */
-function editReport(head: string, r: EditResult, beat?: string): string {
-  const lines = [head, `Changed: ${r.changed.join(', ') || 'nothing'}.`];
-  const h = beat ? r.holds?.find((x) => x.beat === beat) : undefined;
-  if (h) lines.push(`It is hold ${h.index} at t = ${r3(h.at)} s${h.auto ? ' (an auto hold: its motion end plus holdPad until you set one)' : ''}.`);
-  if (!r.ok) lines.push('The rebuild failed.');
-  const ds = r.diagnostics.filter((d) => d.severity !== 'info' && (!beat || !d.beat || d.beat === beat || d.severity === 'error'));
-  if (ds.length) lines.push(`Diagnostics (${ds.length}):`, ...ds.slice(0, 10).map(fmtDiag));
   return lines.join('\n');
 }
 
@@ -167,6 +168,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_insert_beat',
+      writes: true,
       description: 'Adds a beat (a new hold) to a chapter in talk.json, with its label, presenter notes and hold (seconds after the beat starts, i.e. after the previous hold), and an empty Talk.beat(\'chapter.id\', (B) => {}) stub in the chapter\'s motion file for you to fill with Edit. Place it with after (an existing beat id, label or hold number) or index (0-based in the chapter); default: the end of the chapter. Use this instead of editing the beats array of talk.json by hand.',
       shape: {
         chapter: z.string().optional().describe('Chapter id; optional when after names a beat'),
@@ -200,6 +202,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_set_notes',
+      writes: true,
       description: 'Replaces a beat\'s presenter notes in talk.json (empty string removes them). Use this instead of editing notes in talk.json by hand.',
       shape: {
         beat: z.string().describe("The beat: 'chapter.beat', its id, its label, or a 1-based hold number"),
@@ -214,6 +217,9 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
         return text(editReport(`Set the notes of ${h.beat} ("${h.label}", hold ${h.index}).`, r));
       },
     },
+    ...elementTools(ctx),
+    ...editTools(ctx),
+    ...composeTools(ctx),
     ...themeTools(ctx),
     {
       name: 'talk_materials',
@@ -280,10 +286,15 @@ function themeTools(ctx: ToolContext): TalkTool[] {
     },
     {
       name: 'talk_theme_apply',
-      description: 'Applies a library theme to this talk (by id, name, or the absolute path of a .talktheme): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
-      shape: { theme: z.string().describe('Theme id, name, or absolute .talktheme path') },
+      description: 'Applies a library theme to this talk (by id or name, or the absolute path of a .talktheme inside the talk or one of its materials folders): its fonts go into assets/fonts, its colors and fonts into the generated blocks at the top of theme.css. Rules below the blocks still win over them.',
+      shape: { theme: z.string().describe('Theme id or name, or an absolute .talktheme path inside the talk or its materials folders') },
       handler: run(async (t, args) => {
-        const e = t.find(String(args.theme ?? ''));
+        const key = String(args.theme ?? '').trim();
+        // A path is read only inside the talk or its materials; library themes go by id or name.
+        if (path.isAbsolute(key) && !realWithin(key, [ctx.talkRoot, ...ctx.materials().dirs])) {
+          throw new Error('A theme path must be inside the talk or its materials folders. Use a library theme id or name (talk_theme_list).');
+        }
+        const e = t.find(key);
         if (!e) throw new Error(`No theme "${String(args.theme)}". Call talk_theme_list for the library.`);
         const r = await t.apply({ path: e.path }, 'claude');
         return applyReport(`Applied the theme "${r.theme.name}" (${r.theme.id}).`, r);

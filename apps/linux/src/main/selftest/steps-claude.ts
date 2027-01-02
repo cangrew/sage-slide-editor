@@ -3,11 +3,14 @@
 // calls, no API calls), checks the canvas followed the edited beat and that app.state /
 // app.goto answer, opens a permission card and writes claude-pane.png, window-claude.png and
 // claude.txt. The Materials step lists temp materials and writes materials.png,
-// window-materials.png and materials-preview.png. Both draw only the app's own window.
-import { existsSync, readFileSync } from 'node:fs';
+// window-materials.png and materials-preview.png. Both draw only the app's own window. The
+// turn step, on a temp copy, scripts a Claude write and its claude.turn: Ctrl+Z leaves it,
+// Revert restores the pre-turn bytes as one undo entry, and Ctrl+Z then re-applies Claude's.
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { SidecarLocator } from '@sage/app-core/sidecar-locator';
 import { decode, type JSONValue } from '@sage/app-core/json';
+import { edit } from '@sage/app-core/edit-protocol';
 import { AppRequest, ClaudeNotification, schemas, type AskParams } from '@sage/app-core/claude-protocol';
 import { blocks, runs } from '@sage/app-core/chat-markdown';
 import { usd } from '@sage/app-core/claude-format';
@@ -16,7 +19,7 @@ import { claudeOf } from '../claude/install.ts';
 import type { ClaudeController } from '../claude/claude-controller.ts';
 import type { FeatureSteps, SelfTestContext } from './runner.ts';
 import { sleep, waitFor } from './runner.ts';
-import { goToHold } from './steps-canvas.ts';
+import { booted, goToHold, tempCopy } from './steps-canvas.ts';
 import { capturePane, clickTab, pageEval, transcriptText } from '../claude/selftest-helpers.ts';
 import { materialsStep } from '../claude/selftest-materials.ts';
 import { captureRetrying } from '../platform/capture.ts';
@@ -146,9 +149,53 @@ async function requestsAndCard(app: App, ctx: SelfTestContext, claude: ClaudeCon
   await clickTab(app, '.right-pane', 'Inspector');
 }
 
+const SCRIPTED_TURN = 901;
+
+async function turnStep(app: App, ctx: SelfTestContext, source: string): Promise<void> {
+  const claude = claudeOf(app);
+  if (!claude || !source || app.store.state.document.talk?.kind !== 'beatFormat') return;
+  const { copy, remove } = tempCopy(source, 'turn');
+  try {
+    await app.openPath(copy);
+    const real = realpathSync(copy);
+    const opened = await waitFor(60, () => booted(app, real) && !!app.editing.edits.service && !!app.editing.currentSpine);
+    if (!ctx.check(opened, 'turn: temp copy opened')) return;
+    await revertRoundTrip(app, ctx, claude, copy);
+  } finally {
+    remove();
+  }
+}
+
+async function revertRoundTrip(app: App, ctx: SelfTestContext, claude: ClaudeController, copy: string): Promise<void> {
+  const client = app.sidecar.current?.client;
+  const beat = app.store.state.document.holds.find((h) => h.beat !== undefined)?.beat;
+  const hold = beat ? app.editing.currentSpine?.locate(beat)?.beat.hold : undefined;
+  if (!ctx.check(!!client && !!beat, 'turn: a sidecar and a beat to edit') || !client || !beat) return;
+  const spine = join(copy, 'talk.json');
+  const bytes = () => readFileSync(spine, 'utf8');
+  const before = bytes();
+  // A fresh talk's history, then Claude's write straight to the sidecar (never the undo stack).
+  app.editing.edits.reset();
+  const written = await edit(client, { op: 'setHold', args: { ref: beat, hold: (hold ?? 1) + 0.5 } });
+  const claudes = bytes();
+  ctx.check(app.editing.edits.undoStack.length === 0, 'turn: Claude\'s write added no undo entry');
+  claude.notification(ClaudeNotification.turn, { turn: SCRIPTED_TURN, files: written.changed, beats: [beat], elements: [], inverse: written.inverse });
+  ctx.check(claudes !== before && app.store.state.claude.lastTurn?.status === 'review', `turn: Claude's write is under review (${written.changed.join(', ')})`);
+  await app.dispatch({ type: 'edit.undo' });
+  ctx.check(bytes() === claudes, 'turn: Ctrl+Z after the turn left Claude\'s write in place');
+  await app.dispatch({ type: 'claude.turnRevert', turn: SCRIPTED_TURN });
+  const titles = app.editing.edits.undoStack.map((u) => u.title);
+  ctx.check(bytes() === before && app.store.state.claude.lastTurn?.status === 'reverted' && titles.join('|') === 'Revert Claude\'s changes',
+    `turn: Revert restored the pre-turn bytes as one undo entry (${JSON.stringify(titles)})`);
+  await app.dispatch({ type: 'edit.undo' });
+  ctx.check(bytes() === claudes, 'turn: Ctrl+Z after the revert re-applied Claude\'s bytes');
+  await waitFor(30, () => !app.editing.edits.state.busy);
+}
+
 export const claudeSteps: FeatureSteps = {
   afterBoot: [
     ['claude', (app, ctx) => claudeStep(app, ctx)],
     ['materials', (app, ctx, source) => materialsStep(app, ctx, source)],
   ],
+  afterEdit: [['claude turn', (app, ctx, source) => turnStep(app, ctx, source)]],
 };

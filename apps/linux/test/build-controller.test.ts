@@ -14,7 +14,7 @@ import { canBuild, canInsert, initialState, type AppState } from '../src/shared/
 import { BUILD_TOOLS, BuildToolbar, buildToolTestId } from '../src/renderer/src/canvas/BuildToolbar.tsx';
 import type { Command } from '../src/shared/commands.ts';
 import { Store } from '../src/main/state/store.ts';
-import { BuildController, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS } from '../src/main/build/controller.ts';
+import { BuildController, describeIds, MAX_LISTED_JS_REFS, NO_BEAT_STATUS, PLAYING_STATUS, TEXT_EDITING_STATUS, tooManyStatus } from '../src/main/build/controller.ts';
 import { buildFeature, installBuild } from '../src/main/build/install.ts';
 import type { App } from '../src/main/app.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
@@ -176,6 +176,35 @@ describe('BuildController.delete', () => {
     expect(store.state.status).toBeNull();
   });
 
+  it('deletes every selected object with one compose delete', async () => {
+    // Arrange
+    const { store, ctl, calls, composed } = setup(true);
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { selection: SELECTED, multi: [item('c5-eye'), item('c5-box')] });
+    // Act
+    const done = await ctl.delete();
+    // Assert
+    expect(done).toBe(true);
+    expect(calls).toEqual(['compose', 'apply']);
+    expect(composed).toEqual([{ intent: 'delete', ids: ['c5-eye', 'c5-box'] }]);
+  });
+
+  it('refuses to delete more objects than one batch holds, composing nothing', async () => {
+    // Arrange
+    const { store, ctl, calls } = setup(true);
+    // Act
+    const done = await ctl.delete(Array.from({ length: 201 }, (_, i) => `o${i}`));
+    // Assert
+    expect(done).toBe(false);
+    expect(calls).toEqual([]);
+    expect(store.state.status).toBe(tooManyStatus('delete'));
+  });
+
+  it('names a few ids and counts the rest', () => {
+    expect(describeIds(['a'])).toBe('#a');
+    expect(describeIds(['a', 'b', 'c', 'd', 'e'])).toBe('#a, #b, #c, and 2 more');
+  });
+
   it('lists the JS references the delete leaves in the status line', async () => {
     // Arrange
     const refs = [
@@ -184,7 +213,7 @@ describe('BuildController.delete', () => {
     ];
     const { store, ctl } = setup(true, refs);
     // Act
-    await ctl.delete('c5-eye');
+    await ctl.delete(['c5-eye']);
     // Assert
     expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: tools.rr beats/tools.js in(#c5-eye), results.rq1 beats/results.js out');
   });
@@ -206,7 +235,7 @@ describe('BuildController.delete', () => {
     const ref = { beat: 'b', file: 'beats/b.js', range: [0, 1] as [number, number], method: 'in', sel: null };
     const { store, ctl } = setup(true, Array.from({ length: MAX_LISTED_JS_REFS + 2 }, () => ref));
     // Act
-    await ctl.delete('c5-eye');
+    await ctl.delete(['c5-eye']);
     // Assert
     expect(store.state.status).toBe('Deleted #c5-eye; JS still refers to it: b beats/b.js in, b beats/b.js in, b beats/b.js in, and 2 more');
   });
@@ -215,7 +244,7 @@ describe('BuildController.delete', () => {
     // Arrange
     const { store, ctl, applied } = setup(true, [], '#stage is a scene root');
     // Act
-    const done = await ctl.delete('stage');
+    const done = await ctl.delete(['stage']);
     // Assert
     expect(done).toBe(false);
     expect(applied).toEqual([]);
@@ -509,7 +538,7 @@ function editing() {
   } as unknown as EditingOptions;
   const ctl = new EditingController(opts);
   const asked: string[] = [];
-  ctl.onDelete((id) => { asked.push(id); });
+  ctl.onDelete((ids) => { asked.push(...ids); });
   return { store, ctl, asked };
 }
 
@@ -561,6 +590,17 @@ describe('the canvas delete message', () => {
     expect(asked).toEqual([]);
   });
 
+  it('asks for the whole set when the primary is deleted', () => {
+    // Arrange
+    const { store, ctl, asked } = editing();
+    const item = (id: string) => ({ id, tag: 'div', left: 0, top: 0, width: 10, height: 10, fontSize: 16, movable: true, editable: false });
+    store.patch('editing', { selection: SELECTED, multi: [item('c5-box'), item('c5-eye')] });
+    // Act
+    ctl.canvasMessage({ kind: 'canvas', type: 'delete', id: 'c5-eye' });
+    // Assert
+    expect(asked).toEqual(['c5-box', 'c5-eye']);
+  });
+
   it('is believed after a select of the same id (talk JS can post both; it is one undo step)', () => {
     // Arrange
     const { ctl, asked } = editing();
@@ -589,7 +629,7 @@ describe('the canvas arrow message', () => {
     };
     e.store.patch('editing', { canEdit: true, selection: ARR });
     const calls: unknown[] = [];
-    const bridge = { enable: async (_s: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...ARR, id } : null; } } as unknown as CanvasBridge;
+    const bridge = { enable: async (_s: string, id: string | null) => { calls.push(['enable', id]); return { object: id ? { ...ARR, id } : null, scope: null }; } } as unknown as CanvasBridge;
     return { ...e, sent, calls, bridge };
   }
 
@@ -667,7 +707,7 @@ describe('the pending selection', () => {
     store.patch('editing', { canEdit: true });
     const calls: unknown[] = [];
     const bridge = {
-      enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return { ...SELECTED, id: id ?? '' }; },
+      enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return { object: { ...SELECTED, id: id ?? '' }, scope: null }; },
       beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
     } as unknown as CanvasBridge;
     // Act
@@ -684,7 +724,7 @@ describe('the pending selection', () => {
 
 describe('the pending selection after a failed insert', () => {
   const bridgeLog = (calls: unknown[]) => ({
-    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return id ? { ...SELECTED, id } : null; },
+    enable: async (_src: string, id: string | null) => { calls.push(['enable', id]); return id ? { object: { ...SELECTED, id }, scope: null } : null; },
     beginText: async (id: string) => { calls.push(['beginText', id]); return true; },
   } as unknown as CanvasBridge);
   const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -873,8 +913,8 @@ describe('canBuild', () => {
 });
 
 /** The buttons in a rendered toolbar, by test id (the toolbar function is called with the store mocked). */
-function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>> {
-  const found = new Map<string, ReactElement<{ disabled?: boolean; onClick?: () => void }>>();
+function toolbarButtons(tree: ReactNode): Map<string, ReactElement<{ disabled?: boolean; 'aria-pressed'?: boolean; onClick?: () => void }>> {
+  const found = new Map<string, ReactElement<{ disabled?: boolean; 'aria-pressed'?: boolean; onClick?: () => void }>>();
   const walk = (n: ReactNode): void => {
     if (Array.isArray(n)) { n.forEach(walk); return; }
     if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(n)) return;
@@ -899,10 +939,36 @@ describe('the BuildToolbar selftest hook', () => {
     expect(BUILD_TOOLS.map((t) => buildToolTestId(t.id))).toEqual(['build.tool.text', 'build.tool.box', 'build.tool.ellipse', 'build.tool.arrow', 'build.tool.image']);
     expect([...buttons.keys()]).toEqual(BUILD_TOOLS.map((t) => buildToolTestId(t.id)));
     expect(toolbar.sent).toEqual<Command[]>([
-      { type: 'build.insert', kind: 'text' }, { type: 'build.insert', kind: 'box' },
-      { type: 'build.insert', kind: 'ellipse' }, { type: 'build.insert', kind: 'arrow' }, { type: 'build.insertImage' },
+      { type: 'layout.tool', kind: 'text' }, { type: 'layout.tool', kind: 'box' },
+      { type: 'layout.tool', kind: 'ellipse' }, { type: 'layout.tool', kind: 'arrow' }, { type: 'layout.tool', kind: 'image' },
     ]);
-    for (const t of BUILD_TOOLS) expect(commandSchema.safeParse(t.command).success).toBe(true);
+    for (const c of toolbar.sent) expect(commandSchema.safeParse(c).success).toBe(true);
+  });
+
+  it('shows the armed tool pressed, and pressing it again disarms', () => {
+    // Arrange
+    const s = buildState(true, false, false);
+    toolbar.state = { ...s, editing: { ...s.editing, tool: 'box' } };
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    buttons.get(buildToolTestId('box'))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => b.props['aria-pressed']).map(([id]) => id)).toEqual(['build.tool.box']);
+    expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('keeps the armed tool enabled while inserting is off, so pressing it still disarms', () => {
+    // Arrange
+    const s = buildState(true, true, false);
+    toolbar.state = { ...s, editing: { ...s.editing, tool: 'box' } };
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    buttons.get(buildToolTestId('box'))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.box']);
+    expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
   });
 
   it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {

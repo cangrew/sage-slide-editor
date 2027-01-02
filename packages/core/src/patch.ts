@@ -12,13 +12,21 @@ export class EditError extends Error {
   constructor(code: string, message: string) { super(message); this.code = code; this.name = 'EditError'; }
 }
 
-/** Shrink a patch to the bytes that actually change (common prefix/suffix dropped). */
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/**
+ * Shrink a patch to the bytes that actually change (common prefix/suffix dropped). The cut
+ * never splits a surrogate pair, so newText and the replaced text stay well formed.
+ */
 export function minimize(text: string, p: Patch): Patch {
   const [s, e] = p.range, old = text.slice(s, e), nt = p.newText;
   let a = 0;
   while (a < old.length && a < nt.length && old[a] === nt[a]) a++;
+  if (a > 0 && isHigh(old.charCodeAt(a - 1))) a--;
   let b = 0;
   while (b < old.length - a && b < nt.length - a && old[old.length - 1 - b] === nt[nt.length - 1 - b]) b++;
+  if (b > 0 && isLow(old.charCodeAt(old.length - b))) b--;
   return { file: p.file, range: [s + a, e - b], newText: nt.slice(a, nt.length - b) };
 }
 

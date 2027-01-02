@@ -72,6 +72,24 @@ export type MaterialPreview =
   | { readonly kind: 'text'; readonly path: string; readonly name: string; readonly text: string; readonly truncated: boolean }
   | { readonly kind: 'none'; readonly path: string; readonly name: string; readonly message: string };
 
+export type TurnStatusView = 'review' | 'accepted' | 'reverted';
+/** A superset of the wire's TurnExcludedReason (chat-view assigns one to the other, so a new wire reason fails to compile here). */
+export type TurnExcludedReasonView = 'mixed' | 'created' | 'deleted' | 'tooLarge' | 'binary' | 'external';
+
+/** Claude's last turn that wrote talk files, under review (ClaudeChat's LastTurn without the inverse). */
+export interface LastTurnView {
+  readonly turn: number;
+  readonly status: TurnStatusView;
+  readonly files: readonly string[];
+  readonly beats: readonly string[];
+  readonly elements: readonly { readonly id: string; readonly beat?: string; readonly made?: string }[];
+  readonly excluded: readonly { readonly file: string; readonly reason: TurnExcludedReasonView }[];
+  /** Files restored so far, in the order they were reverted. */
+  readonly reverted: readonly string[];
+  /** Files whose revert was refused because they changed after the turn. */
+  readonly conflicts: readonly string[];
+}
+
 export interface ClaudeState {
   readonly entries: readonly ChatEntryView[];
   readonly phase: ClaudePhase;
@@ -94,6 +112,7 @@ export interface ClaudeState {
   readonly attachments: readonly string[];
   /** Tool row ids the user expanded. */
   readonly expanded: readonly string[];
+  readonly lastTurn: LastTurnView | null;
   /** talk.json's materials (the Materials tab). */
   readonly materials: readonly MaterialEntryView[];
   readonly preview: MaterialPreview | null;
@@ -110,6 +129,6 @@ export interface ClaudeState {
 
 export const initialClaude: ClaudeState = {
   entries: [], phase: 'idle', sessionCost: 0, permissions: [], followsClaude: true, draft: '',
-  effort: 'high', chosenModel: 'claude-opus-5-5', attachments: [], expanded: [], materials: [], preview: null,
+  effort: 'high', chosenModel: 'claude-opus-5-5', attachments: [], expanded: [], lastTurn: null, materials: [], preview: null,
   focusRequest: 0,
 };

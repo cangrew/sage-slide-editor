@@ -313,6 +313,154 @@ describe('setArrow', () => {
   });
 });
 
+describe('deleteElement', () => {
+  const del = (text: string, id: string) => {
+    const e = deleteElement(file(text), id);
+    const out = applyPatches(text, e.patches);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+    return out;
+  };
+  it('removes an inline element and only its range', () => {
+    expect(del('<div class="scene" id="s"><p>a <b id="x">b</b> c</p></div>', 'x')).toBe('<div class="scene" id="s"><p>a  c</p></div>');
+  });
+  it('removes an element on its own line together with that line', () => {
+    const text = '<div class="scene" id="s">\n  <p id="a">a</p>\n  <p id="x" style="left:1px">x</p>\r\n  <p id="b">b</p>\n</div>\n';
+    expect(del(text, 'x')).toBe('<div class="scene" id="s">\n  <p id="a">a</p>\n  <p id="b">b</p>\n</div>\n');
+  });
+  it('keeps the line when something else shares it', () => {
+    const text = '<div class="scene" id="s">\n  <p id="x">x</p> <p id="b">b</p>\n</div>';
+    expect(del(text, 'x')).toBe('<div class="scene" id="s">\n   <p id="b">b</p>\n</div>');
+  });
+  it('removes a void <img> and a self-closing <rect/> inside an svg', () => {
+    const text = '<div class="scene" id="s">\n  <img id="i" src="a.png">\n  <svg viewBox="0 0 9 9"><rect id="r" x="1"/><path id="p" d="M0 0"/></svg>\n</div>';
+    expect(del(text, 'i')).toBe('<div class="scene" id="s">\n  <svg viewBox="0 0 9 9"><rect id="r" x="1"/><path id="p" d="M0 0"/></svg>\n</div>');
+    expect(del(text, 'r')).toBe('<div class="scene" id="s">\n  <img id="i" src="a.png">\n  <svg viewBox="0 0 9 9"><path id="p" d="M0 0"/></svg>\n</div>');
+  });
+  it('removes an element with its children', () => {
+    const text = '<div class="scene" id="s">\n  <div id="card"\n    class="c">\n    <h2 id="t">T</h2>\n    <p>body <i>x</i></p>\n  </div>\n  <p id="b">b</p>\n</div>';
+    const out = del(text, 'card');
+    expect(out).toBe('<div class="scene" id="s">\n  <p id="b">b</p>\n</div>');
+    expect(sceneElements(out).map((e) => e.id)).toEqual(['s', 'b']);
+  });
+  it('is one patch whose inverse is exact on a real scene', () => {
+    const text = '  <!-- c -->\n  <div class="scene" id="c3">\n    <div class="eyebrow" id="c3-eye" data-a style="position:absolute;left:120px">Eye</div>\n    <div id="rep">r</div>\n  </div>\n';
+    const e = deleteElement(file(text), 'c3-eye');
+    expect(e.patches).toHaveLength(1);
+    expect(applyPatches(applyPatches(text, e.patches), e.inverse)).toBe(text);
+  });
+  it('refuses the scene root, unknown ids and duplicate ids', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => deleteElement(file('<div class="scene center" id="s"><p id="a">a</p></div>'), 's'))).toBe('scene-root');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p></div>'), 'b'))).toBe('no-element');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p><p id="a">b</p></div>'), 'a'))).toBe('duplicate-element');
+  });
+  it('refuses an element that contains a scene root', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const text = '<section id="w">\n  <div class="scene" id="s"><p id="a">a</p></div>\n</section>';
+    expect(code(() => deleteElement(file(text), 'w'))).toBe('scene-root');
+    expect(code(() => deleteElement(file('<div id="w"><div><div class="scene" id="s">in</div></div></div>'), 'w'))).toBe('scene-root');
+    expect(del(text, 'a')).toBe('<section id="w">\n  <div class="scene" id="s"></div>\n</section>');
+  });
+  it('refuses a misnested element whose source range does not match its subtree', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><b id="x"><i>q</b>z</i></div>'), 'x'))).toBe('misnested');
+    expect(code(() => deleteElement(file('<div class="scene" id="s"><i id="y">q<b>r</i>z</b></div>'), 'y'))).toBe('misnested');
+    expect(del('<div class="scene" id="s"><b id="x"><i>q</i></b>z</div>', 'x')).toBe('<div class="scene" id="s">z</div>');
+  });
+});
+
+describe('reorderElement', () => {
+  const three = '<div id="s" class="scene">\n  <p id="a">A</p>\n  <div id="b"\n    class="x">B</div>\n  <img id="c">\n</div>\n';
+  const order = (text: string) => sceneElements(text).filter((e) => e.parent === 0).map((e) => e.id).join('');
+  const move = (text: string, id: string, to: StackTo) => {
+    const e = reorderElement(file(text), id, to);
+    expect(e.patches.length).toBeLessThanOrEqual(2);
+    const out = applyPatches(text, e.patches);
+    expect(applyPatches(out, e.inverse)).toBe(text);
+    return out;
+  };
+  it('moves own-line siblings in the four directions and to an index, keeping indentation', () => {
+    expect(move(three, 'a', 'front')).toBe('<div id="s" class="scene">\n  <div id="b"\n    class="x">B</div>\n  <img id="c">\n  <p id="a">A</p>\n</div>\n');
+    expect(order(move(three, 'c', 'back'))).toBe('cab');
+    expect(move(three, 'c', 'back')).toBe('<div id="s" class="scene">\n  <img id="c">\n  <p id="a">A</p>\n  <div id="b"\n    class="x">B</div>\n</div>\n');
+    expect(order(move(three, 'a', 'forward'))).toBe('bac');
+    expect(order(move(three, 'c', 'backward'))).toBe('acb');
+    expect(order(move(three, 'a', { index: 1 }))).toBe('bac');
+    expect(order(move(three, 'c', { index: 0 }))).toBe('cab');
+    expect(order(move(three, 'b', { index: 2 }))).toBe('acb');
+  });
+  it('keeps each line\'s own indentation when siblings are indented differently', () => {
+    const text = '<div id="s">\n  <p id="a">A</p>\n    <p id="b">B</p>\n</div>';
+    expect(move(text, 'a', 'forward')).toBe('<div id="s">\n    <p id="b">B</p>\n  <p id="a">A</p>\n</div>');
+  });
+  it('moves siblings that share one line, keeping the separators', () => {
+    const text = '<div id="s"><b id="a">A</b> <i id="b">B</i>  <u id="c">C</u></div>';
+    expect(move(text, 'a', 'front')).toBe('<div id="s"><i id="b">B</i>  <u id="c">C</u> <b id="a">A</b></div>');
+    expect(move(text, 'c', 'back')).toBe('<div id="s"><u id="c">C</u>  <b id="a">A</b> <i id="b">B</i></div>');
+    expect(move(text, 'b', 'forward')).toBe('<div id="s"><b id="a">A</b> <u id="c">C</u>  <i id="b">B</i></div>');
+    expect(order(move(text, 'b', 'backward'))).toBe('bac');
+    expect(order(move(text, 'a', { index: 1 }))).toBe('bac');
+  });
+  it('returns an empty edit at the edge', () => {
+    for (const [id, to] of [['c', 'front'], ['c', 'forward'], ['a', 'back'], ['a', 'backward'], ['b', { index: 1 }]] as const) {
+      expect(reorderElement(file(three), id, to)).toEqual({ patches: [], inverse: [] });
+    }
+    expect(reorderElement(file(three), 's', 'front')).toEqual({ patches: [], inverse: [] });
+  });
+  it('refuses an out-of-range index, an unknown direction and an unknown id', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => reorderElement(file(three), 'a', { index: 3 }))).toBe('bad-index');
+    expect(code(() => reorderElement(file(three), 'a', { index: -1 }))).toBe('bad-index');
+    expect(code(() => reorderElement(file(three), 'a', { index: 0.5 }))).toBe('bad-index');
+    expect(code(() => reorderElement(file(three), 'a', 'up' as never))).toBe('bad-order');
+    expect(code(() => reorderElement(file(three), 'z', 'front'))).toBe('no-element');
+    for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(code(() => reorderElement(file(three), 'a', key as never))).toBe('bad-order');
+    }
+    expect(code(() => reorderElement(file(three), 'a', null as never))).toBe('bad-order');
+    expect(code(() => reorderElement(file(three), 'a', 3 as never))).toBe('bad-order');
+  });
+  it('refuses siblings whose source order is not their DOM order (foster parenting)', () => {
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const text = '<div id="s"><table id="t"><p id="a">A</p><tr><td>x</td></tr></table></div>';
+    expect(code(() => reorderElement(file(text), 't', 'back'))).toBe('not-reorderable');
+    expect(code(() => reorderElement(file(text), 'a', 'forward'))).toBe('not-reorderable');
+  });
+  it('keeps text, comments and stray end tags between siblings in place', () => {
+    const text = '<div><i id="a"></i>one<i id="b"></i>two<i id="c"></i></div>';
+    expect(move(text, 'a', 'front')).toBe('<div>one<i id="b"></i>two<i id="c"></i><i id="a"></i></div>');
+    expect(move(text, 'c', 'back')).toBe('<div><i id="c"></i><i id="a"></i>one<i id="b"></i>two</div>');
+    const own = '<div id="s">\n  <p id="a">A</p>\n  <!-- one -->\n  <p id="b">B</p>\n  <p id="c">C</p>\n</div>';
+    expect(move(own, 'a', 'front')).toBe('<div id="s">\n  <!-- one -->\n  <p id="b">B</p>\n  <p id="c">C</p>\n  <p id="a">A</p>\n</div>');
+    expect(move(own, 'b', 'back')).toBe('<div id="s">\n  <p id="b">B</p>\n  <p id="a">A</p>\n  <!-- one -->\n  <p id="c">C</p>\n</div>');
+    const stray = '<div id="s"><p id="a">A<div id="b">B</div></p><i id="c"></i></div>';
+    const out = move(stray, 'c', 'back');
+    expect(out).toBe('<div id="s"><i id="c"></i><p id="a">A<div id="b">B</div></p></div>');
+    expect(sceneElements(out).length).toBe(sceneElements(stray).length);
+  });
+  it('round trips every move exactly (property)', () => {
+    const sep = fc.constantFrom('\n  ', ' ', '', '\n\t', '\n  <!-- c# -->\n  ', 't#', ' t# ', '\n  t#\n  ');
+    // the non-element content in order, whitespace aside: a move must not change it
+    const between = (text: string) => {
+      const kids = sceneElements(text).filter((e) => e.parent === 0);
+      const s = sceneElements(text)[0]!.loc.startTag!.endOffset;
+      const cuts = [s, ...kids.flatMap((k) => [k.loc.startOffset, k.loc.endOffset]), text.lastIndexOf('</div>')];
+      return cuts.flatMap((c, i) => (i % 2 ? [] : [text.slice(c, cuts[i + 1]).replace(/\s+/g, '')])).join('');
+    };
+    const kid = fc.constantFrom('<p>x</p>', '<img>', '<svg><rect/></svg>', '<div\n  class="k">y\n</div>');
+    const to = fc.oneof(fc.constantFrom<StackTo>('front', 'back', 'forward', 'backward'), fc.nat(3).map((index) => ({ index })));
+    fc.assert(fc.property(fc.array(fc.tuple(sep, kid), { minLength: 1, maxLength: 4 }), sep, fc.nat(3), to, (kids, tail, pick, t) => {
+      const text = `<div id="s">${kids.map(([w, k], i) => w.replace('#', String(i)) + k.replace(/^<(\w+)/, `<$1 id="k${i}"`)).join('')}${tail.replace('#', 'z')}</div>\n`;
+      const id = `k${pick % kids.length}`;
+      if (typeof t === 'object' && t.index >= kids.length) return;
+      const out = move(text, id, t);
+      const ids = sceneElements(out).filter((e) => e.parent === 0).map((e) => e.id);
+      expect([...ids].sort()).toEqual(kids.map((_, i) => `k${i}`).sort());
+      expect(between(out)).toBe(between(text));
+    }), { numRuns: 300 });
+  });
+});
+
 describe('insertElement', () => {
   const box = { x: 100, y: 200, w: 300, h: 80 };
   const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
@@ -524,154 +672,6 @@ describe('pasteElement', () => {
       const before = sceneElements(c.html).map((x) => x.id).filter((x, i) => i === 0 || x);
       expect(before).toEqual(c.map.map(([o]) => o));
     }
-  });
-});
-
-describe('deleteElement', () => {
-  const del = (text: string, id: string) => {
-    const e = deleteElement(file(text), id);
-    const out = applyPatches(text, e.patches);
-    expect(applyPatches(out, e.inverse)).toBe(text);
-    return out;
-  };
-  it('removes an inline element and only its range', () => {
-    expect(del('<div class="scene" id="s"><p>a <b id="x">b</b> c</p></div>', 'x')).toBe('<div class="scene" id="s"><p>a  c</p></div>');
-  });
-  it('removes an element on its own line together with that line', () => {
-    const text = '<div class="scene" id="s">\n  <p id="a">a</p>\n  <p id="x" style="left:1px">x</p>\r\n  <p id="b">b</p>\n</div>\n';
-    expect(del(text, 'x')).toBe('<div class="scene" id="s">\n  <p id="a">a</p>\n  <p id="b">b</p>\n</div>\n');
-  });
-  it('keeps the line when something else shares it', () => {
-    const text = '<div class="scene" id="s">\n  <p id="x">x</p> <p id="b">b</p>\n</div>';
-    expect(del(text, 'x')).toBe('<div class="scene" id="s">\n   <p id="b">b</p>\n</div>');
-  });
-  it('removes a void <img> and a self-closing <rect/> inside an svg', () => {
-    const text = '<div class="scene" id="s">\n  <img id="i" src="a.png">\n  <svg viewBox="0 0 9 9"><rect id="r" x="1"/><path id="p" d="M0 0"/></svg>\n</div>';
-    expect(del(text, 'i')).toBe('<div class="scene" id="s">\n  <svg viewBox="0 0 9 9"><rect id="r" x="1"/><path id="p" d="M0 0"/></svg>\n</div>');
-    expect(del(text, 'r')).toBe('<div class="scene" id="s">\n  <img id="i" src="a.png">\n  <svg viewBox="0 0 9 9"><path id="p" d="M0 0"/></svg>\n</div>');
-  });
-  it('removes an element with its children', () => {
-    const text = '<div class="scene" id="s">\n  <div id="card"\n    class="c">\n    <h2 id="t">T</h2>\n    <p>body <i>x</i></p>\n  </div>\n  <p id="b">b</p>\n</div>';
-    const out = del(text, 'card');
-    expect(out).toBe('<div class="scene" id="s">\n  <p id="b">b</p>\n</div>');
-    expect(sceneElements(out).map((e) => e.id)).toEqual(['s', 'b']);
-  });
-  it('is one patch whose inverse is exact on a real scene', () => {
-    const text = '  <!-- c -->\n  <div class="scene" id="c3">\n    <div class="eyebrow" id="c3-eye" data-a style="position:absolute;left:120px">Eye</div>\n    <div id="rep">r</div>\n  </div>\n';
-    const e = deleteElement(file(text), 'c3-eye');
-    expect(e.patches).toHaveLength(1);
-    expect(applyPatches(applyPatches(text, e.patches), e.inverse)).toBe(text);
-  });
-  it('refuses the scene root, unknown ids and duplicate ids', () => {
-    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    expect(code(() => deleteElement(file('<div class="scene center" id="s"><p id="a">a</p></div>'), 's'))).toBe('scene-root');
-    expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p></div>'), 'b'))).toBe('no-element');
-    expect(code(() => deleteElement(file('<div class="scene" id="s"><p id="a">a</p><p id="a">b</p></div>'), 'a'))).toBe('duplicate-element');
-  });
-  it('refuses an element that contains a scene root', () => {
-    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    const text = '<section id="w">\n  <div class="scene" id="s"><p id="a">a</p></div>\n</section>';
-    expect(code(() => deleteElement(file(text), 'w'))).toBe('scene-root');
-    expect(code(() => deleteElement(file('<div id="w"><div><div class="scene" id="s">in</div></div></div>'), 'w'))).toBe('scene-root');
-    expect(del(text, 'a')).toBe('<section id="w">\n  <div class="scene" id="s"></div>\n</section>');
-  });
-  it('refuses a misnested element whose source range does not match its subtree', () => {
-    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    expect(code(() => deleteElement(file('<div class="scene" id="s"><b id="x"><i>q</b>z</i></div>'), 'x'))).toBe('misnested');
-    expect(code(() => deleteElement(file('<div class="scene" id="s"><i id="y">q<b>r</i>z</b></div>'), 'y'))).toBe('misnested');
-    expect(del('<div class="scene" id="s"><b id="x"><i>q</i></b>z</div>', 'x')).toBe('<div class="scene" id="s">z</div>');
-  });
-});
-
-describe('reorderElement', () => {
-  const three = '<div id="s" class="scene">\n  <p id="a">A</p>\n  <div id="b"\n    class="x">B</div>\n  <img id="c">\n</div>\n';
-  const order = (text: string) => sceneElements(text).filter((e) => e.parent === 0).map((e) => e.id).join('');
-  const move = (text: string, id: string, to: StackTo) => {
-    const e = reorderElement(file(text), id, to);
-    expect(e.patches.length).toBeLessThanOrEqual(2);
-    const out = applyPatches(text, e.patches);
-    expect(applyPatches(out, e.inverse)).toBe(text);
-    return out;
-  };
-  it('moves own-line siblings in the four directions and to an index, keeping indentation', () => {
-    expect(move(three, 'a', 'front')).toBe('<div id="s" class="scene">\n  <div id="b"\n    class="x">B</div>\n  <img id="c">\n  <p id="a">A</p>\n</div>\n');
-    expect(order(move(three, 'c', 'back'))).toBe('cab');
-    expect(move(three, 'c', 'back')).toBe('<div id="s" class="scene">\n  <img id="c">\n  <p id="a">A</p>\n  <div id="b"\n    class="x">B</div>\n</div>\n');
-    expect(order(move(three, 'a', 'forward'))).toBe('bac');
-    expect(order(move(three, 'c', 'backward'))).toBe('acb');
-    expect(order(move(three, 'a', { index: 1 }))).toBe('bac');
-    expect(order(move(three, 'c', { index: 0 }))).toBe('cab');
-    expect(order(move(three, 'b', { index: 2 }))).toBe('acb');
-  });
-  it('keeps each line\'s own indentation when siblings are indented differently', () => {
-    const text = '<div id="s">\n  <p id="a">A</p>\n    <p id="b">B</p>\n</div>';
-    expect(move(text, 'a', 'forward')).toBe('<div id="s">\n    <p id="b">B</p>\n  <p id="a">A</p>\n</div>');
-  });
-  it('moves siblings that share one line, keeping the separators', () => {
-    const text = '<div id="s"><b id="a">A</b> <i id="b">B</i>  <u id="c">C</u></div>';
-    expect(move(text, 'a', 'front')).toBe('<div id="s"><i id="b">B</i>  <u id="c">C</u> <b id="a">A</b></div>');
-    expect(move(text, 'c', 'back')).toBe('<div id="s"><u id="c">C</u>  <b id="a">A</b> <i id="b">B</i></div>');
-    expect(move(text, 'b', 'forward')).toBe('<div id="s"><b id="a">A</b> <u id="c">C</u>  <i id="b">B</i></div>');
-    expect(order(move(text, 'b', 'backward'))).toBe('bac');
-    expect(order(move(text, 'a', { index: 1 }))).toBe('bac');
-  });
-  it('returns an empty edit at the edge', () => {
-    for (const [id, to] of [['c', 'front'], ['c', 'forward'], ['a', 'back'], ['a', 'backward'], ['b', { index: 1 }]] as const) {
-      expect(reorderElement(file(three), id, to)).toEqual({ patches: [], inverse: [] });
-    }
-    expect(reorderElement(file(three), 's', 'front')).toEqual({ patches: [], inverse: [] });
-  });
-  it('refuses an out-of-range index, an unknown direction and an unknown id', () => {
-    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    expect(code(() => reorderElement(file(three), 'a', { index: 3 }))).toBe('bad-index');
-    expect(code(() => reorderElement(file(three), 'a', { index: -1 }))).toBe('bad-index');
-    expect(code(() => reorderElement(file(three), 'a', { index: 0.5 }))).toBe('bad-index');
-    expect(code(() => reorderElement(file(three), 'a', 'up' as never))).toBe('bad-order');
-    expect(code(() => reorderElement(file(three), 'z', 'front'))).toBe('no-element');
-    for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
-      expect(code(() => reorderElement(file(three), 'a', key as never))).toBe('bad-order');
-    }
-    expect(code(() => reorderElement(file(three), 'a', null as never))).toBe('bad-order');
-    expect(code(() => reorderElement(file(three), 'a', 3 as never))).toBe('bad-order');
-  });
-  it('refuses siblings whose source order is not their DOM order (foster parenting)', () => {
-    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
-    const text = '<div id="s"><table id="t"><p id="a">A</p><tr><td>x</td></tr></table></div>';
-    expect(code(() => reorderElement(file(text), 't', 'back'))).toBe('not-reorderable');
-    expect(code(() => reorderElement(file(text), 'a', 'forward'))).toBe('not-reorderable');
-  });
-  it('keeps text, comments and stray end tags between siblings in place', () => {
-    const text = '<div><i id="a"></i>one<i id="b"></i>two<i id="c"></i></div>';
-    expect(move(text, 'a', 'front')).toBe('<div>one<i id="b"></i>two<i id="c"></i><i id="a"></i></div>');
-    expect(move(text, 'c', 'back')).toBe('<div><i id="c"></i><i id="a"></i>one<i id="b"></i>two</div>');
-    const own = '<div id="s">\n  <p id="a">A</p>\n  <!-- one -->\n  <p id="b">B</p>\n  <p id="c">C</p>\n</div>';
-    expect(move(own, 'a', 'front')).toBe('<div id="s">\n  <!-- one -->\n  <p id="b">B</p>\n  <p id="c">C</p>\n  <p id="a">A</p>\n</div>');
-    expect(move(own, 'b', 'back')).toBe('<div id="s">\n  <p id="b">B</p>\n  <p id="a">A</p>\n  <!-- one -->\n  <p id="c">C</p>\n</div>');
-    const stray = '<div id="s"><p id="a">A<div id="b">B</div></p><i id="c"></i></div>';
-    const out = move(stray, 'c', 'back');
-    expect(out).toBe('<div id="s"><i id="c"></i><p id="a">A<div id="b">B</div></p></div>');
-    expect(sceneElements(out).length).toBe(sceneElements(stray).length);
-  });
-  it('round trips every move exactly (property)', () => {
-    const sep = fc.constantFrom('\n  ', ' ', '', '\n\t', '\n  <!-- c# -->\n  ', 't#', ' t# ', '\n  t#\n  ');
-    // the non-element content in order, whitespace aside: a move must not change it
-    const between = (text: string) => {
-      const kids = sceneElements(text).filter((e) => e.parent === 0);
-      const s = sceneElements(text)[0]!.loc.startTag!.endOffset;
-      const cuts = [s, ...kids.flatMap((k) => [k.loc.startOffset, k.loc.endOffset]), text.lastIndexOf('</div>')];
-      return cuts.flatMap((c, i) => (i % 2 ? [] : [text.slice(c, cuts[i + 1]).replace(/\s+/g, '')])).join('');
-    };
-    const kid = fc.constantFrom('<p>x</p>', '<img>', '<svg><rect/></svg>', '<div\n  class="k">y\n</div>');
-    const to = fc.oneof(fc.constantFrom<StackTo>('front', 'back', 'forward', 'backward'), fc.nat(3).map((index) => ({ index })));
-    fc.assert(fc.property(fc.array(fc.tuple(sep, kid), { minLength: 1, maxLength: 4 }), sep, fc.nat(3), to, (kids, tail, pick, t) => {
-      const text = `<div id="s">${kids.map(([w, k], i) => w.replace('#', String(i)) + k.replace(/^<(\w+)/, `<$1 id="k${i}"`)).join('')}${tail.replace('#', 'z')}</div>\n`;
-      const id = `k${pick % kids.length}`;
-      if (typeof t === 'object' && t.index >= kids.length) return;
-      const out = move(text, id, t);
-      const ids = sceneElements(out).filter((e) => e.parent === 0).map((e) => e.id);
-      expect([...ids].sort()).toEqual(kids.map((_, i) => `k${i}`).sort());
-      expect(between(out)).toBe(between(text));
-    }), { numRuns: 300 });
   });
 });
 

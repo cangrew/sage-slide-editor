@@ -22,11 +22,11 @@ import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './pr
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
 import { addAsset } from './build/assets.ts';
+import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams, type ElementParams } from './protocol.ts';
 import { composeAt } from './build/compose.ts';
 import { PRESET_CONCURRENT, presetParamCheckers, type PresetMethodName } from './protocol.ts';
 import { PresetLibrary } from './presets/library.ts';
 import { PresetReader } from './presets/rpc.ts';
-import { buildParamCheckers, type BuildMethodName, type ComposeIntent, type ComposeParams, type ElementParams } from './protocol.ts';
 import { loadTalk } from '@sage/core';
 import { elementInfo } from './build/elements.ts';
 
@@ -45,6 +45,7 @@ const session = new Session(
   {
     changed: (p) => peer.notify('talk.changed', p),
     built: (p) => peer.notify('talk.built', p),
+    turn: (p) => peer.notify('claude.turn', p),
   },
   undefined,
   log,
@@ -171,8 +172,12 @@ function claudeBridge(): ClaudeBridge {
     layout: () => session.layout(),
     build: () => session.build(),
     edit: (p) => session.edit(p, 'claude'),
+    addAsset: (p) => addAsset(session, p, 'claude'),
     themer,
-    expectWrite: (rel, content, author) => session.expectWrite(rel, content, author),
+    expectWrite: (rel, content, author, phase) => session.expectWrite(rel, content, author, phase),
+    turnBegin: (turn) => session.turnBegin(turn),
+    claudeWillWrite: (rel) => session.claudeWillWrite(rel),
+    turnEnd: () => session.turnEnd(),
     notify: (m, p) => peer.notify(m, p),
     request: (m, p, timeoutMs) => peer.request(m, p, timeoutMs),
     log,

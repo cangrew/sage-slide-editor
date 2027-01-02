@@ -1,11 +1,11 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
-import type { ChatState } from '@sage/app-core/claude-chat';
+import type { ChatState, LastTurn } from '@sage/app-core/claude-chat';
 import { SELECTED_TEXT_MAX, type SelectedObject, type SendContext, type StateResult } from '@sage/app-core/claude-protocol';
 import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
-import type { AppState, Hold } from '../../shared/state.ts';
-import type { ClaudeState } from '../../shared/state/claude.ts';
+import { selectedIds, type AppState, type Hold } from '../../shared/state.ts';
+import type { ClaudeState, LastTurnView } from '../../shared/state/claude.ts';
 import type { AskAbout } from '../../shared/commands/claude.ts';
 
 /** The chat part of the slice (materials, the preview and focusRequest are kept by the controller). */
@@ -31,7 +31,14 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
     // A removed chip shows nothing, though app-core keeps the context to notice when it changes.
     ...(c.context && !c.contextDismissed ? { context: c.context } : {}),
     contextPinned: c.contextPinned,
+    lastTurn: c.lastTurn ? lastTurnView(c.lastTurn) : null,
   };
+}
+
+/** The turn under review as plain data; the inverse stays in the main process. */
+export function lastTurnView(t: LastTurn): LastTurnView {
+  const { turn, files, beats, elements, excluded } = t.turn;
+  return { turn, status: t.status, files, beats, elements, excluded: excluded ?? [], reverted: t.reverted, conflicts: t.conflicts };
 }
 
 /** The context the selection implies (the chip): the selected id and the inspector's hold, else
@@ -50,18 +57,18 @@ export function contextFor(s: AppState): SendContext | undefined {
   };
 }
 
-/** What talk_state reports: where the canvas is, what is selected and the hold the inspector shows. */
+/** What talk_state reports: where the canvas is, what is selected (every member of a set, in its order) and the hold the inspector shows. */
 export function canvasStateResult(s: AppState, followsClaude: boolean, spine?: SpineSnapshot): StateResult {
   const t = s.playback.t;
   const h = new HoldTimeline(s.document.holds, s.document.duration).current(t);
-  const sel = s.editing.selection;
+  const sel = s.editing.multi.length ? s.editing.multi : s.editing.selection ? [s.editing.selection] : [];
   return {
     t,
     playing: s.playback.playing,
     ...(h ? { hold: h.index, label: h.label } : {}),
     ...(h?.beat !== undefined ? { beat: h.beat } : {}),
-    selection: sel ? [sel.id] : [],
-    ...(sel ? { selected: [selectedObject(sel, sceneOf(spine, sel.root ?? '', h?.beat), spine)] } : {}),
+    selection: selectedIds(s.editing),
+    ...(sel.length ? { selected: sel.map((o) => selectedObject(o, sceneOf(spine, o.root ?? '', h?.beat), spine)) } : {}),
     ...(s.playback.selectedHold !== null ? { selectedHold: s.playback.selectedHold } : {}),
     pinned: !followsClaude,
   };

@@ -9,11 +9,14 @@ import { publishMenu, publishMenuKey } from './publish/menu.ts';
 import { presentMenu, presentMenuKey } from './present/menu.ts';
 import { routeEditCommand, type EditCommand } from './build/clipboard.ts';
 import { insertMenu, insertMenuKey } from './build/menu.ts';
+import { animationsMenu, animationsMenuKey } from './animations/menu.ts';
+import { layoutMenu, layoutMenuKey } from './layout/menu.ts';
+import { diagramMenu, diagramMenuKey } from './diagram/menu.ts';
 
 export type { MenuHost } from './menu-types.ts';
 
-const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu];
-const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey];
+const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu, animationsMenu, layoutMenu, diagramMenu];
+const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey, animationsMenuKey, layoutMenuKey, diagramMenuKey];
 
 /** Cut, Copy or Paste: text with the focus keeps the native clipboard, else the object handler. */
 const routed = (host: MenuHost, cmd: EditCommand) => () => {
