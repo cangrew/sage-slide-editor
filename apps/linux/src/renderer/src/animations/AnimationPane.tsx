@@ -8,7 +8,7 @@ import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
 import { PresetGallery } from './PresetGallery.tsx';
 import { galleryRequests } from './gallery-model.ts';
-import { animTarget, paneRows, rowView, type PaneMode } from './animations-view.ts';
+import { animTarget, isCatalogReady, paneRows, rowView, type PaneMode } from './animations-view.ts';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
 const takeGalleryRequest = galleryRequests();
@@ -16,12 +16,13 @@ const takeGalleryRequest = galleryRequests();
 export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => ReactNode }) {
   const s = useAppState();
   const [mode, setMode] = useState<PaneMode>('beat');
-  // The pane remounts on each animations.show (and tab switch); Format > Add Animation... opens the gallery once.
-  const [picking, setPicking] = useState(() => takeGalleryRequest(s.animations));
   const ref = currentBeat(s.document.holds, s.playback.selectedHold, s.thumbs.spine)?.ref ?? null;
   const elementId = animTarget(s.editing.selection);
+  // The pane remounts on each animations.show (and tab switch); Format > Add Animation... opens the gallery once.
+  const [picking, setPicking] = useState(() => takeGalleryRequest(s.animations, !!ref && !!elementId));
   const hasUnnamed = !!s.editing.selection && !elementId;
-  const rows = paneRows({ mode, chapters: s.thumbs.spine, ref, elementId, catalog: s.animations.catalog });
+  const rows = paneRows({ mode, chapters: s.thumbs.spine, ref, elementId, catalog: s.animations.catalog,
+    catalogReady: isCatalogReady(s.animations, s.editing.canEdit) });
   const add = ref && elementId ? () => setPicking((p) => !p) : undefined;
   return (
     <div className="animation-pane">

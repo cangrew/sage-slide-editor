@@ -11,6 +11,7 @@ import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
 import type { BuiltParams, ChangedParams } from '@sage/app-core/sidecar-protocol';
 import { emptyEditing, type AppState, type EditingState } from '../../shared/state.ts';
+import type { AnimationPreviewView } from '../../shared/state/animations.ts';
 import type { Store } from '../state/store.ts';
 import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
@@ -35,6 +36,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
   private spine: SpineSnapshot | undefined;
   private spineBeforeExternal: SpineSnapshot | undefined;
+  /** talk.json changed outside the app and has not been read again: the spine is out of date. */
+  private talkChangeUnread = false;
   private root: string | undefined;
   private canvasEditsInFlight = 0;
   private textFieldFocused = false;
@@ -44,6 +47,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   /** The element the next reload selects instead of the current selection (an edit's target). */
   private selectionOnReload: string | undefined;
+  /** The preview the canvas's next 'playing' message is for. */
+  private previewRequested: AnimationPreviewView | null = null;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -64,6 +69,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   get currentSpine(): SpineSnapshot | undefined { return this.spine; }
+  get spineStale(): boolean { return this.talkChangeUnread; }
 
   /** Hears every new spine (talk.json read again after an open, an edit or a rebuild). */
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
@@ -83,6 +89,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
+    this.talkChangeUnread = false;
     this.setSpine(this.root ? loadSpine(this.root) : undefined);
   }
 
@@ -99,6 +106,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge. */
   changedExternally(c: ChangedParams): void {
     this.edits.externalChange();
+    if (c.paths.includes('talk.json')) this.talkChangeUnread = true;
     if (!this.spine) return;
     this.addChanged(this.spine.beatsTouching(c.paths));
     if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
@@ -118,6 +126,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     return this.canvasEditsInFlight > 0;
   }
 
+  /** Names the preview about to start, for the canvas's 'playing' message. */
+  expectPreview(p: AnimationPreviewView): void { this.previewRequested = p; }
+
   /** (Re-)enables the overlay after a load and restores the selection without reporting it. */
   booted(bridge: CanvasBridge): void {
     this.opts.store.patch('animations', { previewing: null }); // a reload ends any preview without a 'stopped'
@@ -125,11 +136,12 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   private async restore(bridge: CanvasBridge): Promise<void> {
+    const pending = this.selectionOnReload;
+    this.selectionOnReload = undefined; // this reload consumes it, even when it does not enable the overlay
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const id = this.selectionOnReload ?? this.state.selection?.id ?? null;
-    this.selectionOnReload = undefined;
+    const id = pending ?? this.state.selection?.id ?? null;
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
     if (id !== null && !this.suspended) this.patch({ selection: obj });
@@ -160,8 +172,8 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
         return;
-      case 'preview':
-        if (msg.state === 'stopped') this.opts.store.patch('animations', { previewing: null });
+      case 'preview': // one channel carries both, in order, so a replaced preview's 'stopped' comes first
+        this.opts.store.patch('animations', { previewing: msg.state === 'playing' ? this.previewRequested : null });
         return;
       case 'rebind':
         this.opts.canvas.reload();
@@ -246,6 +258,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private reloadSpine(): void {
     if (!this.root) return;
     const fresh = loadSpine(this.root);
+    if (fresh) this.talkChangeUnread = false;
     if (fresh && this.spineBeforeExternal) {
       this.addChanged(SpineSnapshot.changedBeats(this.spineBeforeExternal, fresh));
       this.spineBeforeExternal = undefined;
