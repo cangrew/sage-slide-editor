@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 71,
+  "result": {
+    "path": "assets/sage-logo-5c1e2f0a.png",
+    "width": 1,
+    "height": 1,
+    "existed": false
+  }
+}
