@@ -5,6 +5,9 @@ import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 
 export function animationsMenu(host: MenuHost, s: AppState): MenuExtras {
   return {
+    format: [
+      { label: 'Add Animation...', accelerator: 'CmdOrCtrl+Shift+A', enabled: !!s.document.talk, toolTip: 'Pick a preset for the selected element', click: run(host, { type: 'animations.show', gallery: true }) },
+    ],
     view: [
       { label: 'Show Animations', accelerator: 'CmdOrCtrl+Alt+A', enabled: !!s.document.talk, toolTip: 'Build steps and the preset gallery', click: run(host, { type: 'animations.show' }) },
     ],

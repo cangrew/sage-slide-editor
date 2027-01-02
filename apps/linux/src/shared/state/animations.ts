@@ -14,6 +14,8 @@ export interface PresetCardView {
   category: string;
   scope: PresetScope;
   description: string | null;
+  /** 'claude' when Claude wrote the preset (the gallery badges it). */
+  made?: 'app' | 'claude';
 }
 
 /** The step the canvas is previewing now. */
@@ -45,8 +47,10 @@ export interface AnimationsState {
   /** Bumped by animations.show; the talk window switches to the Animation tab when it changes. */
   shown: number;
   editor: PresetEditorView | null;
+  /** The last animations.show asked for the preset gallery (Format > Add Animation...). */
+  gallery: boolean;
 }
 
 export const initialAnimations: AnimationsState = {
-  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, editor: null,
+  catalog: [], selectedId: null, loading: false, status: null, previewing: null, shown: 0, editor: null, gallery: false,
 };
