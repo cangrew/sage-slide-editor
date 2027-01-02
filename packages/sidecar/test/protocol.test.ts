@@ -89,6 +89,7 @@ describe('editing fixtures', () => {
     expect(check(cue({ opts: { ease: { in: 1 } } }))).toEqual([SET]);
     expect(check(cue({ opts: { 'not-ident': 1 } }))).toEqual([SET]);
     expect(check(cue({ opts: { y: [1] } }))).toEqual([SET]);
+    for (const k of ['__proto__', 'constructor', 'prototype']) expect(check(cue({ opts: JSON.parse(`{"${k}":1}`) }))).toEqual([SET]);
     expect(check(cue({ t: null }))).toEqual([SET]);
     expect(check(cue({ nope: 1 }))).toEqual([SET]);
     expect(check(cue({}, { ...key, sel: null }))).toEqual([]);

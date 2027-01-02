@@ -46,6 +46,12 @@ export const styleArgsSchema = z.object({
   fontStyle: settable(str), fontFamily: settable(str), textDecoration: settable(str), position: settable(str),
 }) satisfies z.ZodType<StyleArgs>;
 
+/** Keys the sidecar refuses. zod's record silently drops __proto__, so check the raw input first. */
+const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
+const cueOpts = z.unknown()
+  .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
+  .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean(), z.null()])));
+
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
@@ -74,7 +80,7 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     key: z.object({ method: str, sel: str.nullable(), nth: z.number().int().nonnegative(), text: str }),
     set: z.object({
       t: opt(z.number()), dur: opt(z.number()), method: opt(str),
-      opts: opt(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean(), z.null()]))),
+      opts: opt(cueOpts),
     }),
   })),
 ]) satisfies z.ZodType<LeafEditOp>;

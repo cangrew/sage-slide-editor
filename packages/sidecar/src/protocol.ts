@@ -400,13 +400,16 @@ const STYLE_PROPS = {
 };
 
 const IDENT = /^[A-Za-z_$][\w$]*$/;
+/** Keys core's cue writer refuses; rejected here too so app-core and the sidecar agree at the wire. */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isOptKey = (k: string) => IDENT.test(k) && !FORBIDDEN_KEYS.has(k);
 const optNum = (v: unknown) => v === undefined || isNum(v);
 const cueOptValue = (v: unknown) => v === null || isNum(v) || isStr(v) || isBool(v);
 const isCueKey = (v: unknown) => isObj(v) && keys(v, 'key', ['method', 'sel', 'nth', 'text']).length === 0
   && isStr(v.method) && (v.sel === null || isStr(v.sel)) && isInt(v.nth) && v.nth >= 0 && isStr(v.text);
 const isCueSet = (v: unknown) => isObj(v) && keys(v, 'set', [], ['t', 'dur', 'method', 'opts']).length === 0
   && optNum(v.t) && optNum(v.dur) && optStr(v.method)
-  && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => IDENT.test(k) && cueOptValue(x))));
+  && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => isOptKey(k) && cueOptValue(x))));
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },

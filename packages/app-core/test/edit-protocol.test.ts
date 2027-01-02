@@ -16,6 +16,10 @@ describe('setCue', () => {
     for (const set of [{ opts: { ease: { a: 1 } } }, { opts: { 'a-b': 1 } }, { t: null }]) expect(() => cue(set)).toThrow();
   });
 
+  it('refuses a prototype key in opts instead of dropping it', () => {
+    for (const k of ['__proto__', 'constructor', 'prototype']) expect(() => cue({ opts: JSON.parse(`{"${k}":1}`) })).toThrow();
+  });
+
   it('titles a retime apart from other option changes', () => {
     expect(editOpTitle(cue({ t: 1 }))).toBe('Retime Animation');
     expect(editOpTitle(cue({ t: 1, dur: 0.5 }))).toBe('Retime Animation');
