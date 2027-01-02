@@ -318,6 +318,8 @@ export interface EditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  /** Allowlisted SVG attributes of an SVG part; core checks each name and value. null removes. */
+  setSvgAttrs: { id: string; attrs: Record<string, number | string | null>; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -329,7 +331,7 @@ export interface EditOps {
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
 }
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -348,7 +350,7 @@ export interface EditResult {
   /** stretchBeat only: calls rewritten, and those left alone. */
   stretch?: { stretched: number; skipped: StretchSkip[] };
   /**
-   * setText/setStyle/setAttr on an element address (`g1>div.t`, an element without an id):
+   * setText/setStyle/setAttr/setSvgAttrs on an element address (`g1>div.t`, an element without an id):
    * the id the edit gave the element, which the host selects from now on.
    */
   assigned?: string;
@@ -388,6 +390,7 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  setSvgAttrs: { id: [true, isStr, 'a string'], attrs: [true, (v) => isObj(v) && Object.keys(v).length > 0 && Object.values(v).every(styleValue), 'a non-empty {name: number, string or null}'], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],

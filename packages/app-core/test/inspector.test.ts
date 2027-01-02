@@ -215,6 +215,30 @@ describe('canvas messages', () => {
     expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
   });
 
+  it('maps an svg message to setSvgAttrs, and drops a malformed one', () => {
+    const msg = { type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 5.25, stroke: '#000', fill: null } };
+    const parsed = parseCanvasMessage(msg);
+    expect(parsed).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parsed!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'dia>svg>g>rect', attrs: msg.attrs } });
+    for (const bad of [
+      { attrs: {} },
+      { attrs: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`data-a${i}`, 1])) },
+      { attrs: Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`a${i}`, 1])) },
+      { attrs: { ['x'.repeat(65)]: 1 } },
+      { attrs: { x: Infinity } },
+      { attrs: { x: NaN } },
+      { attrs: { d: 'M 0 0 '.repeat(1000) } },
+      { attrs: { x: true } },
+      { attrs: { x: { toString: 1 } } },
+      { attrs: ['x'] },
+      { attrs: 'x=1' },
+      { id: undefined },
+      { id: 'i'.repeat(1025) },
+    ]) {
+      expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
+    }
+  });
+
   it('parses the format-bar messages', () => {
     const select = {
       type: 'select', id: 't', tag: 'h1', left: 0, top: 0, width: 900, height: 120, fontSize: 104, movable: false, editable: true, html: 'Hi', src: null,
