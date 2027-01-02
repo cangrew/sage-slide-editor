@@ -404,7 +404,8 @@
     /**
      * The setSvgAttrs attrs that fit a part (sized `from` at stage box R) to the stage box r from
      * resizeTo: each edge moves by its stage delta through the part's scale (a flipped axis swaps
-     * its edges). Unchanged attributes are left out.
+     * its edges). Like svgMoveAttrs it rounds each delta, not the total, so an attribute whose edge
+     * does not move is left out and a moved one keeps its source precision.
      */
     svgResizeAttrs(el, from, R, r) {
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
@@ -412,10 +413,12 @@
       const ax = axis(inv.a * k, r.left - round(R.x), r.left + r.width - round(R.x + R.w));
       const ay = axis(inv.d * k, r.top - round(R.y), r.top + r.height - round(R.y + R.h));
       const q = (v) => Number(v.toFixed(dp)), f = from;
-      const next = 'width' in f ? { x: f.x + ax.lo, y: f.y + ay.lo, width: f.width + ax.grow, height: f.height + ay.grow }
-        : 'r' in f ? { cx: f.cx + ax.lo + ax.grow / 2, cy: f.cy + ay.lo + ay.grow / 2, r: f.r + ax.grow / 2 }
-        : { cx: f.cx + ax.lo + ax.grow / 2, cy: f.cy + ay.lo + ay.grow / 2, rx: f.rx + ax.grow / 2, ry: f.ry + ay.grow / 2 };
-      return Object.fromEntries(Object.entries(next).map(([n, v]) => [n, q(v)]).filter(([n, v]) => v !== f[n]));
+      const mid = (a) => a.lo + a.grow / 2;
+      const deltas = 'width' in f ? { x: ax.lo, y: ay.lo, width: ax.grow, height: ay.grow }
+        : 'r' in f ? { cx: mid(ax), cy: mid(ay), r: ax.grow / 2 }
+        : { cx: mid(ax), cy: mid(ay), rx: ax.grow / 2, ry: ay.grow / 2 };
+      return Object.fromEntries(Object.entries(deltas).map(([n, d]) => [n, q(d)]).filter(([, d]) => d !== 0)
+        .map(([n, d]) => [n, Number((f[n] + d).toFixed(6))]));
     },
     /**
      * Shows a move from svgPos `from` now (the host writes the source from the svg message); an

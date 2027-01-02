@@ -386,6 +386,15 @@ describe('resize handles for rect, image, ellipse and circle (C2.4)', () => {
     await p.close();
   });
 
+  it('the se handle leaves a fractional x alone and keeps the source precision of what it moves', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { const r = document.querySelector('#dia rect')!; r.setAttribute('x', '10.1234'); r.setAttribute('width', '40.00007'); });
+    await enter(p, 180, 140);
+    await pull(p, 'se', 40, 20);
+    expect(await svgMsgs(p)).toEqual([{ type: 'svg', id: 'dia>svg>g>rect', attrs: { width: 50.00007, height: 25 } }]);
+    await p.close();
+  });
+
   it('a circle keeps to its corners and resizes by r; an ellipse edge changes one radius', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<ellipse cx="50" cy="30" rx="10" ry="5" fill="#0c0"/>'));
