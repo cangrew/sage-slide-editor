@@ -5,9 +5,13 @@ import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { primaryFamily } from './inspector-model.ts';
+import { normalizeRotation, primaryFamily, rotationValue, showRotation } from './inspector-model.ts';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
+const setRotate = (id: string, v: number) => {
+  const rotate = rotationValue(v);
+  if (rotate !== undefined) applyEdit({ op: 'setStyle', args: { id, style: { rotate } } });
+};
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -33,6 +37,12 @@ export function ObjectInspector() {
           <NumberField label="X" value={o.left} id="x" onCommit={(v) => setStyle(o.id, { left: v, top: o.top })} />
           <NumberField label="Y" value={o.top} id="y" onCommit={(v) => setStyle(o.id, { left: o.left, top: v })} />
         </Row>
+        {showRotation(s.editing) && (
+          // Its own row, not gated on movable: an outermost positioned svg does not move but turns.
+          <Row label="Rotation">
+            <NumberField label="°" value={o.rotate ?? 0} id="rotate" normalize={normalizeRotation} onCommit={(v) => setRotate(o.id, v)} />
+          </Row>
+        )}
         <Row label="Size" disabled={!o.movable}>
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />

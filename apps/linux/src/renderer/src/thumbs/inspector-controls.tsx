@@ -49,13 +49,18 @@ const onEnter = (commit: () => void) => (e: KeyboardEvent<HTMLInputElement>) => 
   if (e.key === 'Enter') { e.preventDefault(); commit(); }
 };
 
-/** A number field that commits on Enter or blur; text that is not a number reverts. */
-export function NumberField({ label, value, id, onCommit }: { label: string; value: number; id: string; onCommit: (v: number) => void }) {
+/**
+ * A number field that commits on Enter or blur; text that is not a number reverts. `normalize`
+ * maps the typed number to what the edit writes, shown at once so a no-op edit never leaves stale text.
+ */
+export function NumberField({ label, value, id, normalize, onCommit }: { label: string; value: number; id: string; normalize?: (v: number) => number; onCommit: (v: number) => void }) {
   const [text, setText] = useState(InspectorFormat.number(value));
   useEffect(() => setText(InspectorFormat.number(value)), [value]);
   const commit = () => {
-    const v = InspectorFormat.parse(text);
-    if (v === undefined) { setText(InspectorFormat.number(value)); return; }
+    const parsed = InspectorFormat.parse(text);
+    if (parsed === undefined) { setText(InspectorFormat.number(value)); return; }
+    const v = normalize ? normalize(parsed) : parsed;
+    if (normalize) setText(InspectorFormat.number(v));
     if (Math.abs(v - value) > 1e-9) onCommit(v);
   };
   return (
