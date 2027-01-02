@@ -14,6 +14,7 @@ import {
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
+import { guardMotionTargets } from './edit-guards.ts';
 import { ErrorCode, RpcError, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
@@ -117,6 +118,12 @@ function addressedEdit(talk: LoadedTalk, p: Extract<EditParams, { op: 'setText' 
   return { ...makeEdit({ [scene.path]: scene.text }, [{ file: scene.path, range: [0, scene.text.length], newText: next }]), assigned: r.id };
 }
 
+/** A group or ungroup edit, once guardMotionTargets accepts it (for every author). */
+function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
+  guardMotionTargets(talk, e, wrapper);
+  return e;
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?: Applied['stretch']; assigned?: string } {
   try {
@@ -142,8 +149,8 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       }
       case 'setBeat': return setBeatProps(spine(), p.args.ref, p.args.props);
       case 'setChapter': return setChapterProps(spine(), p.args.chapter, p.args.props);
-      case 'groupElements': return groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk));
-      case 'ungroupElement': return ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args);
+      case 'groupElements': return guarded(talk, groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk)), p.args.id);
+      case 'ungroupElement': return guarded(talk, ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args), p.args.id);
     }
   } catch (e) { return failed(e); }
 }
