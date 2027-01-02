@@ -5,7 +5,7 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -38,6 +38,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
   private spine: SpineSnapshot | undefined;
   private spineBeforeExternal: SpineSnapshot | undefined;
+  /** talk.json changed outside the app and has not been read again: the spine is out of date. */
+  private talkChangeUnread = false;
   private root: string | undefined;
   private canvasEditsInFlight = 0;
   private textFieldFocused = false;
@@ -47,9 +49,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
+  /** The element the next reload selects instead of the current selection (an edit's target). */
+  private selectionOnReload: string | undefined;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -70,6 +74,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   get currentSpine(): SpineSnapshot | undefined { return this.spine; }
+  get spineStale(): boolean { return this.talkChangeUnread; }
 
   /** Hears every new spine (talk.json read again after an open, an edit or a rebuild). */
   onSpine(listener: (spine: SpineSnapshot | undefined) => void): void {
@@ -94,6 +99,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     const client = this.opts.sidecar.current?.client;
     this.edits.service = !film.readOnly && client ? editServiceFor(client) : undefined;
     this.root = film.readOnly ? undefined : film.root;
+    this.talkChangeUnread = false;
     this.setSpine(this.root ? loadSpine(this.root) : undefined);
   }
 
@@ -110,6 +116,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Someone else changed the talk: the undo history no longer applies, and touched beats get a badge. */
   changedExternally(c: ChangedParams): void {
     this.edits.externalChange();
+    if (c.paths.includes('talk.json')) this.talkChangeUnread = true;
     if (!this.spine) return;
     this.addChanged(this.spine.beatsTouching(c.paths));
     if (c.paths.includes('talk.json')) this.spineBeforeExternal = this.spine;
@@ -122,6 +129,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.edits.reset();
     this.canvasEditsInFlight = 0;
     this.spineBeforeExternal = undefined;
+    this.selectionOnReload = undefined;
     this.opts.store.update((s) => ({ ...s, editing: { ...emptyEditing, canEdit: s.editing.canEdit } }));
   }
 
@@ -134,25 +142,27 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
 
   private async restore(bridge: CanvasBridge): Promise<void> {
-    // The next boot uses up the pending selection even when it cannot select, so it never goes stale.
+    // The next boot uses up the pending selections even when it cannot select, so they never go stale.
     const pending = this.pendingSelection;
+    const onReload = this.selectionOnReload;
     this.pendingSelection = undefined;
+    this.selectionOnReload = undefined;
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const ids = pending ? [pending.id] : this.restoreIds();
+    const ids = pending ? (pending.ids && pending.ids.length > 1 ? [...pending.ids] : [pending.id]) : onReload ? [onReload] : this.restoreIds();
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
-    const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
+    const obj = await bridge.enable(src, pending ? pending.id : ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;
-    if (ids.length > 1) { await this.restoreSet(bridge, ids); return; }
+    if (ids.length > 1) { await this.restoreSet(bridge, ids, obj); return; }
     this.patch({ selection: obj, multi: [] });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
@@ -164,12 +174,13 @@ export class EditingController implements CanvasListener, TalkHooks {
     return primary && ids.includes(primary) ? [primary, ...ids.filter((i) => i !== primary)] : ids;
   }
 
-  /** Reselects the set silently; members gone from the page drop out (one left is a plain selection). */
-  private async restoreSet(bridge: CanvasBridge, ids: readonly string[]): Promise<void> {
+  /** Reselects the set silently; members gone from the page drop out (one left is a plain selection).
+   *  When the set cannot be selected, the selection enable made stays. */
+  private async restoreSet(bridge: CanvasBridge, ids: readonly string[], fallback: CanvasObject | null): Promise<void> {
     const generation = ++this.selectionGeneration;
     const r = await bridge.selectMany(ids, true);
     if (this.suspended || generation !== this.selectionGeneration) return; // a newer selection won
-    this.patch({ selection: r?.object ?? null, multi: multiOf(r?.items ?? []) });
+    this.patch(r ? { selection: r.object, multi: multiOf(r.items) } : { selection: fallback, multi: [] });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -310,6 +321,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private reloadSpine(): void {
     if (!this.root) return;
     const fresh = loadSpine(this.root);
+    if (fresh) this.talkChangeUnread = false;
     if (fresh && this.spineBeforeExternal) {
       this.addChanged(SpineSnapshot.changedBeats(this.spineBeforeExternal, fresh));
       this.spineBeforeExternal = undefined;
@@ -381,6 +393,11 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   /** The ids an action on the selection acts on: the set's members, else the one selected object. */
   selectedIds(): string[] { return selectedIds(this.state); }
+
+  /** An edit that reloads the canvas is under way: the reload selects id (undefined cancels). */
+  selectOnReload(id: string | undefined): void {
+    this.selectionOnReload = id;
+  }
 
   // --- presenting --------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 // The application menu (SageTalkApp.swift's commands). Ctrl stands in for the Mac's Command.
-import { BrowserWindow, Menu, webContents, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, webContents, type BaseWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron';
 import type { AppState } from '../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from './menu-types.ts';
 import { thumbsMenu, thumbsMenuKey } from './thumbs/menu.ts';
@@ -9,17 +9,23 @@ import { publishMenu, publishMenuKey } from './publish/menu.ts';
 import { presentMenu, presentMenuKey } from './present/menu.ts';
 import { routeEditCommand, type EditCommand } from './build/clipboard.ts';
 import { insertMenu, insertMenuKey } from './build/menu.ts';
+import { layoutMenu, layoutMenuKey } from './layout/menu.ts';
+import { animationsMenu, animationsMenuKey } from './animations/menu.ts';
 
 export type { MenuHost } from './menu-types.ts';
 
-const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu];
-const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey];
+/** The Select All item's id, so the self-test can click it as Ctrl+A would. */
+export const SELECT_ALL_MENU_ID = 'edit.selectAll';
+
+const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu, layoutMenu, animationsMenu];
+const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey, layoutMenuKey, animationsMenuKey];
 
 /** Cut, Copy, Paste or Select All: text with the focus keeps the native clipboard, else the object handler. */
-const routed = (host: MenuHost, cmd: EditCommand) => () => {
+const routed = (host: MenuHost, cmd: EditCommand) => (_item: MenuItem, win: BaseWindow | undefined) => {
   const route = {
     canvasText: host.store.state.editing.textEditing !== null,
-    contents: () => webContents.getFocusedWebContents() ?? BrowserWindow.getFocusedWindow()?.webContents,
+    contents: () => webContents.getFocusedWebContents()
+      ?? (win instanceof BrowserWindow ? win : BrowserWindow.getFocusedWindow())?.webContents,
   };
   void routeEditCommand(cmd, route).catch((e: unknown) => {
     process.stderr.write(`edit ${cmd} failed: ${e instanceof Error ? e.message : String(e)}\n`);
@@ -64,7 +70,7 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: routed(host, 'paste') },
         // No accelerator: the Delete key must stay with text fields.
         { label: 'Delete\tDel', enabled: hasTalk, click: run(host, { type: 'build.delete' }) },
-        { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: routed(host, 'selectAll') },
+        { id: SELECT_ALL_MENU_ID, label: 'Select All', accelerator: 'CmdOrCtrl+A', click: routed(host, 'selectAll') },
         ...section(x.edit),
       ],
     },

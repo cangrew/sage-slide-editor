@@ -55,8 +55,9 @@ export const assetsAddResultSchema = z.object({
 const point = z.object({ x: z.number(), y: z.number() });
 const kind = z.enum(['text', 'box', 'ellipse', 'image', 'arrow']);
 const made = z.literal('app').exactOptional();
-/** The sidecar's element id rule: at most 128 chars. */
-const elementId = str.regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+/** The sidecar's element id rule: at most 128 chars (packages/sidecar/src/protocol.ts ELEMENT_ID). */
+export const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+const elementId = str.regex(ELEMENT_ID);
 /** An id-less element's address, as core parseAddress reads it. */
 const address = str.regex(/^[^>]+(?:>[a-z][a-z0-9-]*(?:\.[A-Za-z_][\w-]*)?(?::\d+)?)+$/);
 const index = z.number().int().nonnegative();
@@ -75,7 +76,7 @@ export const composeParamsSchema = z.discriminatedUnion('intent', [
     from: point.exactOptional(), to: point.exactOptional(), head: z.enum(['end', 'both', 'none']).exactOptional(), at: point.exactOptional(),
     text: str.exactOptional(), src: str.exactOptional(), alt: str.exactOptional(), natural: z.object({ w: positive, h: positive }).exactOptional(), made,
   }),
-  z.strictObject({ intent: z.literal('id'), root: elementId, kind, made }),
+  z.strictObject({ intent: z.literal('id'), root: elementId, kind: z.enum([...kind.options, 'group']), made }),
   z.strictObject({ intent: z.literal('delete'), ids: z.array(z.union([elementId, address])).min(1), made }),
   z.strictObject({
     intent: z.literal('duplicate'), ids: z.array(elementId).min(1).max(200).exactOptional(), html: pasteHtml.exactOptional(), root: elementId.exactOptional(),

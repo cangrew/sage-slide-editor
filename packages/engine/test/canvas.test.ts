@@ -1027,6 +1027,111 @@ describe('multi-selection (opts.build)', () => {
   });
 });
 
+describe('group and ungroup plans (a live-DOM trial)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  /** The stage's markup, which a trial must leave byte for byte as it was. */
+  const html = (p: Page) => p.evaluate(() => document.querySelector('.stage')!.outerHTML);
+  const addStyle = (p: Page, css: string) => p.evaluate((css) => { const s = document.createElement('style'); s.textContent = css; document.head.append(s); }, css);
+
+  it('plans the union box and each member\'s offset in it, and restores the DOM exactly', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const before = await html(p);
+    expect(await C(p, 'planGroup', ['b', 'a'])).toEqual({
+      ok: true, ids: ['a', 'b'], box: { left: 100, top: 100, width: 800, height: 500 },
+      children: { a: { left: 0, top: 0 }, b: { left: 500, top: 300 } },
+    });
+    expect(await html(p)).toBe(before);
+    await C(p, 'selectMany', ['b', 'h']); // the set by default; #ghost between them, clear of #b, stays below
+    await msgs(p);
+    expect(await C(p, 'planGroup')).toMatchObject({ ok: true, ids: ['b', 'h'], box: { left: 600, top: 400 }, children: { b: { left: 0, top: 0 }, h: { left: 400, top: 300 } } });
+    expect(await html(p)).toBe(before);
+    expect(await allMsgs(p)).toEqual([]); // posts nothing
+    await p.close();
+  });
+
+  it('plans an ungroup with each child placed in the wrapper\'s parent', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="g" class="x-group" style="position:absolute;left:300px;top:200px;width:400px;height:300px">' +
+      '<div id="g1" style="position:absolute;left:10px;top:20px;width:50px;height:50px;background:#000"></div> ' +
+      '<div id="g2" style="position:absolute;left:100px;top:150px;width:50px;height:50px;background:#000"></div></div>'));
+    const before = await html(p);
+    expect(await C(p, 'planUngroup', 'g')).toEqual({ ok: true, id: 'g', children: { g1: { left: 310, top: 220 }, g2: { left: 400, top: 350 } } });
+    expect(await html(p)).toBe(before);
+    expect(await C(p, 'planUngroup', 'wrap')).toMatchObject({ ok: false, reason: 'child-no-id' });
+    expect(await allMsgs(p)).toEqual([]);
+    await p.evaluate(() => document.getElementById('g')!.insertAdjacentText('afterbegin', 'Label'));
+    expect(await C(p, 'planUngroup', 'g')).toMatchObject({ ok: false, reason: 'group-text' });
+    await p.close();
+  });
+
+  it('refuses when a wrapper paints, clips or stacks on its own, or a member would paint over a sibling', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(p, '.card { background: red; overflow: hidden; opacity: .5; border-radius: 20px }');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="g" class="card" style="position:absolute;left:100px;top:100px;width:200px;height:100px">' +
+      '<div id="g1" style="position:absolute;left:0;top:0;width:400px;height:50px"></div></div>'));
+    expect(await C(p, 'planUngroup', 'g')).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await C(p, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
+    await addStyle(p, '#b { left: 150px !important; top: 150px !important }'); // #b, between them, under #a
+    expect(await C(p, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: false, reason: 'layout-changed', message: '#a would paint over #b' });
+    await addStyle(p, '#s1 div { opacity: .8 }'); // the new wrapper would match it too
+    expect(await C(p, 'planGroup', ['h', 'p'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await p.close();
+  });
+
+  it('keeps animation times and scroll offsets through a trial', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(p, '@keyframes spin { to { transform: rotate(360deg) } }');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="an" style="position:absolute;left:0;top:900px;width:50px;height:50px;animation:spin 10s linear infinite paused"></div>' +
+      '<div id="sc" style="position:absolute;left:100px;top:900px;width:50px;height:50px;overflow:auto"><div style="height:1000px"></div></div>'));
+    const state = () => p.evaluate(() => [document.getElementById('an')!.getAnimations()[0]!.currentTime, document.getElementById('sc')!.scrollTop]);
+    await p.evaluate(() => { document.getElementById('an')!.getAnimations()[0]!.currentTime = 5000; document.getElementById('sc')!.scrollTop = 300; });
+    expect(await C(p, 'planGroup', ['an', 'sc'])).toMatchObject({ ok: true });
+    expect(await state()).toEqual([5000, 300]);
+    await p.close();
+  });
+
+  it('refuses with layout-changed when a member would move or restyle', async () => {
+    const p = await open(path.join(tmp, 'flow.html'));
+    const before = await html(p);
+    expect(await C(p, 'planGroup', ['flow', 'flow2'])).toMatchObject({ ok: false, reason: 'layout-changed' }); // in a flex column
+    expect(await html(p)).toBe(before);
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(q, '#s1 > #b { color: rgb(1, 2, 3) }'); // b leaves #s1: same box, other colour
+    expect(await C(q, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await C(q, 'planGroup', ['a', 'ghost'])).toMatchObject({ ok: true });
+    await q.close();
+    const r = await open(path.join(tmp, 'synthetic.html'));
+    await addStyle(r, '#s1 > #b { opacity: 0.6 }'); // a unitless number gets no px tolerance
+    expect(await C(r, 'planGroup', ['a', 'b'])).toMatchObject({ ok: false, reason: 'layout-changed' });
+    await r.close();
+  });
+
+  it('refuses members that are not siblings, and unknown ids', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    expect(await C(p, 'planGroup', ['a', 'inner'])).toMatchObject({ ok: false, reason: 'not-siblings' });
+    expect(await C(p, 'planGroup', ['a', 'nope'])).toMatchObject({ ok: false, reason: 'no-element' });
+    expect(await C(p, 'planGroup', [])).toMatchObject({ ok: false, reason: 'no-members' });
+    expect(await C(p, 'planUngroup', 'a')).toMatchObject({ ok: false, reason: 'no-members' });
+    await p.close();
+  });
+
+  it('plans grouping #need1 and #need2 and refuses ungrouping #stations (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'), { build: true });
+    const before = await html(p);
+    const plan = await C(p, 'planGroup', ['need1', 'need2']);
+    expect(plan).toMatchObject({ ok: true, ids: ['need1', 'need2'] });
+    expect(plan.children.need2.left - plan.children.need1.left).toBe(760);
+    expect(await C(p, 'planUngroup', 'stations')).toMatchObject({ ok: false, reason: 'layout-changed' });
+    expect(await html(p)).toBe(before);
+    expect(await allMsgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
 describe('build info (activeRoot, stack, paint)', () => {
   const C = (p: Page, js: string) => p.evaluate(js);
   it('reports the visible scene as the active root on a 2-scene page', async () => {
@@ -1056,7 +1161,7 @@ describe('build info (activeRoot, stack, paint)', () => {
     await p.close();
   });
 
-  it('info reports cls, made, paint and root under opts.build only', async () => {
+  it('info reports cls, made, paint, root and place under opts.build only', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
       Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
@@ -1066,10 +1171,11 @@ describe('build info (activeRoot, stack, paint)', () => {
     expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
     expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
     expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    expect(await C(p, `SageCanvas.info('a').place`)).toEqual({ stage: { x: 100, y: 100, w: 200, h: 100 }, unit: 1, flow: false });
     await p.close();
     const q = await open(path.join(tmp, 'synthetic.html'));
     const plain = await C(q, `SageCanvas.info('a')`) as Msg;
-    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    for (const k of ['cls', 'made', 'paint', 'root', 'place']) expect(plain).not.toHaveProperty(k);
     await q.close();
   });
 
@@ -1212,6 +1318,107 @@ describe('marquee and selectAll (opts.build)', () => {
     await marquee(p, 50, 50, 950, 650);
     expect((await msgs(p)).map((x) => [x.type, x.id])).toEqual([['select', null]]);
     expect(await C(p, 'selectAll')).toBeNull();
+    await p.close();
+  });
+});
+
+describe('layers snapshot probe', () => {
+  it('reads each [id] element at each time without painting, restores T.t and posts nothing (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    await p.evaluate(() => {
+      (window as any).SageCanvas.select('c4-h');
+      document.getElementById('src1')!.setAttribute('data-made', 'claude');
+      document.getElementById('src1')!.setAttribute('data-locked', '');
+      document.getElementById('src1')!.setAttribute('data-name', 'First source');
+    });
+    await p.waitForTimeout(50);
+    await allMsgs(p);
+    let renders = 0;
+    await p.exposeFunction('__countRender', () => { renders++; });
+    await p.evaluate(() => {
+      const w = window as any;
+      w.__synced = [];
+      w.__bc = new BroadcastChannel('talk-sync');
+      w.__bc.onmessage = (e: MessageEvent) => w.__synced.push(e.data);
+    });
+    const snap = await p.evaluate(() => {
+      const T = (window as any).T, prev = T.onRender;
+      T.onRender = (t: number) => { (window as any).__countRender(); prev?.(t); };
+      const r = (window as any).SageCanvas.layers([5, 13.5]);
+      T.onRender = prev;
+      return { r, t: T.t, hasSync: typeof T.sync === 'function' };
+    });
+    await p.waitForTimeout(50);
+    expect(await allMsgs(p)).toEqual([]);
+    expect(renders).toBe(0); // the host's render hook does not see the probe
+    expect(snap.hasSync).toBe(true); // the presenter sync is back after the probe
+    expect(await p.evaluate(() => (window as any).__synced)).toEqual([]); // nothing went to a presenter
+    expect(snap.t).toBe(20.5);
+    const { r } = snap;
+    expect(r.times).toEqual([5, 13.5]);
+    const row = (id: string) => r.rows.find((x: any) => x.id === id);
+    expect(row('c1-eye').bits).toBe('01'); // its entrance comes between the two holds
+    expect(row('t-g').bits).toBe('10');
+    expect(row('src1')).toMatchObject({ parent: 'stations', root: 'c4', tag: 'div', made: 'claude', locked: true, name: 'First source' });
+    expect(row('stations')).toMatchObject({ parent: 'c4', root: 'c4', made: null, locked: false, name: null });
+    expect(row('c4')).toMatchObject({ parent: null, root: 'c4' });
+    expect(row('dfb')).toMatchObject({ parent: null, root: 'dfb' });
+    expect(row('wsvg')).toMatchObject({ parent: null, root: 'wsvg' }); // a world layer is a root too
+    expect(row('bugchip').z).toBe(1);
+    expect(r.rows.some((x: any) => x.id === 'slideno')).toBe(false);
+    expect(Math.max(...r.rows.map((x: any) => x.snippet.length))).toBe(80);
+    expect(row('c4').snippet.length).toBe(80);
+    expect(row('c4-eye').snippet).toBe('Building DroidFixBench');
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r); // plain JSON
+    expect(await p.evaluate(() => (window as any).SageCanvas.layers('nope'))).toBeNull();
+    await p.close();
+  });
+
+  it('puts the render hooks back when a render throws during the probe', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    const out = await p.evaluate(() => {
+      const T = (window as any).T, C = (window as any).SageCanvas;
+      const hooks = { onRender: T.onRender, ui: T.ui, sync: T.sync };
+      T.tweens.push({ t: 0, dur: 1, ease: (x: number) => x, fn: () => { throw new Error('boom'); } });
+      let err = '';
+      try { C.layers([5]); } catch (e) { err = (e as Error).message; }
+      T.tweens.pop();
+      return {
+        err, probing: C._probing,
+        same: T.onRender === hooks.onRender && T.ui === hooks.ui && T.sync === hooks.sync,
+      };
+    });
+    expect(out).toEqual({ err: 'boom', probing: false, same: true });
+    await p.close();
+  });
+
+  it('skips empty ids, caps names, snippets and rows by code point, and waits out a drag (compiled ISSTA)', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(20.5));
+    const out = await p.evaluate(() => {
+      const C = (window as any).SageCanvas, src = document.getElementById('src1')!;
+      src.insertAdjacentHTML('beforeend', '<span id=""><i id="kid">k</i></span><span id="emo"></span>');
+      document.getElementById('emo')!.textContent = 'x'.repeat(79) + '\u{1F600}y';
+      src.setAttribute('data-name', 'n'.repeat(200));
+      const a = C.layers([5]);
+      C.drag = {};
+      const dragging = C.layers([5]);
+      C.drag = null;
+      const many = document.createElement('div');
+      many.innerHTML = Array.from({ length: 2100 }, (_, i) => `<b id="m${i}"></b>`).join('');
+      src.append(many);
+      const b = C.layers([5]);
+      return { rows: a.rows, dragging, count: b.rows.length };
+    });
+    const row = (id: string) => out.rows.find((x: any) => x.id === id);
+    expect(out.rows.some((x: any) => x.id === '')).toBe(false);
+    expect(row('kid').parent).toBe('src1');
+    expect(row('emo').snippet).toBe('x'.repeat(79) + '\u{1F600}');
+    expect(row('src1').name).toBe('n'.repeat(80));
+    expect(out.dragging).toBeNull();
+    expect(out.count).toBe(2000);
     await p.close();
   });
 });

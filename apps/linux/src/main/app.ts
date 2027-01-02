@@ -29,7 +29,9 @@ import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
 import { installBuild } from './build/install.ts';
+import { installLayout } from './layout/install.ts';
 import { setObjectEditHandler, TEXT_FOCUS_SELECTOR } from './build/clipboard.ts';
+import { installAnimations } from './animations/install.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -97,11 +99,13 @@ export class App {
     installPublish(this);
     installPresent(this);
     installBuild(this);
+    installLayout(this);
     setObjectEditHandler({
       run: (cmd) => this.dispatch({ type: `edit.${cmd}` }),
       textFieldFocused: () => this.textFieldFocused(),
       focusedElsewhere: () => this.otherWindowFocused() !== null,
     });
+    installAnimations(this);
   }
 
   private registerCommands(): void {
