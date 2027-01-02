@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
 import type { FilmHost } from '../src/main/films/film-host.ts';
-import { LayersController, parseLayersSnapshot } from '../src/main/layout/layers-controller.ts';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
+import { stackSiblings } from '../src/main/build/controller.ts';
+import { LayersController, dropIndex, parseLayersSnapshot } from '../src/main/layout/layers-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState, type Hold } from '../src/shared/state.ts';
 
@@ -23,6 +26,8 @@ function setup(answer: (times: readonly number[]) => unknown = snapshot, selecte
   const store = new Store<AppState>(initialState);
   const calls: string[] = [];
   const probes: (readonly number[])[] = [];
+  const gate = { editable: true, stack: null as CanvasStackEntry[] | null };
+  const applied: EditOp[] = [];
   const ctl = new LayersController({
     store,
     probe: async (times) => { probes.push(times); return answer(times); },
@@ -31,6 +36,9 @@ function setup(answer: (times: readonly number[]) => unknown = snapshot, selecte
     selectMany: async (ids) => { calls.push(`selectMany ${ids.join(',')}`); },
     selectedIds: () => selected,
     log: (t) => { calls.push(`log ${t}`); },
+    editable: () => gate.editable,
+    stack: async (id) => { calls.push(`stack ${id}`); return gate.stack; },
+    apply: async (op) => { applied.push(op); return { ok: true } as never; },
   });
   ctl.start();
   const set = async (playback: Partial<AppState['playback']>, holds?: Hold[]) => {
@@ -39,7 +47,7 @@ function setup(answer: (times: readonly number[]) => unknown = snapshot, selecte
     await tick();
   };
   const boot = (selectedHold: number | null = 2, holds = HOLDS) => set({ selectedHold }, [...holds]);
-  return { store, ctl, calls, probes, set, boot };
+  return { store, ctl, calls, probes, set, boot, gate, applied };
 }
 
 describe('LayersController refresh', () => {
@@ -158,6 +166,55 @@ describe('LayersController select', () => {
     const { ctl, boot } = setup();
     await boot();
     await expect(ctl.select('nope')).rejects.toThrow(/not in the Layers panel/);
+  });
+});
+
+describe('LayersController restack', () => {
+  const abs = (id: string | null, z: number | 'auto' = 'auto') => ({ id, z, position: 'absolute' });
+  // dfb's order: #bugchip (inline z-index:1) comes first in the source but paints on top.
+  const DFB = [abs('bugchip', 1), abs('need1'), abs('need2')];
+
+  it('maps a drop above or below a row to the painted index stackPlan takes', () => {
+    const siblings = stackSiblings(DFB);
+    expect(dropIndex(siblings, 'bugchip', 'need1', true)).toBe(1);
+    expect(dropIndex(siblings, 'bugchip', 'need1', false)).toBe(0);
+    expect(dropIndex(siblings, 'need1', 'need2', true)).toBe(1);
+    expect(dropIndex(siblings, 'need1', 'bugchip', false)).toBe(1);
+    expect(dropIndex(siblings, 'need1', 'nope', true)).toBeUndefined();
+    expect(dropIndex(siblings, 'need1', 'need1', true)).toBeUndefined();
+  });
+
+  it('restacks #bugchip above #need1 with a zIndex op and a reorder, as one Arrange batch', async () => {
+    const { ctl, calls, gate, applied } = setup();
+    gate.stack = DFB;
+    expect(await ctl.restack('bugchip', 'need1', true)).toBe(true);
+    expect(calls).toEqual(['stack bugchip']);
+    expect(applied).toEqual([{ op: 'batch', args: { title: 'Arrange', ops: [
+      { op: 'setStyle', args: { id: 'bugchip', style: { zIndex: 0 } } },
+      { op: 'reorderElement', args: { id: 'bugchip', to: { index: 1 } } },
+    ] } }]);
+  });
+
+  it('restacks among all-auto siblings with a plain reorder', async () => {
+    const { ctl, gate, applied } = setup();
+    gate.stack = [abs('a'), abs('b'), abs('c')];
+    expect(await ctl.restack('a', 'c', true)).toBe(true);
+    expect(applied).toEqual([{ op: 'reorderElement', args: { id: 'a', to: { index: 2 } } }]);
+  });
+
+  it('refuses a drop it cannot plan, or on a talk that cannot be edited, and applies nothing', async () => {
+    const { ctl, store, gate, applied } = setup();
+    gate.stack = DFB;
+    expect(await ctl.restack('bugchip', 'other', true)).toBe(false);
+    expect(store.state.status).toMatch(/#other is not a sibling of #bugchip/);
+    expect(await ctl.restack('need2', 'bugchip', false)).toBe(false);
+    expect(store.state.status).toMatch(/already there/);
+    gate.stack = null;
+    expect(await ctl.restack('bugchip', 'need1', true)).toBe(false);
+    expect(store.state.status).toMatch(/did not report its siblings/);
+    gate.editable = false;
+    expect(await ctl.restack('bugchip', 'need1', true)).toBe(false);
+    expect(applied).toEqual([]);
   });
 });
 

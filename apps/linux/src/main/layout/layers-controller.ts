@@ -1,13 +1,18 @@
 // The Layers panel's main side (D6.3b): probes the canvas for the current chapter's objects on
 // boot, rebuild and chapter change, validates the page's snapshot and fills AppState['layers'];
-// layers.select seeks to a hold that shows a hidden row before selecting it.
+// layers.select seeks to a hold that shows a hidden row before selecting it; layers.restack plans
+// a row drop with stackPlan over the siblings the canvas reports, so a z-index is kept in step.
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
+import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
+import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
+import { paintOrder, stackPlan, type StackPlan, type StackSibling } from '@sage/app-core/stack-plan';
 import { HoldTimeline } from '@sage/app-core/transport';
 import { chapterRows, rangeText, revealHold, visibleAt, type LayerObject, type LayerRow } from '@sage/app-core/layers';
 import { z } from 'zod';
 import type { AppState, Hold } from '../../shared/state.ts';
 import { chapterHoldIndex, type LayerRowView } from '../../shared/state/layers.ts';
 import type { Store } from '../state/store.ts';
+import { NOT_EDITABLE_STATUS, PLAYING_STATUS, stackSiblings } from '../build/controller.ts';
 
 export const MAX_LAYER_ROWS = 2000;
 const MAX_LAYER_TEXT = 120; // code points of a name or snippet
@@ -53,6 +58,25 @@ export interface LayersControllerOptions {
   selectMany: (ids: readonly string[]) => Promise<void>;
   selectedIds: () => string[];
   log: (text: string) => void;
+  /** Whether the canvas takes edits now (a paused, editable talk). */
+  editable: () => boolean;
+  /** The element siblings of `id` as the canvas reports them (null when it cannot). */
+  stack: (id: string) => Promise<CanvasStackEntry[] | null>;
+  apply: (op: EditOp) => Promise<EditResult | undefined>;
+}
+
+export const RESTACK_TEXT_STATUS = 'Finish editing the text before restacking.';
+
+/**
+ * The painted index (0 is the back) that puts #id right above or below #over among `siblings`,
+ * or undefined when either is not a sibling or they are the same.
+ */
+export function dropIndex(siblings: readonly StackSibling[], id: string, over: string, above: boolean): number | undefined {
+  const painted = paintOrder(siblings).map((s) => s.id);
+  const at = painted.indexOf(id), by = painted.indexOf(over);
+  if (at < 0 || by < 0 || at === by) return undefined;
+  if (above) return at < by ? by : by + 1;
+  return at < by ? by - 1 : by;
 }
 
 /** The selected hold's chapter; before the first hold, the chapter of the hold ahead. */
@@ -61,6 +85,8 @@ function chapterOf(s: AppState): string | null {
   const held = holds.find((h) => h.index === s.playback.selectedHold);
   return (held ?? new HoldTimeline(holds, duration).next(s.playback.t) ?? holds[0])?.chapter ?? null;
 }
+
+const refused = (reason: string): StackPlan => ({ ok: false, reason });
 
 /** The page can answer a probe: not playing, presenting or editing text. */
 const canProbe = (s: AppState): boolean => !s.playback.playing && !s.present.running && s.editing.textEditing === null;
@@ -119,6 +145,33 @@ export class LayersController {
     // Like a shift-click: an added row becomes the primary, a selected one is taken out.
     const current = this.opts.selectedIds();
     await this.opts.selectMany(current.includes(id) ? current.filter((m) => m !== id) : [id, ...current]);
+  }
+
+  /** Restacks #id right above or below #over (a row drop) as one undo step; false when refused. */
+  async restack(id: string, over: string, above: boolean): Promise<boolean> {
+    if (!this.canEdit()) return false;
+    const entries = await this.opts.stack(id);
+    const plan = entries ? this.plan(stackSiblings(entries), id, over, above) : refused('the canvas did not report its siblings');
+    if (!plan.ok) return this.refuse(`Could not restack #${id}: ${plan.reason}`);
+    if (!this.canEdit()) return false;
+    return (await this.opts.apply(plan.op)) !== undefined;
+  }
+
+  private plan(siblings: StackSibling[], id: string, over: string, above: boolean): StackPlan {
+    const index = dropIndex(siblings, id, over, above);
+    return index === undefined ? refused(`#${over} is not a sibling of #${id}`) : stackPlan(siblings, id, { index });
+  }
+
+  private canEdit(): boolean {
+    const s = this.opts.store.state;
+    if (s.playback.playing) return this.refuse(PLAYING_STATUS);
+    if (!this.opts.editable()) return this.refuse(NOT_EDITABLE_STATUS);
+    return s.editing.textEditing === null || this.refuse(RESTACK_TEXT_STATUS);
+  }
+
+  private refuse(status: string): false {
+    this.opts.store.set('status', status);
+    return false;
   }
 
   private show(chapter: string | null, holds: readonly Hold[], tree: readonly LayerRow[]): void {

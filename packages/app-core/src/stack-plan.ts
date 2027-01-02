@@ -33,7 +33,7 @@ function badSiblings(siblings: readonly StackSibling[]): string | undefined {
 }
 
 /** Siblings back to front: by layer, then z-index (auto paints as 0), then source order. */
-function paintOrder(siblings: readonly StackSibling[]): StackSibling[] {
+export function paintOrder(siblings: readonly StackSibling[]): StackSibling[] {
   return siblings
     .map((s, dom) => ({ s, dom }))
     .sort((a, b) => layerOf(a.s) - layerOf(b.s) || zOf(a.s) - zOf(b.s) || a.dom - b.dom)
