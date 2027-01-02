@@ -722,6 +722,50 @@ describe('the format bar\'s commands', () => {
   });
 });
 
+describe('attribution marks (C.mark: what Claude changed in its last turn)', () => {
+  /** The drawn marks: their stage box, and whether they are on screen. */
+  const marks = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll('.sage-canvas-overlay .sc-mark')).map((n) => {
+    const s = (n as HTMLElement).style, cs = getComputedStyle(n);
+    return { id: (n as HTMLElement).dataset.id, box: [s.left, s.top, s.width, s.height].map((v) => Math.round(parseFloat(v))),
+      dashed: cs.outlineStyle === 'dashed', events: cs.pointerEvents, shown: n.getClientRects().length > 0 };
+  }));
+  const mark = (p: Page, ids: unknown) => p.evaluate((ids) => (window as any).SageCanvas.mark(ids), ids);
+
+  it('draws one dashed outline per id, over the bounding rect, and ignores missing ids', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { width: 960, height: 540 }); // stage at 0.5
+    await p.evaluate(() => { document.getElementById('b')!.style.transform = 'rotate(90deg)'; }); // 300x200 turned: 200x300
+    expect(await mark(p, ['a', 'nope', 'b', 'card>div.ttl', 'a'])).toBe(3);
+    expect(await marks(p)).toEqual([
+      { id: 'a', box: [100, 100, 200, 100], dashed: true, events: 'none', shown: true },
+      { id: 'b', box: [650, 350, 200, 300], dashed: true, events: 'none', shown: true },
+      { id: 'card>div.ttl', box: expect.any(Array), dashed: true, events: 'none', shown: true },
+    ]);
+    expect(await hit(p, 150, 150)).toBe('a'); // the marks take no pointer
+    await p.close();
+  });
+
+  it('mark([]) clears every outline; anything but an array is refused', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await mark(p, ['a', 'b']);
+    expect(await mark(p, [])).toBe(0);
+    expect(await marks(p)).toEqual([]);
+    await expect(mark(p, 'a')).rejects.toThrow(/array of ids/);
+    await p.close();
+  });
+
+  it('the marks hide while the film plays and come back, following the element, when it pauses', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    await p.evaluate(() => (window as any).T.seek(13.5)); // hold 2: #c1-eye shows
+    await mark(p, ['c1-eye']);
+    expect((await marks(p)).map((m) => m.shown)).toEqual([true]);
+    await p.evaluate(() => (window as any).T.play());
+    expect((await marks(p)).map((m) => m.shown)).toEqual([false]);
+    await p.evaluate(() => (window as any).T.pause());
+    expect((await marks(p)).map((m) => m.shown)).toEqual([true]);
+    await p.close();
+  });
+});
+
 describe('playback', () => {
   it('playing hides the overlay and gives clicks and keys to the engine; pausing brings it back at the new time', async () => {
     const p = await open(path.join(tmp, 'build/index.html'));

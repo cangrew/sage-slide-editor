@@ -58,6 +58,8 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// Attribution: mark(ids) draws a dashed outline over each object Claude changed in its last
+// turn (the Linux app calls it; the Mac never does); mark([]) clears them.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -95,6 +97,8 @@
     nudge: null,
     prev: null,
     lastRect: '',
+    /** The objects Claude changed in its last turn (mark()): ids or element addresses. */
+    marks: [],
 
     // --- lifecycle ---------------------------------------------------------------------
 
@@ -145,6 +149,7 @@
       this.hover = null;
       this.drag = null;
       this.lastRect = '';
+      this.marks = [];
     },
 
     listeners() {
@@ -499,7 +504,7 @@
       o.className = 'sage-canvas-overlay';
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
-      o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
+      o.innerHTML = '<div class="sc-marks"></div><div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
@@ -508,6 +513,7 @@
         .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover { position:absolute; display:none; box-sizing:border-box; }
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
+        .sage-canvas-overlay .sc-mark { position:absolute; box-sizing:border-box; pointer-events:none; outline:calc(var(--sc-px) * 1.5) dashed rgba(217,119,87,0.9); outline-offset:calc(var(--sc-px) * 2); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
         .sage-canvas-overlay .sc-h { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
         .sage-canvas-overlay .sc-h::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
@@ -546,6 +552,7 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
+      this.drawMarks();
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
@@ -559,6 +566,29 @@
         Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
+    },
+
+    /**
+     * Outlines the objects Claude changed in its last turn (the host passes them after a turn;
+     * mark([]) clears them). Each outline is the element's bounding rect, so a rotated element
+     * is covered; ids with no element are skipped. The outlines take no pointer and hide with
+     * the overlay while the film plays. Returns how many are drawn.
+     */
+    mark(ids) {
+      if (!Array.isArray(ids)) throw new TypeError('mark() takes an array of ids');
+      this.marks = [...new Set(ids.filter((id) => typeof id === 'string' && id))];
+      this.update();
+      return this.overlay ? this.overlay.querySelectorAll('.sc-mark').length : 0;
+    },
+
+    /** Redraws the mark outlines over the marked elements that exist now. */
+    drawMarks() {
+      const layer = this.overlay?.querySelector('.sc-marks');
+      if (!layer) return;
+      const found = this.marks.map((id) => [id, this.el(id)]).filter(([, el]) => el && this.stage.contains(el));
+      while (layer.children.length > found.length) layer.lastChild.remove();
+      while (layer.children.length < found.length) layer.appendChild(Object.assign(document.createElement('div'), { className: 'sc-mark' }));
+      found.forEach(([id, el], i) => { const n = layer.children[i]; n.dataset.id = id; this.place(n, el); });
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
