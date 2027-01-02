@@ -16,8 +16,9 @@
 //   {type: 'select', id: null}                                  selection cleared
 //   {type: 'select', id, tag, left, top, width, height, fontSize, movable, locked, editable, html,
 //    src, rect, text}             text: {bold, italic, underline, color, align, family} (computed)
-//                                 locked: it or an ancestor has data-locked (clicks, the marquee
-//                                 and selectAll pass over it; it does not move; the host selects it)
+//                                 locked: it or an ancestor has data-locked (clicks, the marquee,
+//                                 selectAll, Tab and Escape pass over it; it neither moves nor
+//                                 edits its text in place; the host can still select it)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -407,9 +408,9 @@
       if (el.querySelector('[id]')) return false;
       return !!this.addressOf(el);
     },
-    /** The nearest enclosing candidate (Escape goes up to it), or null. */
+    /** The nearest enclosing candidate that is not hit-blocked (Escape goes up to it), or null. */
     parentCandidate(el) {
-      for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n)) return n;
+      for (let n = el?.parentElement; n && n !== this.stage; n = n.parentElement) if (this.candidate(n) && !this.blockedAt(n)) return n;
       return null;
     },
 
@@ -1098,7 +1099,7 @@
         return false;
       }
       if (name === 'Tab') {
-        const objs = this.objects();
+        const objs = this.objects().filter((el) => !this.blockedAt(el));
         if (!objs.length) return true;
         const i = objs.indexOf(this.el(this.sel));
         const n = i < 0 ? (shift ? objs.length - 1 : 0) : (i + (shift ? -1 : 1) + objs.length) % objs.length;
@@ -1156,11 +1157,12 @@
 
     /**
      * Puts the caret into #id's text: at a client point ({x, y}), at the 'end', or with 'all'
-     * of it selected. Refuses (with a message) text that has block children.
+     * of it selected. Refuses (with a message) text that has block children, and (silently)
+     * locked text: the host can select it, but the canvas does not edit it.
      */
     beginText(id, at = 'all') {
       const el = this.el(id);
-      if (!el || this.suspended) return false;
+      if (!el || this.suspended || this.locked(el)) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
       if (id !== this.sel) this.select(id);

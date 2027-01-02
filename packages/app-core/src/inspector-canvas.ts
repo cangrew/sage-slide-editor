@@ -58,7 +58,7 @@ export interface CanvasTextState {
   range: boolean;
 }
 
-/** A CanvasObject with the same defaults as the Swift initializer. */
+/** A CanvasObject with the same defaults as the Swift initializer (which has no `locked` yet: the Mac ignores it). */
 export function canvasObject(o: Partial<CanvasObject> & { id: string }): CanvasObject {
   return { tag: 'div', left: 0, top: 0, width: 0, height: 0, fontSize: 16, movable: true, locked: false, editable: false, ...o };
 }

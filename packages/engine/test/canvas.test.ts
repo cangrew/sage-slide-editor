@@ -1166,10 +1166,11 @@ describe('locked objects (data-locked)', () => {
     await p.evaluate(() => {
       const top = document.createElement('div');
       top.id = 'lid';
-      top.setAttribute('data-locked', '');
       top.style.cssText = 'position:absolute;left:100px;top:100px;width:200px;height:100px;background:#999';
       document.getElementById('s1')!.appendChild(top);
     });
+    expect(await hit(p, 150, 150)).toBe('lid'); // unlocked, it takes the click
+    await lock(p, 'lid');
     expect(await hit(p, 150, 150)).toBe('a');
     const c = await at(p, 150, 150);
     await p.mouse.click(c.x, c.y);
@@ -1211,6 +1212,38 @@ describe('locked objects (data-locked)', () => {
     await p.close();
   });
 
+  it('Tab and Escape pass over locked objects and everything inside a locked group', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
+    await lock(p, 'a');
+    await lock(p, 'card');
+    await C(p, 'select', 'b');
+    await msgs(p);
+    for (let i = 0; i < 12; i++) await p.keyboard.press('Tab');
+    const seen = (await msgs(p)).filter((m) => m.type === 'select').map((m) => m.id);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const id of ['a', 'card', 'ttl']) expect(seen).not.toContain(id);
+    await C(p, 'select', 'ttl'); // the host selects the locked card's title
+    await msgs(p);
+    await p.keyboard.press('Escape'); // does not climb onto the locked card
+    expect((await msgs(p)).map((m) => [m.type, m.id])).toEqual([['select', null]]);
+    await p.close();
+  });
+
+  it('a locked text object selected by the host does not start an in-place edit', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await lock(p, 'p');
+    await C(p, 'select', 'p');
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('x');
+    await p.keyboard.press('Escape');
+    const got = await msgs(p);
+    expect(got.filter((m) => m.type === 'editing' || m.type === 'text' || m.type === 'refused')).toEqual([]);
+    expect(await p.evaluate(() => document.getElementById('p')!.textContent)).toBe('plain words here');
+    await p.close();
+  });
+
   it('gates hitBlocked on data-locked, on the element or an ancestor', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
@@ -1221,6 +1254,9 @@ describe('locked objects (data-locked)', () => {
     });
     expect(gate).toEqual([true, true, false, false]);
     expect(await C(p, 'info', 'ttl')).toMatchObject({ locked: true, movable: false });
+    await p.evaluate(() => document.getElementById('card')!.removeAttribute('data-locked'));
+    expect(await p.evaluate(() => (window as any).SageCanvas.hitBlocked(document.getElementById('card')))).toBe(false);
+    expect(await hit(p, 1520, 525)).toBe('card'); // unlocked, it takes clicks again
     await p.close();
   });
 
