@@ -164,7 +164,7 @@ describe('talk_delete_element', () => {
 
   it('lists the remaining JS refs and the affected beats, and names a beat for the canvas', async () => {
     const r = await deleteTool(talk()).call('c5-eye');
-    expect(r.text.split('\n', 1)[0]).toBe('Deleted #c5-eye at beat tools.rr; 2 JS refs remain.');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted #c5-eye at beat tools.rr.\n2 JS refs remain.');
     expect(spineToolBeat(r.text)).toBe('tools.rr');
     expect(r.text).toContain('Affected beats: tools.rr, results.rq1, tools.ntr, tools.d4c, tools.cr, tools.oh, tools.pipeline.');
     expect(r.text).toMatch(/\ntools\.rr\tbeats\/tools\.js@\d+-\d+\tin #c5-eye\n/);
@@ -178,7 +178,7 @@ describe('talk_delete_element', () => {
     const original = FILES.map((f) => read(root, f));
     const { call, inverses } = deleteTool(root);
     const r = await call('c5-eye');
-    expect(r.text.split('\n', 1)[0]).toBe('Deleted #c5-eye at beat tools.d4c; 2 JS refs remain.');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted #c5-eye at beat tools.d4c.\n2 JS refs remain.');
     expect(r.text).toContain('Changed: scenes/tools.html, talk.json.');
     expect(read(root, 'talk.json')).not.toContain('#c5-eye');
     applyInverse(root, null, inverses[0]!);
@@ -190,7 +190,7 @@ describe('talk_delete_element', () => {
     applyEdit(root, null, { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#tin .issue', preset: 'fade', t: 0 }] } });
     const r = await deleteTool(root).call('tin>div.issue');
     expect(r.isError, r.text).toBe(false);
-    expect(r.text.split('\n', 1)[0]).toBe('Deleted tin>div.issue at beat tools.d4c; no JS refs remain.');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted tin>div.issue at beat tools.d4c.\nNo JS refs remain.');
     expect(spineToolBeat(r.text)).toBe('tools.d4c');
     expect(r.text).toContain('Affected beats: tools.d4c, tools.rr, tools.ntr, tools.cr, tools.oh, tools.pipeline.');
     expect(r.text).toContain('Build steps that may still name it (edit them out):\ntools.d4c\tstep 0\t#tin .issue\n');
@@ -221,7 +221,7 @@ describe('talk_delete_element', () => {
     const call = "  B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 });\n";
     fs.writeFileSync(js, read(root, 'beats/tools.js').replace(call, call.repeat(30)));
     const r = await deleteTool(root).call('c5-eye');
-    expect(r.text.split('\n', 1)[0]).toBe('Deleted #c5-eye at beat tools.rr; 31 JS refs remain.');
+    expect(r.text.split('\n', 2).join('\n')).toBe('Deleted #c5-eye at beat tools.rr.\n31 JS refs remain.');
     expect(r.text.match(/\tbeats\/\w+\.js@/g)).toHaveLength(20);
     expect(r.text).toContain('(11 more)');
   });

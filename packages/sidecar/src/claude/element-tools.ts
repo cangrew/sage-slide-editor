@@ -124,14 +124,18 @@ function affectedBeats(d: ComposeDeleteResult, shown: readonly string[]): string
   return [...new Set([...built, ...d.jsRefs.map((j) => j.beat), ...(d.stepRefs ?? []).map((x) => x.beat), ...shown])];
 }
 
-/** The head names the first affected beat (for the canvas to follow), then the refs the author must still fix. */
+/**
+ * The head ends with the first affected beat (for the canvas to follow, as editReport requires),
+ * then the next line counts the JS refs the author must still fix.
+ */
 function deleteReport(key: string, d: ComposeDeleteResult, shown: readonly string[], r: EditResult): string {
   const beats = affectedBeats(d, shown);
   const n = d.jsRefs.length;
-  const refs = n ? `${n} JS ref${n === 1 ? '' : 's'} remain${n === 1 ? 's' : ''}` : 'no JS refs remain';
-  const head = `Deleted ${elementLabel(key)}${beats.length ? ` at beat ${beats[0]}` : ''}; ${refs}.`;
+  const refs = n ? `${n} JS ref${n === 1 ? '' : 's'} remain${n === 1 ? 's' : ''}.` : 'No JS refs remain.';
+  const head = `Deleted ${elementLabel(key)}${beats.length ? ` at beat ${beats[0]}` : ''}.`;
   const steps = d.stepRefs ?? [];
   const lines = [
+    refs,
     beats.length ? `Affected beats: ${beats.join(', ')}.` : 'Affected beats: none.',
     ...(n ? ['JS refs still naming it (edit them out). Columns: beat, source, method and selector.', ...capped(d.jsRefs, jsRefLine)] : []),
     ...(steps.length ? ['Build steps that may still name it (edit them out):', ...capped(steps, (x) => `${x.beat}\tstep ${x.index}\t${truncate(x.sel, MAX_SEL)}`)] : []),
