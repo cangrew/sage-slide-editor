@@ -321,6 +321,12 @@ describe('connector geometry (C5.1)', () => {
     expect(await points(p, '#disc', ['auto'], { x: 1400, y: 750 })).toEqual([{ x: 1160, y: 590 }]);
     // an svg circle inside the 4x drawing: centre (380, 140), radius 40
     expect(await points(p, '#dia circle', ['top-right', 'bottom'])).toEqual([{ x: 408.28, y: 111.72 }, { x: 380, y: 180 }]);
+    // a pill and elliptical corners keep the box outline
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="pill" style="position:absolute;left:100px;top:900px;width:400px;height:100px;border-radius:9999px"></div>' +
+      '<div id="oval" style="position:absolute;left:600px;top:900px;width:200px;height:100px;border-radius:100px / 10px"></div>'));
+    expect(await points(p, '#pill', ['top-right'])).toEqual([{ x: 500, y: 900 }]);
+    expect(await points(p, '#oval', ['top-right'])).toEqual([{ x: 800, y: 900 }]);
     await p.close();
   });
 
@@ -328,11 +334,13 @@ describe('connector geometry (C5.1)', () => {
     const p = await bare();
     await addWires(p, '<path id="w2" data-from="dia" data-from-anchor="right" data-to="bare" data-to-anchor="left" d="M 0 0"/>' +
       '<path id="w3" data-from="dia" data-to="bare" d="M 0 0"/><path id="w4" data-from="dia" d="M 0 0 L 1000 600"/>' +
-      '<path id="w5" data-from="dia" data-to="nope" d="M 0 0 L 1 1"/><path id="w7" data-from="dia" data-route="constructor"/><path id="w8" data-to="dia"/>');
+      '<path id="w5" data-from="dia" data-to="nope" d="M 0 0 L 1 1"/><path id="w7" data-from="dia" data-route="constructor"/><path id="w8" data-to="dia"/>' +
+      '<path id="w9" data-from="dia" data-to="hid" d="M 0 0"/>');
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="hid" style="display:none"></div>'));
     expect(await route(p, 'w2')).toBe('M 500 200 L 1200 200');
     expect(await route(p, 'w3')).toBe('M 500 200 L 1200 200');
     expect(await route(p, 'w4')).toBe('M 475 300 L 1000 600');
-    for (const id of ['w5', 'w7', 'w8']) expect(await route(p, id)).toBeNull(); // a missing target, an unknown route, a free end with no d
+    for (const id of ['w5', 'w7', 'w8', 'w9']) expect(await route(p, id)).toBeNull(); // a missing target, an unknown route, a free end with no d, a hidden target
     // the layer draws 960 x 540 user units over the 1920 x 1080 stage
     await p.evaluate(() => {
       document.getElementById('s1-x-wires')!.setAttribute('viewBox', '0 0 960 540');
@@ -361,6 +369,23 @@ describe('connector geometry (C5.1)', () => {
     expect(await points(p, '#dia circle', ['top-right', 'bottom'])).toEqual([{ x: 408.28, y: 111.72 }, { x: 380, y: 180 }]);
     await p.evaluate(() => document.getElementById('bare')!.animate([{ transform: 'translate(30px,40px) scale(0.5)' }, { transform: 'none' }], { duration: 1000, fill: 'both' }).pause());
     expect(await points(p, '#bare', ['top-left', 'bottom-right'])).toEqual([{ x: 1200, y: 150 }, { x: 1300, y: 250 }]);
+    // an entrance on the part itself
+    await p.evaluate(() => { const a = document.querySelector('#dia circle')!.animate([{ transform: 'translate(0px,40px) scale(0.5)' }, { transform: 'none' }], { duration: 1000, fill: 'both' }); a.pause(); a.currentTime = 0; });
+    expect(await points(p, '#dia circle', ['center'])).toEqual([{ x: 380, y: 140 }]);
+    await p.close();
+  });
+
+  it('keeps static transforms under a fade, and places an off-centre svg in a turned wrapper and a padded drawing', async () => {
+    const p = await bare();
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="tx" style="position:absolute;left:100px;top:600px;width:100px;height:100px;transform:translateX(200px) scale(2)"></div>' +
+      '<div style="position:absolute;left:1400px;top:600px;width:200px;height:100px;rotate:90deg"><svg id="inner" viewBox="0 0 10 10" style="position:absolute;left:150px;top:0;width:50px;height:50px"></svg></div>' +
+      '<div style="position:absolute;left:100px;top:400px"><svg viewBox="0 0 20 10" style="box-sizing:content-box;width:200px;height:100px;border:10px solid red;padding:5px"><rect id="bdr" width="20" height="10"/></svg></div>'));
+    expect(await points(p, '#tx', ['top-left'])).toEqual([{ x: 250, y: 550 }]);
+    await p.evaluate(() => document.getElementById('tx')!.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1000, fill: 'both' }).finish());
+    expect(await points(p, '#tx', ['top-left'])).toEqual([{ x: 250, y: 550 }]);
+    expect(await points(p, '#inner', ['top-left', 'top-right', 'bottom-left'])).toEqual([{ x: 1550, y: 700 }, { x: 1550, y: 750 }, { x: 1500, y: 700 }]);
+    expect(await points(p, '#bdr', ['top-left', 'bottom-right'])).toEqual([{ x: 115, y: 415 }, { x: 315, y: 515 }]);
     await p.close();
   });
 
@@ -398,11 +423,12 @@ describe('connector geometry (C5.1)', () => {
 
   it('fills the info block of a connector path', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
-    await addWires(p, '<path id="w6" data-to="bare" data-to-anchor="0.5,0" data-route="elbow" d="M 0 0 L 1 1"/>');
+    await addWires(p, `<path id="w6" data-to="bare" data-to-anchor="0.5,0" data-route="elbow" d="M 0 0 L 1 1"/><path id="w10" data-from="dia" data-from-anchor="${'x'.repeat(300)}"/>`);
     const info = (key: string) => p.evaluate((key) => (window as any).SageCanvas.info(key).svg.connector, key);
     expect(await info('w1')).toEqual({ from: 'dia', to: 'rot', fromAnchor: 'auto', toAnchor: 'auto', route: 'straight' });
     expect(await info('w6')).toEqual({ from: null, to: 'bare', fromAnchor: 'auto', toAnchor: '0.5,0', route: 'elbow' });
     expect(await info('dia>svg>path')).toBeNull();
+    expect(await info('w10')).toMatchObject({ from: 'dia', fromAnchor: 'other' }); // within the select schema's bound
     expect(await route(p, 'w1')).toBe('M 383.33 300 L 731.79 718.15');
     await p.close();
   });

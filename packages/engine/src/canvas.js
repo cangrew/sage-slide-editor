@@ -67,7 +67,7 @@
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
 // Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
 // data-to-anchor data-route]> whose ends name element or drawing part ids; anchors follow the rest transforms
-// (scales, turns) of the element and its ancestors, not an entrance's; an svg's offset in its parent is read unturned.
+// (scales, turns) of the element and its ancestors, not an entrance's (an opacity fade changes nothing).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -114,39 +114,51 @@
   const cssMatrix = (v) => new DOMMatrix(!v || v === 'none' ? undefined : v);
   /** Degrees of rotation in a matrix or a computed transform (an entrance's translate and scale have none). */
   const matrixDeg = (v) => { const m = typeof v === 'string' ? cssMatrix(v) : v; return (Math.atan2(m.b, m.a) * 180) / Math.PI; };
-  /** True when every corner radius is at least half the box: the element draws an ellipse. */
-  const roundCorners = (cs, w, h) => ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].every((c) => {
-    const v = cs[`border${c}Radius`] || '0';
-    return v.endsWith('%') ? parseFloat(v) >= 50 : parseFloat(v) >= Math.min(w, h) / 2;
-  });
+  /** True when every used corner radius (CSS scales overlapping ones down) spans half the box on both axes: the element draws an ellipse. */
+  const roundCorners = (cs, w, h) => {
+    const px = (v, l) => (v.endsWith('%') ? (parseFloat(v) * l) / 100 : parseFloat(v) || 0);
+    const r = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((c) => { const [x, y = x] = cs[`border${c}Radius`].split(' '); return [px(x, w), px(y, h)]; });
+    const f = Math.min(1, w / (r[0][0] + r[1][0]), w / (r[2][0] + r[3][0]), h / (r[0][1] + r[3][1]), h / (r[1][1] + r[2][1]));
+    return r.every(([x, y]) => r2(x * f) >= r2(w / 2) && r2(y * f) >= r2(h / 2));
+  };
   /** A point in the user units of node (a connector path) in stage px; null when node is not rendered. */
   const fromUser = (node, q) => {
     const g = C.geom(), m = node.getScreenCTM(), c = m && new DOMPoint(q.x, q.y).matrixTransform(m);
     return c ? { x: (c.x - g.x) / g.k, y: (c.y - g.y) / g.k } : null;
   };
+  /** True when a running or filling animation (an entrance, say; not an opacity fade) drives n's transform. */
+  const drivesTransform = (n) => n.getAnimations().some((a) => a.effect?.getKeyframes().some((k) => 'transform' in k));
   /** n's rest transform about its origin: the rotate property and, unless an animation drives it, the transform (only its turn when one does); whole: as drawn now. */
   const restMatrix = (n, whole = false) => {
     const cs = getComputedStyle(n), [ox, oy] = cs.transformOrigin.split(' ').map(parseFloat);
-    const t = !whole && n.getAnimations().length ? new DOMMatrix().rotate(matrixDeg(cs.transform)) : cssMatrix(cs.transform);
+    const t = !whole && drivesTransform(n) ? new DOMMatrix().rotate(matrixDeg(cs.transform)) : cssMatrix(cs.transform);
     return new DOMMatrix().translate(ox, oy).rotate(rotateDeg(cs.rotate)).multiply(t).translate(-ox, -oy);
   };
-  /** Where an outermost svg's box sits in its parent p, in p's CSS px: from the centres of the two drawn boxes, less n's own transform, so read unturned. */
+  /** Where an outermost svg's box sits in its parent p, in p's CSS px: its drawn centre mapped back through p's drawn chain, less n's own transform. */
   const svgOffset = (n, p) => {
-    const a = C.rectOf(n), b = C.rectOf(p), s = b.w / p.offsetWidth || 1;
+    const a = C.rectOf(n), o = restChain(p, true).inverse().transformPoint({ x: a.x + a.w / 2, y: a.y + a.h / 2 });
     const c = restMatrix(n, true).transformPoint({ x: n.clientWidth / 2, y: n.clientHeight / 2 });
-    return [(a.x + a.w / 2 - b.x - b.w / 2) / s + p.offsetWidth / 2 - c.x, (a.y + a.h / 2 - b.y - b.h / 2) / s + p.offsetHeight / 2 - c.y];
+    return [o.x - c.x || 0, o.y - c.y || 0]; // 0 when p is drawn flat (an entrance at scale 0)
   };
-  /** The matrix from n's CSS box px to stage px at rest: layout offsets and each box's rest transform, up to the stage. */
-  const restChain = (n) => {
+  /** The matrix from n's CSS box px to stage px at rest (whole: as drawn now): layout offsets and each box's transform, up to the stage. */
+  const restChain = (n, whole = false) => {
     const stage = C.stage || document.querySelector('.stage');
     let m = new DOMMatrix();
     while (n && n !== stage) {
       const svg = n instanceof SVGElement, p = svg ? n.parentElement : n.offsetParent, edge = p && p !== stage;
       const [dx, dy] = svg ? svgOffset(n, p) : [n.offsetLeft + (edge ? p.clientLeft : 0), n.offsetTop + (edge ? p.clientTop : 0)];
-      m = new DOMMatrix().translate(dx, dy).multiply(restMatrix(n)).multiply(m);
+      m = new DOMMatrix().translate(dx, dy).multiply(restMatrix(n, whole)).multiply(m);
       n = p;
     }
     return m;
+  };
+  /** A drawing part's CTM in root's user units at rest: getCTM, rebuilt from the transforms at rest (the attribute, for an animated node) when an animation drives one on the way. */
+  const partCTM = (el, root) => {
+    const chain = [];
+    for (let n = el; n && n !== root; n = n.parentElement) chain.unshift(n);
+    if (!chain.some(drivesTransform)) return el.getCTM() ?? new DOMMatrix();
+    const local = (n) => (drivesTransform(n) ? DOMMatrix.fromMatrix(n.transform?.baseVal.consolidate()?.matrix) : restMatrix(n, true));
+    return chain.reduce((m, n) => m.multiply(local(n)), DOMMatrix.fromMatrix(root.getCTM() ?? undefined));
   };
   const ROUTES = { straight: (a, b) => `M ${a.x} ${a.y} L ${b.x} ${b.y}` };
 
@@ -164,13 +176,14 @@
      * px, composed from layout offsets and the rest transforms of the element and its ancestors
      * (scales, and turns such as D's rotate key), so an animation's transform is left out; angle
      * (degrees) is m's turn, round marks an ellipse. A part inside a drawing takes its bbox mapped
-     * into the outermost svg, whose offset in its parent is read unturned.
+     * into the outermost svg, whose offset is read in its parent's own frame.
      */
     restBox(el) {
       if (el instanceof SVGElement && el.ownerSVGElement) {
         let root = el.ownerSVGElement;
         while (root.ownerSVGElement) root = root.ownerSVGElement;
-        const bb = el.getBBox(), m = restChain(root).multiply(el.getCTM() ?? undefined).translate(bb.x, bb.y);
+        const bb = el.getBBox(), cs = getComputedStyle(root); // getCTM starts at root's content box
+        const m = restChain(root).translate(parseFloat(cs.paddingLeft), parseFloat(cs.paddingTop)).multiply(partCTM(el, root)).translate(bb.x, bb.y);
         return { w: bb.width, h: bb.height, m, angle: matrixDeg(m), round: /^(circle|ellipse)$/.test(el.localName) };
       }
       const cs = getComputedStyle(el), svg = el instanceof SVGElement, m = restChain(el);
@@ -202,9 +215,10 @@
     /** The connector model of a path with data-from or data-to, or null. */
     model(el) {
       if (!(el instanceof SVGPathElement) || !(el.hasAttribute('data-from') || el.hasAttribute('data-to'))) return null;
-      const at = (n) => el.getAttribute(n);
-      return { from: at('data-from') || null, to: at('data-to') || null, fromAnchor: at('data-from-anchor') ?? 'auto',
-        toAnchor: at('data-to-anchor') ?? 'auto', route: at('data-route') ?? 'straight' };
+      const at = (n) => el.getAttribute(n), id = (n) => ((at(n)?.length ?? 0) <= SVG_MAX_VALUE && at(n)) || null;
+      // within the select schema's bounds, like paint: an over-long anchor or route reads "other"
+      return { from: id('data-from'), to: id('data-to'), fromAnchor: paintText(at('data-from-anchor') ?? 'auto'),
+        toAnchor: paintText(at('data-to-anchor') ?? 'auto'), route: paintText(at('data-route') ?? 'straight') };
     },
     /**
      * The d a connector path should have now, in its own user units: each attached end at its
@@ -216,7 +230,7 @@
       if (!draw || !path.getClientRects().length) return null; // not rendered
       const ends = [[m.from, m.fromAnchor, 0], [m.to, m.toAnchor, 1]].map(([id, anchor, last]) => {
         const el = id ? document.getElementById(id) : null;
-        if (id && !el) return null;
+        if (id && !el?.getClientRects().length) return null; // missing, or not rendered
         if (el) return { el, anchor, auto: !['named', 'fraction'].includes(wires.parseAnchor(anchor)?.kind) };
         const q = path.getTotalLength() > 0 && fromUser(path, path.getPointAtLength(last ? path.getTotalLength() : 0));
         return q ? { free: q } : null;
