@@ -4,7 +4,7 @@
 import { rowsForBeat, rowsForElement, type AnimationRow, type KnownPresets, type PresetCategory } from '@sage/app-core/animation-model';
 import type { CuesResult } from '@sage/app-core/cues-protocol';
 import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
-import type { PresetCardView } from '../../../shared/state/animations.ts';
+import type { AnimationsState, PresetCardView } from '../../../shared/state/animations.ts';
 
 export type PaneMode = 'beat' | 'element';
 export type RowIcon = PresetCategory | 'preset' | 'js' | 'unknown' | 'invalid';
@@ -28,8 +28,8 @@ export interface PaneInput {
   /** The element selected on the canvas. */
   elementId: string | null;
   catalog: readonly PresetCardView[];
-  /** The catalog is loaded: an editable talk and no presets.list in flight. Until then a preset
-   *  missing from it is not flagged, since the catalog is empty rather than incomplete. */
+  /** The catalog loaded (isCatalogReady). Until then a preset missing from it is not flagged, since
+   *  the catalog is empty rather than incomplete. */
   catalogReady: boolean;
 }
 
@@ -62,14 +62,28 @@ export function rowView(row: AnimationRow): RowView {
   const icon = rowIcon(row);
   const target = row.sel ?? 'no target';
   const detail = icon === 'unknown' ? `${target}, missing preset` : target;
-  const key = row.origin === 'build' ? `build:${row.beat}:${row.index}` : `js:${row.beat}:${row.cue.file ?? ''}:${row.cue.range?.[0] ?? row.cue.key?.nth ?? 0}`;
-  return { key, label: row.label, icon, glyph: GLYPHS[icon], detail, locked: row.origin === 'js' };
+  return { key: rowKey(row), label: row.label, icon, glyph: GLYPHS[icon], detail, locked: row.origin === 'js' };
 }
+
+/** One call site can record several cues (a helper run with two selectors), so a JS key carries the cue key too. */
+function rowKey(row: AnimationRow): string {
+  if (row.origin === 'build') return `build:${row.beat}:${row.index}`;
+  const { file, range, key } = row.cue;
+  return `js:${row.beat}:${file ?? ''}:${range?.[0] ?? ''}:${key?.method ?? ''}:${key?.sel ?? ''}:${key?.nth ?? 0}`;
+}
+
+/** A successful presets.list always carries the built-ins, so an empty catalog means a failed or no load. */
+export const isCatalogReady = (a: Pick<AnimationsState, 'catalog' | 'loading' | 'status'>, canEdit: boolean): boolean =>
+  canEdit && !a.loading && a.catalog.length > 0;
 
 /** The rows the pane lists: the beat's in beat mode, the element's (every beat) in element mode. */
 export function paneRows(input: PaneInput): AnimationRow[] {
-  const rows = modeRows(input);
-  return input.catalogReady ? rows : rows.map((r) => (r.origin === 'build' && r.unknownPreset ? { ...r, unknownPreset: false } : r));
+  const names = new Map(input.catalog.map((p) => [p.id, p.name]));
+  return modeRows(input).map((r) => {
+    if (r.origin !== 'build') return r;
+    const label = (r.preset !== undefined && names.get(r.preset)) || r.label;
+    return { ...r, label, unknownPreset: input.catalogReady && r.unknownPreset };
+  });
 }
 
 function modeRows({ mode, chapters, ref, elementId, catalog }: PaneInput): AnimationRow[] {
