@@ -1,6 +1,7 @@
 // The build toolbar over the canvas: one button per Insert kind, and a slot where later tools
 // (the connector) add theirs. Each button arms its draw-to-place tool (layout.tool), like its
-// Insert menu item, and shows pressed while armed; the main process checks again before it runs.
+// Insert menu item, and shows pressed while armed (staying enabled so pressing it again always
+// disarms); the main process checks again before it runs.
 import type { ReactNode } from 'react';
 import type { CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import { toolCommand } from '../../../shared/commands/layout.ts';
@@ -35,7 +36,7 @@ export function BuildToolbar({ extraTools }: { extraTools?: ReactNode }) {
       onMouseDown={(e) => e.preventDefault()}>
       {BUILD_TOOLS.map((t) => (
         <button key={t.id} type="button" title={t.title} data-testid={buildToolTestId(t.id)}
-          aria-pressed={armed === t.id} disabled={!enabled || !t.ready}
+          aria-pressed={armed === t.id} disabled={armed !== t.id && (!enabled || !t.ready)}
           onClick={() => send(toolCommand(armed, t.id))}>{t.label}</button>
       ))}
       {extraTools}

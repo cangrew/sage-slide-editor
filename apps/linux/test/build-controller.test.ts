@@ -705,6 +705,19 @@ describe('the BuildToolbar selftest hook', () => {
     expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
   });
 
+  it('keeps the armed tool enabled while inserting is off, so pressing it still disarms', () => {
+    // Arrange
+    const s = buildState(true, true, false);
+    toolbar.state = { ...s, editing: { ...s.editing, tool: 'box' } };
+    toolbar.sent = [];
+    // Act
+    const buttons = toolbarButtons(BuildToolbar({}));
+    buttons.get(buildToolTestId('box'))?.props.onClick?.();
+    // Assert
+    expect([...buttons].filter(([, b]) => !b.props.disabled).map(([id]) => id)).toEqual(['build.tool.box']);
+    expect(toolbar.sent).toEqual<Command[]>([{ type: 'layout.tool', kind: null }]);
+  });
+
   it('disables every tool when no hold with a beat is selected, like the Insert menu', () => {
     // Arrange
     toolbar.state = buildState(true, false, false, null);

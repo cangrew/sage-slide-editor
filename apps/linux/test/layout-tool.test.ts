@@ -151,7 +151,7 @@ describe('the Insert menu arms the tool', () => {
     const sent: unknown[] = [];
     const host = { store: { state: s, subscribe: () => () => {} }, dispatch: async (c: unknown) => { sent.push(c); } } as unknown as MenuHost;
     const item = (insertMenu(host, s).insert ?? []).find((i) => i.label === label);
-    (item?.click as (() => void) | undefined)?.();
+    (item?.click as ((m: { checked: boolean }) => void) | undefined)?.({ checked: false });
     return { item, sent };
   };
 
@@ -166,6 +166,24 @@ describe('the Insert menu arms the tool', () => {
     expect(item?.checked).toBe(true);
     expect(clicked(armed('box'), 'Text').item?.checked).toBe(false);
     expect(sent).toEqual([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('keeps the armed kind enabled while inserting is off, so choosing it still disarms', () => {
+    const s = { ...armed('box'), playback: { ...armed('box').playback, playing: true } };
+    const { item, sent } = clicked(s, 'Box');
+    expect([item?.enabled, clicked(s, 'Text').item?.enabled]).toEqual([true, false]);
+    expect(sent).toEqual([{ type: 'layout.tool', kind: null }]);
+  });
+
+  it('puts the check mark back from the state when arming did nothing', async () => {
+    // Electron flips a checkbox before its click runs; a refused arm leaves the state (and the key) unchanged.
+    const s = armed(null);
+    const host = { store: { state: s, subscribe: () => () => {} }, dispatch: async () => {} } as unknown as MenuHost;
+    const item = (insertMenu(host, s).insert ?? []).find((i) => i.label === 'Box');
+    const menuItem = { checked: true };
+    (item?.click as ((m: typeof menuItem) => void) | undefined)?.(menuItem);
+    await settle();
+    expect(menuItem.checked).toBe(false);
   });
 
   it('rebuilds when the armed tool changes', () => {

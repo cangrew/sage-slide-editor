@@ -16,9 +16,14 @@ export function canDuplicate(s: AppState): boolean {
 
 export function insertMenu(host: MenuHost, s: AppState): MenuExtras {
   const enabled = canInsert(s);
-  // Each shape arms its draw-to-place tool (checked while armed; choosing it again disarms).
+  // Each shape arms its draw-to-place tool (checked while armed; choosing it again disarms, so the
+  // armed one stays enabled). Electron flips the check before the click runs, and an arm that did
+  // nothing leaves the state (and so the menu) as it was: put the mark back from the state after.
   const tool = (label: string, kind: CanvasToolKind): MenuItemConstructorOptions => ({
-    label, type: 'checkbox', checked: s.editing.tool === kind, enabled, click: run(host, toolCommand(s.editing.tool, kind)),
+    label, type: 'checkbox', checked: s.editing.tool === kind, enabled: enabled || s.editing.tool === kind,
+    click: (item) => {
+      void host.dispatch(toolCommand(s.editing.tool, kind)).finally(() => { item.checked = host.store.state.editing.tool === kind; });
+    },
   });
   const insert: MenuItemConstructorOptions[] = [
     tool('Text', 'text'), tool('Box', 'box'), tool('Ellipse', 'ellipse'),
