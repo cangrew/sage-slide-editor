@@ -87,10 +87,13 @@ const KIND_ROWS: Record<string, [string, string][]> = {
 const SIZES = new Set(['width', 'height', 'r', 'rx', 'ry']);
 const NOT_ALIGNED = 'Geometry applies to parts without rotation or skew. Move or resize this one on the canvas.';
 const LONG_TRANSFORM = 'This part\'s transform is too long to edit here. Move it on the canvas.';
+const NOT_TRANSLATE = 'This part\'s transform does not start with a translate. Move it on the canvas.';
+
+/** The rows for a kind (own keys only, so "constructor" or "__proto__" finds none). */
+const kindRows = (kind: string): [string, string][] => (Object.hasOwn(KIND_ROWS, kind) ? KIND_ROWS[kind]! : []);
 
 /** True when the part is placed by transform but its transform was left out of the info as too long. */
-const transformUnread = (svg: CanvasSvgInfo): boolean =>
-  svg.truncated && svg.attrs.transform === undefined && KIND_ROWS[svg.kind] === MOVED;
+const transformUnread = (svg: CanvasSvgInfo): boolean => svg.truncated && svg.attrs.transform === undefined;
 
 const NUMBER = /^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)(?:px)?\s*$/i;
 /** A user-unit number, or the text as written when it is not one ("50%", "1 2 3"); absent is 0. */
@@ -100,35 +103,54 @@ function userNumber(v: string | undefined): number | string {
   return m && Number.isFinite(Number(m[1])) ? Number(m[1]) : v;
 }
 
-const LEADING_TRANSLATE = /^\s*translate\s*\(\s*([^,\s)]+)(?:\s*,?\s*([^,\s)]+))?\s*\)\s*,?\s*/;
+// The SVG number grammar (core's, in edit-svg.ts): "10-20" and ".5.5" are two numbers each.
+const NUM = String.raw`[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?`;
+const LEADING_TRANSLATE = new RegExp(String.raw`^\s*translate\s*\(\s*(${NUM})(?:\s*,?\s*(${NUM}))?\s*\)\s*,?\s*`);
 
-/** The leading translate of a transform list ([0, 0] when it does not start with one). */
-function leadingTranslate(transform: string | undefined): [number, number] {
-  const m = LEADING_TRANSLATE.exec(transform ?? '');
-  return m ? [Number(m[1]) || 0, Number(m[2] ?? 0) || 0] : [0, 0];
+/** The leading translate of a transform list: [0, 0] when there is no transform, undefined when it does not start with a readable translate. */
+function leadingTranslate(transform: string | undefined): [number, number] | undefined {
+  if ((transform ?? '').trim() === '') return [0, 0];
+  const m = LEADING_TRANSLATE.exec(transform!);
+  const xy: [number, number] | undefined = m ? [Number(m[1]), Number(m[2] ?? 0)] : undefined;
+  return xy?.every(Number.isFinite) ? xy : undefined;
 }
+
+/** A number as core writes an attribute: at most three decimals. */
+const fmt = (v: number): string => String(+v.toFixed(3));
 
 /** `transform` with its leading translate set to (x, y), or one prepended, so a move stays one translate. */
 export function mergeTranslate(transform: string | undefined, x: number, y: number): string {
   const rest = (transform ?? '').replace(LEADING_TRANSLATE, '').trim();
-  return rest === '' ? `translate(${x} ${y})` : `translate(${x} ${y}) ${rest}`;
+  const t = `translate(${fmt(x)} ${fmt(y)})`;
+  return rest === '' ? t : `${t} ${rest}`;
+}
+
+/** Why a part's rows cannot be edited, or undefined when they can. */
+function refusal(svg: CanvasSvgInfo, moved: boolean): string | undefined {
+  if (!svg.axisAligned) return NOT_ALIGNED;
+  if (!moved) return undefined;
+  if (transformUnread(svg)) return LONG_TRANSFORM;
+  return leadingTranslate(svg.attrs.transform) ? undefined : NOT_TRANSLATE;
 }
 
 /** The geometry rows for a part: disabled, with a hint, when it is rotated or skewed. */
 export function geometryRows(svg: CanvasSvgInfo): Geometry {
-  const [tx, ty] = leadingTranslate(svg.attrs.transform);
-  const rows = (KIND_ROWS[svg.kind] ?? []).map(([label, attr]) =>
+  const kind = kindRows(svg.kind);
+  const hint = refusal(svg, kind === MOVED);
+  // An unreadable translate shows no number, so a 0 is never taken for the part's position.
+  const [tx, ty] = leadingTranslate(svg.attrs.transform) ?? ['', ''];
+  const rows = kind.map(([label, attr]) =>
     ({ label, attr, value: attr === 'tx' ? tx : attr === 'ty' ? ty : userNumber(svg.attrs[attr]) }));
-  if (!svg.axisAligned) return { rows, disabled: true, hint: NOT_ALIGNED };
-  return transformUnread(svg) ? { rows, disabled: true, hint: LONG_TRANSFORM } : { rows, disabled: false };
+  return hint ? { rows, disabled: true, hint } : { rows, disabled: false };
 }
 
 /** The setSvgAttrs op a row change sends: undefined on a rotated part, a negative size or an unread transform. */
 export function geometryOp(id: string, svg: CanvasSvgInfo, attr: string, value: number): { op: 'setSvgAttrs'; args: EditArgs<'setSvgAttrs'> } | undefined {
   if (!svg.axisAligned || !Number.isFinite(value) || (SIZES.has(attr) && value < 0)) return undefined;
   if (attr !== 'tx' && attr !== 'ty') return { op: 'setSvgAttrs', args: { id, attrs: { [attr]: value } } };
-  if (svg.truncated && svg.attrs.transform === undefined) return undefined;
-  const [tx, ty] = leadingTranslate(svg.attrs.transform);
+  const xy = transformUnread(svg) ? undefined : leadingTranslate(svg.attrs.transform);
+  if (!xy) return undefined;
+  const [tx, ty] = xy;
   const transform = attr === 'tx' ? mergeTranslate(svg.attrs.transform, value, ty) : mergeTranslate(svg.attrs.transform, tx, value);
   return { op: 'setSvgAttrs', args: { id, attrs: { transform } } };
 }

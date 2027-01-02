@@ -159,4 +159,39 @@ describe('shape geometry', () => {
     expect(geometryOp('r1', svg({ kind: 'rect', truncated: true }), 'x', 4)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'r1', attrs: { x: 4 } } });
     expect(geometryRows(svg({ kind: 'rect', truncated: true })).disabled).toBe(false);
   });
+
+  it('reads a compact translate with the SVG number grammar, keeping the other axis on a move', () => {
+    // Assert
+    expect(rows('path', { transform: 'translate(10-20)' })).toStrictEqual([['X', 10], ['Y', -20]]);
+    expect(rows('path', { transform: 'translate(.5.5)' })).toStrictEqual([['X', 0.5], ['Y', 0.5]]);
+    const compact = svg({ attrs: { transform: 'translate(10-20)' } });
+    expect(geometryOp('p', compact, 'tx', 15)!.args.attrs).toStrictEqual({ transform: 'translate(15 -20)' });
+    expect(geometryOp('p', svg({ attrs: { transform: 'translate(.5.5)' } }), 'tx', 1)!.args.attrs).toStrictEqual({ transform: 'translate(1 0.5)' });
+  });
+
+  it('refuses a move when the transform does not start with a readable translate', () => {
+    for (const transform of ['matrix(1 0 0 1 10 20)', 'scale(2) translate(5 5)', 'translate(1e)']) {
+      // Arrange
+      const part = svg({ attrs: { transform } });
+
+      // Act
+      const g = geometryRows(part);
+
+      // Assert
+      expect(g.disabled).toBe(true);
+      expect(g.hint).toMatch(/translate/i);
+      expect(g.rows.every((r) => typeof r.value === 'string')).toBe(true);
+      expect(geometryOp('p', part, 'tx', 5)).toBeUndefined();
+    }
+  });
+
+  it('gives no rows for a kind named like an Object.prototype member', () => {
+    // Assert
+    for (const kind of ['constructor', '__proto__', 'toString']) expect(geometryRows(svg({ kind })).rows).toStrictEqual([]);
+  });
+
+  it('writes the translate with the precision core writes attributes', () => {
+    // Assert
+    expect(mergeTranslate(undefined, 0.1 + 0.2, 1 / 3)).toBe('translate(0.3 0.333)');
+  });
 });
