@@ -15,6 +15,7 @@ import { inventory, type Materials } from './materials.ts';
 import type { Themer } from '../themes/index.ts';
 import { RpcError } from '../protocol.ts';
 import { editReport, elementTools } from './element-tools.ts';
+import { editTools } from './edit-tools.ts';
 
 export interface ToolContext {
   talkRoot: string;
@@ -213,6 +214,7 @@ export function talkTools(ctx: ToolContext): TalkTool[] {
       },
     },
     ...elementTools(ctx),
+    ...editTools(ctx),
     ...themeTools(ctx),
     {
       name: 'talk_materials',

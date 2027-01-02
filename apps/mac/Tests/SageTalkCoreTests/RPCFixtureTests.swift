@@ -130,6 +130,14 @@ enum RPCFixtures {
         #expect(full == .batch(title: "G", ops: Array(repeating: .setHold(ref: "a.b", hold: 1), count: EditOp.maxBatchOps)))
     }
 
+    @Test func pasteDecodeRefusesAnUnknownMaker() throws {
+        let paste = { (made: String) in
+            Data(#"{"op":"pasteElement","args":{"id":"pz","root":"c5","html":"<div></div>","dx":0,"dy":0,"made":"\#(made)"}}"#.utf8)
+        }
+        #expect(try JSONDecoder().decode(EditOp.self, from: paste("claude")) == .pasteElement(id: "pz", root: "c5", html: "<div></div>", dx: 0, dy: 0, made: .claude))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: paste("robot")) }
+    }
+
     @Test func editOpsKeepExplicitNulls() throws {
         let op = EditOp.setStyle(id: "a", style: StyleArgs(left: .set(.px(10)), fontSize: .remove))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
@@ -142,6 +150,15 @@ enum RPCFixtures {
         #expect(builds.contains(#""builds":null"#))
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
         #expect(clear.title == "Timing")
+        let removal = EditOp.setPreset(id: "fly-in", preset: nil)
+        let preset = String(decoding: try JSONEncoder().encode(removal), as: UTF8.self)
+        #expect(preset.contains(#""preset":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(preset.utf8)) == removal)
+        let fixture = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setPreset-remove.json"))
+        #expect(try #require(fixture.params).decode(as: EditOp.self) == removal)
+        #expect(removal.title == "Animation Preset" && removal.elementId == nil)
+        let notObject = #"{"op":"setPreset","args":{"id":"fly-in","preset":[1]}}"#
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: Data(notObject.utf8)) }
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
@@ -167,6 +184,21 @@ enum RPCFixtures {
         #expect(op == .insertElement(InsertElementArgs(kind: .arrow, root: "c5", id: "c5-arrow", arrow: arrow, made: .claude)))
         let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
         #expect(json.contains(#""arrow":"#) && !json.contains(#""box""#))
+    }
+
+    @Test func fillBorderStyleKeysRoundTripTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-fill.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let style = StyleArgs(background: .set(.css("var(--a1)")), borderColor: .set(.css("#000")), borderWidth: .set(.px(2)),
+                              borderStyle: .set(.css("solid")), borderRadius: .set(.px(8)), opacity: .set(.px(0.5)), zIndex: .set(.px(3)))
+        #expect(op == .setStyle(id: "c5-eye", style: style))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""zIndex":3"#) && json.contains(#""opacity":0.5"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(background: .set(.css("red")))).title == "Fill")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderWidth: .set(.px(1)))).title == "Border")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderRadius: .set(.px(1)))).title == "Corner Radius")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(opacity: .set(.px(1)))).title == "Opacity")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
     }
 
     @Test func parseErrorKeepsNullId() throws {
