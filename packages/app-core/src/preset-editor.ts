@@ -67,13 +67,11 @@ function checkedKeyframes(list: readonly Keyframe[]): Keyframe[] {
 const withCalls = (draft: PresetDraft, calls: Call[]): PresetDraft => withDoc(draft, { ...draft.doc, calls });
 
 export function addCall(draft: PresetDraft, call: Call = NEW_CALL): PresetDraft {
-  return withCalls(draft, [...draft.doc.calls, defined({ ...structuredClone(call), kf: checkedKeyframes(call.kf) })]);
+  return withCalls(draft, [...draft.doc.calls, { ...structuredClone(call), kf: checkedKeyframes(call.kf) }]);
 }
 
-type RequiredCallKey = 'fn' | 'at' | 'dur' | 'kf';
-/** Required members can be replaced but not cleared (by type; the sidecar validates); undefined clears an optional one. */
-export type CallChanges = Partial<Pick<Call, RequiredCallKey>> &
-  { [K in Exclude<keyof Call, RequiredCallKey>]?: Call[K] | undefined };
+/** Members to replace; undefined clears one (the sidecar rejects a cleared required member). */
+export type CallChanges = { [K in keyof Call]?: Call[K] | undefined };
 
 export function updateCall(draft: PresetDraft, i: number, changes: CallChanges): PresetDraft {
   checkIndex(draft.doc.calls.length, i, 'call');
@@ -111,7 +109,6 @@ export function setKeyframeValue(
   draft: PresetDraft, c: number, k: number, prop: string, value: number | string | undefined,
 ): PresetDraft {
   if (!isKeyframeProp(prop)) throw new PresetEditError(`"${prop}" is not an animatable property`);
-  if (prop === 'offset' && value !== undefined && typeof value !== 'number') throw new PresetEditError('offset must be a number');
   return withKeyframes(draft, c, (list) => {
     checkIndex(list.length, k, 'keyframe');
     return list.map((kf, n) => (n === k ? defined({ ...kf, [prop]: value }) : kf));

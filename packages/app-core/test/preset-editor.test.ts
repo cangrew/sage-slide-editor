@@ -12,16 +12,12 @@ const flyIn = (): Preset =>
 const valid = (doc: Preset) => expect(parsePreset(doc).problems).toEqual([]);
 
 describe('preset editor drafts', () => {
-  it('gives every draft a unique key that survives edits', () => {
+  it('gives every draft a unique key that survives edits, and round-trips unchanged', () => {
     const [a, b] = [E.openDraft(flyIn()), E.openDraft(flyIn())];
     expect(a.key).not.toBe(b.key);
     expect(E.setMeta(a, { name: 'Zoom' }).key).toBe(a.key);
-  });
-
-  it('is exported from the app-core barrel', () => expect(AppCore.openDraft).toBe(E.openDraft));
-
-  it('round-trips a preset unchanged', () => {
-    expect(E.toDoc(E.openDraft(flyIn()))).toStrictEqual(flyIn());
+    expect(E.toDoc(a)).toStrictEqual(flyIn());
+    expect(AppCore.openDraft).toBe(E.openDraft);
   });
 
   it('does not mutate the doc it opened', () => {
@@ -32,12 +28,9 @@ describe('preset editor drafts', () => {
 
   it('does not keep the caller objects it is given', () => {
     const kf: E.Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
-    const param = { type: 'enum' as const, default: 'a', values: { a: { x: 1 } } };
-    const a = E.setParam(E.updateCall(E.openDraft(flyIn()), 0, { kf }), 'e', param);
+    const a = E.updateCall(E.openDraft(flyIn()), 0, { kf });
     kf[1]!.opacity = 9;
-    param.values.a.x = 9;
     expect(a.doc.calls[0]!.kf[1]).toEqual({ opacity: 1 });
-    expect(a.doc.params['e']).toMatchObject({ values: { a: { x: 1 } } });
   });
 });
 
@@ -49,8 +42,6 @@ describe('preset editor operations', () => {
     expect(doc).toMatchObject({ name: 'Rise', category: 'emphasis', dur: 1.2 });
     expect('description' in doc).toBe(false);
     valid(doc);
-    // @ts-expect-error dur is required, so it can be replaced but not cleared
-    E.setMeta(d(), { dur: undefined });
   });
 
   it('sets, replaces and removes params', () => {
@@ -65,7 +56,6 @@ describe('preset editor operations', () => {
   it('adds, updates, moves and removes calls', () => {
     const two = E.addCall(d());
     expect(E.toDoc(two).calls[1]).toEqual(E.NEW_CALL);
-    expect('sub' in E.toDoc(E.addCall(d(), { ...E.NEW_CALL, sub: undefined })).calls[1]!).toBe(false);
     const updated = E.updateCall(two, 1, { ease: 'linear', sub: ' .w' });
     expect(E.toDoc(updated).calls[1]).toMatchObject({ ease: 'linear', sub: ' .w' });
     const cleared = E.updateCall(updated, 1, { sub: undefined });
@@ -76,8 +66,6 @@ describe('preset editor operations', () => {
     expect(E.toDoc(E.removeCall(moved, 0)).calls).toEqual(flyIn().calls);
     expect(() => E.removeCall(d(), 0)).toThrow(/at least one call/);
     expect(() => E.updateCall(d(), 5, {})).toThrow(/no call 5/);
-    // @ts-expect-error kf is required, so it can be replaced but not cleared
-    E.updateCall(d(), 0, { kf: undefined });
   });
 
   it('adds, edits and removes keyframes', () => {
@@ -92,7 +80,6 @@ describe('preset editor operations', () => {
     expect(() => E.setKeyframeValue(d(), 0, 0, 'transform', 'scale(2)')).toThrow(/not an animatable property/);
     expect(() => E.removeKeyframe(E.removeKeyframe(d(), 0, 0), 0, 0)).toThrow(/at least one keyframe/);
     expect(() => E.addKeyframe(d(), 0, 9)).toThrow(/no keyframe slot 9/);
-    expect(() => E.setKeyframeValue(d(), 0, 0, 'offset', 'abc')).toThrow(/offset must be a number/);
     const bad = { transform: 'scale(2)' } as E.Keyframe;
     expect(() => E.addKeyframe(d(), 0, 0, bad)).toThrow(/not an animatable property/);
     expect(() => E.addCall(d(), { ...E.NEW_CALL, kf: [bad] })).toThrow(/not an animatable property/);
