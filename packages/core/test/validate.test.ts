@@ -24,6 +24,7 @@ const cases: Case[] = [
   { code: 'file-missing', pos: () => mini(spineOf([{ id: 'c', scene: 'scenes/nope.html', beats: [{ id: 'a' }] }])), neg: () => talk([['a', '']]), at: { file: 'talk.json' } },
   { code: 'schema-invalid', pos: () => mini(spineOf([{ id: 'c', beats: [{ id: 'a', hold: 'long' as never }] }])), neg: () => talk([['a', '']]), at: { file: 'talk.json' }, lineHas: '"hold": "long"' },
   { code: 'schema-unknown-key', pos: () => mini({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), colour: 1 }), neg: () => talk([['a', '']]), at: { file: 'talk.json' }, lineHas: '"colour": 1' },
+  { code: 'schema-ignored', pos: () => mini({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), presets: [] }), neg: () => mini({ ...spineOf([{ id: 'c', beats: [{ id: 'a' }] }]), presets: { x: {} } }), at: { file: 'talk.json' }, lineHas: '"presets": []' },
   { code: 'script-syntax', pos: () => talk([['a', 'B.in(#h, 0);']]), neg: () => talk([['a', "B.in('#h', 0);"]]), at: { file: 'beats/c.js', line: 2 } },
   { code: 'record-script-failed', pos: () => talk([['a', '']], { lib: { 'lib/x.js': "document.getElementById('none').remove();" } }), neg: () => talk([['a', '']], { lib: { 'lib/x.js': "document.getElementById('h').remove;" } }), at: { file: 'lib/x.js', line: 1 } },
   { code: 'record-beat-failed', pos: () => talk([['a', 'B.lib.missing.go(B);']]), neg: () => talk([['a', "B.in('#h', 0);"]]), at: { file: 'beats/c.js', line: 2, beat: 'c.a' } },
