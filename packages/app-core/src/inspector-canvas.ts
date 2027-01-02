@@ -100,6 +100,8 @@ export interface CanvasItem {
   height?: number;
   /** "relative" when the object sat in the page flow. */
   position?: string;
+  /** rotateMany: the member's new rotate in degrees (null: removed). */
+  rotate?: number | null;
 }
 
 /** A CanvasObject with the same defaults as the Swift initializer. */
@@ -157,7 +159,9 @@ export type CanvasMessage =
   /** The set was dragged or nudged: one message for every member. */
   | { type: 'moveMany'; items: CanvasItem[] }
   /** The set was resized by its union handles; every item has width and height. */
-  | { type: 'resizeMany'; items: CanvasItem[] };
+  | { type: 'resizeMany'; items: CanvasItem[] }
+  /** The set was turned by its union rotate handle; every item has rotate. */
+  | { type: 'rotateMany'; items: CanvasItem[] };
 
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -182,7 +186,7 @@ const textStateSchema = z.object({
 /**
  * The most ids a selection message may carry. The page runs talk JS Claude wrote, so the parser
  * refuses larger sets, non-finite numbers, duplicate ids, addresses (a batch cannot carry
- * addresses) and positions setStyle refuses. A moveMany or resizeMany holds at most
+ * addresses) and positions setStyle refuses. A moveMany, resizeMany or rotateMany holds at most
  * MAX_BATCH_OPS members, so a set that could not be written is refused rather than dropped.
  */
 export const MAX_CANVAS_ITEMS = 500;
@@ -198,6 +202,10 @@ const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
   z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
 const moveItemsSchema = itemsSchema(moveItemSchema);
 const resizeItemsSchema = itemsSchema(resizeItemSchema);
+/** The range core's setStyle accepts for rotate (degrees). */
+const ROTATE_LIMIT = 360;
+const rotateItemSchema = moveItemSchema.extend({ rotate: z.number().min(-ROTATE_LIMIT).max(ROTATE_LIMIT).nullable() });
+const ITEMS_SCHEMAS = { moveMany: moveItemsSchema, resizeMany: resizeItemsSchema, rotateMany: itemsSchema(rotateItemSchema) } as const;
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -278,8 +286,8 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       const ids = idsSchema.safeParse(body.ids);
       return ids.success ? { type: 'selection', ids: ids.data } : undefined;
     }
-    case 'moveMany': case 'resizeMany': {
-      const items = (type === 'moveMany' ? moveItemsSchema : resizeItemsSchema).safeParse(body.items);
+    case 'moveMany': case 'resizeMany': case 'rotateMany': {
+      const items = ITEMS_SCHEMAS[type].safeParse(body.items);
       return items.success ? { type, items: items.data } : undefined;
     }
     default: return undefined;
@@ -298,10 +306,10 @@ export function pluralTitle(verb: string, count: number): string {
   return count === 1 ? verb : `${verb} ${count} Objects`;
 }
 
-/** The setStyle for one member of a moveMany or resizeMany. */
+/** The setStyle for one member of a moveMany, resizeMany or rotateMany. */
 function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
-  const { id, ...box } = i;
-  return { op: 'setStyle', args: { id, style: styleArgsPx(box) } };
+  const { id, rotate, ...box } = i;
+  return { op: 'setStyle', args: { id, style: { ...styleArgsPx(box), ...(rotate === undefined ? {} : { rotate }) } } };
 }
 
 /** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
@@ -320,6 +328,7 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
     case 'moveMany': return itemsEditOp('Move', m.items);
     case 'resizeMany': return itemsEditOp('Resize', m.items);
+    case 'rotateMany': return itemsEditOp('Rotate', m.items);
     default: return undefined;
   }
 }
