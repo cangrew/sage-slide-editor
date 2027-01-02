@@ -41,7 +41,7 @@ export interface EditSessionState {
   readonly lastError: string | undefined;
   /** Counts applied edits, undos and redos (tests, self-test). */
   readonly applied: number;
-  /** How many undo and redo entries the last external change or conflict dropped. */
+  /** How many undo and redo entries the last external change, conflict or turn revert dropped. */
   readonly lastPruned: number;
 }
 

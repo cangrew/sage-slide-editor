@@ -398,16 +398,22 @@ describe('EditSession', () => {
       const fake = new FakeEditService();
       fake.textFiles = { eye: 'scenes/c5.html' };
       const s = new EditSession(fake);
-      await s.perform(setText('eye', 'x'));
       await s.perform(setHold(1));
+      await s.perform(setText('eye', 'x'));
       await s.undo();
+      fake.failNextEdit = new Error('boom');
+      await s.perform(setHold(2)).catch(() => undefined);
       const before = s.state;
+      expect(before.lastError).toBe('boom');
+      expect(before.redoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
       fake.conflicting = new Set(['c']);
       const error = await s.performRevert(claudeInverse('scenes/c5.html')).catch((e: unknown) => e);
       expect(EditSession.isConflict(error)).toBe(true);
       expect(s.undoStack).toBe(before.undoStack);
       expect(s.redoStack).toBe(before.redoStack);
+      expect(s.redoStack).toHaveLength(1);
       expect(s.state.lastPruned).toBe(before.lastPruned);
+      expect(s.state.lastError).toBe(before.lastError);
       expect(s.state.busy).toBe(false);
     });
 
