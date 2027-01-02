@@ -43,7 +43,9 @@
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused;
 //                                                               'no-scene' (id null): a tool draw
-//                                                               outside every visible .scene[id]
+//                                                               outside every visible .scene[id];
+//                                                               in node mode 'arc', 'smooth' (S, T)
+//                                                               or 'min-vertices' (C2.14)
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
@@ -96,7 +98,8 @@
 // handle on each vertex, placed through its screen matrix. A vertex drag moves it with its own
 // controls (Shift keeps the move on LINE_ANGLE_STEP steps; it snaps to the other vertices within
 // NODE_SNAP px), arrows nudge the vertex pressed last, and a release posts one svg message with
-// the new d or points. Escape leaves node mode.
+// the new d or points. Escape leaves node mode. A double-click on a segment splits it there; Delete
+// or Backspace removes the pressed vertex (never the part). Each posts one svg message.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
 // the host to delete the selected object. Shift or Ctrl-click toggles an object in a set of
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
@@ -146,6 +149,7 @@
   const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line or a vertex moves (not the 45 degree endpoint handles)
   const NODE_SNAP = 6; // screen px: a dragged vertex snaps onto another vertex of its part this close
   const NODE_ATTR = { path: 'd', polyline: 'points', polygon: 'points' };
+  const SPLIT_STEPS = 64; // samples per segment when a double-click looks for the nearest point to split
 
   const round = (v) => Math.round(v);
   /** True when a part's computed CSS value for n (cs may be null) is absent or the attribute's own px. */
@@ -246,6 +250,74 @@
     });
     return texts.join('');
   };
+  /** An Error a refused vertex edit throws, with the reason the canvas posts. */
+  const pdRefuse = (reason) => Object.assign(new Error(`pathd: refused (${reason})`), { reason });
+  const pdLerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  /** The pen before each segment of geometry g. */
+  const pdFroms = (g) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return g.map(({ U, pts }) => { const f = cur; cur = U === 'Z' ? start : pts[pts.length - 1]; start = U === 'M' ? cur : start; return f; });
+  };
+  /** The control polygon of segment s from pen f (Z closes to its start), or null when it cannot be split (arcs, S, T). */
+  const pdPoly = (s, f) => ('LHVZ'.includes(s.U) ? [f, s.pts[0]] : 'QC'.includes(s.U) ? [f, ...s.pts] : null);
+  /** De Casteljau: the levels of polygon q at t (the last level is the point on the curve). */
+  const pdCast = (q, t) => (q.length === 1 ? [q] : [q, ...pdCast(q.slice(1).map((b, k) => pdLerp(q[k], b, t)), t)]);
+  const pdAt = (s, f, t) => { const q = pdPoly(s, f); return q && pdCast(q, t).at(-1)[0]; };
+  const pdRound = (dp) => (q) => ({ x: Number(q.x.toFixed(dp)) || 0, y: Number(q.y.toFixed(dp)) || 0 });
+  /** The point at t on an arc from f to e with numbers v (rx ry rotation large sweep), as SVG's F.6.5. */
+  const pdArcAt = (f, [rx0, ry0, rot, large, sweep], e, t) => {
+    const c = Math.cos((rot * Math.PI) / 180), sn = Math.sin((rot * Math.PI) / 180), dx = (f.x - e.x) / 2, dy = (f.y - e.y) / 2;
+    const x1 = c * dx + sn * dy, y1 = c * dy - sn * dx, l = Math.hypot(x1 / rx0, y1 / ry0);
+    if (!rx0 || !ry0 || !(l > 0)) return pdLerp(f, e, t);
+    const rx = Math.abs(rx0) * Math.max(1, l), ry = Math.abs(ry0) * Math.max(1, l), u = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+    const k = (large !== sweep ? 1 : -1) * Math.sqrt(Math.max(0, (rx * rx * ry * ry - u) / u)), cx = (k * rx * y1) / ry, cy = (-k * ry * x1) / rx;
+    const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    const th = ang(1, 0, (x1 - cx) / rx, (y1 - cy) / ry), d = ang((x1 - cx) / rx, (y1 - cy) / ry, (-x1 - cx) / rx, (-y1 - cy) / ry);
+    const a = th + t * (!sweep && d > 0 ? d - 2 * Math.PI : sweep && d < 0 ? d + 2 * Math.PI : d), px = rx * Math.cos(a), py = ry * Math.sin(a);
+    return { x: c * px - sn * py + (f.x + e.x) / 2 + c * cx - sn * cy, y: sn * px + c * py + (f.y + e.y) / 2 + sn * cx + c * cy };
+  };
+  /** The first control each S and T of g implies (the reflection of the control before it), else null. */
+  const pdImplied = (g) => {
+    const fs = pdFroms(g);
+    let last = null;
+    return g.map((s, i) => {
+      const f = fs[i], pu = g[i - 1]?.U ?? '', fam = s.U === 'S' ? 'CS' : 'QT';
+      const imp = 'ST'.includes(s.U) ? (pu && fam.includes(pu) ? { x: 2 * f.x - last.x, y: 2 * f.y - last.y } : f) : null;
+      last = s.U === 'C' ? s.pts[1] : 'SQ'.includes(s.U) ? s.pts[0] : imp;
+      return imp;
+    });
+  };
+  /** Refuses (smooth) an edit from g to h whose last n segments are an S or T with a moved implied control. */
+  const pdKeepSmooth = (g, h, n) => {
+    const a = pdImplied(g).slice(g.length - n), b = pdImplied(h).slice(h.length - n);
+    if (a.some((q, k) => q && Math.hypot(q.x - b[k].x, q.y - b[k].y) > PD_EPS)) throw pdRefuse('smooth');
+  };
+  /** Segment text for command U (cased by rel) through absolute points pts from pen f. */
+  const pdSegText = (kind, U, rel, f, pts, sep) => {
+    const n = (v, o) => String(svgRound(rel ? v - o : v));
+    const end = pts[pts.length - 1];
+    const nums = U === 'H' ? [n(end.x, f.x)] : U === 'V' ? [n(end.y, f.y)] : pts.flatMap((q) => [n(q.x, f.x), n(q.y, f.y)]);
+    return kind === 'points' ? nums.join(sep) : `${rel ? U.toLowerCase() : U} ${nums.join(' ')}`;
+  };
+  /** Replaces segments a..b (inclusive) of p with text, whose last command is last; an implicit
+   *  repeat after them gets its letter back when it would read as another command. */
+  const pdSplice = (p, a, b, text, last) => {
+    const first = p.segs[a], next = p.segs[b + 1], tk = p.tokens;
+    let i = first.letter >= 0 ? first.letter : first.nums[0];
+    let j = (p.segs[b].nums.at(-1) ?? p.segs[b].letter) + 1;
+    if (!text && tk[i - 1]?.t === 'sep') i -= 1; // a removal takes its separator along
+    else if (!text && i === 0 && tk[j]?.t === 'sep') j += 1;
+    const implied = last === 'M' ? 'L' : last === 'm' ? 'l' : last;
+    const mid = text + (p.kind === 'd' && next?.letter === -1 && implied !== next.cmd ? ` ${next.cmd}` : '');
+    const before = mid || tk[i - 1]?.text || '', after = tk[j];
+    const gap = after?.t === 'num' && /[\d.]$/.test(before) && pdGap(before.split(/[\s,]/).pop(), after.text) ? ' ' : '';
+    return tk.slice(0, i).map((t) => t.text).join('') + mid + gap + tk.slice(j).map((t) => t.text).join('');
+  };
+  /** The separator inside a points pair of p (the first one there), else a space. */
+  const pdPairSep = (p) => (p.kind === 'points' && p.tokens[p.segs[0].nums[0] + 1]?.t === 'sep' ? p.tokens[p.segs[0].nums[0] + 1].text : ' ');
+  /** A curve's handle off its start (from pen f) or, with end, into its end, as a cubic's. */
+  const pdHandle = (s, f, end) => (s.U === 'C' ? s.pts[end ? 1 : 0]
+    : s.U === 'Q' ? pdLerp(end ? s.pts[1] : f, s.pts[0], 2 / 3) : end ? s.pts[s.pts.length - 1] : f);
 
   const PATHD = {
     /** Tokens ({t: cmd|num|sep, text, v}) and segments ({cmd, letter: token index or -1, nums}) of a d or points value. */
@@ -316,6 +388,63 @@
         if (k === undefined) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
         return g.map((s, j) => (j === i ? { ...s, pts: s.pts.map((q, m) => (m === k ? { x, y } : q)) } : s));
       });
+    },
+    /** Geometry of p; closed (a polygon) adds its implicit closing edge as a Z. */
+    geomOf(p, closed) { const g = pdGeom(p); return closed ? [...g, { U: 'Z', rel: false, pts: [g[0].pts[0]] }] : g; },
+    /** The segment count and at(seg, t): a point in user units, or null where it cannot be split. */
+    sampler(text, kind, closed) {
+      const p = this.parse(text, kind), g = this.geomOf(p, closed), fs = pdFroms(g), imp = pdImplied(g);
+      const at = (seg, t) => { // S and T through their implied controls, so the nearest one refuses
+        const s = g[seg];
+        if (s?.U === 'A') return pdArcAt(fs[seg], p.segs[seg].nums.map((i) => p.tokens[i].v), s.pts[0], t);
+        return s ? pdAt('ST'.includes(s.U) ? { U: s.U === 'S' ? 'C' : 'Q', pts: [imp[seg], ...s.pts] } : s, fs[seg], t) : null;
+      };
+      return { count: g.length, at };
+    },
+    /** Splits segment seg at t (de Casteljau for C and Q), new numbers to dp decimals. */
+    split(text, kind, seg, t, dp = 2, closed = false) {
+      const p = this.parse(text, kind), g = this.geomOf(p, closed), s = g[seg], f = pdFroms(g)[seg];
+      if (!s || !(t > 0 && t < 1)) throw new Error(`pathd: cannot split segment ${seg} at ${t}`);
+      if (s.U === 'A') throw pdRefuse('arc');
+      if (!pdAt(s, f, t)) throw pdRefuse('smooth');
+      const lv = pdCast(pdPoly(s, f), t).map((l) => l.map(pdRound(dp))), m = lv.at(-1)[0];
+      if ([f, s.pts.at(-1)].some((q) => Math.hypot(q.x - m.x, q.y - m.y) < 10 ** -dp)) throw new Error('pathd: the split point rounds onto an end');
+      const halves = [lv.slice(1).map((l) => l[0]), [...lv.slice(1, -1).map((l) => l.at(-1)).reverse(), s.pts.at(-1)]];
+      const sep = pdPairSep(p), w = (h, from) => pdSegText(kind, s.U, s.rel, from, h, sep);
+      if (s.U === 'Z') { // a line to m before the close, or a last point before a polygon's implicit one
+        const L = pdSegText(kind, 'L', s.rel, f, [m], sep), v = String(text), end = v.trimEnd().length;
+        return p.segs[seg] ? pdSplice(p, seg, seg, `${L} ${p.segs[seg].cmd}`, p.segs[seg].cmd) : `${v.slice(0, end)} ${L}${v.slice(end)}`;
+      }
+      const out = pdSplice(p, seg, seg, `${w(halves[0], f)} ${w(halves[1], m)}`, p.segs[seg].cmd);
+      if (kind === 'd') pdKeepSmooth(g, pdGeom(this.parse(out, kind)), g.length - seg - 1);
+      return out;
+    },
+    /** Removes vertex n; curves on both sides merge into one C from the outer handles. The
+     *  segments after the edit keep their absolute points: a relative one whose pen moved is rewritten. */
+    remove(text, kind, n, dp = 6) {
+      const p = this.parse(text, kind), g = pdGeom(p), fs = pdFroms(g), all = this.nodesOf(g), v = all[n];
+      if (!v) throw new Error(`pathd: no vertex ${n}`);
+      const sub = (u) => g.slice(0, u.seg + 1).filter((s) => s.U === 'M').length; // the subpath u is in
+      if (all.length - 1 < 2 || all.filter((u) => sub(u) === sub(v)).length === 2) throw pdRefuse('min-vertices');
+      const i = v.seg, s = g[i], nx = g[i + 1], drawn = nx && !'MZ'.includes(nx.U);
+      const sep = pdPairSep(p), w = (U, rel, pts) => pdSegText(kind, U, rel, fs[i], pts, sep);
+      const cut = (a, b, text, last) => { // the tail after b keeps its geometry
+        const q = this.parse(pdSplice(p, a, b, text, last), kind), h = pdGeom(q), tail = g.slice(b + 1);
+        const out = [...h.slice(0, h.length - tail.length), ...tail];
+        pdKeepSmooth(g, out, tail.length);
+        return pdWrite(q, out);
+      };
+      if (!drawn) return cut(i, s.U === 'M' && nx?.U === 'Z' ? i + 1 : i, '', p.segs[i - 1]?.cmd); // an end vertex goes
+      const ne = nx.pts[nx.pts.length - 1];
+      if (s.U === 'M') return cut(i, i + 1, w('M', s.rel, [ne]), p.segs[i].cmd);
+      if (s.U === 'A' || nx.U === 'A') throw pdRefuse('arc');
+      if ('ST'.includes(s.U) || 'ST'.includes(nx.U)) throw pdRefuse('smooth');
+      const line = 'LHV'.includes(s.U) && 'LHV'.includes(nx.U);
+      if (line && nx.U === 'L' && !nx.rel) return cut(i, i, '', p.segs[i - 1].cmd); // the next line keeps its bytes
+      const hd = (u, f, end) => (u.U === 'Q' ? pdRound(dp)(pdHandle(u, f, end)) : pdHandle(u, f, end)); // a Q's new cubic handle
+      const pts = line ? [ne] : [hd(s, fs[i], false), hd(nx, fs[i + 1], true), ne];
+      const U = line ? 'L' : 'C';
+      return cut(i, i + 1, w(U, nx.rel, pts), nx.rel ? U.toLowerCase() : U);
     },
   };
 
@@ -1510,6 +1639,7 @@
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
       const p = this.toStage(e.clientX, e.clientY);
+      if (this.nodes && (e.target?.closest?.('.sage-canvas-overlay .sc-node') || this.splitAt(p))) return;
       if (this.sel && this.chainAt(p.x, p.y).at(-1) === this.el(this.sel) && this.enterNodes()) return;
       if (this.diveAt(p)) return;
       const chain = this.chainAt(p.x, p.y);
@@ -1779,6 +1909,53 @@
       this.hud(`X ${round(q.x)}   Y ${round(q.y)}`, e.clientX, e.clientY);
       this.update();
     },
+    /** Writes the d or points edit() gives as one svg message, with sel(text) the nudged vertex;
+     *  an edit that throws a reason posts refused instead. */
+    applyNodeEdit(el, a, edit, sel) {
+      let text;
+      try { text = edit(); } catch (err) { // a reason is a refusal; else the host rewrote the value under a stale vertex
+        if (err.reason) this.post({ type: 'refused', id: this.keyOf(el), reason: err.reason });
+        else { this.nodes = { ...this.nodes, sel: null }; this.update(); }
+        return true;
+      }
+      el.setAttribute(a, text);
+      this.nodes = { ...this.nodes, sel: sel(text) };
+      this.postSvg(el, { [a]: text });
+      this.update();
+      return true;
+    },
+    /** A double-click near a segment of the part in node mode splits it there. True when it did or was refused. */
+    splitAt(p) {
+      const el = this.el(this.sel), a = this.nodes.attr, from = el.getAttribute(a), m = el.getScreenCTM();
+      const closed = el.localName === 'polygon';
+      if (this.drag || !m) return false;
+      let sm;
+      try { sm = PATHD.sampler(from, a, closed); } catch (err) { return false; } // the host wrote a value the model cannot read
+      const k = this.geom().k, dist = (seg, t) => {
+        const q = sm.at(seg, t), c = q && new DOMPoint(q.x, q.y).matrixTransform(m), s = c && this.toStage(c.x, c.y);
+        return s ? Math.hypot(s.x - p.x, s.y - p.y) : Infinity;
+      };
+      if (Array.from({ length: sm.count }, (_, seg) => [dist(seg, 0), dist(seg, 1)]).flat().some((d) => d < NODE_SNAP / k)) return true; // on a vertex
+      let best = { d: NODE_SNAP / k, seg: -1, t: 0 };
+      for (let seg = 0; seg < sm.count; seg++) {
+        for (let i = 1; i < SPLIT_STEPS; i++) { const d = dist(seg, i / SPLIT_STEPS); if (d < best.d) best = { d, seg, t: i / SPLIT_STEPS }; }
+      }
+      for (let h = 1 / SPLIT_STEPS; h > 1e-4; h /= 2) { // refine about the best sample
+        for (const t of [best.t - h, best.t + h]) { const d = t > 0 && t < 1 ? dist(best.seg, t) : Infinity; if (d < best.d) best = { ...best, d, t }; }
+      }
+      if (best.seg < 0) return false;
+      const dp = this.svgDp(m.inverse(), k);
+      return this.applyNodeEdit(el, a, () => PATHD.split(from, a, best.seg, best.t, dp, closed),
+        (text) => PATHD.nodes(text, a).findIndex((v) => v.seg === best.seg));
+    },
+    /** Delete or Backspace in node mode removes the selected vertex (else nothing); never the part. */
+    removeNode() {
+      const el = this.el(this.sel), { attr: a, sel: n } = this.nodes;
+      if (this.drag || n == null) return true;
+      this.flushNudge();
+      const m = el.getScreenCTM(), dp = m ? this.svgDp(m.inverse(), this.geom().k) : undefined;
+      return this.applyNodeEdit(el, a, () => PATHD.remove(el.getAttribute(a), a, n, dp), () => null);
+    },
     /** Moves the nudged vertex by (dx, dy) stage px now; one svg message once the keys settle. */
     nudgeNode(dx, dy) {
       const el = this.el(this.sel), a = this.nodes.attr, i = this.nodes.sel;
@@ -1849,6 +2026,7 @@
         return true;
       }
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.nodes) return this.removeNode();
       if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;

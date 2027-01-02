@@ -113,4 +113,39 @@ describe('SageCanvas.pathd', () => {
     expect(out).toBe('10,20 35,40 50,60');
     expect(changed(pts, out, 'points')).toEqual([['30', '35']]);
   });
+  it('removes a vertex and keeps the absolute points of the relative segments after it (C2.14)', () => {
+    expect(P.remove('M0 0 L10 0 L10 10 m5 5 l1 1', 'd', 2)).toBe('M0 0 L10 0 m5 15 l1 1');
+    expect(P.remove('M0 0 L5 0 M10 0 m 5 5 l 1 1', 'd', 2)).toBe('M0 0 L5 0 m 10 5 l 1 1');
+    expect(P.remove('M0 0 m5 5 l1 1', 'd', 0)).toBe('m5 5 l1 1');
+    expect(P.remove('M0 0 L5 0 L5 5 z l 1 1', 'd', 0)).toBe('M 5 0 L5 5 z l -4 1');
+    expect(P.remove('M0 0 L5 0 L5 5 z m 5 5 l 1 1', 'd', 0)).toBe('M 5 0 L5 5 z m 0 5 l 1 1');
+  });
+  it('splits the closing edge of a Z and of a polygon (C2.14)', () => {
+    expect(P.split('M0 0 L10 0 L10 10 z', 'd', 3, 0.5)).toBe('M0 0 L10 0 L10 10 l -5 -5 z');
+    expect(P.split('60,25 70,35 80,25', 'points', 3, 0.5, 2, true)).toBe('60,25 70,35 80,25 70,25');
+    expect(P.sampler('60,25 70,35 80,25', 'points').count).toBe(3);
+  });
+  it('refuses an edit that moves the reflected control of a following S or T (C2.14)', () => {
+    expect(() => P.split('M0 0 C0 10 10 10 10 0 S 20 -10 20 0', 'd', 1, 0.5)).toThrow(/smooth/);
+    expect(() => P.split('M0 0 Q 5 10 10 0 T 20 0', 'd', 1, 0.5)).toThrow(/smooth/);
+    expect(() => P.remove('M0 0 Q 5 10 10 0 Q 15 -10 20 0 T 30 0', 'd', 1)).toThrow(/smooth/);
+    expect(() => P.remove('M0 0 Q5 10 10 0 T 20 0', 'd', 0)).toThrow(/smooth/);
+    expect(() => P.remove('M0 0 C0 10 10 10 10 0 S 20 -10 20 0', 'd', 0)).toThrow(/smooth/);
+    expect(P.split('M0 0 L10 0 S 20 -10 20 0', 'd', 1, 0.5)).toBe('M0 0 L 5 0 L 10 0 S 20 -10 20 0');
+  });
+  it('merges a curve and a following line the same way in either spelling, rounding to dp (C2.14)', () => {
+    expect(P.remove('M0 0 C 0 10 10 10 10 0 L 20 0', 'd', 1)).toBe('M0 0 C 0 10 20 0 20 0');
+    expect(P.remove('M0 0 C 0 10 10 10 10 0 l 10 0', 'd', 1)).toBe('M0 0 c 0 10 20 0 20 0');
+    expect(P.remove('M0 0 Q5 5 10 0 Q15 -5 20 0', 'd', 1, 2)).toBe('M0 0 C 3.33 3.33 16.67 -3.33 20 0');
+  });
+  it('refuses to leave a subpath with one vertex or to split onto an end (C2.14)', () => {
+    expect(() => P.remove('M0 0 L10 0 M20 20 L30 30', 'd', 1)).toThrow(/min-vertices/);
+    expect(() => P.remove('M0 0 L10 0 M20 20 L30 30', 'd', 2)).toThrow(/min-vertices/);
+    expect(() => P.remove('M0 0 L5 0 z m 5 5 l 1 1', 'd', 0)).toThrow(/min-vertices/);
+    expect(() => P.split('M 60 25 L 80 25', 'd', 1, 0.9998779296875, 2)).toThrow(/end/);
+  });
+  it('samples arcs, S and T for the nearest segment (C2.14)', () => {
+    const a = P.sampler('M 60 25 A 10 10 0 0 0 80 25').at(1, 0.5), s = P.sampler('M0 0 C0 10 10 10 10 0 S 20 -10 20 0').at(2, 0.5);
+    expect([a.x, a.y, s.x, s.y].map((v: number) => Math.round(v * 1e6) / 1e6)).toEqual([70, 35, 15, -7.5]);
+  });
 });
