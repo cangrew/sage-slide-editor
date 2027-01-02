@@ -184,7 +184,7 @@ describe('canvas messages', () => {
     const svg = {
       kind: 'rect', attrs: { x: '0', y: '0', width: '40', height: '20', fill: '#c33' },
       paint: { fill: '#cc3333', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
-      axisAligned: true, textEditable: false, connector: null,
+      truncated: false, axisAligned: true, textEditable: false, connector: null,
     };
     const base = canvasObject({ id: 'dia>svg>g>rect', tag: 'rect', width: 160, height: 80, movable: false });
     expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: base });
@@ -198,6 +198,7 @@ describe('canvas messages', () => {
       { ...svg, kind: 'k'.repeat(33) },
       { ...svg, paint: { ...svg.paint, fill: 'f'.repeat(257) } },
       { ...svg, axisAligned: 'yes' },
+      { ...svg, truncated: 'no' },
       { ...svg, paint: { ...svg.paint, strokeWidth: true } },
       { ...svg, attrs: Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`a${i}`, 'x'])) },
       { ...svg, attrs: ['x'] },

@@ -18,8 +18,8 @@
 //    rect, text[, scope]}         text: {bold, italic, underline, color, align, family} (computed);
 //                                 scope (opts.diagram only): the entered drawing's key, or null
 //    [, svg]                      svg (opts.diagram, SVG elements only): {kind, attrs, paint:
-//                                 {fill, stroke, strokeWidth, dash, cap}, axisAligned, textEditable,
-//                                 connector: null}
+//                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
+//                                 axisAligned, textEditable, connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
@@ -76,6 +76,8 @@
   // The svg block's bounds, the same as app-core's select schema: an attribute past them (a long
   // path d, say) is left out and a paint string past them reads "other", so the rest still arrives.
   const SVG_MAX_ATTRS = 32, SVG_MAX_NAME = 64, SVG_MAX_VALUE = 4096, SVG_MAX_PAINT = 256;
+  /** Geometry and paint attributes, kept ahead of the rest when the count cap bites. */
+  const SVG_KEY_ATTR = /^(x|y|[xy][12]|c[xy]|r[xy]?|width|height|points|d|transform|fill|stroke|stroke-.+)$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
@@ -519,7 +521,7 @@
       const tag = el.tagName.toLowerCase(), cs = getComputedStyle(el);
       return {
         kind: SVG_KINDS.has(tag) ? tag : 'other',
-        attrs: this.svgAttrs(el),
+        ...this.svgAttrs(el),
         paint: {
           fill: paintText(toHex(cs.fill)), stroke: paintText(toHex(cs.stroke)), strokeWidth: strokeWidthOf(cs.strokeWidth),
           dash: paintText(cs.strokeDasharray || 'none'), cap: paintText(cs.strokeLinecap || 'butt'),
@@ -529,10 +531,15 @@
         connector: null,
       };
     },
-    /** The part's own attributes within the select schema's bounds: oversized ones are omitted. */
+    /**
+     * The part's own attributes within the select schema's bounds: oversized and prototype-named
+     * ones are omitted, geometry and paint rank first under the count cap, and `truncated` says so.
+     */
     svgAttrs(el) {
-      const fits = (a) => a.name.length <= SVG_MAX_NAME && a.value.length <= SVG_MAX_VALUE;
-      return Object.fromEntries([...el.attributes].filter(fits).slice(0, SVG_MAX_ATTRS).map((a) => [a.name, a.value]));
+      const all = [...el.attributes];
+      const fits = all.filter((a) => a.name !== '__proto__' && a.name.length <= SVG_MAX_NAME && a.value.length <= SVG_MAX_VALUE);
+      const kept = [...fits.filter((a) => SVG_KEY_ATTR.test(a.name)), ...fits.filter((a) => !SVG_KEY_ATTR.test(a.name))].slice(0, SVG_MAX_ATTRS);
+      return { attrs: Object.fromEntries(kept.map((a) => [a.name, a.value])), truncated: kept.length < all.length };
     },
     /** True when the element's screen matrix (CSS transforms of its ancestors included) has no rotation or skew. */
     axisAligned(el) {

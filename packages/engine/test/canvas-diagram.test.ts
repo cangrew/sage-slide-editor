@@ -147,7 +147,7 @@ describe('svg info in the select message (C1.4)', () => {
     expect(rect?.svg).toEqual({
       kind: 'rect', attrs: { x: '0', y: '0', width: '40', height: '20', fill: '#c33' },
       paint: { fill: '#cc3333', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
-      axisAligned: true, textEditable: false, connector: null,
+      truncated: false, axisAligned: true, textEditable: false, connector: null,
     });
     expect((await info(p, 'dia>svg>g')).svg).toMatchObject({ kind: 'g', attrs: {}, axisAligned: true });
     expect((await info(p, 'dia>svg>text')).svg).toMatchObject({ kind: 'text', textEditable: true, axisAligned: true });
@@ -189,8 +189,20 @@ describe('svg info in the select message (C1.4)', () => {
     });
     const path1 = (await info(p, 'dia>svg>path:1')).svg;
     expect(path1).toMatchObject({ kind: 'path', attrs: { stroke: '#0000ff', fill: 'none' }, paint: { stroke: '#0000ff', fill: 'none' } });
+    expect(path1.truncated).toBe(true);
     expect('d' in path1.attrs).toBe(false);
-    expect(Object.keys((await info(p, 'dia>svg>rect')).svg.attrs)).toHaveLength(32);
+    const rect = (await info(p, 'dia>svg>rect')).svg;
+    expect(Object.keys(rect.attrs)).toHaveLength(32);
+    expect(rect).toMatchObject({ truncated: true, attrs: { width: '1', height: '1' } }); // geometry ranks ahead of data-*
+    await p.close();
+  });
+
+  it('never sends a prototype-named attribute', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.querySelector('#dia svg > g > rect')!.setAttribute('__proto__', 'x'));
+    const rect = (await info(p, 'dia>svg>g>rect')).svg;
+    expect(Object.keys(rect.attrs)).toStrictEqual(['x', 'y', 'width', 'height', 'fill']);
+    expect(rect.truncated).toBe(true);
     await p.close();
   });
 

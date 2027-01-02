@@ -42,8 +42,10 @@ export interface CanvasSvgPaint {
 export interface CanvasSvgInfo {
   /** The tag (rect, circle, path, text, g, svg, ...), or "other". */
   kind: string;
-  /** The element's own attributes. */
+  /** The element's own attributes (geometry and paint first when the count cap bites). */
   attrs: Record<string, string>;
+  /** Some attributes were left out (oversized, prototype-named, or past the count cap). */
+  truncated: boolean;
   paint: CanvasSvgPaint;
   /** Maps to the stage without rotation or skew, so geometry rows apply. */
   axisAligned: boolean;
@@ -148,7 +150,7 @@ const svgInfoSchema = z.object({
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.string().max(SVG_MAX_VALUE))
     .refine((a) => Object.keys(a).length <= SVG_MAX_ATTRS, 'too many attributes'),
   paint: z.object({ fill: paintText, stroke: paintText, strokeWidth: z.union([z.number(), paintText]), dash: paintText, cap: paintText }),
-  axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
+  truncated: z.boolean(), axisAligned: z.boolean(), textEditable: z.boolean(), connector: z.null(),
 });
 /** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
 const attrsFit = (svg: unknown): boolean =>
