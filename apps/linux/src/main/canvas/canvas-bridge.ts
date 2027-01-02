@@ -1,6 +1,10 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
-import { canvasCommand, canvasCommandValue, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject } from '@sage/app-core/inspector-canvas';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import {
+  canvasCommand, canvasCommandValue, canvasMessageEditOp, parseCanvasMessage, parseCanvasStack,
+  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
+} from '@sage/app-core/inspector-canvas';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
@@ -58,6 +62,53 @@ export class CanvasBridge {
     const r = await this.safe('if (!window.SageCanvas || !SageCanvas.on) return null; const m = SageCanvas.takeText(); return m ? JSON.stringify(m) : null;');
     if (typeof r !== 'string') return undefined;
     try { return parseCanvasMessage({ kind: 'canvas', ...(JSON.parse(r) as object) }); } catch { return undefined; }
+  }
+
+  /** The id of the scene the canvas shows (where an insert goes), or null. */
+  async activeRoot(): Promise<string | null> {
+    const r = await this.safe('return window.SageCanvas && SageCanvas.on ? SageCanvas.activeRoot() : null;');
+    return typeof r === 'string' ? r : null;
+  }
+
+  /** The element siblings of `id` with their z-index and position (for restacking), or null. */
+  async stack(id: string): Promise<CanvasStackEntry[] | null> {
+    const r = await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.stack(id)) : null;', { id });
+    if (typeof r !== 'string') return null;
+    try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
+  }
+
+  /**
+   * The edit that writes `attrs` (null removes) on connector `id` with its d, and its heads' d,
+   * redrawn for them (one batch, so one undo); 'off' while the overlay is off, null when it
+   * cannot be routed. The page is put back as it was: the rebuild redraws it.
+   */
+  async route(id: string, attrs: Record<string, string | number | null>): Promise<EditOp | 'off' | null> {
+    const body = `
+      const C = window.SageCanvas;
+      if (!C || !C.on) return 'off';
+      const path = C.el(id);
+      if (!path || !C.wires.model(path)) return null;
+      const put = (el, a) => { for (const [n, v] of Object.entries(a)) v === null ? el.removeAttribute(n) : el.setAttribute(n, String(v)); };
+      const old = Object.fromEntries(Object.keys(attrs).map((n) => [n, path.getAttribute(n)]));
+      const heads = [...document.querySelectorAll('path[data-head-of]')].map((h) => [h, { d: h.getAttribute('d') }]);
+      let d, moved;
+      try { put(path, attrs); d = C.wires.routeOf(path); moved = d ? C.followHeads(path, d) : []; }
+      finally { put(path, old); heads.forEach(([h, a]) => put(h, a)); }
+      return d ? JSON.stringify({ d, heads: moved }) : null;`;
+    const r = await this.safe(body, { id, attrs });
+    if (r === 'off') return 'off';
+    if (typeof r !== 'string') return null;
+    try {
+      // checked as a wire message, since the page runs talk JS (end only names a dragged end; the edit does not use it)
+      const { d, heads } = JSON.parse(r) as { d: unknown; heads: unknown };
+      const m = parseCanvasMessage({ kind: 'canvas', type: 'wire', id, end: 'to', attrs: { ...attrs, d }, heads });
+      return (m && canvasMessageEditOp(m)) ?? null;
+    } catch { return null; }
+  }
+
+  /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
+  async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {

@@ -55,6 +55,25 @@ export interface CanvasSvgInfo {
   connector: { from: string | null; to: string | null; fromAnchor: string; toAnchor: string; route: string } | null;
 }
 
+/** An element's computed paint, as the canvas reports it under opts.build (stage px). */
+export interface CanvasPaint {
+  /** The background colour: "#rrggbb", or the browser's CSS colour when it has transparency. */
+  fill: string;
+  borderWidth: number;
+  borderStyle: string;
+  borderColor: string;
+  /** The top-left corner radius in px; null when the corner is elliptical. */
+  radius: number | null;
+  opacity: number;
+}
+
+/** One element sibling in canvas.js stack(id): its key (null when it has none), z-index and position. */
+export interface CanvasStackEntry {
+  id: string | null;
+  z: number | 'auto';
+  position: string;
+}
+
 /** The selected object as the canvas reports it (stage px). */
 export interface CanvasObject {
   id: string;
@@ -74,6 +93,14 @@ export interface CanvasObject {
   text?: CanvasTextInfo;
   /** Set for an SVG part under opts.diagram. */
   svg?: CanvasSvgInfo;
+  /** Under opts.build: its class attribute ('' when none). */
+  cls?: string;
+  /** Under opts.build: its data-made ('app' or 'claude'); absent when it has none. */
+  made?: string;
+  /** Under opts.build: its computed paint. */
+  paint?: CanvasPaint;
+  /** Under opts.build: the id of its .scene; absent outside a scene. */
+  root?: string;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -142,6 +169,8 @@ export type CanvasMessage =
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
+  /** Building: Delete or Backspace asked to delete the selected object. */
+  | { type: 'delete'; id: string }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
   | { type: 'playing'; playing: boolean };
 
@@ -183,10 +212,15 @@ const wireMessageSchema = svgMessageSchema.extend({
   end: z.enum(['from', 'to']),
   heads: z.array(z.object({ id: z.string().min(1).max(SVG_MAX_ID), d: z.string().max(SVG_MAX_VALUE) })).max(WIRE_MAX_HEADS),
 });
+const paintSchema = z.object({
+  fill: z.string(), borderWidth: z.number(), borderStyle: z.string(), borderColor: z.string(), radius: z.number().nullable(), opacity: z.number(),
+});
+const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.number(), z.literal('auto')]), position: z.string() }));
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
+  cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -198,17 +232,27 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, ...rest } = r.data;
   // A malformed or oversized svg block is dropped; the selection itself still stands.
   const svg = body.svg == null || !attrsFit(body.svg) ? undefined : svgInfoSchema.safeParse(body.svg);
   return {
     ...rest,
+    ...(cls != null ? { cls } : {}),
+    ...(made != null ? { made } : {}),
+    ...(paint != null ? { paint } : {}),
+    ...(root != null ? { root } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
     ...(info != null ? { text: info } : {}),
     ...(svg?.success ? { svg: svg.data } : {}),
   };
+}
+
+/** Parses canvas.js stack(id)'s result (undefined when it is not one). */
+export function parseCanvasStack(body: unknown): CanvasStackEntry[] | undefined {
+  const r = stackSchema.safeParse(body);
+  return r.success ? r.data : undefined;
 }
 
 /** Parses a `{kind: 'canvas', type, ...}` message body (undefined for anything else). */
@@ -261,6 +305,7 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     default: return undefined;
   }

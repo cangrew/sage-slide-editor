@@ -1,11 +1,13 @@
 // The inspector's Object tab (ObjectInspector in InspectorView.swift): the selected object's
-// position and size, text style, size, alignment and font, its content, and an image's source.
+// position and size, text style, size, alignment and font, its content, and an image's source;
+// an SVG part (o.svg) gets the Shape inspector instead.
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { primaryFamily } from './inspector-model.ts';
+import { ShapeInspector } from './ShapeInspector.tsx';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
@@ -22,6 +24,7 @@ export function ObjectInspector() {
       </EmptyHint>
     );
   }
+  if (o.svg) return <ShapeInspector key={o.id} o={o} svg={o.svg} />;
   return (
     <div className="insp-stack">
       <div className="insp-object">
