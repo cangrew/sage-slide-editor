@@ -10,9 +10,9 @@ import { animTarget, isCatalogReady, paneRows, rowView, type PaneMode } from './
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
 
-export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => ReactNode }) {
+export function AnimationPane({ renderJsCue, initialMode = 'beat' }: { renderJsCue?: (row: JsRow) => ReactNode; initialMode?: PaneMode }) {
   const s = useAppState();
-  const [mode, setMode] = useState<PaneMode>('beat');
+  const [mode, setMode] = useState<PaneMode>(initialMode);
   const ref = currentBeat(s.document.holds, s.playback.selectedHold, s.thumbs.spine)?.ref ?? null;
   const elementId = animTarget(s.editing.selection);
   const hasUnnamed = !!s.editing.selection && !elementId;
