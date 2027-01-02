@@ -174,6 +174,20 @@ describe('LayersController restack', () => {
   // dfb's order: #bugchip (inline z-index:1) comes first in the source but paints on top.
   const DFB = [abs('bugchip', 1), abs('need1'), abs('need2')];
 
+  it('lists a sibling level in paint order, so the pane matches what dropIndex reads', async () => {
+    const level = (times: readonly number[]) => ({ times, rows: [row('c4', null, 'c4', '111'),
+      row('bugchip', 'c4', 'c4', '111', { z: 1 }), row('need1', 'c4', 'c4', '111'), row('need2', 'c4', 'c4', '111')] });
+    const { store, boot } = setup(level);
+    await boot();
+    // Painted back to front: need1, need2, bugchip. The pane lists it topmost first.
+    expect(store.state.layers.rows.map((r) => r.id)).toEqual(['c4', 'bugchip', 'need2', 'need1']);
+    // Dropping #need1 on the lower half of #need2 (where it already shows) gives its own index,
+    // which stackPlan refuses; on the upper half of #bugchip (the top of the pane) it goes on top.
+    const siblings = stackSiblings(DFB);
+    expect(dropIndex(siblings, 'need1', 'need2', false)).toBe(0);
+    expect(dropIndex(siblings, 'need1', 'bugchip', true)).toBe(2);
+  });
+
   it('maps a drop above or below a row to the painted index stackPlan takes', () => {
     const siblings = stackSiblings(DFB);
     expect(dropIndex(siblings, 'bugchip', 'need1', true)).toBe(1);

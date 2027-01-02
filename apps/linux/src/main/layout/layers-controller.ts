@@ -88,6 +88,13 @@ function chapterOf(s: AppState): string | null {
 
 const refused = (reason: string): StackPlan => ({ ok: false, reason });
 
+/**
+ * A sibling level topmost first by paint order: higher z-index first, ties kept in the tree's
+ * reverse document order. A drop then lands where dropIndex (paint order) puts it. The probe
+ * gives no position, so a static row with a z-index sorts as if it were positioned.
+ */
+const byPaint = (list: readonly LayerRow[]): LayerRow[] => [...list].sort((a, b) => b.z - a.z);
+
 /** The page can answer a probe: not playing, presenting or editing text. */
 const canProbe = (s: AppState): boolean => !s.playback.playing && !s.present.running && s.editing.textEditing === null;
 
@@ -178,7 +185,7 @@ export class LayersController {
     const numbers = holds.map((h) => h.index);
     const views: LayerRowView[] = [];
     const rows = new Map<string, LayerRow>();
-    const walk = (list: readonly LayerRow[], parent: string | null): void => list.forEach((r) => {
+    const walk = (list: readonly LayerRow[], parent: string | null): void => byPaint(list).forEach((r) => {
       rows.set(r.id, r);
       views.push({
         id: r.id, parent, depth: r.depth, tag: r.tag, label: r.label, made: r.made ?? null, locked: r.locked,
