@@ -118,7 +118,7 @@ public enum AttrValue: Codable, Equatable, Sendable {
     }
 }
 
-/// An SVG attribute value for insertSvgElement: a number, a string, or null (refused by core on insert).
+/// An SVG attribute value for insertSvgElement and setSvgAttrs: a number, a string, or null (removal in setSvgAttrs; refused by core on insert).
 public enum SvgAttrValue: Codable, Equatable, Sendable {
     case number(Double)
     case string(String)
@@ -176,6 +176,14 @@ public enum StackTo: Codable, Equatable, Sendable {
         var c = encoder.singleValueContainer()
         try c.encode(direction)
     }
+}
+
+/// The undo menu's name for an SVG attribute change. It looks only at key names (TS: svgAttrsTitle), so a
+/// merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape.
+func svgAttrsTitle(_ attrs: [String: SvgAttrValue]) -> String {
+    if ["width", "height", "r", "rx", "ry"].contains(where: { attrs[$0] != nil }) { return "Resize" }
+    if ["x", "y", "cx", "cy", "x1", "y1", "x2", "y2", "transform"].contains(where: { attrs[$0] != nil }) { return "Move" }
+    return "Edit Shape"
 }
 
 public struct StyleArgs: Codable, Equatable, Sendable {
@@ -382,6 +390,7 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
     case setStyle(id: String, style: StyleArgs, scene: String? = nil)
     case setAttr(id: String, name: String, value: AttrValue, scene: String? = nil)
+    case setSvgAttrs(id: String, attrs: [String: SvgAttrValue], scene: String? = nil)
     /// One SVG part inside the svg or g `parent` (an id or an address).
     case insertSvgElement(parent: String, tag: String, attrs: [String: SvgAttrValue]? = nil, text: String? = nil, index: Int? = nil, scene: String? = nil)
     /// Moves the endpoints of the x-arrow #id; `head` ("end", "both" or "none") and `width` (1 to 24) change only when given.
@@ -409,10 +418,10 @@ public enum EditOp: Codable, Equatable, Sendable {
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
 
-    /// The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement) edits, an id or an address; insertElement's and pasteElement's new id.
+    /// The element an element op (setText, setStyle, setAttr, setSvgAttrs, setArrow, deleteElement, reorderElement) edits, an id or an address; insertElement's and pasteElement's new id.
     public var elementId: String? {
         switch self {
-        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setArrow(let id, _, _, _, _, _), .deleteElement(let id, _), .reorderElement(let id, _, _), .pasteElement(let id, _, _, _, _, _): id
+        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setSvgAttrs(let id, _, _), .setArrow(let id, _, _, _, _, _), .deleteElement(let id, _), .reorderElement(let id, _, _), .pasteElement(let id, _, _, _, _, _): id
         case .insertElement(let args): args.id
         default: nil
         }
@@ -423,6 +432,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setText: "setText"
         case .setStyle: "setStyle"
         case .setAttr: "setAttr"
+        case .setSvgAttrs: "setSvgAttrs"
         case .insertSvgElement: "insertSvgElement"
         case .setArrow: "setArrow"
         case .deleteElement: "deleteElement"
@@ -445,7 +455,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         }
     }
 
-    public static let allNames = ["setText", "setStyle", "setAttr", "insertSvgElement", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
+    public static let allNames = ["setText", "setStyle", "setAttr", "setSvgAttrs", "insertSvgElement", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
                                   "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "groupElements", "ungroupElement",
                                   "insertElement", "pasteElement", "batch"]
 
@@ -474,6 +484,10 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setText": self = .setText(id: try a.decode(String.self, forKey: .id), html: try a.decode(String.self, forKey: .html), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setStyle": self = .setStyle(id: try a.decode(String.self, forKey: .id), style: try a.decode(StyleArgs.self, forKey: .style), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setAttr": self = .setAttr(id: try a.decode(String.self, forKey: .id), name: try a.decode(String.self, forKey: .name), value: try a.decode(AttrValue.self, forKey: .value), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "setSvgAttrs":
+            let attrs = try a.decode([String: SvgAttrValue].self, forKey: .attrs)
+            if attrs.isEmpty { throw DecodingError.dataCorruptedError(forKey: .attrs, in: a, debugDescription: "setSvgAttrs attrs is empty") }
+            self = .setSvgAttrs(id: try a.decode(String.self, forKey: .id), attrs: attrs, scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "insertSvgElement": self = .insertSvgElement(parent: try a.decode(String.self, forKey: .parent), tag: try a.decode(String.self, forKey: .tag), attrs: try a.decodeIfPresent([String: SvgAttrValue].self, forKey: .attrs), text: try a.decodeIfPresent(String.self, forKey: .text), index: try a.decodeIfPresent(Int.self, forKey: .index), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setArrow":
             self = .setArrow(id: try a.decode(String.self, forKey: .id), from: try a.decode(ArrowPoint.self, forKey: .from), to: try a.decode(ArrowPoint.self, forKey: .to),
@@ -536,6 +550,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setAttr(let id, let name, let value, let scene):
             try a.encode(id, forKey: .id); try a.encode(name, forKey: .name); try a.encode(value, forKey: .value)
             try a.encodeIfPresent(scene, forKey: .scene)
+        case .setSvgAttrs(let id, let attrs, let scene):
+            try a.encode(id, forKey: .id); try a.encode(attrs, forKey: .attrs); try a.encodeIfPresent(scene, forKey: .scene)
         case .insertSvgElement(let parent, let tag, let attrs, let text, let index, let scene):
             try a.encode(parent, forKey: .parent); try a.encode(tag, forKey: .tag); try a.encodeIfPresent(attrs, forKey: .attrs)
             try a.encodeIfPresent(text, forKey: .text); try a.encodeIfPresent(index, forKey: .index); try a.encodeIfPresent(scene, forKey: .scene)
@@ -590,6 +606,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setText: "Edit Text"
         case .setStyle(_, let s, _): s.title
         case .setAttr(_, let name, _, _): name == "src" ? "Replace Image" : "Set Attribute"
+        case .setSvgAttrs(_, let attrs, _): svgAttrsTitle(attrs)
         case .insertSvgElement: "Insert Shape"
         case .setArrow: "Edit Arrow"
         case .deleteElement: "Delete"

@@ -2,8 +2,9 @@
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
 import {
   canvasCommand, canvasCommandValue, isCanvasMemberIds, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack,
-  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry, type CanvasToolKind,
+  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
 } from '@sage/app-core/inspector-canvas';
+import type { ArmableTool } from '../../shared/commands/layout.ts';
 import type { SelectionItem } from '../../shared/state.ts';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
@@ -154,8 +155,8 @@ export class CanvasBridge {
     try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
   }
 
-  /** Arms a draw-to-place kind on the overlay (null disarms); false when the overlay is off. */
-  async setTool(kind: CanvasToolKind | null): Promise<boolean> {
+  /** Arms a draw-to-place kind or the connector on the overlay (null disarms); false when the overlay is off. */
+  async setTool(kind: ArmableTool | null): Promise<boolean> {
     return (await this.safe('if (!window.SageCanvas || !SageCanvas.on) return false; SageCanvas.setTool(kind); return true;', { kind })) === true;
   }
 

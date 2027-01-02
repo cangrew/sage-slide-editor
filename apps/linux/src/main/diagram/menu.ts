@@ -1,6 +1,8 @@
 // Diagram editing: this feature's menu items, merged into the application menu (main/menu.ts).
 // Edit > Enter Drawing enters the selected drawing; Leave Drawing leaves the entered one.
-import type { AppState } from '../../shared/state.ts';
+// Insert > Connector arms the connect tool, like the build toolbar's Connector button.
+import { canInsert, type AppState } from '../../shared/state.ts';
+import { toolItem } from '../build/menu.ts';
 import { run, type MenuExtras, type MenuHost } from '../menu-types.ts';
 
 export const DIAGRAM_MENU_LABELS = ['Enter Drawing', 'Leave Drawing'] as const;
@@ -20,10 +22,11 @@ export function diagramMenu(host: MenuHost, s: AppState): MenuExtras {
       { label: enterLabel, enabled: enter, click: run(host, { type: 'diagram.enterDrawing' }) },
       { label: leaveLabel, enabled: leave, click: run(host, { type: 'diagram.leaveDrawing' }) },
     ],
+    insert: [toolItem(host, s, 'Connector', 'connect')],
   };
 }
 
 /** The parts of the state the menu depends on (it is rebuilt when they change). */
 export function diagramMenuKey(s: AppState): unknown {
-  return diagramEnablement(s);
+  return [diagramEnablement(s), canInsert(s), s.editing.tool === 'connect'];
 }

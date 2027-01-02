@@ -62,6 +62,20 @@ describe('talk.edit on a temp copy', () => {
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<svg viewBox="0 0 160 110"><rect id="need1-box" x="10" y="12" width="40" height="30" fill="#ffd60a"/><rect x="34"') },
     { name: 'insertElement', p: { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-note', box: { x: 100, y: 200, w: 300, h: 80 }, made: 'claude' } },
       check: (r, root) => { expect(r.changed).toEqual(['scenes/tools.html']); expect(fs.readFileSync(path.join(root, 'scenes/tools.html'), 'utf8')).toContain('<div class="x-box" id="c5-note" data-a data-made="claude" style="position:absolute;left:100px;top:200px;width:300px;height:80px;'); } },
+    { name: 'setSvgAttrs (x and y on an address)', p: { op: 'setSvgAttrs', args: { id: 'need1>svg>rect:2', attrs: { x: 20, y: 7.5 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<rect id="need1-rect" x="20" y="7.5" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/>'),
+      assigned: 'need1-rect' },
+    { name: 'setSvgAttrs (nl1 stroke)', p: { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4 } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<path id="nl1" d="M 905 500 L 650 420" stroke="#d93b2b" stroke-width="4"/>') },
+    { name: 'batch (move bugchip and reroute nl1 in one undo step)', p: { op: 'batch', args: { title: 'Move', ops: [
+      { op: 'setStyle', args: { id: 'bugchip', style: { left: 900, top: 480 } } },
+      { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { d: 'M 920 510 L 650 420' } } }] } },
+    check: (r, root) => {
+      expect(r.changed).toEqual(['scenes/dfb.html']);
+      const html = fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8');
+      expect(html).toContain('id="bugchip" data-a style="left:900px;top:480px;z-index:1"');
+      expect(html).toContain('<path id="nl1" d="M 920 510 L 650 420"');
+    } },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },

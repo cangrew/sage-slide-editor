@@ -5,7 +5,8 @@
 // the canvas made itself is already on screen, so its rebuild does not reload the canvas.
 import { EditSession, editServiceFor } from '@sage/app-core/edit-session';
 import { editOpElementId, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
-import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import { canvasMessageEditOp, canvasMessageNeedsReload, describeCanvasObject, parseCanvasMessage, type CanvasFormat, type CanvasMessage } from '@sage/app-core/inspector-canvas';
+import type { ArmableTool } from '../../shared/commands/layout.ts';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
@@ -40,6 +41,10 @@ export type ConnectMessage = Extract<CanvasMessage, { type: 'connect' }>;
 
 export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
 export const BAD_CONNECT_ID_STATUS = "That element's id cannot hold a connector end.";
+export const SAME_TARGET_STATUS = 'A connector needs two different elements.';
+
+/** A place the armed tool posts: its own kind's, or the connector's drag that attached no end (an arrow). */
+const placedBy = (armed: ArmableTool | null, kind: PlaceMessage['tool']): boolean => armed === kind || (armed === 'connect' && kind === 'arrow');
 
 /** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
@@ -245,7 +250,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'place':
         // Only a place with the tool armed here is believed, like delete above.
-        if (s.tool !== msg.tool) return;
+        if (!placedBy(s.tool, msg.tool)) return;
         this.patch({ tool: null }); // the overlay disarmed itself
         this.placeListener?.(msg);
         return;
@@ -266,7 +271,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.canvas.reload();
         return;
       case 'refused':
-        if (msg.reason === 'bad-id') return this.opts.store.set('status', BAD_CONNECT_ID_STATUS);
+        if (msg.reason === 'same-target' || msg.reason === 'bad-id') return this.connectRefused(msg.reason);
         this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
         return;
       default: {
@@ -274,6 +279,12 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (op) void this.applyNow(op, !canvasMessageNeedsReload(msg));
       }
     }
+  }
+
+  /** A connect draw the overlay refused: it disarmed itself, so the tool here is cleared too. */
+  private connectRefused(reason: 'same-target' | 'bad-id'): void {
+    if (this.state.tool === 'connect') this.patch({ tool: null });
+    this.opts.store.set('status', reason === 'bad-id' ? BAD_CONNECT_ID_STATUS : SAME_TARGET_STATUS);
   }
 
   /** The page selected a set (or cleared it): its primary and members' boxes are asked for. */
@@ -461,7 +472,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   /** Arms a draw-to-place kind on the canvas (null disarms); nothing is armed while the canvas cannot be edited. */
-  async setTool(kind: CanvasToolKind | null): Promise<void> {
+  async setTool(kind: ArmableTool | null): Promise<void> {
     const bridge = this.bridge;
     if (!bridge || (kind !== null && !this.editable)) return;
     if (await bridge.setTool(kind)) this.patch({ tool: kind });

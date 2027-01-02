@@ -11,12 +11,16 @@ import { InspectorFormat } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { App } from '../app.ts';
 import { sleep, waitFor, type SelfTestContext } from './runner.ts';
-import { KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
+import { DRAG_TO_JS, KEY_JS, OVERLAY_ON_JS, OVERLAY_STATE_JS, POINTER_JS, RANGE_JS, REPLACE_JS } from './page-scripts.ts';
 import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
 import { captureRetrying } from '../platform/capture.ts';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 const num = InspectorFormat.number;
+
+/** The source files that differ between two snapshots (changed, added or removed), sorted. */
+const differingFiles = (start: Map<string, Buffer>, end: Map<string, Buffer>): string[] =>
+  [...new Set([...start.keys(), ...end.keys()])].filter((k) => !start.get(k)?.equals(end.get(k) ?? Buffer.alloc(0)) || !end.has(k)).sort();
 
 class Editing {
   constructor(readonly app: App) {}
@@ -225,7 +229,7 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   }
   await sleep(500);
   const end = sources(copy);
-  const differing = [...new Set([...start.keys(), ...end.keys()])].filter((k) => !start.get(k)?.equals(end.get(k) ?? Buffer.alloc(0)) || !end.has(k)).sort();
+  const differing = differingFiles(start, end);
   ctx.check(differing.length === 0, `edit: after ${total} undos every source file is byte-identical to the start (${differing.length ? `differ: ${differing.join(', ')}` : `${end.size} files`})`);
   ctx.check(!e.edits.canUndo && e.edits.redoStack.length === 5, `edit: undo stack empty, redo stack ${JSON.stringify(e.edits.redoStack.map((u) => u.title))}`);
 
@@ -236,4 +240,78 @@ async function run(e: Editing, ctx: SelfTestContext, copy: string, start: Map<st
   ctx.check(title === 'How Far are We?' && eyeLeft === `${num(left0)}px` && authors === true && near(e.s.document.holds[0]?.at ?? 0, h1.at),
     `edit: the canvas shows the original (headline '${String(title)}', #c1-eye left ${String(eyeLeft)}, authors unbolded ${String(authors)}, hold 1 at ${e.s.document.holds[0]?.at ?? 0})`);
   await shot(app, ctx, 'edit-undone.png');
+}
+
+/**
+ * Self-test: the connector tool on a temp copy. Click its toolbar button to arm it and draw from
+ * #c4-eye to #bugchip (one edit: #c4-x-wires, a path with an id and a head, its lifetime); drag
+ * #bugchip (the path reroutes in the same undo step); undo once (both back), undo again, and
+ * check every source file is byte-identical to the start.
+ */
+export async function connectorStep(app: App, ctx: SelfTestContext, source: string): Promise<void> {
+  const { copy, remove } = tempCopy(source, 'connect');
+  try {
+    await drawConnector(new Editing(app), ctx, copy, sources(copy));
+  } finally {
+    remove();
+  }
+}
+
+/** The connector path from #c4-eye to #bugchip in the scene: its id and d, or undefined. */
+function wireIn(html: string): { id: string; d: string } | undefined {
+  const tag = html.match(/<path [^>]*>/g)?.find((t) => t.includes('data-from="c4-eye"') && t.includes('data-to="bugchip"'));
+  const id = tag && / id="([^"]+)"/.exec(tag)?.[1], d = tag && / d="([^"]+)"/.exec(tag)?.[1];
+  return id && d ? { id, d } : undefined;
+}
+
+/** Clicks the build toolbar's Connector button in the talk window; false when it is missing or disabled. */
+const CLICK_CONNECTOR_JS = `(() => { const b = document.querySelector('[data-testid="build.tool.connect"]'); if (!b || b.disabled) return false; b.click(); return true; })()`;
+
+const chipLeft = (html: string) => Number(/id="bugchip" data-a style="left:(-?\d+)px/.exec(html)?.[1] ?? NaN);
+
+async function drawConnector(e: Editing, ctx: SelfTestContext, copy: string, start: Map<string, Buffer>): Promise<void> {
+  const { app } = e;
+  await app.openPath(copy);
+  const opened = await waitFor(60, () => booted(app) && e.s.document.talk?.root === copy && !!app.editing.currentSpine);
+  const hold = opened ? await e.firstHoldShowing('bugchip') : undefined;
+  if (!ctx.check(!!hold, 'connector: temp copy opened at a hold where #bugchip shows') || !hold) return;
+  await goToHold(app, hold.index);
+  await waitFor(10, () => e.overlayOn());
+  const scene = join(copy, 'scenes/dfb.html'), read = () => readFileSync(scene, 'utf8');
+
+  // 1. Arm the connector by clicking its toolbar button, then draw from #c4-eye to #bugchip.
+  const clicked = await app.window?.webContents.executeJavaScript(CLICK_CONNECTOR_JS, true);
+  ctx.check(clicked === true, 'connector: the toolbar has an enabled Connector button and it was clicked');
+  const armed = await waitFor(5, async () => e.s.editing.tool === 'connect' && (await e.call('return SageCanvas.tool()')) === 'connect');
+  ctx.check(armed, `connector: the Connector tool armed the canvas (tool ${e.s.editing.tool ?? 'none'})`);
+  const [applied0, ready0] = [e.edits.state.applied, e.film.readyCount];
+  await e.call(DRAG_TO_JS, { from: '#c4-eye', to: '#bugchip' });
+  const drawn = await e.waitForEdit(applied0 + 1, ready0);
+  const wire = wireIn(read());
+  const lifetime = !!wire && [...sources(copy)].some(([k, v]) => k !== 'scenes/dfb.html' && !start.get(k)?.equals(v) && v.includes(`#${wire.id}`));
+  ctx.check(drawn && !!wire && read().includes('id="c4-x-wires"') && read().includes(`data-head-of="${wire.id}"`) && lifetime && e.edits.undoTitle === 'Undo Insert Connector',
+    `connector: drawing #c4-eye to #bugchip wrote #c4-x-wires and path #${wire?.id ?? '?'} with a head and its lifetime as one edit (${e.edits.undoTitle ?? 'no undo'})`);
+  await shot(app, ctx, 'connector-drawn.png');
+  if (!wire) return;
+
+  // 2. Drag #bugchip 60 px right (Ctrl held: no snapping): the connector reroutes in the same edit.
+  await e.press('#bugchip');
+  await waitFor(5, () => e.sel?.id === 'bugchip');
+  const [applied1, left0] = [e.edits.state.applied, chipLeft(read())];
+  await e.press('#bugchip', 60, 0, true);
+  const moved = await waitFor(30, () => e.edits.state.applied > applied1 && !e.edits.state.busy) && e.edits.lastError === undefined;
+  const rerouted = wireIn(read());
+  ctx.check(moved && Math.abs(chipLeft(read()) - (left0 + 60)) <= 1 && !!rerouted && rerouted.d !== wire.d && e.edits.undoStack.length === 2,
+    `connector: dragging #bugchip moved it to left ${chipLeft(read())} (want ${left0 + 60} ± 1) and rerouted #${wire.id} to '${rerouted?.d ?? '?'}' in one edit (stack ${e.edits.undoStack.length})`);
+  await shot(app, ctx, 'connector-rerouted.png');
+
+  // 3. One undo restores both; a second takes the connector away.
+  await e.edits.undo();
+  await waitFor(30, () => !e.edits.state.busy);
+  ctx.check(chipLeft(read()) === left0 && wireIn(read())?.d === wire.d,
+    `connector: one undo put #bugchip back at left ${chipLeft(read())} and #${wire.id} back to its drawn d`);
+  await e.edits.undo();
+  await waitFor(30, () => !e.edits.state.busy);
+  const differing = differingFiles(start, sources(copy));
+  ctx.check(differing.length === 0, `connector: after both undos every source file is byte-identical to the start (${differing.length ? `differ: ${differing.join(', ')}` : 'all same'})`);
 }

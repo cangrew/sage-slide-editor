@@ -15,6 +15,18 @@ for (let i = 1; i <= 4 && (dx || dy); i++) target.dispatchEvent(ev('pointermove'
 target.dispatchEvent(ev('pointerup', x + dx * k, y + dy * k));
 return true;`;
 
+/** A drag from the centre of the element `from` to the centre of the element `to`, as pointer events in the page. */
+export const DRAG_TO_JS = `
+const mid = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+const [x, y] = mid(from), [x2, y2] = mid(to);
+const target = document.elementFromPoint(x, y) || document.body;
+const ev = (type, cx, cy) => new PointerEvent(type, { clientX: cx, clientY: cy, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+  bubbles: true, cancelable: true, pointerId: 1, isPrimary: true });
+target.dispatchEvent(ev('pointerdown', x, y));
+for (let i = 1; i <= 4; i++) target.dispatchEvent(ev('pointermove', x + (x2 - x) * i / 4, y + (y2 - y) * i / 4));
+target.dispatchEvent(ev('pointerup', x2, y2));
+return true;`;
+
 /** Replaces the text of the element `q` being edited, as typing would (select all, insert). */
 export const REPLACE_JS = `
 const el = document.querySelector(q);

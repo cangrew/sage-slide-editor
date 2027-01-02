@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": 100,
+  "method": "talk.edit",
+  "params": {
+    "op": "setSvgAttrs",
+    "args": {
+      "id": "need1>svg>rect:2",
+      "attrs": {
+        "x": 20,
+        "y": 7.5,
+        "stroke": "#d93b2b",
+        "fill": "var(--accent)",
+        "rx": null
+      }
+    }
+  }
+}
