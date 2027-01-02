@@ -109,3 +109,16 @@
 .preview-pdf { width: 100%; height: 100%; border: 0; background: #fff; }
 .preview-text { align-self: stretch; flex: 1; margin: 0; padding: 12px 14px; overflow: auto; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .preview-none { color: var(--muted); }
+
+.turn-review { margin: 0 8px 6px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2);
+  display: flex; flex-direction: column; gap: 6px; max-height: 40%; overflow-y: auto; }
+.turn-summary { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.turn-section summary { cursor: default; font-size: 11.5px; color: var(--muted); }
+.turn-list { display: flex; flex-direction: column; gap: 2px; padding: 3px 0 0 12px; }
+.turn-link { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 11.5px; text-align: left; }
+.turn-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.turn-row button { padding: 0 8px; font-size: 11px; }
+.turn-row.reverted .turn-name { text-decoration: line-through; color: var(--muted); }
+.turn-row.conflict { color: var(--warn); }
+.turn-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.turn-note { font-size: 10.5px; color: var(--muted); text-align: right; }
