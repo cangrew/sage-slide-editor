@@ -22,17 +22,22 @@ const newParams = paramRecord(paramValue);
 const start = z.enum(['beat', 'with', 'after']);
 
 export const animationsCommands = [
-  cmd('animations.show'),
+  // gallery opens the preset gallery too (Format > Add Animation...).
+  cmd('animations.show', { gallery: z.boolean().optional() }),
   cmd('animations.reload'),
   cmd('animations.select', { id: id.nullable() }),
-  // Adds a step to beat ref for sel: a preset (with params) or a build effect.
+  // Adds a step to beat ref for sel: a preset (with params) or a build effect. A library preset
+  // is copied into talk.json in the same undo step.
   cmd('anim.add', {
-    ref: id, sel: id, preset: id.optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),
+    ref: id, sel: id, preset: id.optional(), scope: z.enum(['builtin', 'library', 'talk']).optional(), effect: z.enum(['in', 'out', 'show', 'hide']).optional(),
     params: newParams.optional(), index: index.optional(),
   }).refine((c) => (c.preset === undefined) !== (c.effect === undefined), 'give exactly one of preset and effect')
-    .refine((c) => c.params === undefined || c.preset !== undefined, 'params need a preset'),
+    .refine((c) => c.params === undefined || c.preset !== undefined, 'params need a preset')
+    .refine((c) => c.scope === undefined || c.preset !== undefined, 'a scope needs a preset'),
   cmd('anim.remove', { ref: id, index }),
   cmd('anim.move', { ref: id, from: index, to: index }),
+  // Moves step index of beat ref to beat to (at toIndex, or last).
+  cmd('anim.moveToBeat', { ref: id, index, to: id, toIndex: index.optional() }),
   // Changes one step: a null dur goes back to the default.
   cmd('anim.set', {
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
@@ -47,4 +52,11 @@ export const animationsCommands = [
   // Plays beat ref from the previous hold to its own; playFrom starts just before a row's beat-relative start.
   cmd('anim.playBeat', { ref: id }),
   cmd('anim.playFrom', { ref: id, start: seconds }),
+  // The personal library (B6.9): the main process owns the files; the sidecar sees only text.
+  cmd('preset.saveToLibrary', { id, scope: z.enum(['builtin', 'talk']), replace: z.boolean().optional() }),
+  cmd('preset.copyToTalk', { id, scope: z.enum(['builtin', 'library']) }),
+  // Refused for anything but a library preset.
+  cmd('preset.delete', { id, scope: z.enum(['builtin', 'library', 'talk']) }),
+  cmd('preset.export', { id, scope: z.enum(['builtin', 'library', 'talk']) }),
+  cmd('presets.import'),
 ] as const;

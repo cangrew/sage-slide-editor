@@ -370,3 +370,57 @@ describe('setBuilds', () => {
     expect(applyToTexts(after, e.inverse)).toEqual(before);
   });
 });
+
+describe('setPreset', () => {
+  const talk = loadTalk(FIXTURE);
+  const check = (args: unknown) => editParamCheckers['talk.edit']({ op: 'setPreset', args });
+  const preset = (id: string, to = 1) =>
+    ({ format: 'sage-preset/1', id, name: id, category: 'entrance', dur: 0.5, calls: [{ fn: 'anim', dur: 0.5, kf: [{ opacity: 0 }, { opacity: to }] }] });
+  const before = () => ({ 'talk.json': talk.spineFile!.text });
+  const presetsOf = (t: Record<string, string>) => JSON.parse(t['talk.json']!).presets as Record<string, unknown> | undefined;
+  const withSpine = (t: Record<string, string>) => ({ ...talk, spineFile: { ...talk.spineFile!, text: t['talk.json']! } });
+
+  it('checks id and preset at the params checker; null removes', () => {
+    expect(check({ id: 'fly', preset: null })).toEqual([]);
+    expect(check({ id: 'fly', preset: preset('fly') })).toEqual([]);
+    expect(check({ id: 3, preset: null })).toHaveLength(1);
+    expect(check({ id: 'fly', preset: [1] })).toHaveLength(1);
+    expect(check({ id: 'fly' })).toHaveLength(1);
+  });
+
+  it('refuses an over-deep preset as a params problem instead of overflowing the stack', () => {
+    const deep = JSON.parse(`{"params":${'['.repeat(200_000)}0${']'.repeat(200_000)}}`);
+    expect(check({ id: 'fly', preset: deep })).toHaveLength(1);
+    expect(editParamCheckers['talk.edit']({ op: 'batch', args: { ops: [{ op: 'setPreset', args: { id: 'fly', preset: deep } }] } })).not.toEqual([]);
+  });
+
+  it('add, replace and remove each revert byte for byte', () => {
+    const add = computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } });
+    const added = applyToTexts(before(), add.patches);
+    expect(presetsOf(added)).toEqual({ fly: preset('fly') });
+    expect(applyToTexts(added, add.inverse)).toEqual(before());
+    const next = withSpine(added);
+    for (const doc of [preset('fly', 0.5), null]) {
+      const e = computeEdit(next, { op: 'setPreset', args: { id: 'fly', preset: doc } });
+      const out = applyToTexts(added, e.patches);
+      expect(presetsOf(out)).toEqual(doc ? { fly: doc } : undefined);
+      expect(applyToTexts(out, e.inverse)).toEqual(added);
+    }
+  });
+
+  it('refuses an invalid preset as an edit failure', () => {
+    expect(() => computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: { ...preset('fly'), code: 'x()' } } })).toThrow(RpcError);
+  });
+
+  it('a batch adds a preset and builds a step with it; one revert restores talk.json', () => {
+    const e = foldEdits(talk, [
+      { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } },
+      { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', preset: 'fly', t: 1 }] } },
+    ]);
+    const after = applyToTexts(before(), e.patches);
+    expect(presetsOf(after)).toEqual({ fly: preset('fly') });
+    const { spine } = parseSpine(JSON.parse(after['talk.json']!));
+    expect(spine?.chapters.find((c) => c.id === 'tools')?.beats.find((b) => b.id === 'd4c')?.builds).toEqual([{ sel: '#c5', preset: 'fly', t: 1 }]);
+    expect(applyToTexts(after, e.inverse)).toEqual(before());
+  });
+});

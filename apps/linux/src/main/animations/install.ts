@@ -3,11 +3,14 @@
 // presetService on talk open and sidecar restart and cleared on talk close or a read-only film.
 import { describeEditError } from '@sage/app-core/fonts';
 import { presetService, type PresetSummary } from '@sage/app-core/preset-protocol';
+import { shell } from 'electron';
 import type { App } from '../app.ts';
 import type { PresetCardView } from '../../shared/state/animations.ts';
 import {
-  installAnimationEdits, installAnimationPlayback, installAnimationPreview, serialized,
+  installAnimationEdits, installAnimationPlayback, installAnimationPreview,
 } from './animations-controller.ts';
+import { electronPresetDialogs } from './dialogs.ts';
+import { installPresetLibrary } from './library-controller.ts';
 
 export function installAnimations(app: App): void {
   const { store } = app;
@@ -18,21 +21,25 @@ export function installAnimations(app: App): void {
     closed: () => catalog.open(false),
   });
   app.commands
-    .on('animations.show', () => {
+    .on('animations.show', (m) => {
       if (!store.state.document.talk) return; // matches the menu item's enabled state
       app.window?.focus();
-      store.patch('animations', { shown: store.state.animations.shown + 1 });
+      store.patch('animations', { shown: store.state.animations.shown + 1, gallery: m.gallery ?? false });
     })
     .on('animations.reload', () => catalog.load())
     .on('animations.select', (m) => store.patch('animations', { selectedId: m.id }));
-  const queue = serialized();
-  installAnimationEdits(app, queue);
+  installAnimationEdits(app);
   installAnimationPreview(app);
-  installAnimationPlayback(app, queue);
+  installAnimationPlayback(app); // shares the edits' queue (queueFor)
+  installPresetLibrary(app, {
+    dialogs: electronPresetDialogs(() => app.window), libraryDir: () => app.dirs.presetLibrary,
+    trash: (path) => shell.trashItem(path), reload: () => catalog.load(),
+  });
 }
 
 const card = (p: PresetSummary): PresetCardView => ({
   id: p.id, name: p.name, category: p.category, scope: p.scope, description: p.description ?? null,
+  ...(p.made ? { made: p.made } : {}),
 });
 
 const EMPTY = { catalog: [], selectedId: null, loading: false, status: null, previewing: null } as const;

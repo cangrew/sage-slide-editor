@@ -2,20 +2,25 @@
 // selected on the canvas, with Add Animation. JS rows render through renderJsCue (E5.5).
 import { useState, type ReactNode } from 'react';
 import type { JsRow } from '@sage/app-core/animation-model';
-import { send, useAppState } from '../store.ts';
+import { useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
+import { PresetGallery } from './PresetGallery.tsx';
+import { galleryRequests } from './gallery-model.ts';
 import { animTarget, isCatalogReady, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
 import './animations.css';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
+const takeGalleryRequest = galleryRequests();
 
 export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => ReactNode }) {
   const s = useAppState();
   const [mode, setMode] = useState<PaneMode>('beat');
   const ref = currentBeat(s.document.holds, s.playback.selectedHold, s.thumbs.spine)?.ref ?? null;
   const elementId = animTarget(s.editing.selection);
+  // The pane remounts on each animations.show (and tab switch); Format > Add Animation... opens the gallery once.
+  const [picking, setPicking] = useState(() => takeGalleryRequest(s.animations, !!ref && !!elementId));
   const hasUnnamed = !!s.editing.selection && !elementId;
   const chapters = s.thumbs.spine;
   const cues = s.motion.cues;
@@ -23,13 +28,13 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
   const input = { mode, chapters, ref, elementId, catalog: s.animations.catalog, catalogReady, cues };
   const rows = paneRows(input);
   const bars = paneBars(rows, input);
-  // Until the gallery (B6.6) lands, Add Animation adds an Appear step for the element on this beat.
-  const add = ref && elementId ? () => send({ type: 'anim.add', ref, sel: `#${elementId}`, effect: 'in' }) : undefined;
+  const add = ref && elementId ? () => setPicking((p) => !p) : undefined;
   return (
     <div className="animation-pane">
       <Tabs value={mode} onChange={setMode} items={MODES} />
       <button type="button" className="anim-add" data-id="animations.add" disabled={!add || !s.editing.canEdit}
-        title={add ? `Animate #${elementId} on ${ref}` : addBlocker(ref, hasUnnamed)} onClick={add}>Add Animation</button>
+        title={add ? `Animate #${elementId} on ${ref}` : addBlocker(ref, hasUnnamed)} aria-expanded={picking} onClick={add}>Add Animation</button>
+      {picking && <PresetGallery beat={ref} elementId={elementId} onDone={() => setPicking(false)} />}
       {rows.length === 0
         ? <div className="placeholder">{emptyText(mode, ref, elementId, hasUnnamed)}</div>
         : (
