@@ -113,6 +113,7 @@
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** A computed paint string within the select schema's bound ("other" past it). */
   const paintText = (v) => (v.length <= SVG_MAX_PAINT ? v : 'other');
@@ -1240,13 +1241,16 @@
       const el = this.chainAt(p.x, p.y).findLast((n) => n !== path && WIRE_ID.test(n.id));
       return el ? { target: el.id, anchor: this.anchorAt(el, p) } : null;
     },
-    /** The named anchor of el within ANCHOR_SNAP screen px of p, else p's fraction of el's rest box ("0.25,0.5"). */
-    anchorAt(el, p) {
+    /**
+     * The named anchor of el within `near` stage px of p (ANCHOR_SNAP screen px by default), else p's
+     * fraction of el's rest box ("0.25,0.5") rounded by `round`.
+     */
+    anchorAt(el, p, tol = ANCHOR_SNAP / this.geom().k, round = r2) {
       const near = Object.keys(ANCHORS).map((name) => { const q = wires.anchorPoint(el, name); return { name, far: Math.hypot(q.x - p.x, q.y - p.y) }; })
         .reduce((a, b) => (b.far < a.far ? b : a));
-      if (near.far <= ANCHOR_SNAP / this.geom().k) return near.name;
+      if (near.far <= tol) return near.name;
       const b = wires.restBox(el), t = b.m.inverse().transformPoint(p);
-      const f = (v, len) => r2(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
+      const f = (v, len) => round(len ? Math.min(1, Math.max(0, v / len)) : 0.5);
       return `${f(t.x, b.w)},${f(t.y, b.h)}`;
     },
     /**
@@ -1278,6 +1282,73 @@
         h.setAttribute('d', hd);
         return [{ id: h.id, d: hd }];
       });
+    },
+    /**
+     * The connector attributes that attach plain path `key` (an id or address) where it is drawn: each
+     * end over an object takes it and the anchor its point is on (a named one within 0.5 stage px, else
+     * a fraction to 4 places), so its route keeps d. Null for a connector or when no end is over one.
+     */
+    attachGuess(key) {
+      const path = this.el(key);
+      if (!(path instanceof SVGPathElement) || wires.model(path) || path.hasAttribute('data-head-of') || !path.getClientRects().length) return null;
+      const pts = this.endPoints(path), attrs = {};
+      for (const end of END_HANDLES) {
+        const el = pts[end] && this.objectAt(path, pts[end]);
+        if (el) Object.assign(attrs, { [`data-${end}`]: el.id, [`data-${end}-anchor`]: this.anchorAt(el, pts[end], 0.5, r4) });
+      }
+      return Object.keys(attrs).length && this.routeKeeps(path, attrs) ? attrs : null;
+    },
+    /** Whether path's straight route with attrs set draws its d to within 0.5 (so a curve or elbow is refused). */
+    routeKeeps(path, attrs) {
+      const d = path.getAttribute('d'), shape = (s) => ({ cmds: s.replace(/[^MLCZ]/gi, ''), nums: s.match(/-?[\d.]+(?:e-?\d+)?/gi)?.map(Number) ?? [] });
+      const was = Object.keys(attrs).map((n) => [n, path.getAttribute(n)]);
+      for (const [n, v] of Object.entries(attrs)) path.setAttribute(n, v);
+      let route;
+      try { route = wires.routeOf(path); } finally { for (const [n, v] of was) { if (v === null) path.removeAttribute(n); else path.setAttribute(n, v); } }
+      const a = shape(d ?? ''), b = shape(route ?? '');
+      return !!route && a.cmds.toUpperCase() === b.cmds.toUpperCase() && a.nums.length === b.nums.length && a.nums.every((v, i) => Math.abs(v - b.nums[i]) <= 0.5);
+    },
+    /** The innermost object with a usable id drawn at stage point p, leaving out path, what holds it, heads and connectors. */
+    objectAt(path, p) {
+      const g = this.geom();
+      for (const e of document.elementsFromPoint(g.x + p.x * g.k, g.y + p.y * g.k)) {
+        for (let n = e; n && n !== this.stage && this.stage.contains(n); n = n.parentElement) {
+          if (!n.contains(path) && !n.hasAttribute('data-head-of') && !wires.model(n) && WIRE_ID.test(n.id) && this.selectable(n)) return n;
+        }
+      }
+      return null;
+    },
+    /** The id or address of connector #id's head at end (data-head-of the id; data-head 'from', else 'to'), or null. */
+    headKey(id, end) {
+      const h = [...document.querySelectorAll('path[data-head-of]')]
+        .find((n) => n.getAttribute('data-head-of') === id && (n.getAttribute('data-head') === 'from' ? 'from' : 'to') === end);
+      return h ? this.keyOf(h) : null;
+    },
+    /**
+     * A new head for connector #id's end: {parent, attrs} for insertSvgElement, with a free id, the
+     * line's stroke colour as its fill and the head d on its d; null for no connector or a d headPath cannot read.
+     */
+    headInsert(id, end) {
+      const path = document.getElementById(id), parent = path && this.keyOf(path.parentElement);
+      if (!wires.model(path) || !parent) return null;
+      let d;
+      try { d = wires.headPath(path.getAttribute('d'), end); } catch { return null; }
+      if (!d) return null;
+      const base = `${id}-${end === 'from' ? 'tail' : 'head'}`;
+      let hid = base;
+      for (let i = 2; document.getElementById(hid); i++) hid = `${base}-${i}`;
+      return { parent, attrs: { id: hid, d, fill: this.headFill(path), 'data-head-of': id, 'data-head': end } };
+    },
+    /**
+     * A head's fill: the line's stroke as written (on it or the nearest svg ancestor) when core takes it
+     * as paint (a var(--token), hex or currentColor), so a token follows the theme; else the computed hex.
+     */
+    headFill(path) {
+      let n = path, src = '';
+      for (; !src && n instanceof SVGElement; n = n.parentElement) src = (n.style.getPropertyValue('stroke') || n.getAttribute('stroke') || '').trim();
+      if (/^var\(--[\w-]+\)$|^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$|^currentColor$/.test(src)) return src;
+      const c = toHex(getComputedStyle(path).stroke);
+      return /^#[0-9a-f]{6}$/i.test(c) ? c : 'currentColor';
     },
     /** Posts a dragged end's attach or detach: the connector's attrs and its heads' d. */
     dropEnd(d) {

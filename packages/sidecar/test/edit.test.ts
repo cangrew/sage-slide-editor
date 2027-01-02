@@ -3,13 +3,13 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyPatches, applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, recordTalk, sceneElements, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
+import { applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
-import { eventually, quiet, tempTalk } from './helpers.ts';
+import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
 
 vi.mock('@sage/core', async (orig) => {
   const m = await orig<typeof import('@sage/core')>();
@@ -61,6 +61,14 @@ describe('talk.edit on a temp copy', () => {
       assigned: 'need1-rect' },
     { name: 'setSvgAttrs (nl1 stroke)', p: { op: 'setSvgAttrs', args: { id: 'nl1', attrs: { stroke: '#d93b2b', 'stroke-width': 4 } } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<path id="nl1" d="M 905 500 L 650 420" stroke="#d93b2b" stroke-width="4"/>') },
+    { name: 'insertSvgElement', p: { op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'need1-box', x: 10, y: 12, width: 40, height: 30, fill: '#ffd60a' }, index: 0 } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8')).toContain('<svg viewBox="0 0 160 110"><rect id="need1-box" x="10" y="12" width="40" height="30" fill="#ffd60a"/><rect x="34"') },
+    { name: 'deleteSvgParts (two addressed rects)', p: { op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'need1>svg>rect:2'] } },
+      check: (_r, root) => {
+        const text = fs.readFileSync(path.join(root, 'scenes/dfb.html'), 'utf8');
+        expect(text).toContain('<svg viewBox="0 0 160 110"><rect x="24" y="14" width="78" height="64" rx="8" fill="#fff" stroke="#1d1d1f" stroke-width="3"/><rect x="26" y="20"');
+        expect(text).not.toContain('<rect x="34" y="22"');
+      } },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },
@@ -133,6 +141,15 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    // #wsvg lives in layers.html, not in the scene of #need1: the new id must be unique across the talk
+    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect', attrs: { id: 'wsvg' } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'duplicate-id' } });
+    await expect(s.edit({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'script' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-tag' } });
+    // #need1 is in dfb.html and #qm in layers.html: one deleteSvgParts edits one scene
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'qm'] } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cross-scene' } });
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: ['nl1', 'wsvg>g:0'], scene: 'scenes/dfb.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
+    // the bound holds before any scene lookup, for callers that skip the wire check
+    const many = Array.from({ length: 201 }, (_, i) => `missing${i}`);
+    await expect(s.edit({ op: 'deleteSvgParts', args: { keys: many } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'too-many-keys' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {
@@ -273,5 +290,19 @@ describe('foldEdits on a scene named __proto__', () => {
     ]);
     expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['__proto__', 'talk.json']);
     expect(applyPatches(fs.readFileSync(path.join(t.root, '__proto__'), 'utf8'), e.patches, '__proto__')).toContain('>One</h1>');
+  });
+});
+
+describe('takenIds', () => {
+  it('collects the ids of every scene file of issta26', () => {
+    const talk = loadTalk(FIXTURE);
+    const taken = takenIds(talk);
+    const scenes = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene].filter((f) => f !== undefined && f !== null);
+    expect(scenes.length).toBeGreaterThan(1);
+    for (const f of scenes) {
+      const ids = sceneElements(f.text).flatMap((e) => (e.id ? [e.id] : []));
+      expect(ids.length, f.path).toBeGreaterThan(0);
+      for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
+    }
   });
 });

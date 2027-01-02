@@ -4,8 +4,8 @@
 import { useReducer } from 'react';
 import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
-import { ConnectorInspector } from './ConnectorInspector.tsx';
-import { connectorView } from './connector-model.ts';
+import { AttachLine, ConnectorInspector } from './ConnectorInspector.tsx';
+import { canAttach, connectorView } from './connector-model.ts';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
 import { dashChange, LINE_CAPS, shapePaint, shapePaintOp, wellPick, type ShapePaint } from './shape-model.ts';
@@ -47,6 +47,7 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         <Hint>A colour is written as the attribute; a theme token as inline style, so it follows the theme and dark passages.</Hint>
       </Section>
       {c && <ConnectorInspector o={o} c={c} />}
+      {canAttach(svg) && <AttachLine o={o} />}
     </div>
   );
 }
