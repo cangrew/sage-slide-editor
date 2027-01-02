@@ -1,5 +1,5 @@
 // The application menu (SageTalkApp.swift's commands). Ctrl stands in for the Mac's Command.
-import { Menu, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, webContents, type MenuItemConstructorOptions } from 'electron';
 import type { AppState } from '../shared/state.ts';
 import { run, type MenuExtras, type MenuHost } from './menu-types.ts';
 import { thumbsMenu, thumbsMenuKey } from './thumbs/menu.ts';
@@ -7,16 +7,29 @@ import { claudeMenu, claudeMenuKey } from './claude/menu.ts';
 import { themesMenu, themesMenuKey } from './themes/menu.ts';
 import { publishMenu, publishMenuKey } from './publish/menu.ts';
 import { presentMenu, presentMenuKey } from './present/menu.ts';
+import { routeEditCommand, type EditCommand } from './build/clipboard.ts';
+import { insertMenu, insertMenuKey } from './build/menu.ts';
 
 export type { MenuHost } from './menu-types.ts';
 
-const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu];
-const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey];
+const FEATURE_MENUS = [thumbsMenu, claudeMenu, themesMenu, publishMenu, presentMenu, insertMenu];
+const FEATURE_KEYS = [thumbsMenuKey, claudeMenuKey, themesMenuKey, publishMenuKey, presentMenuKey, insertMenuKey];
+
+/** Cut, Copy or Paste: text with the focus keeps the native clipboard, else the object handler. */
+const routed = (host: MenuHost, cmd: EditCommand) => () => {
+  const route = {
+    canvasText: host.store.state.editing.textEditing !== null,
+    contents: () => webContents.getFocusedWebContents() ?? BrowserWindow.getFocusedWindow()?.webContents,
+  };
+  void routeEditCommand(cmd, route).catch((e: unknown) => {
+    process.stderr.write(`edit ${cmd} failed: ${e instanceof Error ? e.message : String(e)}\n`);
+  });
+};
 
 function extras(host: MenuHost, s: AppState): Required<MenuExtras> {
   const all = FEATURE_MENUS.map((m) => m(host, s));
   const pick = (k: keyof MenuExtras) => all.flatMap((e) => e[k] ?? []);
-  return { file: pick('file'), edit: pick('edit'), format: pick('format'), play: pick('play'), view: pick('view'), help: pick('help') };
+  return { file: pick('file'), edit: pick('edit'), insert: pick('insert'), format: pick('format'), play: pick('play'), view: pick('view'), help: pick('help') };
 }
 
 export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOptions[] {
@@ -46,10 +59,16 @@ export function menuTemplate(host: MenuHost, s: AppState): MenuItemConstructorOp
         { label: s.editing.textEditing ? 'Undo Typing' : s.editing.undoTitle, accelerator: 'CmdOrCtrl+Z', click: run(host, { type: 'edit.undo' }) },
         { label: s.editing.redoTitle, accelerator: 'CmdOrCtrl+Shift+Z', click: run(host, { type: 'edit.redo' }) },
         { type: 'separator' },
-        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+        { label: 'Cut', accelerator: 'CmdOrCtrl+X', click: routed(host, 'cut') },
+        { label: 'Copy', accelerator: 'CmdOrCtrl+C', click: routed(host, 'copy') },
+        { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: routed(host, 'paste') },
+        // No accelerator: the Delete key must stay with text fields.
+        { label: 'Delete\tDel', enabled: hasTalk, click: run(host, { type: 'build.delete' }) },
+        { role: 'selectAll' },
         ...section(x.edit),
       ],
     },
+    ...(x.insert.length ? [{ label: '&Insert', submenu: x.insert }] : []),
     {
       label: '&Play',
       submenu: [
