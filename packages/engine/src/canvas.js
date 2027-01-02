@@ -313,7 +313,7 @@
     hiddenAt(el) { return this.hidden.length > 0 && !!el.closest(this.hidden.map((id) => `#${id}`).join(', ')); },
     /** Runs fn with the #sc-hidden style switched off (so styles read as the talk has them). */
     unhidden(fn) {
-      const css = document.getElementById('sc-hidden');
+      const css = this._hiddenCss;
       if (!css || css.disabled) return fn();
       css.disabled = true;
       try { return fn(); } finally { css.disabled = false; }
@@ -493,6 +493,8 @@
 
     /** Ids hidden in the editor (setHidden); never written to the talk. */
     hidden: [],
+    /** The overlay's own #sc-hidden style element, once setHidden made it. */
+    _hiddenCss: null,
 
     /**
      * Hides the elements with these ids in the editor only, through a #sc-hidden style element
@@ -504,9 +506,10 @@
         throw new TypeError('setHidden: ids must be an array of element ids');
       }
       this.hidden = [...new Set(ids)];
-      let css = document.getElementById('sc-hidden');
-      if (!css) css = document.head.appendChild(Object.assign(document.createElement('style'), { id: 'sc-hidden' }));
-      css.textContent = this.hidden.map((id) => `#${id}, #${id} * { visibility: hidden !important; }`).join('\n');
+      // Kept by reference, never looked up by id: a talk element may use the id sc-hidden too.
+      if (!this._hiddenCss) this._hiddenCss = document.head.appendChild(Object.assign(document.createElement('style'), { id: 'sc-hidden' }));
+      // :not(#\0) twice raises the specificity to three ids, so a talk's id plus class !important rule loses.
+      this._hiddenCss.textContent = this.hidden.map((id) => `:is(#${id}, #${id} *):not(#\\0):not(#\\0) { visibility: hidden !important; }`).join('\n');
       if (this.on) this.update();
       return this.hidden;
     },

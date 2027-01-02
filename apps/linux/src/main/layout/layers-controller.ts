@@ -53,8 +53,8 @@ export interface LayersControllerOptions {
   select: (id: string) => Promise<void>;
   selectMany: (ids: readonly string[]) => Promise<void>;
   selectedIds: () => string[];
-  /** Hides exactly these ids on the canvas (view only). */
-  setHidden: (ids: readonly string[]) => Promise<unknown>;
+  /** Hides exactly these ids on the canvas (view only); false when the page refused. */
+  setHidden: (ids: readonly string[]) => Promise<boolean | undefined>;
   log: (text: string) => void;
 }
 
@@ -136,7 +136,12 @@ export class LayersController {
 
   private async setHidden(hidden: readonly string[]): Promise<void> {
     this.opts.store.update((s) => ({ ...s, layers: { ...s.layers, hidden } }));
-    await this.opts.setHidden(hidden);
+    await this.pushHidden(hidden);
+  }
+
+  /** Sends the hidden ids to the canvas and logs when the page refuses them. */
+  private async pushHidden(hidden: readonly string[]): Promise<void> {
+    if ((await this.opts.setHidden(hidden)) === false) this.opts.log(`layers: the canvas did not hide ${hidden.join(', ')}`);
   }
 
   private show(chapter: string | null, holds: readonly Hold[], tree: readonly LayerRow[]): void {
@@ -155,8 +160,9 @@ export class LayersController {
     this.rows = rows;
     this.holds = holds;
     const { hidden, chapter: was } = this.opts.store.state.layers;
-    const kept = was === chapter ? hidden : [];
+    // Another chapter shows all again; within one, an id that left the rows is forgotten.
+    const kept = was === chapter ? hidden.filter((h) => rows.has(h)) : [];
     this.opts.store.update((s) => ({ ...s, layers: { chapter, rows: views, hidden: kept } }));
-    if (kept !== hidden && hidden.length) void this.opts.setHidden(kept); // another chapter shows all again
+    if (kept.length !== hidden.length) void this.pushHidden(kept);
   }
 }

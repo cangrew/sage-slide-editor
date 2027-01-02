@@ -1365,6 +1365,24 @@ describe('setHidden (hide in editor, session only)', () => {
     await p.close();
   });
 
+  it('uses its own style even when a talk element has the id sc-hidden', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.querySelector('.stage').insertAdjacentHTML('beforeend', '<p id="sc-hidden">Note</p>')`);
+    const note = await C(p, `document.querySelector('p#sc-hidden').outerHTML`);
+    await C(p, `SageCanvas.setHidden(['a'])`);
+    expect(await C(p, `document.querySelector('p#sc-hidden').outerHTML`)).toBe(note);
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('hidden');
+    await p.close();
+  });
+
+  it('beats a talk rule that shows a child with an id and a class', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.body.insertAdjacentHTML('beforeend', '<style>#card .ttl { visibility: visible !important; }</style>')`);
+    await C(p, `SageCanvas.setHidden(['card'])`);
+    expect(await C(p, `getComputedStyle(document.querySelector('#card .ttl')).visibility`)).toBe('hidden');
+    await p.close();
+  });
+
   it('keeps hiding across a disable and enable, and refuses bad ids', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, `SageCanvas.setHidden(['a'])`);

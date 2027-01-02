@@ -21,7 +21,7 @@ const snapshot = (times: readonly number[]) => ({
 });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(answer: (times: readonly number[]) => unknown = snapshot, selected = ['stations']) {
+function setup(answer: (times: readonly number[]) => unknown = snapshot, selected = ['stations'], hides = true) {
   const store = new Store<AppState>(initialState);
   const calls: string[] = [];
   const probes: (readonly number[])[] = [];
@@ -32,7 +32,7 @@ function setup(answer: (times: readonly number[]) => unknown = snapshot, selecte
     select: async (id) => { calls.push(`select ${id}`); },
     selectMany: async (ids) => { calls.push(`selectMany ${ids.join(',')}`); },
     selectedIds: () => selected,
-    setHidden: async (ids) => { calls.push(`hide ${ids.join(',')}`); },
+    setHidden: async (ids) => { calls.push(`hide ${ids.join(',')}`); return hides; },
     log: (t) => { calls.push(`log ${t}`); },
   });
   ctl.start();
@@ -196,6 +196,26 @@ describe('LayersController hide in editor', () => {
     await set({ selectedHold: 1, t: 0 });
     expect(store.state.layers.hidden).toEqual([]);
     expect(calls).toEqual(['hide src1', 'hide ']);
+  });
+
+  it('logs when the page refuses to hide', async () => {
+    const { ctl, calls, boot } = setup(snapshot, ['stations'], false);
+    await boot();
+    await ctl.toggleHidden('stations');
+    expect(calls).toEqual(['hide stations', 'log layers: the canvas did not hide stations']);
+  });
+
+  it('forgets a hidden id that is no longer a row on a refresh', async () => {
+    let gone = false;
+    const answer = (t: readonly number[]) => (gone ? { times: t, rows: snapshot(t).rows.filter((r) => r.id !== 'fifty-n') } : snapshot(t));
+    const { store, ctl, calls, boot } = setup(answer);
+    await boot();
+    await ctl.toggleHidden('fifty-n');
+    await ctl.toggleHidden('src1');
+    gone = true;
+    await ctl.refresh();
+    expect(store.state.layers.hidden).toEqual(['src1']);
+    expect(calls).toEqual(['hide fifty-n', 'hide fifty-n,src1', 'hide src1']);
   });
 
   it('is reapplied when the canvas reloads', async () => {
