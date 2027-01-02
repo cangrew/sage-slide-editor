@@ -21,9 +21,10 @@
 //                                 {fill, stroke, strokeWidth, dash, cap}, truncated (attrs partial),
 //                                 axisAligned, textEditable, connector: null}
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
-//   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
-//                                                               settled (opts.diagram): setSvgAttrs
-//                                                               attrs in its user units ({x, y}, ...)
+//   {type: 'svg', id, attrs}                                    a drawing part's drag, nudges or
+//                                                               handle drag settled (opts.diagram):
+//                                                               setSvgAttrs attrs in its user units
+//                                                               ({x, y}, {width, height}, {r}, ...)
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -67,6 +68,8 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// An axis-aligned rect, image, ellipse or circle there shows handles (a circle only its corners,
+// always keeping its aspect) that rewrite its sizing attributes.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -84,6 +87,9 @@
   /** The attribute pairs that place a part, by tag: a move shifts each pair (C2.3). */
   const SVG_MOVE = { rect: [['x', 'y']], image: [['x', 'y']], use: [['x', 'y']], text: [['x', 'y']],
     circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
+  /** The attributes that size a part, by tag: its handles rewrite them with the box's place (C2.4). */
+  const SVG_SIZE = { rect: ['x', 'y', 'width', 'height'], image: ['x', 'y', 'width', 'height'],
+    ellipse: ['cx', 'cy', 'rx', 'ry'], circle: ['cx', 'cy', 'r'] };
   /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
   const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -378,10 +384,38 @@
       if (!this.svgMovable(el)) return null;
       const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
       const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
-      const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
+      const dp = this.svgDp(inv, k);
       const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
       const q = (u) => Number(u.toFixed(dp));
       return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
+    },
+    /** Decimals that resolve 0.01 stage px in a part's user units (2 to 6). */
+    svgDp(inv, k) { return Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k)))); },
+    /**
+     * True when a movable rect, image, ellipse or circle maps to the stage without rotation or skew
+     * and every sizing attribute is there as a plain number, so its handles can rewrite them.
+     */
+    svgResizable(el) {
+      const names = this.svgMovable(el) && SVG_SIZE[el.tagName.toLowerCase()];
+      return !!names && this.axisAligned(el) && names.every((n) => el.hasAttribute(n) && SVG_NUMBER.test(el.getAttribute(n)));
+    },
+    /** A resizable part's sizing attributes as numbers. */
+    svgSize(el) { return Object.fromEntries(SVG_SIZE[el.tagName.toLowerCase()].map((n) => [n, parseFloat(el.getAttribute(n))])); },
+    /**
+     * The setSvgAttrs attrs that fit a part (sized `from` at stage box R) to the stage box r from
+     * resizeTo: each edge moves by its stage delta through the part's scale (a flipped axis swaps
+     * its edges). Unchanged attributes are left out.
+     */
+    svgResizeAttrs(el, from, R, r) {
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
+      const axis = (s, lo, hi) => ({ lo: (s > 0 ? lo : hi) * s, grow: (hi - lo) * Math.abs(s) });
+      const ax = axis(inv.a * k, r.left - round(R.x), r.left + r.width - round(R.x + R.w));
+      const ay = axis(inv.d * k, r.top - round(R.y), r.top + r.height - round(R.y + R.h));
+      const q = (v) => Number(v.toFixed(dp)), f = from;
+      const next = 'width' in f ? { x: f.x + ax.lo, y: f.y + ay.lo, width: f.width + ax.grow, height: f.height + ay.grow }
+        : 'r' in f ? { cx: f.cx + ax.lo + ax.grow / 2, cy: f.cy + ay.lo + ay.grow / 2, r: f.r + ax.grow / 2 }
+        : { cx: f.cx + ax.lo + ax.grow / 2, cy: f.cy + ay.lo + ay.grow / 2, rx: f.rx + ax.grow / 2, ry: f.ry + ay.grow / 2 };
+      return Object.fromEntries(Object.entries(next).map(([n, v]) => [n, q(v)]).filter(([n, v]) => v !== f[n]));
     },
     /**
      * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
@@ -713,14 +747,15 @@
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !(el instanceof SVGElement) && !this.editing;
+      const svgEl = el instanceof SVGElement, cornersOnly = svgEl && el.tagName.toLowerCase() === 'circle';
+      const show = !this.editing && (svgEl ? this.svgResizable(el) : this.movable(el));
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
         const k2 = h.dataset.h;
         const x = k2.includes('w') ? r.x : k2.includes('e') ? r.x + r.w : r.x + r.w / 2;
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
-        Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
+        Object.assign(h.style, { display: show && (k2.length === 2 || (!small && !cornersOnly)) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
     },
@@ -882,8 +917,10 @@
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
-        svg: this.svgMovable(el) ? this.svgPos(el) : null,
+        svg: handle ? (this.svgResizable(el) ? this.svgSize(el) : null) : this.svgMovable(el) ? this.svgPos(el) : null,
       };
+      // a part's handles size its stage box, whose edges map to its attributes
+      if (handle && this.drag.svg) { const R = this.drag.rect; Object.assign(this.drag, { box: { left: R.x, top: R.y, width: R.w, height: R.h }, unit: 1 }); }
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
 
@@ -906,6 +943,7 @@
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
       if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
+      if (d.svg) return this.resizeSvg(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -922,6 +960,15 @@
       d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
       if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
       this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
+      this.update();
+    },
+
+    /** A drawing part's handle drag: its sizing attributes follow (a circle always keeps its aspect). */
+    resizeSvg(d, dx, dy, mods, e) {
+      const r = this.resizeTo(d, dx, dy, { ...mods, shift: mods.shift || 'r' in d.svg });
+      d.attrs = this.svgResizeAttrs(d.el, d.svg, d.rect, r);
+      this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(`W ${r.width}   H ${r.height}`, e.clientX, e.clientY);
       this.update();
     },
 
@@ -999,7 +1046,7 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
-      if (d.svg && d.moved && !d.handle) {
+      if (d.svg && d.moved) {
         if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
         else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
         this.update();
