@@ -13,7 +13,11 @@ const MAX_DIAGNOSTICS = 10;
 const MAX_HTML = 4000;
 const BAD_ID = 'id: expected an element id such as c5-eye (letters, digits, _ and -)';
 
-/** What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading. */
+/**
+ * What an edit did: changed files, the id it assigned, the beat's new hold, and diagnostics worth reading.
+ * An element tool's head must end with 'at beat <chapter.beat>.' (after any path or label), which is
+ * where spineToolBeat (translate.ts) reads the beat for the canvas to follow.
+ */
 export function editReport(head: string, r: EditResult, beat?: string): string {
   const lines = [head, `Changed: ${r.changed.join(', ') || 'nothing'}.`];
   if (r.assigned) lines.push(`Assigned id: #${r.assigned}.`);
