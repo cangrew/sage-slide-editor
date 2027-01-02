@@ -56,8 +56,8 @@ describe('CanvasBridge multi-selection', () => {
   it.each([
     ['a NaN unit (null in JSON)', [box('a'), box('b', null)]],
     ['more than MAX_CANVAS_ITEMS members', Array.from({ length: 501 }, (_, i) => box(`o${i}`))],
-  ])('arrangeItems drops an answer with %s', async (_, items) => {
-    expect(await new CanvasBridge(film(json(items))).arrangeItems()).toEqual([]);
+  ])('arrangeItems answers null for an answer with %s', async (_, items) => {
+    expect(await new CanvasBridge(film(json(items))).arrangeItems()).toBeNull();
   });
 
   it('selectAll is false while the page has no SageCanvas.selectAll (D1.3 adds it)', async () => {

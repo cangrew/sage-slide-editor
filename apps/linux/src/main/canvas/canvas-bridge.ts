@@ -89,10 +89,10 @@ export class CanvasBridge {
     return itemsFrom(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ITEMS_JS} : null;`)) ?? [];
   }
 
-  /** The selected members' boxes for arrange; empty when the overlay is off or the page's answer is bad. */
-  async arrangeItems(): Promise<ArrangeItem[]> {
+  /** The selected members' boxes for arrange; null when the overlay is off or the page's answer is bad. */
+  async arrangeItems(): Promise<ArrangeItem[] | null> {
     const r = arrangeSchema.safeParse(parsed(await this.safe(`return window.SageCanvas && SageCanvas.on ? ${ARRANGE_JS} : null;`)));
-    return r.success ? r.data : [];
+    return r.success ? r.data : null;
   }
 
   /** Selects every object the canvas shows (it posts the selection); false when it did not, as before the page has selectAll (D1.3). */

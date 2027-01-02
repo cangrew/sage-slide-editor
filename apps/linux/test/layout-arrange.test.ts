@@ -84,6 +84,15 @@ describe('the Format > Arrange submenu', () => {
     expect(['Match Width', 'Match Height', 'Match Size'].map((l) => enabled(s, l))).toEqual([match, match, match]);
   });
 
+  it('disables every item while a selected id is a canvas address', () => {
+    // Arrange
+    const one = { ...object('g1>div.t') };
+    const s = { ...initialState, editing: { ...initialState.editing, canEdit: true, selection: one, multi: [] } };
+    // Assert
+    expect(arrangeOf(s)?.enabled).toBe(false);
+    expect(sub(s, 'Align to Slide').every((i) => i.enabled === false)).toBe(true);
+  });
+
   it('renders in the application menu', () => {
     // Act
     const format = menuTemplate(host, initialState).find((m) => m.label === 'F&ormat');
@@ -95,7 +104,7 @@ describe('the Format > Arrange submenu', () => {
 
 const box = (id: string, x: number, w = 100): ArrangeItem => arrangeItem({ id, left: x, top: 0, width: w, height: 50, rect: { x, y: 0, w, h: 50 } });
 
-function controller(items: ArrangeItem[]) {
+function controller(items: ArrangeItem[] | null) {
   const store = new Store<AppState>(initialState);
   const apply = vi.fn(async (_op: EditOp) => ({}) as never);
   const arrange = new ArrangeController({ store, editable: () => true, items: async () => items, apply });
@@ -137,5 +146,29 @@ describe('the arrange controller', () => {
     expect(ok).toBe(false);
     expect(apply).not.toHaveBeenCalled();
     expect(store.state[key]).toMatch(text);
+  });
+
+  it.each([
+    { why: 'no readable answer', items: null, text: 'Could not read the selected objects.' },
+    { why: 'too few movable members', items: [box('a', 0), box('b', 300), { ...box('c', 600), movable: false }], text: 'Only 2 of these objects can be moved.' },
+  ])('says why when there is $why', async ({ items, text }) => {
+    // Arrange
+    const { store, apply, arrange } = controller(items);
+    // Act
+    const ok = await arrange.run({ kind: 'distribute', axis: 'horizontal' });
+    // Assert
+    expect(ok).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    expect(store.state.status).toBe(text);
+  });
+
+  it('drops a second run while the first is applying', async () => {
+    // Arrange
+    const { apply, arrange } = controller([box('a', 0), box('b', 300)]);
+    // Act
+    const runs = await Promise.all([arrange.run({ kind: 'align', edge: 'left', to: 'selection' }), arrange.run({ kind: 'align', edge: 'left', to: 'selection' })]);
+    // Assert
+    expect(runs).toEqual([true, false]);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 });

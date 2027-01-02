@@ -7,7 +7,7 @@ export function installLayout(app: App): void {
   const arrange = new ArrangeController({
     store: app.store,
     editable: () => app.editing.editable,
-    items: async () => (await app.canvas.overlay?.arrangeItems()) ?? [],
+    items: async () => (await app.canvas.overlay?.arrangeItems()) ?? null,
     apply: (op) => app.editing.apply(op),
   });
   app.commands

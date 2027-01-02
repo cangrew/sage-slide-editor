@@ -10,8 +10,8 @@ export interface ArrangeControllerOptions {
   store: Store<AppState>;
   /** The canvas takes edits now (an editable talk, paused, not suspended). */
   editable: () => boolean;
-  /** The selected members' boxes (empty when the overlay is off or its answer is bad). */
-  items: () => Promise<ArrangeItem[]>;
+  /** The selected members' boxes (null when the overlay is off or its answer is bad). */
+  items: () => Promise<ArrangeItem[] | null>;
   /** Applies an edit as one undo step (undefined when it failed; the error is shown). */
   apply: (op: EditOp) => Promise<EditResult | undefined>;
 }
@@ -36,15 +36,29 @@ function badPart(c: LayoutCommand): string | null {
 }
 
 export class ArrangeController {
+  private busy = false;
   constructor(private readonly opts: ArrangeControllerOptions) {}
 
-  /** Runs `c` on the selection as one undo step; false (with a status or error) when it did not. */
+  /** Runs `c` on the selection as one undo step; false (with a status or error) when it did not. A run while one is pending is dropped. */
   async run(c: LayoutCommand): Promise<boolean> {
+    if (this.busy) return false;
+    this.busy = true;
+    try {
+      return await this.arrange(c);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async arrange(c: LayoutCommand): Promise<boolean> {
     const bad = badPart(c), verb = VERBS[c.kind], min = minObjects(c);
     if (bad !== null) return this.refuse(`Cannot ${verb} by "${bad}".`);
-    if (this.opts.store.state.playback.playing || !this.opts.editable()) return this.refuse('Objects can be arranged only on a paused, editable talk.');
+    if (!this.opts.editable()) return this.refuse('Objects can be arranged only on a paused, editable talk.');
     const items = await this.opts.items();
+    if (!items) return this.refuse('Could not read the selected objects.');
     if (items.length < min) return this.refuse(min === 1 ? `Select an object to ${verb} it.` : `Select at least ${min} objects to ${verb} them.`);
+    const movable = items.filter((i) => i.movable).length;
+    if (movable < min) return this.refuse(`Only ${movable} of these objects can be moved.`);
     let op: EditOp | undefined;
     try {
       op = arrangeOp(items, c, STAGE);
