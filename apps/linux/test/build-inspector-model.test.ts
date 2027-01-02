@@ -40,6 +40,10 @@ describe('showRotation', () => {
     expect(showRotation(box)).toBe(true);
   });
 
+  it('shows it for an object that turns but does not move (an outermost positioned svg)', () => {
+    expect(showRotation({ ...box, id: 'fig', tag: 'svg', movable: false, rotatable: true })).toBe(true);
+  });
+
   it('hides it when the canvas says the object is not rotatable (x-arrow, SVG part, drawing scope, node mode)', () => {
     expect(showRotation({ ...box, id: 'arrow1', tag: 'svg', rotatable: false })).toBe(false);
     expect(showRotation({ ...box, id: 'chart>3', tag: 'path', rotatable: false })).toBe(false);

@@ -36,8 +36,13 @@ export function ObjectInspector() {
         <Row label="Position" disabled={!o.movable}>
           <NumberField label="X" value={o.left} id="x" onCommit={(v) => setStyle(o.id, { left: v, top: o.top })} />
           <NumberField label="Y" value={o.top} id="y" onCommit={(v) => setStyle(o.id, { left: o.left, top: v })} />
-          {showRotation(o) && <NumberField label="°" value={o.rotate ?? 0} id="rotate" onCommit={(v) => setRotate(o.id, v)} />}
         </Row>
+        {showRotation(o) && (
+          // Its own row, not gated on movable: an outermost positioned svg does not move but turns.
+          <Row label="Rotation">
+            <NumberField label="°" value={o.rotate ?? 0} id="rotate" onCommit={(v) => setRotate(o.id, v)} />
+          </Row>
+        )}
         <Row label="Size" disabled={!o.movable}>
           <NumberField label="W" value={o.width} id="w" onCommit={(v) => setStyle(o.id, { width: v })} />
           <NumberField label="H" value={o.height} id="h" onCommit={(v) => setStyle(o.id, { height: v })} />
