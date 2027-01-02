@@ -12,21 +12,24 @@ Signed off against the code for A11.1 (#233); the Diagram section for C4.12 (#36
 
 ## Release sign-off index
 
-A11.2 (#412) signed off every section below on 2027-01-02 against revision `71881c97` (the
-merge of every area's review branch), with each listed test file passing. A test path here is
-repo-relative; `build-security.test.ts` "every test file the sign-off index lists exists" keeps
-the list honest.
+A11.2 (#412) signed off every section below on 2027-01-02. The base revision is `71881c97`
+(the merge of every area's review branch); the A11.2 commits on top of it add the nodes
+selection gate and the vertex index check, so the revision signed off is the A11.2 branch head
+that merges them, with every test file in its row passing. A test path here is repo-relative;
+`build-security.test.ts` "indexes every area's section" checks that each link names a section
+heading and that every section is linked, and "every test file the sign-off index lists exists"
+checks each file exists and that a row lists every test file its sections cite.
 
 | Area | Sections | Tests |
 |---|---|---|
-| A11.1 | assets.add, pasteElement and duplicate, setAttr, Preset import, Batch cost, Compose made | `packages/sidecar/test/security.test.ts`, `packages/core/test/edit-html.test.ts` |
-| A11.1b | Canvas page messages | `apps/linux/test/build-security.test.ts`, `apps/linux/test/build-context-menu.test.ts` |
-| B11.1 | Presets | `packages/core/test/presets-security.test.ts`, `packages/sidecar/test/presets-security.test.ts` |
-| C4.12 | Diagram | `packages/core/test/edit-svg-security.test.ts`, `packages/app-core/test/inspector-security.test.ts` |
-| D9.1 | Layout | `packages/app-core/test/layout-security.test.ts`, `apps/linux/test/layout-security.test.ts` |
-| E (E3.6, E4.1b to E4.2b) | Cue ops | `packages/core/test/cuewrite.test.ts`, `packages/core/test/cueedit.test.ts` |
-| F8.1 | Claude tools, context, turns and rebase | `packages/sidecar/test/claude-security.test.ts` |
-| A11.2 | Canvas nodes and convert messages | `apps/linux/test/build-security.test.ts` |
+| A11.1 | [assets.add](#assetsadd), [pasteElement and duplicate](#pasteelement-and-duplicate), [setAttr](#setattr), [Preset import](#preset-import), [Batch cost](#batch-cost), [Compose made](#compose-made) | `packages/sidecar/test/security.test.ts`, `packages/core/test/edit-html.test.ts`, `packages/core/test/safe-html.test.ts`, `packages/core/test/publish.test.ts`, `packages/core/test/presets-expr.test.ts`, `packages/core/test/presets-schema.test.ts`, `packages/sidecar/test/edit.test.ts`, `packages/sidecar/test/compose.test.ts` |
+| A11.1b | [Canvas page messages](#canvas-page-messages) | `apps/linux/test/build-security.test.ts`, `apps/linux/test/build-context-menu.test.ts` |
+| B11.1 | [Presets](#presets) | `packages/core/test/presets-security.test.ts`, `packages/sidecar/test/presets-security.test.ts`, `apps/linux/test/presets-library-controller.test.ts`, `packages/app-core/test/inspector.test.ts` |
+| C4.12 | [Diagram](#diagram) | `packages/core/test/edit-svg-security.test.ts`, `packages/app-core/test/inspector-security.test.ts`, `packages/sidecar/test/edit.test.ts` |
+| D9.1 | [Layout](#layout) | `packages/app-core/test/layout-security.test.ts`, `apps/linux/test/layout-security.test.ts`, `apps/linux/test/layout-group.test.ts` |
+| E (E3.6, E4.1b to E4.2b) | [Cue ops](#cue-ops) | `packages/core/test/cuewrite.test.ts`, `packages/core/test/cueedit.test.ts`, `packages/sidecar/test/protocol.test.ts`, `packages/sidecar/test/edit.test.ts`, `packages/app-core/test/edit-protocol.test.ts` |
+| F8.1 | [Claude tools, context, turns and rebase](#claude-tools-context-turns-and-rebase) | `packages/sidecar/test/claude-security.test.ts`, `packages/sidecar/test/claude-bridge.test.ts`, `packages/sidecar/test/claude-turn.test.ts`, `packages/sidecar/test/edit.test.ts` |
+| A11.2 | [Canvas nodes and convert messages](#canvas-nodes-and-convert-messages) | `apps/linux/test/build-security.test.ts` |
 
 ## assets.add
 
@@ -232,8 +235,8 @@ of the selected arrow reaches talk.compose.
 
 | Threat | Mitigation | Test |
 |---|---|---|
-| A huge nodes message costs work or drives the node inspector past the path | count and the selected index at most `NODES_MAX` (100000) integers | build-security.test.ts "ignores a nodes message with too many points", "a selected vertex index past the cap" |
-| A NaN or infinite vertex reaches the X and Y rows and their setSvgAttrs | the parser takes only finite x and y | "a NaN point", "an infinite point" |
+| A huge nodes message costs work, or the node inspector shows a vertex the path does not have | count and the selected index at most `NODES_MAX` (100000) integers, and the selected index below count | build-security.test.ts "ignores a nodes message with too many points", "a selected vertex index past the cap", "a selected vertex index past the count" |
+| A NaN or infinite vertex reaches the Points row (display only: it has no X or Y inputs and writes nothing) | the parser takes only finite x and y | "a NaN point", "an infinite point" |
 | A forged nodes message points the node inspector at another part | main takes an active nodes message only when its id equals the selection (fixed here) | "an unselected id" |
 | A forged convert rewires an arrow the person did not select | main passes convert on only for the selected id, and `convertArrow` checks again that it is a selected free arrow | "ignores a convert message for an unselected id" |
 | A convert names a target that is not on the page, an address, or an oversized or unknown end | the parser bounds ids at 1024 characters and ends to tail or head; the plan is read from the page, whose `getElementById` finds no element for an unknown target, so `CanvasBridge.convertPlan` refuses it (the tests run the real bridge and page script), and `composeParamsSchema` checks the plan before talk.compose | "an unknown target", "a target that is an address", "an oversize target", "an unknown end" |

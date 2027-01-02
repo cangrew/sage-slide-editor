@@ -319,7 +319,7 @@ const nodesSchema = z.object({
   id: z.string().min(1).max(SVG_MAX_ID),
   count: z.number().int().min(0).max(NODES_MAX),
   selected: z.object({ index: z.number().int().min(0).max(NODES_MAX), x: z.number().finite(), y: z.number().finite() }).nullable(),
-});
+}).refine((n) => n.selected === null || n.selected.index < n.count, 'selected vertex past the path');
 const svgMessageSchema = z.object({
   id: z.string().min(1).max(SVG_MAX_ID),
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))

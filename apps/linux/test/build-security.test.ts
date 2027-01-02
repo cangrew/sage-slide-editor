@@ -152,6 +152,7 @@ describe('canvas page messages (security review)', () => {
   it.each([
     ['too many points', { count: NODES_MAX + 1 }],
     ['a selected vertex index past the cap', { selected: { index: NODES_MAX + 1, x: 0, y: 0 } }],
+    ['a selected vertex index past the count', { selected: { index: 3, x: 0, y: 0 } }],
     ['a NaN point', { selected: { index: 1, x: Number.NaN, y: 0 } }],
     ['an infinite point', { selected: { index: 1, x: 0, y: Number.POSITIVE_INFINITY } }],
     ['an unselected id', { id: 'c5-other' }],
@@ -181,23 +182,37 @@ describe('canvas page messages (security review)', () => {
 });
 
 describe('release sign-off index (docs/security.md)', () => {
-  /** The index table's rows: the area and the repo-relative test files it names. */
-  function indexRows(): { area: string; tests: string[] }[] {
-    const doc = fs.readFileSync(path.join(REPO, 'docs/security.md'), 'utf8');
-    const section = /^## Release sign-off index\n([\s\S]*?)(?=^## )/m.exec(doc)?.[1] ?? '';
+  const doc = fs.readFileSync(path.join(REPO, 'docs/security.md'), 'utf8');
+  /** GitHub's heading anchor: lowercase, punctuation dropped, spaces to hyphens. */
+  const slug = (heading: string): string => heading.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+  /** Each `## ` section's body by its anchor. */
+  const sections = new Map(doc.split(/^## /m).slice(1).map((s) => [slug(s.slice(0, s.indexOf('\n'))), s] as const));
+  /** The index table's rows: the area, the anchors it links and the repo-relative test files it names. */
+  function indexRows(): { area: string; anchors: string[]; tests: string[] }[] {
+    const section = sections.get('release-sign-off-index') ?? '';
     return section.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Area')).map((l) => ({
       area: l.split('|')[1]!.trim(),
+      anchors: [...l.split('|')[2]!.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]!),
       tests: [...l.matchAll(/`([^`]+\.test\.ts)`/g)].map((m) => m[1]!),
     }));
   }
 
   it('indexes every area\'s section', () => {
-    expect(indexRows().map((r) => r.area.split(' ')[0])).toEqual(['A11.1', 'A11.1b', 'B11.1', 'C4.12', 'D9.1', 'E', 'F8.1', 'A11.2']);
+    const rows = indexRows();
+    expect(rows.map((r) => r.area.split(' ')[0])).toEqual(['A11.1', 'A11.1b', 'B11.1', 'C4.12', 'D9.1', 'E', 'F8.1', 'A11.2']);
+    const linked = rows.flatMap((r) => r.anchors);
+    for (const a of linked) expect(sections.has(a), a).toBe(true);
+    expect([...sections.keys()].filter((a) => a !== 'release-sign-off-index' && !linked.includes(a))).toEqual([]);
   });
 
-  it('every test file the sign-off index lists exists', () => {
+  it('every test file the sign-off index lists exists, and covers the files its sections cite', () => {
     const rows = indexRows();
     expect(rows.every((r) => r.tests.length > 0)).toBe(true);
     for (const t of rows.flatMap((r) => r.tests)) expect(fs.existsSync(path.join(REPO, t)), t).toBe(true);
+    for (const r of rows) {
+      const listed = new Set(r.tests.map((t) => path.basename(t)));
+      const cited = r.anchors.flatMap((a) => [...(sections.get(a) ?? '').matchAll(/[\w-]+\.test\.ts/g)].map((m) => m[0]));
+      expect(cited.filter((c) => !listed.has(c)), r.area).toEqual([]);
+    }
   });
 });
