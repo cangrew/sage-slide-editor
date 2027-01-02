@@ -3,7 +3,7 @@
 // them and says which source edit each asks for.
 
 import { z } from 'zod';
-import { MAX_BATCH_OPS, editOpTitle, styleArgsPx, styleArgsSchema, type EditOp, type LeafEditOp, type StyleArgs } from './edit-protocol.ts';
+import { MAX_BATCH_OPS, editOpTitle, styleArgsPx, styleArgsSchema, styleTitle, type EditOp, type LeafEditOp, type StyleArgs } from './edit-protocol.ts';
 import { isObject } from './json.ts';
 
 /** A box in the canvas web view's coordinates (CSS px, top-left origin). */
@@ -12,6 +12,12 @@ export interface CanvasRect {
   y: number;
   w: number;
   h: number;
+}
+
+/** A point in stage px. */
+export interface CanvasPoint {
+  x: number;
+  y: number;
 }
 
 /** An element's computed text formatting, as the canvas reports it. */
@@ -55,6 +61,25 @@ export interface CanvasSvgInfo {
   connector: { from: string | null; to: string | null; fromAnchor: string; toAnchor: string; route: string } | null;
 }
 
+/** An element's computed paint, as the canvas reports it under opts.build (stage px). */
+export interface CanvasPaint {
+  /** The background colour: "#rrggbb", or the browser's CSS colour when it has transparency. */
+  fill: string;
+  borderWidth: number;
+  borderStyle: string;
+  borderColor: string;
+  /** The top-left corner radius in px; null when the corner is elliptical. */
+  radius: number | null;
+  opacity: number;
+}
+
+/** One element sibling in canvas.js stack(id): its key (null when it has none), z-index and position. */
+export interface CanvasStackEntry {
+  id: string | null;
+  z: number | 'auto';
+  position: string;
+}
+
 /** The selected object as the canvas reports it (stage px). */
 export interface CanvasObject {
   id: string;
@@ -74,6 +99,18 @@ export interface CanvasObject {
   text?: CanvasTextInfo;
   /** Set for an SVG part under opts.diagram. */
   svg?: CanvasSvgInfo;
+  /** Under opts.build: its class attribute ('' when none). */
+  cls?: string;
+  /** Under opts.build: its data-made ('app' or 'claude'); absent when it has none. */
+  made?: string;
+  /** Under opts.build: its computed paint. */
+  paint?: CanvasPaint;
+  /** Under opts.build: the id of its .scene; absent outside a scene. */
+  root?: string;
+  /** Under opts.build: its own computed rotate in degrees (0 when none). */
+  rotate?: number;
+  /** Under opts.build: the rotate handle may turn it (never an x-arrow, a drawing's part or inside SVG). */
+  rotatable?: boolean;
 }
 
 /** The formatting at the text selection while the caret is in an element's text. */
@@ -85,6 +122,19 @@ export interface CanvasTextState {
   color: string;
   /** A range is selected (format commands apply to it inline), not just a caret. */
   range: boolean;
+}
+
+/** One member of a multi-selection edit (stage px). Members are ids, never addresses. */
+export interface CanvasItem {
+  id: string;
+  left: number;
+  top: number;
+  width?: number;
+  height?: number;
+  /** "relative" when the object sat in the page flow. */
+  position?: string;
+  /** rotateMany: the member's new rotate in degrees (null: removed). */
+  rotate?: number | null;
 }
 
 /** A CanvasObject with the same defaults as the Swift initializer. */
@@ -137,9 +187,24 @@ export type CanvasMessage =
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
+  /** Building: Delete or Backspace asked to delete the selected object. */
+  | { type: 'delete'; id: string }
+  /** Building: an arrow endpoint drag ended; from and to are stage px. Hosts ignore it until A8.10. */
+  | { type: 'arrow'; id: string; from: CanvasPoint; to: CanvasPoint }
+  /** Building: a rotate handle drag ended; degrees (within 360), null to clear the key. */
+  | { type: 'rotate'; id: string; rotate: number | null }
   /** The film started or stopped playing: the overlay stepped aside or came back. */
-  | { type: 'playing'; playing: boolean };
+  | { type: 'playing'; playing: boolean }
+  /** The multi-selection changed (empty: cleared). */
+  | { type: 'selection'; ids: string[] }
+  /** The set was dragged or nudged: one message for every member. */
+  | { type: 'moveMany'; items: CanvasItem[] }
+  /** The set was resized by its union handles; every item has width and height. */
+  | { type: 'resizeMany'; items: CanvasItem[] }
+  /** The set was turned by its union rotate handle; every item has rotate. */
+  | { type: 'rotateMany'; items: CanvasItem[] };
 
+const pointSchema = z.object({ x: z.number(), y: z.number() });
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
@@ -164,10 +229,16 @@ const svgInfoSchema = z.object({
 /** Counts the attrs before the schema parses them, so a huge attrs object costs no parsing work. */
 const attrsFit = (svg: unknown): boolean =>
   isObject(svg) && isObject(svg.attrs) && Object.keys(svg.attrs).length <= SVG_MAX_ATTRS;
+const paintSchema = z.object({
+  fill: z.string(), borderWidth: z.number(), borderStyle: z.string(), borderColor: z.string(), radius: z.number().nullable(), opacity: z.number(),
+});
+const stackSchema = z.array(z.object({ id: z.string().nullable(), z: z.union([z.number(), z.literal('auto')]), position: z.string() }));
 const objectSchema = z.object({
   id: z.string(), tag: z.string(), left: z.number(), top: z.number(), width: z.number(), height: z.number(), fontSize: z.number(),
   movable: z.boolean(), editable: z.boolean(),
   html: z.string().nullish(), src: z.string().nullish(), rect: rectSchema.nullish(), text: textInfoSchema.nullish(),
+  cls: z.string().nullish(), made: z.string().nullish(), paint: paintSchema.nullish(), root: z.string().nullish(),
+  rotate: z.number().nullish(), rotatable: z.boolean().nullish(),
 });
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
@@ -185,6 +256,30 @@ function parseWires(body: Record<string, unknown>): CanvasWires {
   const reroute = rerouteSchema.safeParse(body.reroute), stale = staleSchema.safeParse(body.stale);
   return { ...(reroute.success ? { reroute: reroute.data } : {}), ...(stale.success ? { stale: stale.data } : {}) };
 }
+/**
+ * The most ids a selection message may carry. The page runs talk JS Claude wrote, so the parser
+ * refuses larger sets, non-finite numbers, duplicate ids, addresses (a batch cannot carry
+ * addresses) and positions setStyle refuses. A moveMany, resizeMany or rotateMany holds at most
+ * MAX_BATCH_OPS members, so a set that could not be written is refused rather than dropped.
+ */
+export const MAX_CANVAS_ITEMS = 500;
+const itemPosition = z.enum(['relative', 'absolute', 'static']).exactOptional();
+/** The most degrees a rotate message may carry either way (core's rotate range). */
+const ROTATE_LIMIT = 360;
+const rotateSchema = z.number().min(-ROTATE_LIMIT).max(ROTATE_LIMIT).nullable();
+const memberId = z.string().min(1).refine((id) => !id.includes('>'), 'expected an element id, not an address');
+const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
+const idsSchema = z.array(memberId).max(MAX_CANVAS_ITEMS).refine(uniqueIds, 'duplicate id');
+/** True when `ids` could be a selected set: at most MAX_CANVAS_ITEMS distinct element ids, no addresses. */
+export const isCanvasMemberIds = (ids: unknown): ids is string[] => idsSchema.safeParse(ids).success;
+const moveItemSchema = z.object({ id: memberId, left: z.number(), top: z.number(), position: itemPosition });
+const resizeItemSchema = moveItemSchema.extend({ width: z.number(), height: z.number() });
+const itemsSchema = <T extends z.ZodType<CanvasItem>>(item: T) =>
+  z.array(item).min(1).max(MAX_BATCH_OPS).refine((items) => uniqueIds(items.map((i) => i.id)), 'duplicate id');
+const moveItemsSchema = itemsSchema(moveItemSchema);
+const resizeItemsSchema = itemsSchema(resizeItemSchema);
+const rotateItemSchema = moveItemSchema.extend({ rotate: rotateSchema });
+const ITEMS_SCHEMAS = { moveMany: moveItemsSchema, resizeMany: resizeItemsSchema, rotateMany: itemsSchema(rotateItemSchema) } as const;
 
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -192,17 +287,29 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 function parseObject(body: Record<string, unknown>): CanvasObject | undefined {
   const r = objectSchema.safeParse(body);
   if (!r.success) return undefined;
-  const { html, src, rect, text: info, ...rest } = r.data;
+  const { html, src, rect, text: info, cls, made, paint, root, rotate, rotatable, ...rest } = r.data;
   // A malformed or oversized svg block is dropped; the selection itself still stands.
   const svg = body.svg == null || !attrsFit(body.svg) ? undefined : svgInfoSchema.safeParse(body.svg);
   return {
     ...rest,
+    ...(cls != null ? { cls } : {}),
+    ...(made != null ? { made } : {}),
+    ...(paint != null ? { paint } : {}),
+    ...(root != null ? { root } : {}),
+    ...(rotate != null ? { rotate } : {}),
+    ...(rotatable != null ? { rotatable } : {}),
     ...(html != null ? { html } : {}),
     ...(src != null ? { src } : {}),
     ...(rect != null ? { rect } : {}),
     ...(info != null ? { text: info } : {}),
     ...(svg?.success ? { svg: svg.data } : {}),
   };
+}
+
+/** Parses canvas.js stack(id)'s result (undefined when it is not one). */
+export function parseCanvasStack(body: unknown): CanvasStackEntry[] | undefined {
+  const r = stackSchema.safeParse(body);
+  return r.success ? r.data : undefined;
 }
 
 /** Parses a `{kind: 'canvas', type, ...}` message body (undefined for anything else). */
@@ -248,7 +355,24 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     }
     case 'rebind': return { type: 'rebind' };
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'delete': return id === undefined ? undefined : { type: 'delete', id };
+    case 'arrow': {
+      const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);
+      return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
+    }
+    case 'rotate': {
+      const rotate = rotateSchema.safeParse(body.rotate); // an id or an address, as a move names it
+      return id !== undefined && id.length > 0 && rotate.success ? { type: 'rotate', id, rotate: rotate.data } : undefined;
+    }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
+    case 'selection': {
+      const ids = idsSchema.safeParse(body.ids);
+      return ids.success ? { type: 'selection', ids: ids.data } : undefined;
+    }
+    case 'moveMany': case 'resizeMany': case 'rotateMany': {
+      const items = ITEMS_SCHEMAS[type].safeParse(body.items);
+      return items.success ? { type, items: items.data } : undefined;
+    }
     default: return undefined;
   }
 }
@@ -270,6 +394,36 @@ function withReroute(target: LeafEditOp, m: CanvasWires & { id: string }): EditO
   return { op: 'batch', args: { title: editOpTitle(target), ops: [target, ...wires] } };
 }
 
+/** The undo menu's name for an edit of `count` objects: 'Move 2 Objects' (one object: 'Move'). */
+export function pluralTitle(verb: string, count: number): string {
+  return count === 1 ? verb : `${verb} ${count} Objects`;
+}
+
+/** The undo title of a rotateMany. */
+const ROTATE_VERB = 'Rotate';
+
+/** The setStyle for one member of a moveMany, resizeMany or rotateMany. */
+function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
+  const { id, rotate, ...box } = i;
+  return { op: 'setStyle', args: { id, style: { ...styleArgsPx(box), ...(rotate === undefined ? {} : { rotate }) } } };
+}
+
+/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
+function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
+  if (items.length === 1) return itemSetStyle(items[0]!);
+  return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
+}
+
+/**
+ * A rotateMany's edit: as itemsEditOp, but one member is wrapped in a batch titled 'Rotate' when
+ * its style title would read otherwise (a rotate with left/top reads 'Move').
+ */
+function rotateItemsEditOp(items: CanvasItem[]): EditOp {
+  const op = itemsEditOp(ROTATE_VERB, items);
+  if (op.op !== 'setStyle' || styleTitle(op.args.style) === ROTATE_VERB) return op;
+  return { op: 'batch', args: { title: ROTATE_VERB, ops: [op] } };
+}
+
 /** The source edit a canvas change asks for. */
 export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
   switch (m.type) {
@@ -278,6 +432,10 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
       return withReroute({ op: 'setStyle', args: { id: m.id, style: styleArgsPx({ left: m.left, top: m.top, width: m.width, height: m.height, ...positionOf(m) }) } }, m);
     case 'text': return { op: 'setText', args: { id: m.id, html: m.html } };
     case 'style': return { op: 'setStyle', args: { id: m.id, style: m.style } };
+    case 'rotate': return { op: 'setStyle', args: { id: m.id, style: { rotate: m.rotate } } };
+    case 'moveMany': return itemsEditOp('Move', m.items);
+    case 'resizeMany': return itemsEditOp('Resize', m.items);
+    case 'rotateMany': return rotateItemsEditOp(m.items);
     default: return undefined;
   }
 }

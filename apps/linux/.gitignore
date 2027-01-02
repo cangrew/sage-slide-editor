@@ -1,3 +1,5 @@
 out/
 dist/
 build/
+# The build feature's source, not an output.
+!/src/main/build/

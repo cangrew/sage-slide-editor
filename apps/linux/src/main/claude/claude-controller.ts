@@ -10,6 +10,7 @@ import {
 } from '@sage/app-core/claude-protocol';
 import { loadMaterials } from '@sage/app-core/materials';
 import { jsonEqual, type JSONValue } from '@sage/app-core/json';
+import type { SpineSnapshot } from '@sage/app-core/inspector';
 import type { KeyValueStore } from '@sage/app-core/platform';
 import type { RequestHandler, SidecarClient } from '@sage/app-core/sidecar-client';
 import type { TalkFolder } from '@sage/app-core/talk-folder';
@@ -37,6 +38,8 @@ export interface ClaudeControllerOptions {
   seek: (t: number) => void;
   roots: FilmRoots;
   shell: MaterialsShell;
+  /** The spine as editing last read it (talk_state's scene and builds); none before a talk opens. */
+  spine?: () => SpineSnapshot | undefined;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -65,7 +68,7 @@ export class ClaudeController implements TalkHooks {
     this.chat.subscribe(() => this.sync());
     this.requestHandler = createAppRequestHandler({
       ask: (p) => this.chat.ask(p),
-      state: () => canvasStateResult(opts.store.state, this.chat.state.followsClaude),
+      state: () => canvasStateResult(opts.store.state, this.chat.state.followsClaude, opts.spine?.()),
       goto: async (p) => {
         const follows = this.chat.state.followsClaude;
         if (follows) opts.seek(p.t);
