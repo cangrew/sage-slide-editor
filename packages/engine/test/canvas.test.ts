@@ -1187,3 +1187,132 @@ describe('layers snapshot probe', () => {
     await p.close();
   });
 });
+
+describe('marquee and selectAll (opts.build)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const ids = (m: Msg | undefined) => m && { type: m.type, id: m.id, ids: m.ids };
+  /** Drags over the stage from one stage point to another, holding `key`. */
+  async function marquee(p: Page, x0: number, y0: number, x1: number, y1: number, key?: string) {
+    const a = await at(p, x0, y0), b = await at(p, x1, y1);
+    if (key) await p.keyboard.down(key);
+    await drag(p, a, b.x - a.x, b.y - a.y);
+    if (key) await p.keyboard.up(key);
+  }
+  const mqShown = (p: Page) => p.evaluate(() => (document.querySelector('.sage-canvas-overlay .sc-mq') as HTMLElement).style.display);
+
+  it('selects the outermost objects the marquee fully contains', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await marquee(p, 50, 50, 950, 650); // #a and #b inside; #wrap reaches y 700; #ghost does not show
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'a', ids: ['a', 'b'] }]);
+    expect(await mqShown(p)).toBe('none');
+    await marquee(p, 50, 50, 800, 650); // #b sticks out: only #a
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: null, ids: undefined }, { type: 'select', id: 'a', ids: ['a'] }]);
+    await marquee(p, 1450, 420, 1900, 750); // #card, not its titles
+    expect((await msgs(p)).map(ids).at(-1)).toEqual({ type: 'select', id: 'card', ids: ['card'] });
+    await p.close();
+  });
+
+  it('adds to the selection with Shift', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'select', 'h');
+    await msgs(p);
+    await marquee(p, 50, 50, 350, 250, 'Shift');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'a', ids: ['h', 'a'] }]);
+    await marquee(p, 50, 50, 350, 250, 'Shift'); // nothing new: no message
+    expect(await msgs(p)).toEqual([]);
+    await marquee(p, 550, 350, 950, 650, 'Shift');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'b', ids: ['h', 'a', 'b'] }]);
+    await p.close();
+  });
+
+  it('deselects on a 2 px drag over empty stage instead of drawing a marquee', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b'], { silent: true });
+    await drag(p, await at(p, 50, 50), 2, 0);
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: null, ids: undefined }]);
+    expect(await C(p, 'items')).toEqual([]);
+    expect(await mqShown(p)).toBe('none');
+    const a = await at(p, 50, 50);
+    for (const [dx, shown] of [[2, 'none'], [20, 'block']] as const) { // the threshold holds mid-drag
+      await p.mouse.move(a.x, a.y);
+      await p.mouse.down();
+      await p.mouse.move(a.x + dx, a.y, { steps: 2 });
+      expect(await mqShown(p)).toBe(shown);
+      await p.mouse.up();
+      expect(await mqShown(p)).toBe('none');
+    }
+    await p.close();
+  });
+
+  it('a Shift marquee drops set members gone from the DOM', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['h', 'p'], { silent: true });
+    await p.evaluate(() => document.getElementById('p')!.remove());
+    await marquee(p, 50, 50, 350, 250, 'Shift');
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'selection', id: 'a', ids: ['h', 'a'] }]);
+    await p.close();
+  });
+
+  it('selects only outermost objects: a marquee over part of a group selects nothing in it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.querySelector('#card .ttl')!.id = 'ttl'; });
+    await marquee(p, 1450, 480, 1950, 570); // only the card's titled child
+    expect(await msgs(p)).toEqual([]);
+    await marquee(p, 1450, 420, 1900, 750); // the whole card: the card, not its titled child
+    expect((await msgs(p)).map(ids)).toEqual([{ type: 'select', id: 'card', ids: ['card'] }]);
+    expect((await C(p, 'selectAll')).ids).not.toContain('ttl');
+    await p.close();
+  });
+
+  it('a marquee released outside the stage lets no click reach the stage', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { width: 2400, build: true });
+    await p.evaluate(() => { (window as any).clicks = 0; document.querySelector('.stage')!.addEventListener('click', () => (window as any).clicks++); });
+    const a = await at(p, 1700, 50);
+    await drag(p, a, 2390 - a.x, 0);
+    expect(await p.evaluate(() => (window as any).clicks)).toBe(0);
+    await p.close();
+  });
+
+  it('selectAll selects every outermost object that shows, skipping #ghost and #black', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const m = await C(p, 'selectAll');
+    expect(ids(m)).toEqual({ type: 'selection', id: 'a', ids: ['a', 'b', 'h', 'p', 'blk', 'card', 'inner'] }); // #wrap shows nothing
+    expect((await msgs(p)).map(ids)).toEqual([ids(m)]);
+    await p.close();
+  });
+
+  it('skips what hitBlocked refuses in clicks, the marquee and selectAll', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { (window as any).SageCanvas.hitBlocked = (el: Element) => el.id === 'a'; });
+    expect(await hit(p, 150, 150)).toBeNull();
+    await marquee(p, 50, 50, 950, 650);
+    expect((await msgs(p)).map(ids).at(-1)).toEqual({ type: 'select', id: 'b', ids: ['b'] });
+    expect((await C(p, 'selectAll')).ids).not.toContain('a');
+    await p.close();
+  });
+
+  it('a blocked container blocks its children in clicks, the marquee and selectAll', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      document.querySelector('#card .ttl')!.id = 'ttl';
+      (window as any).SageCanvas.hitBlocked = (el: Element) => el.id === 'card';
+    });
+    expect(await hit(p, 1520, 525)).toBeNull(); // the title falls through with its card
+    await marquee(p, 1450, 420, 1900, 750); // neither the card nor its titled child
+    expect(await msgs(p)).toEqual([]);
+    const all = (await C(p, 'selectAll')).ids;
+    expect(all).not.toContain('card');
+    expect(all).not.toContain('ttl');
+    await p.close();
+  });
+
+  it('draws no marquee and has no selectAll without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await C(p, 'select', 'a');
+    await msgs(p);
+    await marquee(p, 50, 50, 950, 650);
+    expect((await msgs(p)).map((x) => [x.type, x.id])).toEqual([['select', null]]);
+    expect(await C(p, 'selectAll')).toBeNull();
+    await p.close();
+  });
+});
