@@ -7,7 +7,7 @@ import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
 import type { PresetCardView } from '../../../shared/state/animations.ts';
 
 export type PaneMode = 'beat' | 'element';
-export type RowIcon = PresetCategory | 'js' | 'unknown' | 'invalid';
+export type RowIcon = PresetCategory | 'preset' | 'js' | 'unknown' | 'invalid';
 
 export interface RowView {
   key: string;
@@ -28,10 +28,13 @@ export interface PaneInput {
   /** The element selected on the canvas. */
   elementId: string | null;
   catalog: readonly PresetCardView[];
+  /** The catalog is loaded: an editable talk and no presets.list in flight. Until then a preset
+   *  missing from it is not flagged, since the catalog is empty rather than incomplete. */
+  catalogReady: boolean;
 }
 
 const GLYPHS: Readonly<Record<RowIcon, string>> = {
-  entrance: '↗', emphasis: '✦', exit: '↘', path: '⤳', js: '{}', unknown: '?', invalid: '!',
+  entrance: '↗', emphasis: '✦', preset: '•', exit: '↘', path: '⤳', js: '{}', unknown: '?', invalid: '!',
 };
 const CATEGORIES: readonly string[] = ['entrance', 'emphasis', 'exit', 'path'] satisfies PresetCategory[];
 const ENTRANCE_EFFECTS: readonly unknown[] = ['in', 'show'];
@@ -50,6 +53,7 @@ function rowIcon(row: AnimationRow): RowIcon {
   if (row.invalid) return 'invalid';
   if (row.unknownPreset) return 'unknown';
   if (row.category) return row.category;
+  if (row.preset !== undefined) return 'preset';
   const { effect } = row.step as { effect?: unknown };
   return ENTRANCE_EFFECTS.includes(effect) ? 'entrance' : 'exit';
 }
@@ -63,7 +67,12 @@ export function rowView(row: AnimationRow): RowView {
 }
 
 /** The rows the pane lists: the beat's in beat mode, the element's (every beat) in element mode. */
-export function paneRows({ mode, chapters, ref, elementId, catalog }: PaneInput): AnimationRow[] {
+export function paneRows(input: PaneInput): AnimationRow[] {
+  const rows = modeRows(input);
+  return input.catalogReady ? rows : rows.map((r) => (r.origin === 'build' && r.unknownPreset ? { ...r, unknownPreset: false } : r));
+}
+
+function modeRows({ mode, chapters, ref, elementId, catalog }: PaneInput): AnimationRow[] {
   if (!chapters) return [];
   const spine = new SpineSnapshot(chapters);
   const known = knownPresets(catalog);
@@ -81,4 +90,4 @@ export function animTarget(selection: { id: string } | null | undefined): string
 }
 
 export const beatRowCount = (chapters: readonly SpineChapter[] | null, ref: string, catalog: readonly PresetCardView[]): number =>
-  paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog }).length;
+  paneRows({ mode: 'beat', chapters, ref, elementId: null, catalog, catalogReady: false }).length;

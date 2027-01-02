@@ -26,7 +26,7 @@ const catalog: PresetCardView[] = [
 
 describe('animations view', () => {
   it('labels each row and picks its icon by kind', () => {
-    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog });
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog, catalogReady: true });
     expect(rows.map(rowView).map(({ label, icon, detail }) => ({ label, icon, detail }))).toStrictEqual([
       { label: 'Appear', icon: 'entrance', detail: '#box' },
       { label: 'fly-in', icon: 'entrance', detail: '#box' },
@@ -37,19 +37,26 @@ describe('animations view', () => {
   });
 
   it('gives each icon a glyph and each row a stable key', () => {
-    const [row] = paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog });
+    const [row] = paneRows({ mode: 'beat', chapters, ref: 'line.end', elementId: null, catalog, catalogReady: true });
     expect(rowView(row!)).toMatchObject({ key: 'build:line.end:0', icon: 'emphasis', glyph: '✦', locked: false });
   });
 
   it('lists an element across beats in element mode', () => {
-    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog });
+    const rows = paneRows({ mode: 'element', chapters, ref: null, elementId: 'box', catalog, catalogReady: true });
     expect(rows.map((r) => `${r.beat}:${r.label}`)).toStrictEqual(['line.title:Appear', 'line.title:fly-in', 'line.title:Disappear', 'line.end:pulse']);
   });
 
   it('has no rows without a beat, an element or a spine', () => {
-    expect(paneRows({ mode: 'beat', chapters, ref: null, elementId: 'box', catalog })).toStrictEqual([]);
-    expect(paneRows({ mode: 'element', chapters, ref: 'line.title', elementId: null, catalog })).toStrictEqual([]);
-    expect(paneRows({ mode: 'beat', chapters: null, ref: 'line.title', elementId: null, catalog })).toStrictEqual([]);
+    expect(paneRows({ mode: 'beat', chapters, ref: null, elementId: 'box', catalog, catalogReady: true })).toStrictEqual([]);
+    expect(paneRows({ mode: 'element', chapters, ref: 'line.title', elementId: null, catalog, catalogReady: true })).toStrictEqual([]);
+    expect(paneRows({ mode: 'beat', chapters: null, ref: 'line.title', elementId: null, catalog, catalogReady: true })).toStrictEqual([]);
+  });
+
+  it('does not flag presets as missing until the catalog is ready', () => {
+    const rows = paneRows({ mode: 'beat', chapters, ref: 'line.title', elementId: null, catalog: [], catalogReady: false });
+    expect(rows.map(rowView).slice(1, 3).map(({ icon, detail }) => ({ icon, detail }))).toStrictEqual([
+      { icon: 'preset', detail: '#box' }, { icon: 'preset', detail: '#dot' },
+    ]);
   });
 
   it('counts a beat for the inspector link', () => {
