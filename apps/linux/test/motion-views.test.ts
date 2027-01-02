@@ -128,6 +128,24 @@ describe('AnimationPane JS rows', () => {
     expect(html.match(/<ol class="anim-rows">/g)).toHaveLength(1);
   });
 
+  it('draws a timeline bar on every listed row, the inline cue rows included', () => {
+    // Act
+    const html = pane('beat');
+    const items = html.match(/<li class="anim-(row|cue)/g) ?? [];
+    // Assert
+    expect(items.length).toBeGreaterThan(0);
+    expect(html.match(/<span class="anim-track">/g)).toHaveLength(items.length);
+    expect(html.match(/class="anim-cue"[^>]*>(?:(?!<\/li>).)*class="anim-bar/g)).not.toBeNull();
+  });
+
+  it('keeps one list item per inline cue row, with no listitem nested inside the li', () => {
+    // Act
+    const html = pane('beat');
+    // Assert
+    expect(html).toContain('class="anim-cue"');
+    expect(html).not.toContain('role="listitem"');
+  });
+
   it('renders the selected element\'s literal row as CueRow in Element mode', () => {
     // Act
     const html = pane('element', { id: 'c5-eye' });

@@ -16,6 +16,8 @@
 .anim-track { grid-area: track; position: relative; height: 4px; margin-top: 4px; border-radius: 2px; background: rgba(255, 255, 255, .06); }
 .anim-bar { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
 .anim-bar.approx { opacity: .55; }
+.anim-cue { padding: 0 6px 5px; }
+.anim-cue .anim-track { display: block; }
 .anim-row.locked .anim-bar { background: #64d2ff; }
 .anim-actions { grid-area: actions; display: flex; gap: 2px; opacity: .6; }
 .anim-row:hover .anim-actions, .anim-actions:focus-within { opacity: 1; }

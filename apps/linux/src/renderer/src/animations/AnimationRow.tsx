@@ -28,7 +28,16 @@ function askAbout(row: JsRow) {
 export const isInlineCue = (row: Row): row is JsRow => row.origin === 'js' && row.lock === null && row.cue.key !== undefined;
 
 /** The pane's default renderJsCue: an inline editor for the row's cue. */
-export const renderCueRow = (row: JsRow) => <CueRow cue={row.cue} />;
+export const renderCueRow = (row: JsRow) => <CueRow cue={row.cue} asListItem={false} />;
+
+/** The row's timeline column: its bar when the beat's timeline places it. */
+export function AnimTrack({ bar }: { bar?: BarGeometry | undefined }) {
+  return (
+    <span className="anim-track">
+      {bar && <span className={`anim-bar${bar.exact ? '' : ' approx'}`} style={{ left: `${bar.left}%`, width: `${bar.width}%` }} />}
+    </span>
+  );
+}
 
 export function AnimationRow({ row, bar, actions, canEdit }: Props) {
   const v = rowView(row);
@@ -38,9 +47,7 @@ export function AnimationRow({ row, bar, actions, canEdit }: Props) {
       <span className={`anim-icon anim-icon-${v.icon}`} aria-label={v.icon} title={v.icon}>{v.glyph}</span>
       <span className="anim-label">{v.label}</span>
       <span className="anim-detail">{v.detail}</span>
-      <span className="anim-track">
-        {bar && <span className={`anim-bar${bar.exact ? '' : ' approx'}`} style={{ left: `${bar.left}%`, width: `${bar.width}%` }} />}
-      </span>
+      <AnimTrack bar={bar} />
       {actions && (
         <span className="anim-actions">
           <Action cmds={one(actions.up)} label="Move Earlier" glyph="▲" disabled={!canEdit} />

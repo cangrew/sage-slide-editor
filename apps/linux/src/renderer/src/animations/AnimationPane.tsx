@@ -7,7 +7,7 @@ import type { JsRow } from '@sage/app-core/animation-model';
 import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
-import { AnimationRow, isInlineCue, renderCueRow } from './AnimationRow.tsx';
+import { AnimationRow, AnimTrack, isInlineCue, renderCueRow } from './AnimationRow.tsx';
 import { animTarget, isCatalogReady, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
 import './animations.css';
 
@@ -43,7 +43,7 @@ export function AnimationPane({ renderJsCue = renderCueRow, initialMode = 'beat'
         : (
           <ol className="anim-rows">
             {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (isInlineCue(r) && s.editing.canEdit
-              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r)}</li>
+              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r)}<AnimTrack bar={bars.get(key)} /></li>
               : <AnimationRow key={key} row={r} bar={bars.get(key)} canEdit={s.editing.canEdit}
                 actions={rowActions(r, { chapters, holds: s.document.holds, start: bars.get(key)?.start ?? r.start ?? 0 })} />))}
           </ol>
