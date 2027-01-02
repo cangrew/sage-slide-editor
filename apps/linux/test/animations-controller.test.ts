@@ -23,6 +23,7 @@ const listed = {
 function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | undefined) {
   return {
     suspended: false,
+    spineStale: false,
     get editable() { return !store.state.playback.playing && !this.suspended; },
     currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
@@ -170,6 +171,18 @@ describe('animations controller edits', () => {
     await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0 });
     await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, start: 'beat' });
     expect(editing.apply).not.toHaveBeenCalled();
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 7 });
+    expect(app.store.state.animations.status).toBe('no build step at index 7');
+  });
+
+  it('refuses to move or set steps beside an invalid one, but removes it', async () => {
+    const { app, editing } = edit([fade, 42, pop]);
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 2 });
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, dur: 1 });
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('Remove the invalid step first.');
+    await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 1 });
+    expect(applied(editing)).toEqual([batch('Remove Animation', [fade, pop])]);
   });
 
   it('clears its own refusal on the next edit but keeps a catalog error', async () => {
@@ -231,6 +244,14 @@ describe('animations controller edits', () => {
     await app.commands.dispatch({ type: 'anim.remove', ref: 'c.b', index: 0 });
     expect(editing.apply).not.toHaveBeenCalled();
     expect(app.store.state.animations.status).toBe('Wait for the last edit to finish.');
+  });
+
+  it('refuses an edit until an outside change to talk.json is read again', async () => {
+    const { app, editing } = edit([fade]);
+    editing.spineStale = true;
+    await app.commands.dispatch({ type: 'anim.set', ref: 'c.b', index: 0, dur: 1 });
+    expect(editing.apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('The talk changed; wait for it to reload.');
   });
 
   it('refuses edits while editing is suspended (presenting)', async () => {
@@ -299,5 +320,13 @@ describe('editing controller reselection', () => {
     ctl.booted({ enable } as never);
     await settle();
     expect(enable).toHaveBeenCalledWith('canvas.js', 'title');
+  });
+
+  it('marks the spine stale when talk.json changes outside the app', () => {
+    const { ctl } = controller(true);
+    ctl.changedExternally({ source: 'claude', paths: ['slides/a.html'] } as never);
+    expect(ctl.spineStale).toBe(false);
+    ctl.changedExternally({ source: 'claude', paths: ['talk.json'] } as never);
+    expect(ctl.spineStale).toBe(true);
   });
 });
