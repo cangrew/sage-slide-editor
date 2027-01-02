@@ -83,6 +83,14 @@ describe('editing fixtures', () => {
       expect(check({ op: 'setStyle', args: { id: 'x', style } })).toHaveLength(1);
     }
     expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: '0.25', zIndex: 'var(--z)' } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: 45 } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: '-30deg' } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { rotate: null } } })).toEqual([]);
+    for (const rotate of [{ deg: 45 }, 400, '45', '1turn', 'var(--r)']) {
+      const p = check({ op: 'setStyle', args: { id: 'x', style: { rotate } } });
+      expect(p, String(rotate)).toHaveLength(1);
+      expect(p[0]).toContain('rotate as degrees from -360 to 360');
+    }
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
