@@ -1,8 +1,8 @@
 // The current beat and hold the inspector edits (TalkWindowModel+Editing.swift): the hold the
 // canvas is at, its beat in talk.json, and the beat's hold relative to its start. Pure.
 import { InspectorFormat, type SpineBeat, type SpineChapter } from '@sage/app-core/inspector';
-import type { CanvasObject } from '@sage/app-core/inspector-canvas';
 import type { Hold } from '@sage/app-core/talk-folder';
+import type { EditingState } from '../../../shared/state.ts';
 
 export interface CurrentBeat {
   ref: string;
@@ -54,18 +54,24 @@ export function primaryFamily(css: string): string {
 
 /** The most degrees the Rotation field writes either way (core's rotate range). */
 export const ROTATION_LIMIT = 360;
-const DEGREE_UNIT = /\s*(?:deg|°)$/i;
 
 /**
- * Degrees for setStyle rotate from the Rotation field: parsed ("30", "45deg", "90°"), clamped
- * to +-360 and rounded to hundredths; null (clear the key) when that is 0, undefined when not a number.
+ * Degrees for setStyle rotate from the Rotation field: clamped to +-360 and rounded to
+ * hundredths; null (clear the key) when that is 0, undefined when not a finite number.
  */
-export function rotationValue(input: number | string): number | null | undefined {
-  const v = typeof input === 'number' ? input : InspectorFormat.parse(input.trim().replace(DEGREE_UNIT, ''));
-  if (v === undefined || !Number.isFinite(v)) return undefined;
+export function rotationValue(v: number): number | null | undefined {
+  if (!Number.isFinite(v)) return undefined;
   const r = Math.round(Math.min(ROTATION_LIMIT, Math.max(-ROTATION_LIMIT, v)) * 100) / 100;
   return r === 0 ? null : r;
 }
 
-/** The Rotation field shows only for what the canvas says may turn (never an x-arrow, an SVG part, a drawing scope or node mode). */
-export const showRotation = (o: CanvasObject | undefined): boolean => o?.rotatable === true;
+/** What the Rotation field shows after a commit: the degrees written (0 for a cleared key), so 720 reads 360. */
+export const normalizeRotation = (v: number): number => rotationValue(v) ?? 0;
+
+/**
+ * The Rotation field shows only when the canvas handle would (canvas.js, editing-controller.canRotate):
+ * one selected object the canvas says may turn (never an x-arrow, an SVG part, a drawing scope or
+ * node mode), no multi-selection and no text being typed in.
+ */
+export const showRotation = (e: Pick<EditingState, 'selection' | 'multi' | 'textEditing'>): boolean =>
+  e.selection?.rotatable === true && e.multi.length === 0 && e.textEditing === null;

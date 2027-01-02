@@ -5,7 +5,7 @@ import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { primaryFamily, rotationValue, showRotation } from './inspector-model.ts';
+import { normalizeRotation, primaryFamily, rotationValue, showRotation } from './inspector-model.ts';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const setRotate = (id: string, v: number) => {
@@ -37,10 +37,10 @@ export function ObjectInspector() {
           <NumberField label="X" value={o.left} id="x" onCommit={(v) => setStyle(o.id, { left: v, top: o.top })} />
           <NumberField label="Y" value={o.top} id="y" onCommit={(v) => setStyle(o.id, { left: o.left, top: v })} />
         </Row>
-        {showRotation(o) && (
+        {showRotation(s.editing) && (
           // Its own row, not gated on movable: an outermost positioned svg does not move but turns.
           <Row label="Rotation">
-            <NumberField label="°" value={o.rotate ?? 0} id="rotate" onCommit={(v) => setRotate(o.id, v)} />
+            <NumberField label="°" value={o.rotate ?? 0} id="rotate" normalize={normalizeRotation} onCommit={(v) => setRotate(o.id, v)} />
           </Row>
         )}
         <Row label="Size" disabled={!o.movable}>
