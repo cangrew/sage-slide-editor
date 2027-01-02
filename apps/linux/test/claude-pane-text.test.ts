@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import {
-  capitalized, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
+  capitalized, EXCLUDED_REASON_TEXT, fileIcon, followHelp, lastComponent, modelHelp, stateText, stateTone, toolIcon, toolTitle,
+  turnFileNote, turnFileState, turnSummary,
 } from '../src/renderer/src/claude/pane-text.ts';
 import { allFiles, materialRows } from '../src/renderer/src/claude/material-tree.ts';
 import { entryKey } from '../src/renderer/src/claude/drag.ts';
-import type { MaterialEntryView } from '../src/shared/state/claude.ts';
+import type { LastTurnView, MaterialEntryView } from '../src/shared/state/claude.ts';
 
 describe('tool rows', () => {
   test('the app tools get friendly titles and SDK tools keep their names', () => {
@@ -111,5 +112,53 @@ describe('material tree', () => {
 
   test('every file is listed for stepping through previews, folders left out', () => {
     expect(allFiles(entries)).toEqual(['/p/fig/a.png', '/p/main.tex', '/p/main.pdf']);
+  });
+});
+
+describe('turn review', () => {
+  const turn = (over: Partial<LastTurnView> = {}): LastTurnView => ({
+    turn: 4, status: 'review', files: ['talk.json', 'scenes/a.html'], beats: ['intro.hook'],
+    elements: [{ id: 't1', beat: 'intro.hook' }, { id: 't2' }, { id: 't3' }], excluded: [], reverted: [], conflicts: [], ...over,
+  });
+
+  test('the summary counts files, beats and elements with singular and plural words', () => {
+    // Arrange
+    const many = turn();
+    const one = turn({ files: ['talk.json'], beats: [], elements: [{ id: 'x' }] });
+
+    // Act
+    const texts = [turnSummary(many), turnSummary(one)];
+
+    // Assert
+    expect(texts).toEqual([
+      'Claude changed 2 files: 1 beat, 3 elements.',
+      'Claude changed 1 file: 1 element.',
+    ]);
+  });
+
+  test('a turn with no beats or elements names only its files', () => {
+    expect(turnSummary(turn({ beats: [], elements: [] }))).toBe('Claude changed 2 files.');
+  });
+
+  test('every excluded reason has its own explanation', () => {
+    expect(EXCLUDED_REASON_TEXT).toEqual({
+      mixed: 'Also changed by you or another program during the turn',
+      created: 'Created by Claude, so there is nothing to restore',
+      tooLarge: 'Too large to keep a copy for reverting',
+      binary: 'Binary, so no copy was kept for reverting',
+      external: "Written outside Claude's file tools",
+    });
+  });
+
+  test('a file is changed, reverted or in conflict, and only changed ones can be reverted', () => {
+    // Arrange
+    const t = turn({ reverted: ['talk.json'], conflicts: ['scenes/a.html'] });
+
+    // Act
+    const states = ['talk.json', 'scenes/a.html', 'other.html'].map((f) => turnFileState(t, f));
+
+    // Assert
+    expect(states).toEqual(['reverted', 'conflict', 'changed']);
+    expect(states.map(turnFileNote)).toEqual(['Reverted', 'Changed since the turn, so it was not reverted', undefined]);
   });
 });

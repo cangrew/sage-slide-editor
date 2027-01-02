@@ -1,6 +1,6 @@
 // The Claude pane's and the Materials tab's words and icon choices (ClaudePane.swift,
 // MaterialsView.swift). Pure, so it is unit-tested.
-import type { ClaudePhase, ToolStatus } from '../../../shared/state/claude.ts';
+import type { ClaudePhase, LastTurnView, ToolStatus, TurnExcludedReasonView } from '../../../shared/state/claude.ts';
 
 export type IconName =
   | 'doc' | 'pencil' | 'terminal' | 'search' | 'book' | 'globe' | 'photo' | 'arrow' | 'list' | 'scope'
@@ -87,3 +87,37 @@ export function capitalized(key: string): string {
 
 /** The last path component, for attachment chips. */
 export const lastComponent = (p: string): string => p.split('/').filter(Boolean).pop() ?? p;
+
+const counted = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The review card's first line: how many files, beats and elements Claude's turn changed. */
+export function turnSummary(t: LastTurnView): string {
+  const parts = [[t.beats.length, 'beat'], [t.elements.length, 'element']] as const;
+  const detail = parts.filter(([n]) => n > 0).map(([n, w]) => counted(n, w));
+  return `Claude changed ${counted(t.files.length, 'file')}${detail.length > 0 ? `: ${detail.join(', ')}` : ''}.`;
+}
+
+/** Why a file Claude wrote cannot be reverted from the card. */
+export const EXCLUDED_REASON_TEXT: Readonly<Record<TurnExcludedReasonView, string>> = {
+  mixed: 'Also changed by you or another program during the turn',
+  created: 'Created by Claude, so there is nothing to restore',
+  tooLarge: 'Too large to keep a copy for reverting',
+  binary: 'Binary, so no copy was kept for reverting',
+  external: "Written outside Claude's file tools",
+};
+
+export type TurnFileState = 'changed' | 'reverted' | 'conflict';
+
+export function turnFileState(t: LastTurnView, file: string): TurnFileState {
+  if (t.reverted.includes(file)) return 'reverted';
+  return t.conflicts.includes(file) ? 'conflict' : 'changed';
+}
+
+/** The note next to a file row; a file still changed has none (it shows its Revert button). */
+export function turnFileNote(state: TurnFileState): string | undefined {
+  switch (state) {
+    case 'reverted': return 'Reverted';
+    case 'conflict': return 'Changed since the turn, so it was not reverted';
+    case 'changed': return undefined;
+  }
+}

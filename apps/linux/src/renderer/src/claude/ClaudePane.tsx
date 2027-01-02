@@ -8,11 +8,13 @@ import { entryKey, MATERIAL_MIME } from './drag.ts';
 import { Icon } from './Icon.tsx';
 import { ClaudeFooter } from './ClaudeFooter.tsx';
 import { EntryView, PermissionCard } from './Transcript.tsx';
+import { TurnReview } from './TurnReview.tsx';
 import { followHelp, lastComponent, stateText, stateTone } from './pane-text.ts';
 import './claude.css';
 
 export function ClaudePane() {
-  const c = useAppState().claude;
+  const { claude: c, document: doc } = useAppState();
+  const review = c.lastTurn?.status === 'review' ? c.lastTurn : null;
   const [targeted, setTargeted] = useState(false);
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -28,6 +30,7 @@ export function ClaudePane() {
       onDrop={onDrop}>
       <Header c={c} />
       <TranscriptView c={c} />
+      {review && <TurnReview t={review} holds={doc.holds} />}
       <ClaudeFooter c={c} />
       {c.attachments.length > 0 && <Chips attachments={c.attachments} />}
       <Prompt c={c} />
