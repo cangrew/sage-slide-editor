@@ -1,7 +1,7 @@
 // The motion slice: talk.cues rows fetched on open and rebuild, cleared on close, stale replies
 // dropped. A fake sidecar stands in for the real one; the talk controller drives the hooks.
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { memoryStore } from '@sage/app-core/platform';
 import type { CuesResult } from '@sage/app-core/cues-protocol';
 import type { SupervisorEvent } from '@sage/app-core/sidecar-supervisor';
@@ -10,7 +10,11 @@ import { initialMotion } from '../src/shared/state/motion.ts';
 import { Store } from '../src/main/state/store.ts';
 import type { SidecarHost } from '../src/main/sidecar/sidecar-host.ts';
 import { TalkController } from '../src/main/talk/talk-controller.ts';
-import { MotionController } from '../src/main/motion/install.ts';
+import { MotionController, installMotion } from '../src/main/motion/install.ts';
+import { CommandRegistry } from '../src/main/commands.ts';
+import type { App } from '../src/main/app.ts';
+import type { Cue } from '../src/shared/state/motion.ts';
+import { toBuildBlocker } from '../src/shared/commands/motion.ts';
 
 const TALK = resolve(import.meta.dirname, '../../../fixtures/issta26');
 const DIGEST = 'a'.repeat(64);
@@ -127,5 +131,71 @@ describe('MotionController', () => {
     await t.controller.refresh();
     expect(t.calls).toEqual([]);
     expect(t.motion().cues).toEqual([]);
+  });
+});
+
+const eyeKey = { method: 'in', sel: '#c5-eye', nth: 0, text: "B.in('#c5-eye', 1.2, { y: 20 })" };
+const EYE: Cue = {
+  beat: 'tools.rr', origin: 'js', method: 'in', sel: '#c5-eye', key: eyeKey, file: 'beats/tools.js', range: [10, 41],
+  count: 1, calls: 1, start: 1.2, end: 2.2, targets: ['c5-eye'], lock: null, editable: ['t', 'dur'], opts: { y: 20 }, t: 1.2, dur: null, opacity: true,
+};
+const LATER: Cue = {
+  ...EYE, method: 'out', key: { method: 'out', sel: '#c5-eye', nth: 0, text: "B.out('#c5-eye', 3)" }, range: [60, 80], opts: {}, t: 3,
+};
+const STEP = { sel: '#c5-eye', effect: 'in', t: 1.2, start: 'beat', y: 20 };
+const LATER_REASON = "a later out on #c5-eye in this beat would run before the build (B.out('#c5-eye', 3))";
+
+/** An app with the motion feature installed over the given rows and tools.rr builds. */
+function convertApp(cues: readonly Cue[], builds: unknown[] = []) {
+  const store = new Store<AppState>(initialState);
+  store.set('motion', { ...initialMotion, cues });
+  const apply = vi.fn(async (_op: unknown) => ({ ok: true }));
+  const editing = {
+    editable: true, spineStale: false, apply,
+    currentSpine: { locate: (ref: string) => (ref === 'tools.rr' ? { beat: { builds } } : undefined) },
+  };
+  const app = {
+    store, commands: new CommandRegistry(), editing, talk: { addHooks: () => {} }, sidecar: { current: undefined },
+  } as unknown as App;
+  installMotion(app);
+  return { app, apply };
+}
+
+describe('motion conversion commands', () => {
+  it('motion.toBuild applies the delete-and-append batch', async () => {
+    const { app, apply } = convertApp([EYE]);
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    expect(apply).toHaveBeenCalledWith({ op: 'batch', args: { title: 'Move to Builds', ops: [
+      { op: 'deleteCue', args: { ref: 'tools.rr', key: eyeKey } },
+      { op: 'setBuilds', args: { ref: 'tools.rr', builds: [STEP] } },
+    ] } });
+  });
+
+  it('motion.toScript applies the remove-and-insert batch', async () => {
+    const { app, apply } = convertApp([], [STEP]);
+    await app.commands.dispatch({ type: 'motion.toScript', ref: 'tools.rr', index: 0 });
+    expect(apply).toHaveBeenCalledWith({ op: 'batch', args: { title: 'Move to Beat Script', ops: [
+      { op: 'setBuilds', args: { ref: 'tools.rr', builds: null } },
+      { op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: '#c5-eye', t: 1.2, opts: { y: 20 } } } },
+    ] } });
+  });
+
+  it('gives the blocker reason the CueRow item is disabled with, and refuses with it', async () => {
+    expect(toBuildBlocker(EYE, [EYE], [])).toBeNull();
+    expect(toBuildBlocker(EYE, [EYE, LATER], [])).toBe(LATER_REASON);
+    expect(toBuildBlocker(EYE, [EYE], [{ effect: 'in' }])).toBe('Remove the invalid build step first.');
+    const { app, apply } = convertApp([EYE, LATER]);
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    expect(apply).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe(LATER_REASON);
+  });
+
+  it('refuses a row that is no longer in the slice and a step that has no cue form', async () => {
+    const { app, apply } = convertApp([], [{ sel: '#a', preset: 'rise', t: 1 }]);
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    expect(app.store.state.animations.status).toMatch(/changed/);
+    await app.commands.dispatch({ type: 'motion.toScript', ref: 'tools.rr', index: 0 });
+    expect(app.store.state.animations.status).toMatch(/cannot be written as a beat script cue/);
+    expect(apply).not.toHaveBeenCalled();
   });
 });

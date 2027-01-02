@@ -1,13 +1,18 @@
 // One JS motion row of the Animation pane and the Timing section (Direct Building E5b). A literal
 // row edits inline: an effect select (swaps within the method's family), t and dur fields, and
-// delete, each committed through applyEdit as a cues-model op. A locked row explains why, with
+// delete, each committed through applyEdit as a cues-model op, and Move to Builds (E6.2), disabled
+// with the reason when the cue cannot move. A locked row explains why, with
 // file:line and how many times it ran, and may offer to ask Claude. Clicking a row selects its target.
 import type { Cue } from '@sage/app-core/cues-protocol';
 import { EFFECT_FAMILIES, lockText, OPTION_DEFAULTS, removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
 import { send } from '../store.ts';
 import { applyEdit, NumberField } from './inspector-controls.tsx';
 
-interface Props { cue: Cue; selected?: boolean; onAsk?: (cue: Cue) => void }
+interface Props {
+  cue: Cue; selected?: boolean; onAsk?: (cue: Cue) => void;
+  /** Why the cue cannot move into the builds (null: it can); absent, the row offers no move. */
+  moveBlocker?: string | null;
+}
 
 const ID_SELECTOR = /^#([\w-]+)$/;
 
@@ -54,13 +59,22 @@ function fieldId(cue: Cue, key: NonNullable<Cue['key']>, field: string): string 
 }
 
 // Clicks on the fields edit the cue; they stay out of the row's select-the-target click.
-function editableBody(cue: Cue, key: NonNullable<Cue['key']>) {
+function moveItem(cue: Cue, key: NonNullable<Cue['key']>, blocker: string | null) {
+  return (
+    <button type="button" className="small cue-to-build" disabled={blocker !== null}
+      title={blocker ?? 'Move this animation into the builds'}
+      onClick={() => send({ type: 'motion.toBuild', ref: cue.beat, key })}>Move to Builds</button>
+  );
+}
+
+function editableBody(cue: Cue, key: NonNullable<Cue['key']>, moveBlocker: Props['moveBlocker']) {
   const dur = durOf(cue);
   return (
     <div className="cue-fields" onClick={(e) => e.stopPropagation()}>
       {effectField(cue)}
       {cue.t !== null && cue.editable.includes('t') && <NumberField label="t" value={cue.t} id={fieldId(cue, key, 't')} onCommit={(v) => applyEdit(retime(cue, v))} />}
       {dur !== null && cue.editable.includes('dur') && <NumberField label="dur" value={dur} id={fieldId(cue, key, 'dur')} onCommit={(v) => applyEdit(setDur(cue, v))} />}
+      {moveBlocker !== undefined && moveItem(cue, key, moveBlocker)}
       <button type="button" className="small cue-delete" aria-label="Delete" title="Delete this animation" onClick={() => applyEdit(removeCue(cue))}>✕</button>
     </div>
   );
@@ -69,13 +83,13 @@ function editableBody(cue: Cue, key: NonNullable<Cue['key']>) {
 /** Body of a row with nothing to edit here: a build step, or a JS row with no cue key. */
 const readOnlyBody = (cue: Cue) => <span className="cue-method">{cue.method}</span>;
 
-function body(cue: Cue, onAsk: Props['onAsk']) {
+function body(cue: Cue, onAsk: Props['onAsk'], moveBlocker: Props['moveBlocker']) {
   if (cue.lock !== null) return lockedBody(cue, onAsk);
   if (cue.origin !== 'js' || cue.key === undefined) return readOnlyBody(cue);
-  return editableBody(cue, cue.key);
+  return editableBody(cue, cue.key, moveBlocker);
 }
 
-export function CueRow({ cue, selected = false, onAsk }: Props) {
+export function CueRow({ cue, selected = false, onAsk, moveBlocker }: Props) {
   const id = targetId(cue);
   const locked = cue.lock !== null;
   return (
@@ -83,7 +97,7 @@ export function CueRow({ cue, selected = false, onAsk }: Props) {
       aria-label={`${cue.method} ${cue.sel ?? ''}`.trim()}
       onClick={() => { if (id !== null) send({ type: 'canvas.selectObject', id }); }}>
       <span className="cue-sel" title={cue.sel ?? undefined}>{cue.sel ?? cue.method}</span>
-      {body(cue, onAsk)}
+      {body(cue, onAsk, moveBlocker)}
     </div>
   );
 }

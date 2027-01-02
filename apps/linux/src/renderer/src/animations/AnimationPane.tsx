@@ -7,13 +7,14 @@ import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow, isInlineCue, renderCueRow } from './AnimationRow.tsx';
-import { animTarget, isCatalogReady, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
+import { animTarget, isCatalogReady, moveBlocker, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
 import './animations.css';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
 
 interface Props {
-  renderJsCue?: (row: JsRow) => ReactNode;
+  /** Renders a literal JS row; moveBlocker says why it cannot move into the builds (null: it can). */
+  renderJsCue?: (row: JsRow, moveBlocker: string | null) => ReactNode;
   /** The tab shown first (Beat unless given). */
   initialMode?: PaneMode;
 }
@@ -42,7 +43,7 @@ export function AnimationPane({ renderJsCue = renderCueRow, initialMode = 'beat'
         : (
           <ol className="anim-rows">
             {rows.map((r) => [rowView(r).key, r] as const).map(([key, r]) => (isInlineCue(r)
-              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r)}</li>
+              ? <li key={key} className="anim-cue" data-id={`animations.${key}`}>{renderJsCue(r, moveBlocker(r.cue, cues, chapters))}</li>
               : <AnimationRow key={key} row={r} bar={bars.get(key)} canEdit={s.editing.canEdit}
                 actions={rowActions(r, { chapters, holds: s.document.holds, start: bars.get(key)?.start ?? r.start ?? 0 })} />))}
           </ol>

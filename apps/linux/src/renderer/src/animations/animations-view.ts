@@ -9,6 +9,7 @@ import { SpineSnapshot, type SpineChapter } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import type { Command, CommandOf } from '../../../shared/commands.ts';
 import type { AnimationsState, PresetCardView } from '../../../shared/state/animations.ts';
+import { toBuildBlocker } from '../../../shared/commands/motion.ts';
 
 export type PaneMode = 'beat' | 'element';
 export type RowIcon = PresetCategory | 'preset' | 'js' | 'unknown' | 'invalid';
@@ -164,6 +165,13 @@ export function rowActions(row: AnimationRow, { chapters, holds, start }: Action
     up: move(index - 1), down: move(index + 1), remove: { type: 'anim.remove', ref, index },
     play: at === null ? [] : [{ type: 'film.seek', t: at + start }, { type: 'film.next' }],
   };
+}
+
+/** Why a literal JS row's Move to Builds is disabled, or null (E6.2). */
+export function moveBlocker(cue: Cue, cues: readonly Cue[], chapters: readonly SpineChapter[] | null): string | null {
+  const beat = chapters ? new SpineSnapshot(chapters).locate(cue.beat)?.beat : undefined;
+  if (!beat) return `There is no beat ${cue.beat}.`;
+  return toBuildBlocker(cue, cues, beat.builds ?? []);
 }
 
 const LOCK_REASONS: Readonly<Record<CueLock, string>> = {

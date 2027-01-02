@@ -1,8 +1,13 @@
 // The motion slice (Direct Building E5a): keeps the open talk's talk.cues rows in AppState for
 // the Timing locks, the Animation pane and Claude. Fetches on open, rebuild, failed or not
 // (Claude's edits rebuild too), and sidecar restart; clears on close. Every fetch and close
-// bumps a generation, and a reply for an older one is dropped.
+// bumps a generation, and a reply for an older one is dropped. motion.toBuild and motion.toScript
+// (E6.2) move a literal entrance or exit between the beat script and the builds as one batch.
+import { buildToCueOp, cueToBuildOp } from '@sage/app-core/cues-model';
 import { cues, type CuesResult } from '@sage/app-core/cues-protocol';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import { INVALID_STEP, asSteps, beatRows } from '../../shared/commands/motion.ts';
+import type { CommandOf } from '../../shared/commands.ts';
 import type { SidecarClient } from '@sage/app-core/sidecar-client';
 import { initialMotion } from '../../shared/state/motion.ts';
 import type { AppState } from '../../shared/state.ts';
@@ -58,5 +63,46 @@ export function installMotion(app: App): MotionController {
   const motion = new MotionController({ store: app.store, client: () => app.sidecar.current?.client });
   // After the canvas's hooks, which set canEdit on open.
   app.talk.addHooks(motion);
+  installConversions(app);
   return motion;
+}
+
+type CueKey = CommandOf<'motion.toBuild'>['key'];
+
+const sameKey = (a: CueKey, b: CueKey) => a.method === b.method && a.sel === b.sel && a.nth === b.nth && a.text === b.text;
+
+/** The beat's builds as build steps; throws the refusal the status line shows. */
+function beatSteps(app: App, ref: string) {
+  const beat = app.editing.currentSpine?.locate(ref)?.beat;
+  if (!beat) throw new Error(`There is no beat ${ref}.`);
+  const steps = asSteps(beat.builds ?? []);
+  if (!steps) throw new Error(INVALID_STEP);
+  return steps;
+}
+
+function toBuildOp(app: App, m: CommandOf<'motion.toBuild'>): EditOp {
+  const cue = app.store.state.motion.cues.find((c) => c.beat === m.ref && c.origin === 'js' && c.key && sameKey(c.key, m.key));
+  if (!cue) throw new Error('The cue changed; wait for the rows to reload.');
+  const rows = beatRows(app.store.state.motion.cues, m.ref);
+  const row = rows.find((r) => sameKey(r.key, m.key))!;
+  return cueToBuildOp(m.ref, row, rows, beatSteps(app, m.ref));
+}
+
+/** motion.toBuild and motion.toScript: one batch each, so one undo step; a refusal goes to the pane's status. */
+function installConversions(app: App): void {
+  const run = async (compute: () => EditOp) => {
+    let op: EditOp;
+    try {
+      if (!app.editing.editable || app.editing.spineStale) throw new Error('Animations cannot be changed right now.');
+      op = compute();
+    } catch (e) {
+      app.store.patch('animations', { status: message(e) });
+      return;
+    }
+    app.store.patch('animations', { status: null });
+    await app.editing.apply(op);
+  };
+  app.commands
+    .on('motion.toBuild', (m) => run(() => toBuildOp(app, m)))
+    .on('motion.toScript', (m) => run(() => buildToCueOp(m.ref, beatSteps(app, m.ref), m.index)));
 }
