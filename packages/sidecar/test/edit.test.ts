@@ -3,12 +3,18 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyInverse, sha256 } from '../src/edit.ts';
-import { ErrorCode, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
+import { applyPatches, applyToTexts, loadTalk, recordTalk, type Edit } from '@sage/core';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyInverse, computeEdit, foldEdits, sha256 } from '../src/edit.ts';
+import { ErrorCode, RpcError, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
 import { eventually, quiet, tempTalk } from './helpers.ts';
+
+vi.mock('@sage/core', async (orig) => {
+  const m = await orig<typeof import('@sage/core')>();
+  return { ...m, recordTalk: vi.fn(m.recordTalk) };
+});
 
 const SOURCES = (root: string) => {
   const out: Record<string, string> = {};
@@ -133,5 +139,139 @@ describe('talk.edit on a temp copy', () => {
     expect(() => applyInverse(t.root, null, { patches: [{ file: '../x.html', range: [0, 0], newText: 'x' }], digests: { '../x.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'build/index.html', range: [0, 0], newText: 'x' }], digests: { 'build/index.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'talk.json', range: [0, 0], newText: 'x' }], digests: {} })).toThrow(/no digest/);
+  });
+});
+
+describe('foldEdits (batch over an overlay host)', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let before: Record<string, string>;
+  beforeAll(() => { t = tempTalk(); before = SOURCES(t.root); });
+  afterAll(() => t.cleanup());
+  beforeEach(() => { vi.mocked(recordTalk).mockClear(); });
+
+  const fold = (ops: EditParams[], compute = computeEdit) => foldEdits(loadTalk(t.root), ops, compute);
+  const code = (fn: () => unknown) => {
+    try { fn(); } catch (e) { return e instanceof RpcError ? { code: (e.data as { code?: string } | undefined)?.code, message: e.message } : { code: 'other', message: String(e) }; }
+    return undefined;
+  };
+  /** Applies the edit in memory, then its inverse, and expects every byte back. */
+  const roundTrip = (e: Edit) => {
+    const after = applyToTexts(before, e.patches);
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
+    return after;
+  };
+
+  it('folds steps across scenes and talk.json, and the inverse restores every byte', () => {
+    const e = fold([
+      { op: 'setStyle', args: { id: 'bugchip', style: { left: 900 } } },
+      { op: 'setStyle', args: { id: 'tin', style: { top: 40 } } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 5.5 } },
+    ]);
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['scenes/dfb.html', 'scenes/tools.html', 'talk.json']);
+    const after = roundTrip(e);
+    expect(after['scenes/dfb.html']).toContain('left:900px');
+    expect(SOURCES(t.root)).toEqual(before); // inert: nothing is written
+  });
+
+  it('runs each step against the result of the earlier ones', () => {
+    const after = roundTrip(fold([
+      { op: 'setText', args: { id: 't-g', html: 'One' } },
+      { op: 'setText', args: { id: 't-g', html: 'One <b>two</b>' } },
+      { op: 'setStyle', args: { id: 't-g', style: { fontSize: 90 } } },
+    ]));
+    expect(after['scenes/line.html']).toContain('font-size:90px">One <b>two</b></h1>');
+  });
+
+  it('insertBeat then setNotes on the new beat carries the motion stub', () => {
+    const e = fold([
+      { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat' } } },
+      { op: 'setNotes', args: { ref: 'line.beat-1', notes: 'Fresh notes.' } },
+    ]);
+    expect(e.inverse.map((p) => p.file).sort()).toEqual(['beats/line.js', 'talk.json']);
+    const after = roundTrip(e);
+    expect(after['beats/line.js']).toContain("Talk.beat('line.beat-1'");
+    expect(JSON.parse(after['talk.json']!).chapters[0].beats[1]).toMatchObject({ id: 'beat-1', notes: 'Fresh notes.' });
+  });
+
+  it('names the failing step and changes nothing', () => {
+    const r = code(() => fold([
+      { op: 'setHold', args: { ref: 'line.title', hold: 3 } },
+      { op: 'setHold', args: { ref: 'line.nope', hold: 1 } },
+    ]));
+    expect(r).toMatchObject({ code: 'no-beat', message: expect.stringContaining('step 2') });
+    expect(SOURCES(t.root)).toEqual(before);
+    const thrown = code(() => fold([{ op: 'setHold', args: { ref: 'line.title', hold: 3 } }], () => { throw new (class extends Error {})('x'); }));
+    expect(thrown?.code).toBe('other'); // only RpcError and EditError are wrapped
+  });
+
+  it('refuses nested batches, stretchBeat, addresses and bad sizes', () => {
+    const hold: EditParams = { op: 'setHold', args: { ref: 'line.title', hold: 3 } };
+    expect(code(() => fold([hold, { op: 'batch', args: { ops: [] } } as unknown as EditParams]))).toMatchObject({ code: 'batch-nested', message: expect.stringContaining('step 2') });
+    expect(code(() => fold([{ op: 'stretchBeat', args: { ref: 'line.title', factor: 2 } }]))?.code).toBe('batch-op');
+    expect(code(() => fold([]))?.code).toBe('batch-size');
+    expect(code(() => fold(Array.from({ length: 201 }, () => hold)))?.code).toBe('batch-size');
+    expect(code(() => fold(Array.from({ length: 200 }, () => hold)))).toBeUndefined();
+  });
+
+  it('refuses an element op on an address, not a plain id or a non-element id', () => {
+    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-bench>p.sub:1', style: { top: 1 } } }]))?.code).toBe('batch-address');
+    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-eye', style: { top: 100 } } }]))).toBeUndefined();
+    const cue = { op: 'setCue', args: { id: 'line>title' } } as unknown as EditParams;
+    const noop = (): Edit => ({ patches: [], inverse: [] });
+    expect(code(() => fold([cue], noop))).toBeUndefined();
+  });
+
+  it('records the talk once for 50 setText steps, and still refuses runtime text', () => {
+    const steps: EditParams[] = Array.from({ length: 50 }, (_, i) => ({ op: 'setText', args: { id: 't-g', html: `Take ${i}` } }));
+    const after = roundTrip(fold(steps));
+    expect(after['scenes/line.html']).toContain('>Take 49</h1>');
+    expect(vi.mocked(recordTalk)).toHaveBeenCalledTimes(1);
+    expect(code(() => fold([steps[0]!, { op: 'setText', args: { id: 'n50', html: '12' } }]))).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 2') });
+  });
+
+  it('records once even when steps patch motion files between text edits', () => {
+    const steps = Array.from({ length: 5 }, (_, i): EditParams[] => [
+      { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: `beat-${i}`, label: 'New beat' } } },
+      { op: 'setText', args: { id: 't-g', html: `Take ${i}` } },
+    ]).flat();
+    roundTrip(fold(steps));
+    expect(vi.mocked(recordTalk)).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks text against the talk the batch leaves, so a later scene step cannot slip it past', () => {
+    const r = code(() => fold([
+      { op: 'setText', args: { id: 't-g', html: 'A' } },
+      { op: 'setAttr', args: { id: 'verd', name: 'id', value: 'verd0' } },
+      { op: 'setText', args: { id: 'c3-none', html: '<span class="verdict"><i id="zi">·</i>X</span>' } },
+      { op: 'setAttr', args: { id: 'c3-none', name: 'id', value: 'verd' } },
+      { op: 'setText', args: { id: 'zi', html: 'typed by hand' } },
+    ]));
+    expect(r).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 3') });
+  });
+
+  it('computeEdit runs a batch op as one fold', () => {
+    const ops: EditParams[] = [{ op: 'setStyle', args: { id: 'tin', style: { top: 40 } } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }];
+    const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Group', ops: ops as LeafEditParams[] } });
+    expect(e).toEqual(fold(ops));
+  });
+});
+
+describe('foldEdits on a scene named __proto__', () => {
+  let t: ReturnType<typeof tempTalk>;
+  beforeAll(() => {
+    t = tempTalk();
+    fs.renameSync(path.join(t.root, 'scenes/line.html'), path.join(t.root, '__proto__'));
+    const talk = path.join(t.root, 'talk.json');
+    fs.writeFileSync(talk, fs.readFileSync(talk, 'utf8').replace('"scene": "scenes/line.html"', '"scene": "__proto__"'));
+  });
+  afterAll(() => t.cleanup());
+
+  it('keeps the change to that file', () => {
+    const e = foldEdits(loadTalk(t.root), [
+      { op: 'setText', args: { id: 't-g', html: 'One' } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 4 } },
+    ]);
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['__proto__', 'talk.json']);
+    expect(applyPatches(fs.readFileSync(path.join(t.root, '__proto__'), 'utf8'), e.patches, '__proto__')).toContain('>One</h1>');
   });
 });
