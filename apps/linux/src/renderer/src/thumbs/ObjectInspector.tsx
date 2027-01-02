@@ -5,7 +5,7 @@ import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
-import { primaryFamily } from './inspector-model.ts';
+import { primaryFamily, turnNote } from './inspector-model.ts';
 
 const setStyle = (id: string, px: PxStyle) => applyEdit({ op: 'setStyle', args: { id, style: styleArgsPx(px) } });
 const format = (f: CommandOf<'canvas.format'>['format']) => send({ type: 'canvas.format', format: f });
@@ -28,6 +28,7 @@ export function ObjectInspector() {
         <span className="insp-object-id" title={o.id}>{describeCanvasObject(o.id)}</span>
         <span className="insp-tag">{o.tag}</span>
       </div>
+      <TurnNoteSection id={o.id} />
       <Section title="Arrange">
         <Row label="Position" disabled={!o.movable}>
           <NumberField label="X" value={o.left} id="x" onCommit={(v) => setStyle(o.id, { left: v, top: o.top })} />
@@ -46,6 +47,23 @@ export function ObjectInspector() {
         </Section>
       )}
     </div>
+  );
+}
+
+/** Claude's last turn changed this element: say how, and offer Ask Claude and Accept. */
+function TurnNoteSection({ id }: { id: string }) {
+  const s = useAppState();
+  const note = turnNote(s.claude.lastTurn, id, s.thumbs.spine);
+  if (!note) return null;
+  const ask = () => send({ type: 'claude.askAbout', topic: 'turn', ...note.ask });
+  return (
+    <Section title="Claude">
+      <Hint>{note.text}</Hint>
+      <Row label="Review">
+        <button type="button" className="small" title="Ask Claude about this change" onClick={ask}>Ask Claude about this</button>
+        <button type="button" className="small" title="Keep Claude's last turn" onClick={() => send({ type: 'claude.turnAccept', turn: note.turn })}>Accept</button>
+      </Row>
+    </Section>
   );
 }
 

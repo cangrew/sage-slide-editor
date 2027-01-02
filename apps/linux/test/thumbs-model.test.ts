@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SpineSnapshot } from '@sage/app-core/inspector';
 import type { Hold } from '@sage/app-core/talk-folder';
 import { beatMenuItems } from '../src/main/thumbs/beat-menu.ts';
-import { currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily } from '../src/renderer/src/thumbs/inspector-model.ts';
+import { currentBeat, currentRelativeHold, locateBeat, nudgeLabel, primaryFamily, turnNote } from '../src/renderer/src/thumbs/inspector-model.ts';
+import type { LastTurnView } from '../src/shared/state/claude.ts';
 
 const spine = SpineSnapshot.parse(JSON.stringify({
   chapters: [
@@ -39,6 +40,69 @@ describe('inspector model', () => {
   it('labels nudges and font families like the Mac app', () => {
     expect([-0.5, -0.1, 0.1, 0.5].map(nudgeLabel)).toEqual(['-0.5', '-0.1', '+0.1', '+0.5']);
     expect([primaryFamily('"Manrope", system-ui, sans-serif'), primaryFamily(''), primaryFamily(" 'Inter Tight' ")]).toEqual(['Manrope', 'Font', 'Inter Tight']);
+  });
+});
+
+describe('turnNote', () => {
+  const turn: LastTurnView = {
+    turn: 4, status: 'review', files: ['scenes/line.html'], beats: ['line.title'], excluded: [], reverted: [], conflicts: [],
+    elements: [{ id: 'c5-new', beat: 'line.title', made: 'claude' }, { id: 'c5-eye', beat: 'line.title', made: 'app' }, { id: 'loose' }],
+  };
+
+  it('says Claude changed an element it made or one it did not, with the beat when known', () => {
+    // Act
+    const notes = ['c5-new', 'c5-eye', 'loose'].map((id) => turnNote(turn, id));
+
+    // Assert
+    expect(notes).toEqual([
+      { turn: 4, kind: 'claudeMade', beat: 'line.title', text: 'Claude changed this element it made, in line.title, in its last turn.', ask: { id: 'c5-new', beat: 'line.title' } },
+      { turn: 4, kind: 'changed', beat: 'line.title', text: 'Claude changed this element in line.title in its last turn.', ask: { id: 'c5-eye', beat: 'line.title' } },
+      { turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.', ask: { id: 'loose' } },
+    ]);
+  });
+
+  it('names an element Claude made without a beat', () => {
+    const loose: LastTurnView = { ...turn, elements: [{ id: 'mine', made: 'claude' }] };
+    expect(turnNote(loose, 'mine')?.text).toBe('Claude changed this element it made in its last turn.');
+  });
+
+  it('shows no note for an element the turn left alone or a turn no longer under review', () => {
+    expect(turnNote(turn, 'other')).toBeUndefined();
+    expect(turnNote(null, 'c5-eye')).toBeUndefined();
+    expect(turnNote({ ...turn, status: 'accepted' }, 'c5-eye')).toBeUndefined();
+    expect(turnNote({ ...turn, status: 'reverted' }, 'c5-new')).toBeUndefined();
+  });
+
+  it('shows no note for an element whose scene file was already reverted', () => {
+    // Arrange
+    const chapters = SpineSnapshot.parse(JSON.stringify({
+      chapters: [
+        { id: 'a', label: 'A', scene: 'scenes/a.html', beats: [{ id: 'one', label: 'One' }] },
+        { id: 'b', label: 'B', scene: 'scenes/b.html', beats: [{ id: 'two', label: 'Two' }] },
+      ],
+    })).chapters;
+    const partial: LastTurnView = {
+      ...turn, files: ['scenes/a.html', 'scenes/b.html'], reverted: ['scenes/a.html'],
+      elements: [{ id: 'a-title', beat: 'a.one' }, { id: 'b-title', beat: 'b.two' }],
+    };
+
+    // Act / Assert
+    expect(turnNote(partial, 'a-title', chapters)).toBeUndefined();
+    expect(turnNote(partial, 'b-title', chapters)?.beat).toBe('b.two');
+  });
+
+  it('drops a beat Ask Claude cannot send and an id it cannot name', () => {
+    // Arrange
+    const odd: LastTurnView = { ...turn, elements: [{ id: 'c5-eye', beat: '' }, { id: 'a b', beat: 'x'.repeat(513) }] };
+
+    // Act
+    const empty = turnNote(odd, 'c5-eye');
+    const long = turnNote(odd, 'a b');
+
+    // Assert
+    expect(empty).toEqual({ turn: 4, kind: 'changed', text: 'Claude changed this element in its last turn.', ask: { id: 'c5-eye' } });
+    expect(long?.beat).toBeUndefined();
+    expect(long?.ask).toEqual({});
   });
 });
 
