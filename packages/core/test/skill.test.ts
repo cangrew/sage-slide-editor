@@ -9,6 +9,8 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.ts';
 import { compileTalk } from '../src/compile.ts';
+import { CUE_OPTIONS, staticCues } from '../src/cues.ts';
+import { registrations } from '../src/motionsrc.ts';
 import { recordTalk } from '../src/record.ts';
 import { loadTalk } from '../src/load.ts';
 import { publishTalk } from '../src/publish.ts';
@@ -108,6 +110,32 @@ describe('skill v2 files', () => {
     expect(read('SKILL.md')).toContain('## Inside the SAGE Talk app');
     expect(read('SKILL.md')).toContain('## Legacy single-file decks');
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
+  });
+
+  it('describes literal cues: what the GUI rewrites and what it locks', () => {
+    const api = read('references/engine-api.md');
+    const motion = api.slice(api.indexOf('## Registering motion'), api.indexOf('### B methods'));
+    expect(motion).toContain('### Literal cues and the GUI');
+    for (const s of ['`t`', '`dur`', 'options', 'deletes', 'appends', 'only literal values']) expect(motion, s).toContain(s);
+    const gotchas = read('references/gotchas.md');
+    expect(gotchas).toContain('**Motion the person may tune is a direct call with literal arguments.**');
+    for (const s of ['loop', 'helper', 'conditional', 'computed']) expect(gotchas, s).toContain(s);
+  });
+
+  it('names exactly the tunable methods core edits, and the locks and partial locks it applies', () => {
+    const cueOf = (call: string) => { const t = `Talk.beat('c.x', (B) => { ${call}; });`; return staticCues(t, registrations(t)[0]!)[0]!; };
+    expect(cueOf("B.set('#h', 1.2, { text: 'Done' })").lock).toBe('unparsed');
+    expect(cueOf('B.in(...args)').lock).toBe('unparsed');
+    const computed = cueOf("B.in('#p', 0.5, { y: dy })");
+    expect([computed.lock, computed.editable.includes('t')]).toEqual(['computed', true]);
+    const api = read('references/engine-api.md'), gotchas = read('references/gotchas.md');
+    const motion = api.slice(api.indexOf('### Literal cues and the GUI'), api.indexOf('### B methods'));
+    const named = [...motion.matchAll(/`B\.(\w+)`/g)].map((m) => m[1]).filter((m) => m !== 'set');
+    expect(new Set(named)).toEqual(new Set(Object.keys(CUE_OPTIONS)));
+    for (const m of Object.keys(CUE_OPTIONS)) expect(gotchas, m).toContain(`\`${m}\``);
+    for (const doc of [motion, gotchas]) expect(doc).toMatch(/`B\.set` step and a call with spread arguments/);
+    expect(gotchas).toContain('partly locked');
+    expect(motion).toContain('removes a comment on its line');
   });
 
   it('keeps v1 available under legacy/', () => {
