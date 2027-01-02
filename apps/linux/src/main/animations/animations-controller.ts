@@ -1,6 +1,7 @@
 // The Animation pane's edits (Direct Building B6.2): anim.add, anim.remove, anim.move and anim.set
 // run the app-core edit transforms on the beat's builds, then apply one titled setBuilds edit
-// through app.editing, so each is one undo step. Refused while the film plays or presenting.
+// through app.editing, so each is one undo step. Refused while the film plays, presenting or
+// while another edit is still queued (its result is not in the spine yet).
 import {
   addStep, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
 } from '@sage/app-core/animation-model';
@@ -30,14 +31,16 @@ export type TaskQueue = (task: () => Promise<void>) => Promise<void>;
 export function installAnimationEdits(app: App, run: TaskQueue = serialized()): void {
   const status = refusalStatus(app);
   const edit = (ref: string, change: (builds: Builds) => BuildsEdit) => run(() => editBuilds(app, status, ref, change));
+  // The sidecar rejects a setBuilds with an invalid step in it: only removing one still works.
+  const valid = (change: (builds: Builds) => BuildsEdit) => (b: Builds) => change(requireValidSteps(b));
   app.commands
-    .on('anim.add', (m) => edit(m.ref, (b) => {
+    .on('anim.add', (m) => edit(m.ref, valid((b) => {
       const { ref: _r, type: _t, index, ...step } = m;
       return { title: 'Add Animation', builds: addStep(b, step, index), sel: m.sel };
-    }))
+    })))
     .on('anim.remove', (m) => edit(m.ref, (b) => ({ title: 'Remove Animation', builds: removeStep(b, m.index), sel: stepSel(b, m.index) })))
-    .on('anim.move', (m) => edit(m.ref, (b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) })))
-    .on('anim.set', (m) => edit(m.ref, (b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) })));
+    .on('anim.move', (m) => edit(m.ref, valid((b) => ({ title: 'Reorder Animations', builds: moveStep(b, m.from, m.to), sel: stepSel(b, m.from) }))))
+    .on('anim.set', (m) => edit(m.ref, valid((b) => ({ title: 'Effect Options', builds: setStep(b, m), sel: stepSel(b, m.index) }))));
 }
 
 /**
@@ -64,8 +67,8 @@ export function installAnimationPreview(app: App): void {
 async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, isCurrent: () => boolean): Promise<void> {
   const bridge = app.canvas.overlay;
   const client = app.sidecar.current?.client;
-  if (!bridge || !client) return;
-  if (!app.editing.editable) return endPreview(app); // a hover while playing or presenting plays nothing
+  // A hover while playing or presenting, or with no sidecar, plays nothing.
+  if (!bridge || !client || !app.editing.editable) return endPreview(app);
   const result = await expandForPreview(client, m);
   if (!isCurrent()) return;
   if (!app.editing.editable) return endPreview(app); // playback began during the expand
@@ -74,8 +77,12 @@ async function playPreview(app: App, status: RefusalStatus, m: PreviewCommand, i
     return endPreview(app);
   }
   status.accepted();
+  const previewing = { target: m.target, presetId: m.preset };
+  app.editing.expectPreview(previewing); // the canvas's 'playing' sets it too, whatever the IPC order
   const started = await bridge.preview(m.target, result, m.loop ?? false);
-  if (isCurrent()) app.store.patch('animations', { previewing: started ? { target: m.target, presetId: m.preset } : null });
+  if (!isCurrent()) return;
+  if (!started) status.refuse(`${m.preset} cannot be previewed on this element`);
+  app.store.patch('animations', { previewing: started ? previewing : null });
 }
 
 async function endPreview(app: App): Promise<void> {
@@ -159,11 +166,18 @@ export function serialized(): TaskQueue {
 
 /** Applies each field of anim.set in turn: preset, start, timing, then params. */
 function setStep(builds: Builds, m: SetCommand): unknown[] {
+  if (m.index >= builds.length) throw new RangeError(`no build step at index ${m.index}`); // even with no fields
   const withPreset = m.preset === undefined ? [...builds] : replacePreset(builds, m.index, m.preset);
   const withStart = m.start === undefined ? withPreset : setStart(withPreset, m.index, m.start);
   const timing = { ...(m.t === undefined ? {} : { t: m.t }), ...(m.dur === undefined ? {} : { dur: m.dur }) };
   const timed = Object.keys(timing).length > 0 ? setTiming(withStart, m.index, timing) : withStart;
   return m.params === undefined ? timed : setParams(timed, m.index, m.params);
+}
+
+function requireValidSteps(builds: Builds): Builds {
+  const isStep = (s: unknown) => !!s && typeof s === 'object' && !Array.isArray(s) && typeof (s as { sel?: unknown }).sel === 'string';
+  if (!builds.every(isStep)) throw new RefusedError('Remove the invalid step first.');
+  return builds;
 }
 
 const stepSel = (builds: Builds, index: number): unknown => (builds[index] as { sel?: unknown } | undefined)?.sel;
@@ -179,6 +193,10 @@ function beatBuilds(app: App, ref: string): Builds {
 function checkEditable(app: App): void {
   if (app.store.state.playback.playing) throw new RefusedError('Pause the film to change animations.');
   if (!app.editing.editable) throw new RefusedError('Animations cannot be changed right now.');
+  // Claude or a terminal rewrote talk.json: builds from the old spine would drop their change.
+  if (app.editing.spineStale) throw new RefusedError('The talk changed; wait for it to reload.');
+  // A queued undo or edit would change the builds this edit is computed from: it would undo it.
+  if (app.store.state.editing.busy) throw new RefusedError('Wait for the last edit to finish.');
 }
 
 /** The status line as this controller uses it: an accepted edit clears only its own refusal. */
@@ -214,7 +232,9 @@ async function editBuilds(app: App, status: RefusalStatus, ref: string, change: 
   // The edit reloads the canvas, maybe before apply resolves: the reload selects the step's element.
   const id = elementId(next.sel);
   if (id) app.editing.selectOnReload(id);
-  if (!(await app.editing.apply(op)) && id) app.editing.selectOnReload(undefined);
+  // Only a successful build reloads the canvas: otherwise cancel, or a later reload selects a stale element.
+  const r = await app.editing.apply(op);
+  if (id && !r?.ok) app.editing.selectOnReload(undefined);
 }
 
 /** The element id of a plain `#id` selector, or undefined for anything else. */
