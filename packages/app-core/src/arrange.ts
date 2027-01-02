@@ -39,9 +39,9 @@ function union(items: ArrangeItem[]): CanvasRect {
   return { x, y, w: r - x, h: b - y };
 }
 
-/** The member moved by (dx, dy) stage px, or undefined when it would not change. */
+/** The member moved by (dx, dy) stage px, or undefined when it would not change. An axis with no delta keeps its value. */
 function shifted(i: ArrangeItem, dx: number, dy: number): CanvasItem | undefined {
-  const left = Math.round(i.left + dx / i.unit), top = Math.round(i.top + dy / i.unit);
+  const left = dx === 0 ? i.left : Math.round(i.left + dx / i.unit), top = dy === 0 ? i.top : Math.round(i.top + dy / i.unit);
   return left === i.left && top === i.top ? undefined : { id: i.id, left, top, ...withPosition(i) };
 }
 const changed = (out: (CanvasItem | undefined)[]): CanvasItem[] => out.filter((i): i is CanvasItem => i !== undefined);

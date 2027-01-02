@@ -32,6 +32,12 @@ describe('align', () => {
     expect(moved(align([A, B, pinned], 'left', 'selection', STAGE))).toEqual({ b: [100, 300] });
   });
 
+  it('leaves a fractional CSS value alone on the axis that does not move', () => {
+    const frac = at('f', 10.5, 0, 100, 100), anchor = at('g', 300.5, 50, 100, 100);
+    expect(align([frac, at('b', 300, 50, 100, 100)], 'top', 'selection', STAGE)).toEqual([{ id: 'b', left: 300, top: 0 }]);
+    expect(align([frac, anchor], 'left', 'selection', STAGE)).toEqual([{ id: 'g', left: 11, top: 50 }]);
+  });
+
   it('converts stage px through unit 0.5 and keeps position', () => {
     const half = arrangeItem({ id: 'h', left: 100, top: 40, width: 100, height: 100, rect: { x: 50, y: 20, w: 50, h: 50 }, unit: 0.5, position: 'relative' });
     expect(align([half], 'left', 'slide', STAGE)).toEqual([{ id: 'h', left: 0, top: 40, position: 'relative' }]);
