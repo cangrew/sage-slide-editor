@@ -2044,10 +2044,8 @@ describe('rotate handle (opts.build)', () => {
     await p.close();
   });
 
-  it('has no handle for a set, an unmovable element or without opts.build', async () => {
+  it('has no handle for an unmovable element or without opts.build', async () => {
     const p = await openB();
-    await C(p, 'selectMany', ['a', 'b']);
-    expect(await rot(p)).toBeNull();
     await C(p, 'select', 'inner');
     expect(await rot(p)).toBeNull();
     expect((await C(p, 'info', 'inner')).rotatable).toBe(false);
@@ -2088,6 +2086,123 @@ describe('rotate handle (opts.build)', () => {
     expect((await C(p, 'info', 'bare')).rotatable).toBe(false);
     await C(p, 'select', 'bare>rect');
     expect(await rot(p)).toBeNull();
+    await p.close();
+  });
+});
+
+describe('rotating a set (opts.build)', () => {
+  const C = (p: Page, fn: string, ...args: unknown[]) => p.evaluate(([fn, args]) => (window as any).SageCanvas[fn as string](...(args as unknown[])), [fn, args] as const);
+  const rot = (p: Page) => p.evaluate(() => {
+    const n = document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-rot');
+    if (!n || n.style.display === 'none') return null;
+    const r = n.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const posted = async (p: Page) => (await msgs(p)).filter((m) => m.type === 'rotateMany' || m.type === 'rotate');
+  /** The rotate of every item the set's rotateMany messages carried. */
+  const angles = async (p: Page) => (await posted(p)).flatMap((m) => (m.items as { rotate: number }[]).map((it) => it.rotate));
+  const styles = (p: Page) => p.evaluate(() => ['a', 'b'].map((id) => document.getElementById(id)!.getAttribute('style')));
+  /** Presses the union handle and moves to `deg` (clockwise from up) about the union centre of #a and #b (500, 350). */
+  async function turn(p: Page, deg: number, { key, release = true }: { key?: string; release?: boolean } = {}) {
+    const h = (await rot(p))!, t = (deg * Math.PI) / 180;
+    await p.mouse.move(h.x, h.y);
+    await p.mouse.down();
+    if (key) await p.keyboard.down(key);
+    await p.mouse.move(500 + 300 * Math.sin(t), 350 - 300 * Math.cos(t), { steps: 4 });
+    if (!release) return;
+    await p.mouse.up();
+    if (key) await p.keyboard.up(key);
+  }
+  const openAB = async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    return p;
+  };
+
+  it('turns both members about the union centre by 90 degrees into one rotateMany', async () => {
+    const p = await openAB();
+    const h = (await rot(p))!;
+    expect(h.x).toBeCloseTo(500, 0);
+    expect(h.y).toBeLessThan(100);
+    await turn(p, 90, { release: false });
+    const centres = await p.evaluate(() => ['a', 'b'].map((id) => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+    }));
+    expect(centres).toEqual([[700, 50], [350, 600]]);
+    await p.mouse.up();
+    expect(await posted(p)).toEqual([{ type: 'rotateMany', items: [{ id: 'a', left: 600, top: 0, rotate: 90 }, { id: 'b', left: 200, top: 500, rotate: 90 }] }]);
+    await p.close();
+  });
+
+  it('snaps the delta as the single handle does: right angles, Shift steps, the noSnapKey', async () => {
+    const p = await openAB();
+    await turn(p, 93);
+    expect(await angles(p)).toEqual([90, 90]);
+    await p.close();
+    const q = await openAB();
+    await turn(q, 37, { key: 'Shift' });
+    expect(await angles(q)).toEqual([30, 30]);
+    await q.close();
+    const r = await openAB();
+    await turn(r, 93, { key: 'Meta' });
+    expect(await angles(r)).toEqual([93, 93]);
+    await r.close();
+  });
+
+  it('Escape restores both inline styles exactly and posts nothing', async () => {
+    const p = await openAB();
+    const before = await styles(p);
+    await turn(p, 50, { release: false });
+    expect(await p.evaluate(() => document.getElementById('a')!.style.rotate)).toBe('50deg');
+    await p.keyboard.press('Escape');
+    expect(await styles(p)).toEqual(before);
+    await p.mouse.up();
+    expect(await posted(p)).toEqual([]);
+    await p.close();
+  });
+
+  const centres = (p: Page) => p.evaluate(() => ['a', 'b'].map((id) => {
+    const r = document.getElementById(id)!.getBoundingClientRect();
+    return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+  }));
+  it('turns members of a turned parent about the union centre, with left/top in the parent frame', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      const P = document.createElement('div');
+      P.id = 'P';
+      P.style.cssText = 'position:absolute;left:0;top:0;width:1000px;height:700px;rotate:180deg';
+      document.getElementById('s1')!.prepend(P);
+      P.append(document.getElementById('a')!, document.getElementById('b')!);
+    });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await turn(p, 90);
+    expect(await centres(p)).toEqual([[300, 650], [650, 100]]);
+    expect(await posted(p)).toEqual([{ type: 'rotateMany', items: [{ id: 'a', left: 600, top: 0, rotate: 90 }, { id: 'b', left: 200, top: 500, rotate: 90 }] }]);
+    await p.close();
+  });
+
+  it('keeps a member with a corner transform-origin on its turned centre', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => { document.getElementById('a')!.style.transformOrigin = '0 0'; });
+    await C(p, 'selectMany', ['a', 'b']);
+    await msgs(p);
+    await turn(p, 90);
+    expect(await centres(p)).toEqual([[700, 50], [350, 600]]);
+    const [a] = (await posted(p))[0]!.items as { left: number; top: number }[];
+    expect([a!.left, a!.top]).toEqual([750, -50]);
+    await p.close();
+  });
+
+  it('shows no union handle when a member is an x-arrow', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<svg class="x-arrow" id="arr" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="#333" stroke-width="2"/></svg>'));
+    await C(p, 'selectMany', ['b', 'arr']);
+    expect(await rot(p)).toBeNull();
+    await C(p, 'selectMany', ['a', 'b']);
+    expect(await rot(p)).not.toBeNull();
     await p.close();
   });
 });
