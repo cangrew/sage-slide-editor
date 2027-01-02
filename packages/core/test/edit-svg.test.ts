@@ -200,6 +200,10 @@ describe('insertSvgElement wire layer', () => {
     for (const parent of ['lines', 'nl1', 'need1>svg']) {
       expect(code(() => insertSvgElement(need, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
     }
+    const raw = { path: 'scenes/c4.html', text: '<div id="c4">\n  <script id="sc">var a=1;</script>\n  <template id="tp"><p>x</p></template>\n</div>\n' };
+    for (const parent of ['sc', 'tp']) {
+      expect(code(() => insertSvgElement(raw, { parent, tag: 'svg', attrs: { id: 'w9', class: 'x-wires' } }))).toBe('bad-parent');
+    }
   });
 
   it('refuses a missing id or x-wires class, other attributes, text and a wider style', () => {

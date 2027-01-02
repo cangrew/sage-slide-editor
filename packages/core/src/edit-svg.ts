@@ -231,11 +231,17 @@ function layerMarkup(scene: SourceFile, attrs: InsertSvgArgs['attrs'], text?: st
   return `<svg id="${id}" class="${cls}"${style ? ` style="${style}"` : ''}></svg>`;
 }
 
+/** HTML elements whose content is raw text or inert, where a layer would corrupt or never render. */
+const NON_ELEMENT_PARENTS: ReadonlySet<string> = new Set([
+  'script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'template',
+]);
+
 /** Inserts an x-wires layer <svg> into the HTML element `args.parent`; a nested svg is refused. */
 function insertLayer(scene: SourceFile, args: InsertSvgArgs): Edit {
   const html = layerMarkup(scene, args.attrs, args.text);
   const parent = element(scene, args.parent);
   if (isSvg(scene, parent)) throw new EditError('bad-parent', `a wire layer <svg> goes under an HTML parent, not <${parent.tag}>`);
+  if (NON_ELEMENT_PARENTS.has(parent.tag.toLowerCase())) throw new EditError('bad-parent', `a wire layer <svg> cannot go inside <${parent.tag}>`);
   return makeEdit({ [scene.path]: scene.text }, [insertChildPatch(scene, parent, html, args.index)]);
 }
 
