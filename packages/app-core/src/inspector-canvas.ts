@@ -376,23 +376,29 @@ export function pluralTitle(verb: string, count: number): string {
   return count === 1 ? verb : `${verb} ${count} Objects`;
 }
 
+/** The undo title of a rotateMany. */
+const ROTATE_VERB = 'Rotate';
+
 /** The setStyle for one member of a moveMany, resizeMany or rotateMany. */
 function itemSetStyle(i: CanvasItem): Extract<EditOp, { op: 'setStyle' }> {
   const { id, rotate, ...box } = i;
   return { op: 'setStyle', args: { id, style: { ...styleArgsPx(box), ...(rotate === undefined ? {} : { rotate }) } } };
 }
 
-/**
- * One member gives a plain setStyle, wrapped in a batch only when it turns and its style title
- * would not be `verb` (a rotate with left/top reads 'Move'); more give one batch (capped at
- * MAX_BATCH_OPS).
- */
+/** One member gives a plain setStyle; more give one batch (the parser caps them at MAX_BATCH_OPS). */
 export function itemsEditOp(verb: string, items: CanvasItem[]): EditOp {
-  if (items.length === 1) {
-    const op = itemSetStyle(items[0]!);
-    return items[0]!.rotate === undefined || styleTitle(op.args.style) === verb ? op : { op: 'batch', args: { title: verb, ops: [op] } };
-  }
+  if (items.length === 1) return itemSetStyle(items[0]!);
   return { op: 'batch', args: { title: pluralTitle(verb, items.length), ops: items.map(itemSetStyle) } };
+}
+
+/**
+ * A rotateMany's edit: as itemsEditOp, but one member is wrapped in a batch titled 'Rotate' when
+ * its style title would read otherwise (a rotate with left/top reads 'Move').
+ */
+function rotateItemsEditOp(items: CanvasItem[]): EditOp {
+  const op = itemsEditOp(ROTATE_VERB, items);
+  if (op.op !== 'setStyle' || styleTitle(op.args.style) === ROTATE_VERB) return op;
+  return { op: 'batch', args: { title: ROTATE_VERB, ops: [op] } };
 }
 
 /** The source edit a canvas change asks for. */
@@ -406,7 +412,7 @@ export function canvasMessageEditOp(m: CanvasMessage): EditOp | undefined {
     case 'rotate': return { op: 'setStyle', args: { id: m.id, style: { rotate: m.rotate } } };
     case 'moveMany': return itemsEditOp('Move', m.items);
     case 'resizeMany': return itemsEditOp('Resize', m.items);
-    case 'rotateMany': return itemsEditOp('Rotate', m.items);
+    case 'rotateMany': return rotateItemsEditOp(m.items);
     default: return undefined;
   }
 }

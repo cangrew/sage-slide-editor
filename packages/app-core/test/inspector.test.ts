@@ -454,6 +454,13 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(parseCanvasMessage({ type: 'moveMany', items: [{ id: 'a', left: 1, top: 2 }] })!)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2 } } });
   });
 
+  it('keeps a one member moveMany or resizeMany a plain setStyle (only rotateMany wraps)', () => {
+    const resize = parseCanvasMessage({ type: 'resizeMany', items: [{ id: 'a', left: 1, top: 2, width: 3, height: 4 }] })!;
+    expect(canvasMessageEditOp(resize)).toStrictEqual({ op: 'setStyle', args: { id: 'a', style: { left: 1, top: 2, width: 3, height: 4 } } });
+    const rotateOnly = parseCanvasMessage({ type: 'rotateMany', items: [{ id: 'a', left: 1, top: 2, rotate: 0 }] })!;
+    expect(canvasMessageEditOp(rotateOnly)?.op).toBe('batch');
+  });
+
   it('titles plural edits', () => {
     expect(pluralTitle('Move', 2)).toBe('Move 2 Objects');
     expect(pluralTitle('Resize', 12)).toBe('Resize 12 Objects');
