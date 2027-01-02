@@ -41,6 +41,7 @@ export type ConnectMessage = Extract<CanvasMessage, { type: 'connect' }>;
 
 export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
 export const BAD_CONNECT_ID_STATUS = "That element's id cannot hold a connector end.";
+export const SAME_TARGET_STATUS = 'A connector needs two different elements.';
 
 /** A place the armed tool posts: its own kind's, or the connector's drag that attached no end (an arrow). */
 const placedBy = (armed: ArmableTool | null, kind: PlaceMessage['tool']): boolean => armed === kind || (armed === 'connect' && kind === 'arrow');
@@ -270,7 +271,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.canvas.reload();
         return;
       case 'refused':
-        if (msg.reason === 'bad-id') return this.opts.store.set('status', BAD_CONNECT_ID_STATUS);
+        if (msg.reason === 'same-target' || msg.reason === 'bad-id') return this.connectRefused(msg.reason);
         this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
         return;
       default: {
@@ -278,6 +279,12 @@ export class EditingController implements CanvasListener, TalkHooks {
         if (op) void this.applyNow(op, !canvasMessageNeedsReload(msg));
       }
     }
+  }
+
+  /** A connect draw the overlay refused: it disarmed itself, so the tool here is cleared too. */
+  private connectRefused(reason: 'same-target' | 'bad-id'): void {
+    if (this.state.tool === 'connect') this.patch({ tool: null });
+    this.opts.store.set('status', reason === 'bad-id' ? BAD_CONNECT_ID_STATUS : SAME_TARGET_STATUS);
   }
 
   /** The page selected a set (or cleared it): its primary and members' boxes are asked for. */

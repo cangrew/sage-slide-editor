@@ -21,6 +21,7 @@ const { diagramMenuKey } = await import('../src/main/diagram/menu.ts');
 const { ConnectorTool } = await import('../src/renderer/src/canvas/BuildToolbar.tsx');
 const { routePlace } = await import('../src/main/build/install.ts');
 const { editingHarness, settle } = await import('./helpers/editing-harness.ts');
+const { BAD_CONNECT_ID_STATUS, SAME_TARGET_STATUS } = await import('../src/main/canvas/editing-controller.ts');
 type ToolButton = { props: { disabled?: boolean; 'aria-pressed'?: boolean; 'data-testid'?: string; onClick?: () => void } };
 
 const host = { store: { state: initialState, subscribe: () => () => {} }, dispatch: async () => {} };
@@ -188,5 +189,21 @@ describe('the connector tool', () => {
     expect(h.store.state.editing.tool).toBeNull();
     expect(placed).toEqual([{ type: 'place', tool: 'arrow', root: 's1', ...ENDS }]);
     expect(routed).toEqual([['s1', { type: 'place', tool: 'arrow', root: 's1', ...ENDS }]]);
+  });
+
+  it.each([
+    ['same-target', SAME_TARGET_STATUS],
+    ['bad-id', BAD_CONNECT_ID_STATUS],
+  ])('clears the armed tool and says why when the overlay refuses a %s draw', async (reason, status) => {
+    // Arrange
+    const h = editingHarness();
+    (h.bridge as unknown as { setTool: () => Promise<boolean> }).setTool = async () => true;
+    await h.ctl.setTool('connect');
+    // Act
+    h.ctl.canvasMessage({ kind: 'canvas', type: 'refused', id: 'c4-eye', reason });
+    await settle();
+    // Assert
+    expect(h.store.state.editing.tool).toBeNull();
+    expect(h.store.state.status).toBe(status);
   });
 });
