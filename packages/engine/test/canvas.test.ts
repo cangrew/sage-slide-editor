@@ -1156,7 +1156,7 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
-  it('a lone x-group without an id resizes alone with a plain resize; a rotated one shows no handles', async () => {
+  it('a lone x-group without an id, or rotated, resizes alone with a plain resize', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     const key = await p.evaluate(() => {
       const g = document.createElement('div'), r = document.createElement('div');
@@ -1173,10 +1173,11 @@ describe('multi-selection (opts.build)', () => {
     await msgs(p);
     await resizeSet(p, 'se', 40, 20);
     expect(await msgs(p)).toEqual([{ type: 'resize', id: key, left: 1000, top: 100, width: 440, height: 220 }]);
-    // a rotated one shows no resize handles: D8.3 hides them on a turned object, and D8.8 brings resizing back
+    // a rotated one resizes in its own frame: at 90deg its e handle moves down the stage
     await C(p, 'select', 'rg');
     await msgs(p);
-    expect(await p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-h')).filter((n) => getComputedStyle(n).display !== 'none').length)).toBe(0);
+    await resizeSet(p, 'e', 0, 40);
+    expect(await msgs(p)).toEqual([{ type: 'resize', id: 'rg', left: 980, top: 620, width: 440, height: 200 }]);
     await p.close();
   });
 
@@ -1735,7 +1736,7 @@ describe('rotated frames (opts.build)', () => {
     return path.join(tmp, name);
   };
 
-  it('draws the outline in the rotated frame (own and ancestor rotate) and hides the resize handles', async () => {
+  it('draws the outline in the rotated frame (own and ancestor rotate); handles hide for a non-centre origin', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await p.evaluate(() => {
       document.getElementById('a')!.style.rotate = '30deg';
@@ -1743,12 +1744,101 @@ describe('rotated frames (opts.build)', () => {
       (window as any).SageCanvas.select('a');
     });
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#a'));
-    expect(await shown(p)).toBe(0);
+    expect(await shown(p)).toBe(8);
+    const hs = await Promise.all(['nw', 'ne', 'se', 'sw'].map(async (h) => Object.values(await handle(p, h))));
+    near(hs, await corners(p, '#a')); // the handles sit on the turned corners
     await p.evaluate(() => (window as any).SageCanvas.select('rc'));
     near(await corners(p, '.sage-canvas-overlay .sc-box'), await corners(p, '#rc'));
+    expect(await shown(p)).toBe(0); // a transform-origin off the centre keeps them hidden
+    await p.evaluate(() => {
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div id="fr" style="position:absolute;left:100px;top:600px;width:33.3333%;height:100.5px;background:#000;rotate:30deg"></div>');
+      (window as any).SageCanvas.select('fr');
+    });
+    expect(await shown(p)).toBe(8); // a fractional size still has its default centre origin
     await p.evaluate(() => { document.getElementById('a')!.style.rotate = '360deg'; (window as any).SageCanvas.select('a'); });
     expect(await shown(p)).toBe(8);
     expect(await p.evaluate(() => document.querySelector<HTMLElement>('.sage-canvas-overlay .sc-box')!.style.transform)).toBe('');
+    await p.close();
+  });
+
+  const choose = (p: Page, id: string) => p.evaluate((id) => (window as any).SageCanvas.select(id), id);
+  /** Drags handle h of the selected object by (dx, dy) client px with Cmd held (no snapping), and key when given. */
+  const turnedResize = async (p: Page, h: string, dx: number, dy: number, key?: string) => {
+    if (key) await p.keyboard.down(key);
+    await drag(p, await handle(p, h), dx, dy, true);
+    if (key) await p.keyboard.up(key);
+    return msgs(p);
+  };
+  const turnedPage = async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => {
+      document.getElementById('a')!.style.rotate = '30deg';
+      document.getElementById('s1')!.insertAdjacentHTML('beforeend', '<div style="position:absolute;left:900px;top:100px;width:600px;height:400px;rotate:20deg;scale:0.5"><div id="pc" style="position:absolute;left:100px;top:100px;width:200px;height:100px;background:#000;rotate:10deg"></div></div>');
+    });
+    return p;
+  };
+
+  it('resizes a turned object by a corner in its own frame: the opposite corner stays put', async () => {
+    const p = await turnedPage();
+    for (const [id, h, opp] of [['a', 'se', 0], ['a', 'nw', 2], ['pc', 'ne', 3]] as const) {
+      await choose(p, id);
+      await msgs(p);
+      const before = await corners(p, '#' + id);
+      const m = await turnedResize(p, h, 40, 30);
+      expect(m.map((x) => [x.type, x.id])).toEqual([['resize', id]]);
+      const after = await corners(p, '#' + id);
+      near([after[opp]!], [before[opp]!]);
+      expect(Math.abs(after[(opp + 2) % 4]![0]! - before[(opp + 2) % 4]![0]!)).toBeGreaterThan(5); // the dragged corner moved
+    }
+    // at 30deg the (40, 30) drag is (49.64, 5.98) along the box's own axes
+    await p.evaluate(() => { const s = document.getElementById('a')!.style; Object.assign(s, { left: '100px', top: '100px', width: '200px', height: '100px' }); });
+    await choose(p, 'a');
+    await msgs(p);
+    expect((await turnedResize(p, 'se', 40, 30)).map((x) => [x.width, x.height])).toEqual([[250, 106]]);
+    await p.close();
+  });
+
+  it('Shift keeps the aspect and Alt resizes about the centre in the turned frame', async () => {
+    const p = await turnedPage();
+    await choose(p, 'a');
+    await msgs(p);
+    const before = await corners(p, '#a');
+    const [m] = await turnedResize(p, 'se', 40, 30, 'Shift'); // the width leads: 250 x 125
+    expect([m!.width, m!.height]).toEqual([250, 125]);
+    near([(await corners(p, '#a'))[0]!], [before[0]!]);
+    await p.evaluate(() => { const s = document.getElementById('a')!.style; Object.assign(s, { left: '100px', top: '100px', width: '200px', height: '100px' }); });
+    await choose(p, 'a');
+    await msgs(p);
+    const mid = (cs: number[][]) => [(cs[0]![0]! + cs[2]![0]!) / 2, (cs[0]![1]! + cs[2]![1]!) / 2];
+    const c0 = mid(await corners(p, '#a'));
+    expect(await turnedResize(p, 'e', 40, 0, 'Alt')).toEqual([{ type: 'resize', id: 'a', left: 65.5, top: 100, width: 269, height: 100 }]);
+    near([mid(await corners(p, '#a'))], [c0]);
+    await p.close();
+  });
+
+  it('keeps the opposite corner put under a counter-turned parent, a centring translate and a centring flex', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div style="position:absolute;left:300px;top:300px;width:600px;height:400px;rotate:20deg"><div id="cx" style="position:absolute;left:100px;top:100px;width:200px;height:100px;background:#000;rotate:-20deg"></div></div>' +
+      '<div id="tx" style="position:absolute;left:1400px;top:400px;width:200px;height:100px;background:#000;transform:translate(-50%,-50%) rotate(30deg)"></div>' +
+      '<div style="position:absolute;left:1000px;top:650px;width:800px;height:300px;display:flex;flex-direction:column;align-items:center"><div id="fx" style="width:200px;height:100px;background:#000;rotate:30deg"></div></div>'));
+    for (const id of ['cx', 'tx', 'fx']) {
+      await choose(p, id);
+      await msgs(p);
+      const before = await corners(p, '#' + id);
+      expect((await turnedResize(p, 'se', 40, 30)).map((x) => [x.type, x.id])).toEqual([['resize', id]]);
+      near([(await corners(p, '#' + id))[0]!], [before[0]!]);
+    }
+    await p.close();
+  });
+
+  it('turns each resize cursor with the object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const cursor = (h: string) => p.evaluate((h) => getComputedStyle(document.querySelector(`.sage-canvas-overlay .sc-h[data-h="${h}"]`)!).cursor, h);
+    await p.evaluate(() => { document.getElementById('a')!.style.rotate = '90deg'; (window as any).SageCanvas.select('a'); });
+    expect([await cursor('e'), await cursor('n'), await cursor('se')]).toEqual(['ns-resize', 'ew-resize', 'nesw-resize']);
+    await p.evaluate(() => { document.getElementById('a')!.style.rotate = '0deg'; (window as any).SageCanvas.select('a'); });
+    expect([await cursor('e'), await cursor('se')]).toEqual(['ew-resize', 'nwse-resize']);
     await p.close();
   });
 

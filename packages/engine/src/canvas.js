@@ -67,6 +67,8 @@
 // Snapping (hold Cmd to disable): only to smart guides, the other visible objects' edges and
 // centres and the stage's, within 5 screen px; there is no grid. Shift-drag keeps to one axis;
 // Shift on a corner keeps the aspect ratio (images always do); Option resizes about the centre.
+// A turned object resizes along its own axes, without snapping; one turned about a point other
+// than its centre (its transform-origin) shows no resize handles.
 // Clicks: a click on empty stage deselects. Keys while something is selected: arrows
 // nudge 1 px (Shift: 10 px), Enter edits its text (all selected), typing a character starts
 // editing with it, Cmd-B/I/U format it, Escape goes up a level, Tab cycles objects. While
@@ -116,6 +118,9 @@
   const ROT_MAGNET = 4; // degrees within which the rotate handle snaps to a right angle
   const ROT_GAP = 24; // screen px from the top edge to the rotate handle
   const GROUP_DEPTH = 8; // x-group levels whose children scale with a group resize
+  const ORIGIN_SLACK_PX = 0.3; // centred(): covers the whole px rounding of offsetWidth/Height
+  const CURSORS = ['ew', 'nwse', 'ns', 'nesw']; // resize cursors by handle direction, 45 degree steps from east
+  const HANDLE_DIRS = { e: 0, se: 1, s: 2, sw: 3, w: 4, nw: 5, n: 6, ne: 7 };
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   /** Within this many px a trial keeps a rect or a length. */
   const TRIAL_PX = 0.5;
@@ -404,13 +409,22 @@
     },
     /**
      * The element's unturned box in stage px: its centre (that of its bounding rect, whatever the
-     * transform-origin), its width and height (its own scale included), and its angle.
+     * transform-origin), its width and height (its own scale included), its angle, and kx, ky:
+     * the stage px per CSS px of its width and height.
      */
     frameOf(el) {
       const r = this.rectOf(el), u = this.unit(el), cs = getComputedStyle(el), isSvg = el instanceof SVGSVGElement;
       const b = isSvg ? { width: parseFloat(cs.width), height: parseFloat(cs.height) } : this.box(el);
       const [sx, sy] = isSvg ? [1, 1] : ownScale(el, cs); // an svg's unit already holds its own scale
-      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * u * sx, h: b.height * u * sy, angle: this.angleOf(el) };
+      const kx = u * sx, ky = u * sy;
+      return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: b.width * kx, h: b.height * ky, angle: this.angleOf(el), kx, ky };
+    },
+    /** True when the element's transform-origin is its centre, so its own turn keeps the centre put. */
+    centred(el) {
+      const f = this.frameOf(el), [ox, oy] = getComputedStyle(el).transformOrigin.split(/\s+/).map(parseFloat);
+      // The box size is offsetWidth/Height, rounded to whole px, so half of it is off by up to 0.25.
+      const near = (o, half) => Math.abs(o - half) < ORIGIN_SLACK_PX;
+      return near(ox, f.w / f.kx / 2) && near(oy, f.h / f.ky / 2);
     },
     /**
      * True when the element is drawn turned. An x-arrow never is (its endpoint handles stand in),
@@ -419,6 +433,12 @@
     drawnTurned(el) {
       if (this.isArrow(el) || (el instanceof SVGElement && !(el instanceof SVGSVGElement))) return false;
       return this.angleOf(el) % 360 !== 0;
+    },
+    /** True when the element or an ancestor up to the stage turns, even if the turns cancel: it resizes in a turned frame. */
+    framed(el) {
+      if (this.isArrow(el) || (el instanceof SVGElement && !(el instanceof SVGSVGElement))) return false;
+      for (let n = el; n && n !== this.stage; n = n.parentElement) if (ownAngle(n, getComputedStyle(n)) % 360 !== 0) return true;
+      return false;
     },
     /** CSS box: left/top as the element's inline-positioning values, width/height in CSS px. */
     box(el) {
@@ -1209,7 +1229,9 @@
       box.classList.toggle('sc-editing', !!this.editing);
       const show = (members.length ? members.every((m) => this.movable(m) && !this.tilted(m)) : this.movable(el)) && !this.editing;
       const arrow = show && !members.length && this.isArrow(el);
-      const turned = !members.length && this.drawnTurned(el); // resizing a turned object is D8.8's
+      const turned = !members.length && this.drawnTurned(el);
+      const fixed = turned && !this.centred(el); // a turn about another point moves the centre: no resize
+      const t = turned ? (this.angleOf(el) * Math.PI) / 180 : 0, c = Math.cos(t), s = Math.sin(t);
       this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
       // an outermost svg is not movable (only an x-arrow is) but turns as a box
       const rot = this.opts.build && !members.length && !this.editing && this.rotatable(el) && (this.movable(el) || el instanceof SVGSVGElement);
@@ -1220,7 +1242,10 @@
         const k2 = h.dataset.h;
         const x = k2.includes('w') ? r.x : k2.includes('e') ? r.x + r.w : r.x + r.w / 2;
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
-        Object.assign(h.style, { display: show && !arrow && !turned && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
+        const ox = x - r.x - r.w / 2, oy = y - r.y - r.h / 2; // turned about the box centre
+        const dir = (((HANDLE_DIRS[k2] + Math.round(t / ANGLE_STEP)) % 4) + 4) % 4; // the cursor turns with the handle
+        Object.assign(h.style, { display: show && !arrow && !fixed && (k2.length === 2 || !small) ? 'block' : 'none',
+          left: `${r.x + r.w / 2 + ox * c - oy * s}px`, top: `${r.y + r.h / 2 + ox * s + oy * c}px`, cursor: turned ? `${CURSORS[dir]}-resize` : '' });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
     },
@@ -1489,6 +1514,7 @@
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle, members,
         box: this.box(el), rect: members ? this.unionRect(members.map((m) => m.el)) : this.rectOf(el), unit: this.unit(el),
         canMove: members ? members.every((m) => this.movable(m.el)) : this.movable(el), flow: this.inFlow(el),
+        frame: handle && !members && this.framed(el) ? this.turnedFrame(el) : null,
       };
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
@@ -1561,7 +1587,7 @@
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
       if (d.rot) return this.dragRot(d, mods, e);
       if (d.end) return this.dragEnd(d, dx, dy, mods, e);
-      const r = d.handle ? (d.members ? this.resizeSet(d, dx, dy, mods) : this.resizeTo(d, dx, dy, mods)) : this.moveTo(d, dx, dy, mods);
+      const r = d.handle ? (d.members ? this.resizeSet(d, dx, dy, mods) : d.frame ? this.resizeTurned(d, dx, dy, mods) : this.resizeTo(d, dx, dy, mods)) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       if (r.sized) {
         r.sized.forEach((it) => { this.placeAt(it.el, it.left, it.top, it.flow); it.el.style.width = `${it.width}px`; it.el.style.height = `${it.height}px`; });
@@ -1686,6 +1712,38 @@
       this.guides(gx, gy);
       left = round(left); top = round(top);
       return { left, top, width: Math.max(1, round(left + w) - left), height: Math.max(1, round(top + hh) - top) };
+    },
+
+    /** The frame a turned resize starts from (frameOf plus its parent's turn), or null for a zero own scale. */
+    turnedFrame(el) {
+      const f = this.frameOf(el);
+      return f.kx && f.ky ? { ...f, parent: f.angle - ownAngle(el, getComputedStyle(el)) } : null;
+    },
+    /**
+     * A handle drag on a turned object (d.frame): the delta is projected onto its own axes and the
+     * opposite handle stays put in stage px (Option: the centre); Shift on a corner keeps the
+     * aspect (an image always). Left and top follow the new centre in its parent's px (through
+     * unit(), undoing the parent's turn), measured after sizing. The guides are upright, so it does not snap.
+     */
+    resizeTurned(d, dx, dy, { shift = false, alt = false } = {}) {
+      const f = d.frame, b = d.box, h = d.handle, rad = Math.PI / 180;
+      const c = Math.cos(f.angle * rad), s = Math.sin(f.angle * rad), pc = Math.cos(f.parent * rad), ps = Math.sin(f.parent * rad);
+      const sx = h.includes('w') ? -1 : h.includes('e') ? 1 : 0, sy = h.includes('n') ? -1 : h.includes('s') ? 1 : 0;
+      const m = alt ? 2 : 1, w0 = f.w / f.kx, h0 = f.h / f.ky;
+      let w = Math.max(1, w0 + (sx * (dx * c + dy * s) * m) / f.kx), hh = Math.max(1, h0 + (sy * (dy * c - dx * s) * m) / f.ky);
+      if (sx && sy && (shift || d.el.tagName === 'IMG') && w0 > 0 && h0 > 0) { if (Math.abs(w / w0 - 1) >= Math.abs(hh / h0 - 1)) hh = (w * h0) / w0; else w = (hh * w0) / h0; }
+      w = sx ? Math.max(1, round(w)) : w0;
+      hh = sy ? Math.max(1, round(hh)) : h0;
+      // the centre's shift in stage px: along the box's axes, then turned onto the stage
+      const ox = alt ? 0 : (sx * (w - w0) * f.kx) / 2, oy = alt ? 0 : (sy * (hh - h0) * f.ky) / 2;
+      const ex = ox * c - oy * s, ey = ox * s + oy * c;
+      this.guides(null, null);
+      // Sized in place, the centre may move by more than half the change (a translate(-50%), a
+      // centring flex): measure where it lands and shift left/top by the rest, in the parent's px.
+      this.placeAt(d.el, b.left, b.top, d.flow);
+      Object.assign(d.el.style, { width: `${w}px`, height: `${hh}px` });
+      const r = this.rectOf(d.el), gx = f.cx + ex - r.x - r.w / 2, gy = f.cy + ey - r.y - r.h / 2;
+      return { left: r2(b.left + (gx * pc + gy * ps) / d.unit), top: r2(b.top + (gy * pc - gx * ps) / d.unit), width: r2(w), height: r2(hh) };
     },
 
     /**
