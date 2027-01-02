@@ -90,6 +90,27 @@ const LAYER_STYLE = 'position:absolute;inset:0;width:100%;height:100%;pointer-ev
 const WIRE_STROKE = 2, HEAD_LEN = 12, WIRE_IDS = 0x10000;
 const ABSOLUTE_ROUTE = /^\s*M[\d\s.,eE+-]*(?:[LC][\d\s.,eE+-]*)*$/;
 const headId = (wire: string, end: End) => `${wire}-head-${end}`;
+// The wire anchor grammar (engine wires.parseAnchor, the canvas connect message): a name or an x,y fraction pair.
+const FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
+const ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${FRACTION}\\s*,\\s*${FRACTION})$`);
+
+/** Refuses as bad-intent what Claude's in-process path could pass: bad heads or anchors, no attached end, a self loop. */
+function checkConnect(i: ComposeConnectIntent): void {
+  const bad = (m: string): never => { throw new EditError('bad-intent', m); };
+  const { heads, anchors } = i;
+  if (!Array.isArray(heads) || heads.some((e) => e !== 'from' && e !== 'to') || new Set(heads).size !== heads.length) bad('heads must be distinct ends, from or to');
+  if (typeof anchors !== 'object' || anchors === null) bad('anchors must be an object');
+  const badAnchor = (['from', 'to'] as const).find((e) => anchors[e] !== undefined && (typeof anchors[e] !== 'string' || !ANCHOR.test(anchors[e])));
+  if (badAnchor) bad(`the ${badAnchor} anchor must be auto, a named anchor or an x,y fraction pair`);
+  if (i.from === undefined && i.to === undefined) bad('a connector needs at least one attached end; place a free arrow instead');
+  if (i.from === i.to) bad('a connector cannot join an element to itself');
+}
+
+/** The ids a connector may attach to: the scene's elements but the root, the wire layer, and wires and heads. */
+function targets(scene: SourceFile, root: string, layer: string): Set<string> {
+  const wired = (e: ReturnType<typeof sceneElements>[number]) => ['data-from', 'data-to', 'data-head-of'].some((a) => e.attrs.has(a));
+  return new Set(sceneElements(scene.text).flatMap((e) => (e.id && e.id !== root && e.id !== layer && !wired(e) ? [e.id] : [])));
+}
 
 /** A wire id under root free in every scene, with its head ids free too; rand picks where the search starts. */
 function freshWireId(talk: LoadedTalk, root: string, heads: readonly End[], rand: () => number = Math.random): string {
@@ -109,7 +130,8 @@ function headD(d: string, end: End): string {
   if (!ABSOLUTE_ROUTE.test(d)) throw new EditError('bad-intent', 'a connector with heads needs a route of absolute M, L and C commands');
   const n = (d.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number);
   const pts = Array.from({ length: n.length >> 1 }, (_, i) => ({ x: n[2 * i]!, y: n[2 * i + 1]! }));
-  const [tip, prev] = end === 'to' ? [pts.at(-1), pts.at(-2)] : [pts[0], pts[1]];
+  const [tip, inward] = end === 'to' ? [pts.at(-1), pts.slice(0, -1).reverse()] : [pts[0], pts.slice(1)];
+  const prev = tip && inward.find((p) => p.x !== tip.x || p.y !== tip.y); // a zero-length handle has no direction of its own
   const len = tip && prev ? Math.hypot(tip.x - prev.x, tip.y - prev.y) : 0;
   if (!tip || !prev || !(len > 0)) throw new EditError('bad-intent', `the route has no direction at its ${end} end`);
   const ux = (tip.x - prev.x) / len, uy = (tip.y - prev.y) / len, bx = tip.x - ux * HEAD_LEN, by = tip.y - uy * HEAD_LEN, half = HEAD_LEN / 2;
@@ -131,12 +153,14 @@ function lifetimeOf(ops: readonly LifetimeOp[], ids: readonly string[]): Lifetim
 
 /** The wire-layer steps for one connector: the layer if absent, the path, its heads; then the path's lifetime. */
 function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?: () => number): ComposeResult {
-  if (i.from === undefined && i.to === undefined) throw new EditError('bad-intent', 'a connector needs at least one attached end; place a free arrow instead');
-  const scene = beatScene(talk, i.beat), root = sceneRoot(scene, i.root);
-  const here = new Set(sceneElements(scene.text).flatMap((e) => (e.id ? [e.id] : [])));
+  checkConnect(i);
+  const scene = beatScene(talk, i.beat), root = sceneRoot(scene, i.root), layer = `${root}-x-wires`;
+  const here = new Set(sceneElements(scene.text).flatMap((e) => (e.id ? [e.id] : []))), ok = targets(scene, root, layer);
   const missing = [i.from, i.to].find((t) => t !== undefined && !here.has(t));
   if (missing !== undefined) throw new EditError('no-target', `#${missing} is not in ${scene.path}`);
-  const layer = `${root}-x-wires`, hasLayer = here.has(layer);
+  const wrong = [i.from, i.to].find((t) => t !== undefined && !ok.has(t));
+  if (wrong !== undefined) throw new EditError('bad-intent', `#${wrong} is the root, the wire layer or a wire, which a connector cannot attach to`);
+  const hasLayer = here.has(layer);
   if (!hasLayer && takenIds(talk).has(layer)) throw new EditError('duplicate-id', `#${layer} already exists in another scene`);
   const id = freshWireId(talk, root, i.heads, rand);
   const anchor = (e: End) => (i[e] === undefined ? undefined : (i.anchors[e] ?? 'auto').replace(/\s+/g, ''));
