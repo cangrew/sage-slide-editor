@@ -1594,6 +1594,32 @@ describe('rotated frames (opts.build)', () => {
     await p.close();
   });
 
+  it('keeps the opposite corner put under a counter-turned parent, a centring translate and a centring flex', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div style="position:absolute;left:300px;top:300px;width:600px;height:400px;rotate:20deg"><div id="cx" style="position:absolute;left:100px;top:100px;width:200px;height:100px;background:#000;rotate:-20deg"></div></div>' +
+      '<div id="tx" style="position:absolute;left:1400px;top:400px;width:200px;height:100px;background:#000;transform:translate(-50%,-50%) rotate(30deg)"></div>' +
+      '<div style="position:absolute;left:1000px;top:650px;width:800px;height:300px;display:flex;flex-direction:column;align-items:center"><div id="fx" style="width:200px;height:100px;background:#000;rotate:30deg"></div></div>'));
+    for (const id of ['cx', 'tx', 'fx']) {
+      await choose(p, id);
+      await msgs(p);
+      const before = await corners(p, '#' + id);
+      expect((await turnedResize(p, 'se', 40, 30)).map((x) => [x.type, x.id])).toEqual([['resize', id]]);
+      near([(await corners(p, '#' + id))[0]!], [before[0]!]);
+    }
+    await p.close();
+  });
+
+  it('turns each resize cursor with the object', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const cursor = (h: string) => p.evaluate((h) => getComputedStyle(document.querySelector(`.sage-canvas-overlay .sc-h[data-h="${h}"]`)!).cursor, h);
+    await p.evaluate(() => { document.getElementById('a')!.style.rotate = '90deg'; (window as any).SageCanvas.select('a'); });
+    expect([await cursor('e'), await cursor('n'), await cursor('se')]).toEqual(['ns-resize', 'ew-resize', 'nesw-resize']);
+    await p.evaluate(() => { document.getElementById('a')!.style.rotate = '0deg'; (window as any).SageCanvas.select('a'); });
+    expect([await cursor('e'), await cursor('se')]).toEqual(['ew-resize', 'nwse-resize']);
+    await p.close();
+  });
+
   it('place keeps the bounding rect of a turned element; placeFrame turns with it', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     const r = await p.evaluate(() => {
