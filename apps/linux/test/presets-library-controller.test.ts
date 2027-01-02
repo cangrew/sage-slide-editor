@@ -36,7 +36,8 @@ function setup(reply: (method: string, params?: unknown) => unknown, dialogs: Pa
   const editing = { editable: true, currentSpine: { presets: {} }, apply: vi.fn(async (_op: unknown) => ({ ok: true })) };
   const app = { store, commands: new CommandRegistry(), editing, sidecar: { current: { client } } } as unknown as App;
   const trash = vi.fn(async (_p: string) => {});
-  const reload = vi.fn(async () => {});
+  // Like catalog.load: it clears the status line before it lists.
+  const reload = vi.fn(async () => { store.patch('animations', { loading: true, status: null }); store.patch('animations', { loading: false }); });
   installPresetLibrary(app, {
     libraryDir: () => dir, trash, reload,
     dialogs: { chooseImport: async () => undefined, chooseExport: async () => undefined, ...dialogs },
@@ -61,7 +62,7 @@ describe('preset library management', () => {
     const t = setup(() => written('pop-2', '/lib'), { chooseImport: async () => file });
     await t.run({ type: 'presets.import' });
     expect(t.calls).toEqual(['presets.import']);
-    expect(t.status()).toBe('Imported as pop-2: the library already has pop.');
+    expect(t.status()).toBe('Imported as pop-2: a preset named pop already exists.');
     expect(t.reload).toHaveBeenCalled();
   });
 
@@ -124,9 +125,13 @@ describe('preset library management', () => {
 
   it('saves a talk preset to the library without replacing', async () => {
     const seen: unknown[] = [];
-    const t = setup((method, params) => { seen.push([method, params]); return method === 'presets.get' ? { id: 'pop', scope: 'talk', doc: doc('pop') } : written('pop', '/lib'); });
+    const t = setup((method, params) => {
+      seen.push([method, params]);
+      if (method === 'presets.list') return listing('', '/lib/pop.sagepreset');
+      return method === 'presets.get' ? { id: 'pop', scope: 'talk', doc: doc('pop') } : written('pop', '/lib');
+    });
     await t.run({ type: 'preset.saveToLibrary', id: 'pop', scope: 'talk' });
-    expect(seen).toEqual([['presets.get', { id: 'pop', scope: 'talk' }], ['presets.save', { doc: doc('pop'), replace: false }]]);
+    expect(seen).toEqual([['presets.list', undefined], ['presets.get', { id: 'pop', scope: 'talk' }], ['presets.save', { doc: doc('pop'), replace: false }]]);
   });
 
   it('saves a built-in to the library under a free id through import', async () => {
@@ -135,6 +140,39 @@ describe('preset library management', () => {
     await t.run({ type: 'preset.saveToLibrary', id: 'fade-in', scope: 'builtin' });
     expect(seen).toEqual([['presets.export', { id: 'fade-in', scope: 'builtin' }], ['presets.import', { text: '{"id":"fade-in"}\n' }]]);
     expect(t.status()).toBe('Saved fade-in to the library as fade-in-2.');
+  });
+
+  it('saves a talk preset that shadows a built-in under a free id, never replacing', async () => {
+    const seen: unknown[] = [];
+    const t = setup((method, params) => {
+      seen.push([method, params]);
+      if (method === 'presets.list') return listing('', '/lib/pop.sagepreset');
+      return method === 'presets.export' ? { text: '{"id":"fade-in"}\n', filename: 'fade-in.sagepreset' } : written('fade-in-2', '/lib');
+    });
+    await t.run({ type: 'preset.saveToLibrary', id: 'fade-in', scope: 'talk', replace: true });
+    expect(seen).toEqual([['presets.list', undefined], ['presets.export', { id: 'fade-in', scope: 'talk' }], ['presets.import', { text: '{"id":"fade-in"}\n' }]]);
+    expect(t.status()).toBe('Saved fade-in to the library as fade-in-2.');
+  });
+
+  it('refuses an import that is not UTF-8 before any RPC', async () => {
+    const file = join(root, `latin1-${process.pid}.sagepreset`);
+    writeFileSync(file, Buffer.from('{"id":"pop","name":"Caf\xE9"}', 'latin1'));
+    const t = setup(() => { throw new Error('no RPC expected'); }, { chooseImport: async () => file });
+    await t.run({ type: 'presets.import' });
+    expect(t.calls).toEqual([]);
+    expect(t.status()).toMatch(/is not UTF-8 text/);
+  });
+
+  it('copies a library preset named constructor under its own id', async () => {
+    const t = setup(() => ({ id: 'constructor', scope: 'library', doc: doc('constructor') }));
+    await t.run({ type: 'preset.copyToTalk', id: 'constructor', scope: 'library' });
+    expect(t.status()).toBe('Copied constructor into the talk as constructor.');
+  });
+
+  it('never copies a built-in under its own id, even with an empty catalog', async () => {
+    const t = setup(() => ({ id: 'fade-in', scope: 'builtin', doc: doc('fade-in') }));
+    await t.run({ type: 'preset.copyToTalk', id: 'fade-in', scope: 'builtin' });
+    expect(t.status()).toBe('Copied fade-in into the talk as fade-in-2.');
   });
 
   it('copies into talk.json as one undo step, refused while playing or once read-only', async () => {

@@ -86,12 +86,13 @@ async function talkCopy(app: App, id: string, scope: 'builtin' | 'library'): Pro
     throw new RefusedError(`Could not read the ${scope === 'library' ? 'library' : 'built-in'} preset ${id}: ${describeEditError(e)}`);
   }
   const talk = app.editing.currentSpine?.presets ?? {};
-  const builtins = new Set(app.store.state.animations.catalog.filter((p) => p.scope === 'builtin').map((p) => p.id));
+  // A built-in's own id is taken even when the catalog failed to load.
+  const builtins = new Set([...app.store.state.animations.catalog.filter((p) => p.scope === 'builtin').map((p) => p.id), ...(scope === 'builtin' ? [id] : [])]);
   if (id.length > MAX_PRESET_ID) throw new RefusedError(`The preset id ${id} is longer than ${MAX_PRESET_ID} characters.`);
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? id : renamed(id, n);
     const copy = { ...doc, id: candidate };
-    const held = talk[candidate];
+    const held = Object.hasOwn(talk, candidate) ? talk[candidate] : undefined;
     if (held !== undefined && canonical(held) === canonical(copy)) return { id: candidate };
     if (held === undefined && !builtins.has(candidate)) return { id: candidate, write: { id: candidate, preset: copy } };
   }

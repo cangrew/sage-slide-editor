@@ -35,17 +35,18 @@ export function installPresetLibrary(app: App, deps: PresetLibraryDeps): void {
       if (!client) throw new LibraryError('The sidecar is not running.');
       const done = await fn(m, presetService(client));
       if (done === null) return;
+      if (reloads) await deps.reload(); // catalog.load clears the status line, so say the result after it
       say(done);
-      if (reloads) await deps.reload();
     } catch (e) {
       say(describeEditError(e));
     }
   };
   app.commands
     .on('preset.saveToLibrary', act(async (m, s) => {
-      if (m.scope === 'builtin') {
-        // Every built-in id is reserved in the library, so a copy goes through import and takes a free id.
-        const r = await s.importPreset({ text: (await s.exportPreset({ id: m.id, scope: 'builtin' })).text });
+      if (m.scope === 'builtin' || (await isBuiltinId(s, m.id))) {
+        // Every built-in id is reserved in the library (a talk preset may shadow one), so a copy goes
+        // through import and takes a free id; replace never applies to it.
+        const r = await s.importPreset({ text: (await s.exportPreset({ id: m.id, scope: m.scope })).text });
         return `Saved ${m.id} to the library as ${r.id}.`;
       }
       const { doc } = await s.getPreset({ id: m.id, scope: m.scope });
@@ -66,7 +67,7 @@ export function installPresetLibrary(app: App, deps: PresetLibraryDeps): void {
       const text = await readPresetFile(path);
       const r = await s.importPreset({ text });
       const asked = declaredId(text);
-      return asked !== undefined && asked !== r.id ? `Imported as ${r.id}: the library already has ${asked}.` : `Imported ${r.id}.`;
+      return asked !== undefined && asked !== r.id ? `Imported as ${r.id}: a preset named ${asked} already exists.` : `Imported ${r.id}.`;
     }))
     .on('preset.export', act(async (m, s) => {
       const { text, filename } = await s.exportPreset({ id: m.id, scope: m.scope });
@@ -110,10 +111,19 @@ async function readPresetFile(path: string): Promise<string> {
       length += bytesRead;
     }
     if (length > MAX_PRESET_TEXT) throw tooBig;
-    return buffer.toString('utf8', 0, length);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length));
+    } catch {
+      throw new LibraryError(`${path} is not UTF-8 text.`);
+    }
   } finally {
     await handle.close();
   }
+}
+
+/** Whether a built-in preset has id. */
+async function isBuiltinId(s: PresetService, id: string): Promise<boolean> {
+  return (await s.listPresets()).presets.some((p) => p.scope === 'builtin' && p.id === id);
 }
 
 /** The id the preset text declares, if it parses. */
