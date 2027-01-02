@@ -128,7 +128,160 @@
     return '#' + hex2(m[1]) + hex2(m[2]) + hex2(m[3]);
   };
 
+  // --- path data (C2.11): pure, so SageCanvas.pathd works without enable() --------------
+  /** The numbers each path command takes; a points list reads as one M and its implicit Ls. */
+  const PD_ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+  const PD_TOKEN = /([MLHVCSQTAZ])|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|([ \t\n\r\f]*,[ \t\n\r\f]*|[ \t\n\r\f]+)/iy;
+  const PD_FLAG = /[01]/y; // an arc flag is one digit, so "0110" is two flags and a 10
+  /** The point a vertex's in and out handles are, by command: the index into its points. */
+  const PD_IN = { C: 1, S: 0, Q: 0 }, PD_OUT = { C: 0, Q: 0 };
+  const PD_EPS = 1e-6;
+  const pdRead = (re, s, i) => {
+    re.lastIndex = i;
+    const m = re.exec(s);
+    if (!m) throw new Error(`pathd: cannot read "${s.slice(i, i + 12)}" at ${i}`);
+    return m;
+  };
+  /** True when number text b written right after a needs a space to stay apart from it. */
+  const pdGap = (a, b) => !(/^[-+]/.test(b) || (b[0] === '.' && a.includes('.') && !/e/i.test(a)));
+  /** v as path text in old's style (no leading zero if old had none), apart from its neighbours. */
+  const pdNum = (v, old, prev, next) => {
+    if (!Number.isFinite(v)) throw new Error(`pathd: the edit gives a number out of range for "${old}"`);
+    let s = String(svgRound(v));
+    if (/^[-+]?\./.test(old)) s = s.replace(/^(-?)0\./, '$1.');
+    return (prev && !/\s$/.test(prev) && pdGap(prev, s) ? ' ' : '') + s + (next && pdGap(s, next) ? ' ' : '');
+  };
+  /** Each segment's command (U upper, rel) and its points in absolute user units. */
+  const pdGeom = (p) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return p.segs.map((sg) => {
+      const v = sg.nums.map((i) => p.tokens[i].v), U = sg.cmd.toUpperCase(), rel = sg.cmd !== U;
+      const at = (x, y) => ({ x: (rel ? cur.x : 0) + x, y: (rel ? cur.y : 0) + y });
+      const pts = U === 'Z' ? [start] : U === 'H' ? [{ x: (rel ? cur.x : 0) + v[0], y: cur.y }]
+        : U === 'V' ? [{ x: cur.x, y: (rel ? cur.y : 0) + v[0] }] : U === 'A' ? [at(v[5], v[6])]
+        : v.flatMap((_, k) => (k % 2 ? [] : [at(v[k], v[k + 1])]));
+      cur = pts[pts.length - 1], start = U === 'M' ? cur : start;
+      return { U, rel, pts };
+    });
+  };
+  /** Rewrites an H or V segment as an L to (x, y), given relative when it is. An implicit
+   *  repeat after a converted one continues its L run; a kept repeat gets its letter back. */
+  const pdToL = (p, texts, conv, i, x, y) => {
+    const sg = p.segs[i], ti = sg.nums[0], old = p.tokens[ti].text, L = sg.cmd === sg.cmd.toUpperCase() ? 'L' : 'l';
+    const rep = (j) => p.segs[j]?.letter === -1 && p.segs[j].cmd === sg.cmd;
+    const more = rep(i + 1) && !conv.has(i + 1), joins = rep(i + 1) && conv.has(i + 1), cont = rep(i) && conv.has(i - 1);
+    const prev = cont && p.tokens[ti - 1]?.t === 'num' ? texts[ti - 1].split(' ').pop() : null, next = p.tokens[ti + 1];
+    if (sg.letter >= 0) texts[sg.letter] = L;
+    texts[ti] = (sg.letter >= 0 || cont ? '' : L) + pdNum(x, old, prev) + ' '
+      + pdNum(y, old, null, !more && !joins && next?.t === 'num' ? next.text : null) + (more ? ' ' + sg.cmd : '');
+  };
+  /** The indices of the H and V segments whose vertex g moves off their axis. */
+  const pdOffAxis = (g) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return new Set(g.flatMap(({ U, pts }, i) => {
+      const end = U === 'Z' ? start : pts[pts.length - 1];
+      const off = (U === 'H' && Math.abs(end.y - cur.y) > PD_EPS) || (U === 'V' && Math.abs(end.x - cur.x) > PD_EPS);
+      cur = end, start = U === 'M' ? end : start;
+      return off ? [i] : [];
+    }));
+  };
+  /** The text of p with geometry g, rewriting only the numbers whose values change. */
+  const pdWrite = (p, g) => {
+    const texts = p.tokens.map((t) => t.text), conv = pdOffAxis(g);
+    let cur = { x: 0, y: 0 }, start = cur;
+    p.segs.forEach((sg, i) => {
+      const { U, rel, pts } = g[i], end = U === 'Z' ? start : pts[pts.length - 1];
+      const d = (q) => (rel ? [q.x - cur.x, q.y - cur.y] : [q.x, q.y]);
+      if (conv.has(i)) pdToL(p, texts, conv, i, ...d(end));
+      else {
+        const want = U === 'H' ? [d(end)[0]] : U === 'V' ? [d(end)[1]]
+          : U === 'A' ? [...sg.nums.slice(0, 5).map((ti) => p.tokens[ti].v), ...d(end)] : pts.flatMap(d);
+        sg.nums.forEach((ti, k) => {
+          if (Math.abs(want[k] - p.tokens[ti].v) <= PD_EPS) return;
+          const prev = p.tokens[ti - 1], next = p.tokens[ti + 1], num = (t) => t?.t === 'num' && !t.flag;
+          texts[ti] = pdNum(want[k], p.tokens[ti].text, num(prev) ? texts[ti - 1] : null, num(next) ? next.text : null);
+        });
+      }
+      cur = end, start = U === 'M' ? end : start;
+    });
+    return texts.join('');
+  };
+
+  const PATHD = {
+    /** Tokens ({t: cmd|num|sep, text, v}) and segments ({cmd, letter: token index or -1, nums}) of a d or points value. */
+    parse(text, kind = 'd') {
+      const s = String(text), tokens = [], segs = [], pts = kind === 'points';
+      let seg = null;
+      const full = () => !seg || seg.nums.length === PD_ARGS[seg.cmd.toUpperCase()];
+      for (let i = 0; i < s.length;) {
+        const m = pdRead(PD_TOKEN, s, i);
+        if (m[3]) tokens.push({ t: 'sep', text: m[3] });
+        else if (m[1]) {
+          if (pts || !full()) throw new Error(`pathd: unexpected "${m[1]}" at ${i}`);
+          seg = { cmd: m[1], letter: tokens.length, nums: [] };
+          segs.push(seg);
+          tokens.push({ t: 'cmd', text: m[1] });
+        } else {
+          if (full()) {
+            const last = seg ? seg.cmd : pts ? null : undefined;
+            if (last === undefined || /z/i.test(last)) throw new Error(`pathd: a number with no command at ${i}`);
+            seg = { cmd: last === null ? 'M' : last === 'M' ? 'L' : last === 'm' ? 'l' : last, letter: -1, nums: [] };
+            segs.push(seg);
+          }
+          const flag = /a/i.test(seg.cmd) && (seg.nums.length === 3 || seg.nums.length === 4);
+          const t = flag ? pdRead(PD_FLAG, s, i)[0] : m[2];
+          seg.nums.push(tokens.length);
+          tokens.push({ t: 'num', text: t, v: +t, ...(flag ? { flag } : {}) });
+        }
+        i += tokens[tokens.length - 1].text.length;
+      }
+      if (!full()) throw new Error('pathd: the last command is missing numbers');
+      const bad = tokens.findIndex((t, k) => t.text.includes(',') && (tokens[k - 1]?.t !== 'num' || tokens[k + 1]?.t !== 'num'));
+      if (bad >= 0) throw new Error(`pathd: a comma must sit between two numbers (token ${bad})`);
+      return { kind, tokens, segs };
+    },
+    serialize(p) { return p.tokens.map((t) => t.text).join(''); },
+    /** The vertices ({seg, x, y, in, out}, handles null where there are none) in user units.
+     *  The first control of an S or T reflects the one before it and has no handle, so moving
+     *  a vertex before an S or T reshapes it while its bytes stay the same. */
+    nodes(text, kind) { return this.nodesOf(pdGeom(this.parse(text, kind))); },
+    nodesOf(g) {
+      return g.flatMap((s, i) => {
+        if (s.U === 'Z') return [];
+        const n = g[i + 1], e = s.pts[s.pts.length - 1];
+        return [{ seg: i, x: e.x, y: e.y, in: s.U in PD_IN ? { ...s.pts[PD_IN[s.U]] } : null, out: n && n.U in PD_OUT ? { ...n.pts[PD_OUT[n.U]] } : null }];
+      });
+    },
+    /** Applies edit(g, node) to the geometry of text and writes the result. */
+    edit(text, kind, n, x, y, edit) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('pathd: a point needs finite x and y');
+      if (!Number.isInteger(n) || n < 0) throw new Error(`pathd: no vertex ${n}`);
+      const p = this.parse(text, kind), g = pdGeom(p), node = this.nodesOf(g)[n];
+      if (!node) throw new Error(`pathd: no vertex ${n}`);
+      return pdWrite(p, edit(g, node));
+    },
+    /** Moves vertex n to (x, y) with its handles. */
+    setNode(text, n, x, y, kind) {
+      return this.edit(text, kind, n, x, y, (g, v) => g.map((s, i) => {
+        const k = i === v.seg ? s.pts.length - 1 : i === v.seg + 1 ? PD_OUT[s.U] : undefined;
+        const at = (j) => j === k || (i === v.seg && j === PD_IN[s.U]);
+        return k === undefined ? s : { ...s, pts: s.pts.map((q, j) => (at(j) ? { x: q.x + x - v.x, y: q.y + y - v.y } : q)) };
+      }));
+    },
+    /** Moves the in or out handle of vertex n to (x, y). */
+    setControl(text, n, which, x, y, kind) {
+      return this.edit(text, kind, n, x, y, (g, v) => {
+        const i = which === 'in' ? v.seg : v.seg + 1, k = g[i] && (which === 'in' ? PD_IN : PD_OUT)[g[i].U];
+        if (which !== 'in' && which !== 'out') throw new Error(`pathd: no handle "${which}"`);
+        if (k === undefined) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
+        return g.map((s, j) => (j === i ? { ...s, pts: s.pts.map((q, m) => (m === k ? { x, y } : q)) } : s));
+      });
+    },
+  };
+
   const C = {
+    /** The path data model (C2.11), pure: parse, nodes, setNode, setControl. */
+    pathd: PATHD,
     on: false,
     /** The film is playing: the overlay is hidden and every event goes to the engine. */
     suspended: false,
