@@ -243,8 +243,9 @@ all three count blank by JS `String.prototype.trim`). The params checker reports
 
 - `batch-nested`: a step is itself a batch (also InvalidParams at the checker)
 - `batch-op`: a `stretchBeat` step
-- `batch-address`: a step whose element `id` is an element address (give it an id first);
-  steps without an element id, or whose id is not an address, pass
+- `batch-address`: an element op (setText, setStyle, setAttr) on an element address in a file
+  an earlier step of the batch already changed (give it an id first); an address in the batch's
+  first write to its file, steps without an element id, and ids that are not addresses pass
 - `batch-size`: fewer than 1 or more than 200 steps (also InvalidParams at the checker; the app's
   schema and the Swift decoder refuse it too)
 
