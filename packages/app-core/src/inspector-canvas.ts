@@ -273,12 +273,12 @@ const textStateSchema = z.object({
 
 // A connect message is bounded too: short keys and anchors, and a d of M, L and C commands over
 // plain numbers (so always finite) within an attribute value's length.
-const CONNECT_MAX_KEY = 256;
+const CONNECT_MAX_KEY = 128;
 const CONNECT_MAX_ANCHOR = 64;
 const CONNECT_NUMBER = String.raw`(?: -?\d{1,9}(?:\.\d{1,6})?)`;
 const CONNECT_D = new RegExp(`^M${CONNECT_NUMBER}{2}(?: L(?:${CONNECT_NUMBER}{2})+| C(?:${CONNECT_NUMBER}{6})+)*$`);
-// Ids the engine can resolve (no whitespace, no '>' address), and its anchor grammar (wires.parseAnchor).
-const CONNECT_ID = /^[A-Za-z_][\w:.-]*$/;
+// Ids talk.compose connect takes (its elementId), and the engine's anchor grammar (wires.parseAnchor).
+const CONNECT_ID = /^[A-Za-z_][\w-]*$/;
 const CONNECT_FRACTION = String.raw`(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)`;
 const CONNECT_ANCHOR = new RegExp(`^(?:auto|center|top|right|bottom|left|(?:top|bottom)-(?:left|right)|${CONNECT_FRACTION}\\s*,\\s*${CONNECT_FRACTION})$`);
 const connectKey = z.string().max(CONNECT_MAX_KEY).regex(CONNECT_ID);

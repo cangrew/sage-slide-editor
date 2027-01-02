@@ -5,7 +5,7 @@ import { compose, type ComposeParams, type ComposeResult } from '@sage/app-core/
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import { selectedBeat, type AppState } from '../../shared/state.ts';
 import type { App } from '../app.ts';
-import { NO_BEAT_STATUS, NOT_EDITABLE_STATUS } from '../build/controller.ts';
+import { NO_BEAT_STATUS, NOT_EDITABLE_STATUS, PLAYING_STATUS } from '../build/controller.ts';
 import type { ConnectMessage } from '../canvas/editing-controller.ts';
 import type { Store } from '../state/store.ts';
 
@@ -24,6 +24,7 @@ export interface ConnectDeps {
 /** A connector the tool drew: composed at the selected hold's beat, one undo step, its path selected. */
 export async function connectDrawn(d: ConnectDeps, m: ConnectMessage): Promise<boolean> {
   const refuse = (key: 'status' | 'error', text: string) => { d.store.set(key, text); return false; };
+  if (d.store.state.playback.playing) return refuse('status', PLAYING_STATUS);
   if (!d.editable()) return refuse('status', NOT_EDITABLE_STATUS);
   await d.saveText();
   const beat = selectedBeat(d.store.state);

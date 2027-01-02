@@ -8,6 +8,10 @@ import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import { REPO_ROOT } from '@sage/sidecar/src/core-port.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
 import { Store } from '../src/main/state/store.ts';
+import { parseCanvasMessage } from '@sage/app-core/inspector-canvas';
+import { BAD_CONNECT_ID_STATUS } from '../src/main/canvas/editing-controller.ts';
+import { PLAYING_STATUS } from '../src/main/build/controller.ts';
+import { editingHarness } from './helpers/editing-harness.ts';
 
 vi.mock('electron', () => ({ Menu: {} }));
 const { connectDrawn } = await import('../src/main/diagram/install.ts');
@@ -21,9 +25,9 @@ const DRAWN: ConnectMessage = {
 };
 const NEEDS = { index: 3, at: 12, label: 'needs', backup: false, chapter: 'dfb', beat: 'dfb.needs' };
 
-function setup({ beat = true, editable = true } = {}) {
+function setup({ beat = true, editable = true, playing = false } = {}) {
   const state: AppState = beat
-    ? { ...initialState, document: { ...initialState.document, holds: [NEEDS] }, playback: { ...initialState.playback, selectedHold: NEEDS.index } }
+    ? { ...initialState, document: { ...initialState.document, holds: [NEEDS] }, playback: { ...initialState.playback, selectedHold: NEEDS.index, playing } }
     : initialState;
   const store = new Store<AppState>(state);
   const composed: ComposeParams[] = [], applied: EditOp[] = [], selected: unknown[][] = [];
@@ -74,5 +78,42 @@ describe('diagram connect', () => {
     expect(ok).toBe(false);
     expect(applied).toEqual([]);
     expect(store.state.error).toContain('cannot join an element to itself');
+  });
+
+  it('shows the playing status, as build does, when the film plays', async () => {
+    // Arrange
+    const { deps, store, composed } = setup({ playing: true, editable: false });
+    // Act
+    const ok = await connectDrawn(deps, DRAWN);
+    // Assert
+    expect(ok).toBe(false);
+    expect(composed).toEqual([]);
+    expect(store.state.status).toBe(PLAYING_STATUS);
+  });
+});
+
+describe('the connect message in the editing controller', () => {
+  it('disarms the tool state, as the overlay disarmed itself, and hands the draw on', () => {
+    // Arrange
+    const h = editingHarness();
+    const heard: unknown[] = [];
+    h.ctl.onConnect((m) => heard.push(m));
+    h.ctl.canvasMessage({ kind: 'canvas', type: 'tool', tool: 'arrow' });
+    // Act
+    h.ctl.canvasMessage({ kind: 'canvas', ...DRAWN });
+    // Assert
+    expect(heard).toEqual([DRAWN]);
+    expect(h.store.state.editing.tool).toBeNull();
+  });
+
+  it('drops a connect end on an id the wire cannot carry, and the canvas refusal says why', () => {
+    // Arrange
+    const h = editingHarness();
+    // Act
+    const dotted = parseCanvasMessage({ kind: 'canvas', ...DRAWN, to: 'a.b' });
+    h.ctl.canvasMessage({ kind: 'canvas', type: 'refused', id: 'a.b', reason: 'bad-id' });
+    // Assert
+    expect(dotted).toBeUndefined();
+    expect(h.store.state.status).toBe(BAD_CONNECT_ID_STATUS);
   });
 });

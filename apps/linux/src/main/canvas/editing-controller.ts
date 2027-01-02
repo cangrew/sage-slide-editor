@@ -39,6 +39,7 @@ export type PlaceMessage = Extract<CanvasMessage, { type: 'place' }>;
 export type ConnectMessage = Extract<CanvasMessage, { type: 'connect' }>;
 
 export const NO_SCENE_STATUS = 'Draw inside a scene to place an object.';
+export const BAD_CONNECT_ID_STATUS = "That element's id cannot hold a connector end.";
 
 /** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
@@ -250,6 +251,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'connect':
         // A connect is one undoable edit, the same trust as a move; only the tool's draw posts it.
+        this.patch({ tool: null }); // the overlay disarmed itself
         this.connectListener?.(msg);
         return;
       case 'placeRefused':
@@ -264,6 +266,7 @@ export class EditingController implements CanvasListener, TalkHooks {
         this.opts.canvas.reload();
         return;
       case 'refused':
+        if (msg.reason === 'bad-id') return this.opts.store.set('status', BAD_CONNECT_ID_STATUS);
         this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
         return;
       default: {

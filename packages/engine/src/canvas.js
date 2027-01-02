@@ -144,7 +144,7 @@
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
-  const CONNECT_ID = /^[A-Za-z_][\w:.-]{0,255}$/; // ids app-core accepts on connect
+  const CONNECT_ID = /^[A-Za-z_][\w-]{0,127}$/; // ids talk.compose connect accepts
   const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
   /** Within this many px a trial keeps a rect or a length. */
   const TRIAL_PX = 0.5;
