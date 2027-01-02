@@ -79,7 +79,7 @@ describe('ghost-visible', () => {
 const wired = (qx: number) => `<div class="scene" id="s">${A}
 <div id="p" style="position:absolute;left:100px;top:100px;width:100px;height:100px"></div>
 <div id="q" style="position:absolute;left:${qx}px;top:100px;width:100px;height:100px"></div>
-<svg style="position:absolute;left:0;top:0" width="1920" height="1080" viewBox="0 0 1920 1080"><path id="w" d="M 200 150 L 400 150" data-from="p" data-from-anchor="right" data-to="q" data-to-anchor="left" stroke="black"/></svg></div>`;
+<svg id="layer" style="position:absolute;left:0;top:0" width="1920" height="1080" viewBox="0 0 1920 1080"><path id="w" d="M 200 150 L 400 150" data-from="p" data-from-anchor="right" data-to="q" data-to-anchor="left" stroke="black"/></svg></div>`;
 
 describe('connector-stale', () => {
   it('one warning when a connected element has moved', async () => {
@@ -89,6 +89,10 @@ describe('connector-stale', () => {
 
   it('none when unmodified', async () => {
     expect(await check(talk(wired(400)))).toEqual([]);
+  }, 60_000);
+
+  it('none when a later beat brings the connector layer in (its entrance fills back to the first hold)', async () => {
+    expect(await check(talk(wired(400), { y: "B.in('#layer', 0);" }))).toEqual([]);
   }, 60_000);
 
   it('skipped when canvas.js is missing from the engine folder', async () => {
