@@ -600,6 +600,7 @@
     update() {
       const o = this.overlay;
       if (!o) return;
+      if (this.svgEdit) this.placeSvgInput(this.svgEdit);
       o.style.display = this.suspended ? 'none' : 'block';
       o.style.transform = this.stage.style.transform;
       const k = this.geom().k;
@@ -990,7 +991,8 @@
     onKey(e) {
       if (this.suspended) return;
       // the SVG text input takes every key the canvas leaves it, and the engine none of them
-      if (this.svgEdit) { if (this.key(e.key)) e.preventDefault(); e.stopImmediatePropagation(); return; }
+      // (save the Enter that ends an IME composition, which the input keeps)
+      if (this.svgEdit) { if (!e.isComposing && e.keyCode !== 229 && this.key(e.key, { shift: e.shiftKey })) e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (e.metaKey || e.ctrlKey) {
         // Cmd-B/I/U format the text (the selected range while editing, else the whole object).
         const cmd = !e.altKey && !e.shiftKey && { b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()];
@@ -1014,7 +1016,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
-      if (this.svgEdit) return name === 'Escape' ? (this.cancelSvgText(), true) : name === 'Enter' ? (this.commitSvgText(), true) : false;
+      if (this.svgEdit) return this.svgKey(name, shift);
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
@@ -1278,20 +1280,19 @@
      */
     editSvgText(id) {
       const el = this.el(id);
-      if (!this.on || this.suspended || !el || !this.isSvgText(el)) return false;
+      if (!this.on || this.suspended || !el || !this.isSvgText(el) || !this.visible(el) || el.closest('defs')) return false;
       if (this.svgEdit?.el === el) return true;
       const reason = this.svgTextRefusal(el);
       if (reason) { this.post({ type: 'refused', id: this.keyOf(el), reason }); return false; }
       if (this.el(this.sel) !== el) this.select(this.keyOf(el));
       this.leaveText();
-      const input = Object.assign(document.createElement('input'), { className: 'sc-svg-text', spellcheck: false, value: el.textContent });
+      const input = Object.assign(document.createElement('input'), { className: 'sc-svg-text', spellcheck: false, value: this.shownText(el) });
       input.style.cssText = 'position:fixed;z-index:2147483647;box-sizing:border-box;margin:0;padding:0;border:0;' +
         'outline:1px solid #0a84ff;background:rgba(255,255,255,0.92);color:#000;line-height:1';
-      const ed = { el, input, orig: el.textContent, start: input.value, size: 0 };
-      input.addEventListener('input', () => { el.textContent = input.value; this.placeSvgInput(ed); this.update(); });
+      const ed = { el, input, orig: el.textContent, start: input.value };
+      input.addEventListener('input', () => { el.textContent = input.value; this.update(); });
       document.body.appendChild(input);
       this.svgEdit = ed;
-      this.placeSvgInput(ed);
       input.focus({ preventScroll: true });
       input.select();
       this.update();
@@ -1300,42 +1301,73 @@
     },
 
     /**
+     * The text as the drawing shows it, since an input drops line breaks: those at the ends go,
+     * and one inside becomes a space with its neighbours (each its own space when white-space
+     * preserves them, as xml:space does).
+     */
+    shownText(el) {
+      const t = el.textContent;
+      if (/^(pre|break-spaces)/.test(getComputedStyle(el).whiteSpace)) return t.replace(/\r\n?|\n/g, ' ');
+      return t.replace(/^\s*[\r\n]\s*|\s*[\r\n]\s*$/g, '').replace(/\s*[\r\n]\s*/g, ' ');
+    },
+
+    /** Escape restores, Enter commits, and the arrows move (Shift: extend) the caret, which the Mac menu would take. */
+    svgKey(name, shift) {
+      if (name === 'Escape') { this.cancelSvgText(); return true; }
+      if (name === 'Enter') { this.commitSvgText(); return true; }
+      if (name !== 'ArrowLeft' && name !== 'ArrowRight') return false;
+      const i = this.svgEdit.input, d = name === 'ArrowLeft' ? -1 : 1, s = i.selectionStart, e = i.selectionEnd;
+      const back = i.selectionDirection === 'backward', anchor = back ? e : s;
+      const focus = !shift && s !== e ? (d < 0 ? s : e) : Math.max(0, Math.min(i.value.length, (back ? s : e) + d));
+      if (shift) i.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
+      else i.setSelectionRange(focus, focus);
+      return true;
+    },
+
+    /**
      * Lays the input over the text's client box, at the font size the text is drawn at (its
-     * client height over its bbox height). An emptied text keeps the last box.
+     * client height over its bbox height). An empty text is measured holding one character.
      */
     placeSvgInput(ed) {
+      const t = ed.el.textContent, empty = !t.trim();
+      if (empty) ed.el.textContent = 'x';
       const b = ed.el.getBoundingClientRect(), bb = ed.el.getBBox?.(), cs = getComputedStyle(ed.el);
-      if (!b.width && !b.height && ed.size) return;
-      if (bb?.height) ed.size = parseFloat(cs.fontSize) * (b.height / bb.height);
+      if (empty) ed.el.textContent = t;
+      const size = bb?.height ? parseFloat(cs.fontSize) * (b.height / bb.height) : 0;
       Object.assign(ed.input.style, {
-        left: `${b.left}px`, top: `${b.top}px`, width: `${b.width + ed.size}px`, height: `${b.height}px`,
-        fontSize: `${ed.size}px`, fontFamily: cs.fontFamily, fontWeight: cs.fontWeight, fontStyle: cs.fontStyle,
+        left: `${b.left}px`, top: `${b.top}px`, width: `${(empty ? 0 : b.width) + size}px`, height: `${b.height}px`,
+        fontSize: `${size}px`, fontFamily: cs.fontFamily, fontWeight: cs.fontWeight, fontStyle: cs.fontStyle,
       });
+    },
+
+    /** Ends the SVG text edit: posts and returns the text message when the typing changed it, else null. */
+    commitSvgText() {
+      const ed = this.endSvgText();
+      if (!ed) return null;
+      const text = ed.input.value;
+      if (text === ed.start) return this.cancelSvgText(ed);
+      const msg = { type: 'text', id: this.keyOf(ed.el), html: escapeText(text) };
+      this.post(msg);
+      this.update();
+      return msg;
+    },
+
+    /** Ends the SVG text edit (or takes one just ended) and puts the text back as it was; null. */
+    cancelSvgText(ed = this.endSvgText()) {
+      if (!ed) return null;
+      if (ed.el.textContent !== ed.orig) ed.el.textContent = ed.orig;
+      this.update();
+      return null;
     },
 
     endSvgText() {
       const ed = this.svgEdit;
+      if (!ed) return null;
       this.svgEdit = null;
       ed.input.remove();
       this.post({ type: 'editing', id: null });
       return ed;
     },
-
-    /** Ends the SVG text edit: the text message when the typing changed it (posted unless `post` is false), or null. */
-    commitSvgText({ post = true } = {}) {
-      if (!this.svgEdit) return null;
-      const ed = this.endSvgText(), text = ed.input.value;
-      if (text === ed.start) return this.restoreSvgText(ed);
-      const msg = { type: 'text', id: this.keyOf(ed.el), html: escapeText(text) };
-      if (post) this.post(msg);
-      this.update();
-      return msg;
-    },
-
-    /** Ends the SVG text edit and puts the text back as it was. */
-    cancelSvgText() { if (this.svgEdit) this.restoreSvgText(this.endSvgText()); },
-    /** Puts the text back as it was before the edit; null. */
-    restoreSvgText(ed) { if (ed.el.textContent !== ed.orig) ed.el.textContent = ed.orig; this.update(); return null; },
 
     onSelectionChange() {
       if (!this.editing) return;

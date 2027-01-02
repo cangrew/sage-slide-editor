@@ -279,6 +279,60 @@ describe('the in-place SVG text editor (C3.1)', () => {
     await p.close();
   });
 
+  it('moves the caret on a forwarded arrow (the Mac menu takes bare arrows), and keeps the IME Enter', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await edit(p, 'dia>svg>text');
+    const key = (name: string, shift = false) => p.evaluate(([n, s]) => {
+      const c = (window as any).SageCanvas, i = document.querySelector('input.sc-svg-text') as HTMLInputElement;
+      return [c.key(n, { shift: s }), i.selectionStart, i.selectionEnd];
+    }, [name, shift] as const);
+    expect(await key('ArrowRight')).toEqual([true, 5, 5]);
+    expect(await key('ArrowLeft')).toEqual([true, 4, 4]);
+    expect(await key('ArrowLeft', true)).toEqual([true, 3, 4]);
+    await p.keyboard.type('X');
+    expect(await text(p)).toBe('labXl');
+    await p.evaluate(() => document.querySelector('input.sc-svg-text')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true })));
+    expect(await input(p)).toEqual({ value: 'labXl', focused: true });
+    await p.close();
+  });
+
+  it('shows line breaks as the drawing does, restores the raw text on Escape, and follows a stage resize', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const raw = '\n    Fix the\n  patch\n  ';
+    await p.evaluate((t) => { const s = document.querySelector('#dia svg')!; s.insertAdjacentHTML('beforeend', '<text id="ml" x="5" y="48" font-size="4"></text><text id="pr" x="5" y="44" font-size="4" xml:space="preserve">a\nb</text>'); s.lastElementChild!.previousElementSibling!.textContent = t; }, raw);
+    await edit(p, 'pr');
+    expect((await input(p))?.value).toBe('a b');
+    await edit(p, 'ml');
+    expect((await input(p))?.value).toBe('Fix the patch');
+    await p.keyboard.press('Escape');
+    expect(await p.evaluate(() => document.getElementById('ml')!.textContent)).toBe(raw);
+    await edit(p, 'dia>svg>text');
+    await p.setViewportSize({ width: 960, height: 540 });
+    await p.waitForFunction(() => document.querySelector('.stage')!.getBoundingClientRect().width < 1000); // the stage refitted
+    const d = await p.evaluate(() => {
+      const t = document.querySelector('#dia svg > text')!.getBoundingClientRect(), b = document.querySelector('input.sc-svg-text')!.getBoundingClientRect();
+      return Math.abs(b.left - t.left) + Math.abs(b.top - t.top);
+    });
+    expect(d).toBeLessThan(1);
+    await p.close();
+  });
+
+  it('opens a visible input on an emptied text, and refuses a text that does not show', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await edit(p, 'dia>svg>text');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    await edit(p, 'dia>svg>text');
+    const g = await p.evaluate(() => { const i = document.querySelector('input.sc-svg-text') as HTMLInputElement, b = i.getBoundingClientRect(); return [b.width > 0, b.height > 0, parseFloat(i.style.fontSize)]; });
+    expect(g[0] && g[1]).toBe(true);
+    expect(g[2]).toBeCloseTo(32, 0);
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<defs><text id="dt">x</text></defs>'));
+    expect(await edit(p, 'dt')).toBe(false);
+    expect(await input(p)).toBeNull();
+    await p.close();
+  });
+
   // CI runs this file in WebKit too (SAGE_CANVAS_BROWSER=webkit): the input is placed from the
   // client box and the bbox, not getScreenCTM, whose CSS-transform handling differs by engine.
   it('lays the input over the text\'s client box at the drawn font size, in WebKit as in Chromium', async () => {
