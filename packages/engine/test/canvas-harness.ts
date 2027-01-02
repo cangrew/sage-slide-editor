@@ -11,7 +11,7 @@ import { afterAll, beforeAll } from 'vitest';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
-const SRC = path.join(REPO, 'packages/engine/src');
+export const SRC = path.join(REPO, 'packages/engine/src');
 const CANVAS_JS = path.join(SRC, 'canvas.js');
 const run = promisify(execFile);
 /**
@@ -24,7 +24,7 @@ export type Msg = Record<string, unknown> & { type: string };
 let browser: Browser;
 export let tmp = '';
 
-const SYNTHETIC = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
+export const SYNTHETIC = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(SRC, 'talk.css')}">
 <style>body{font-size:16px}</style></head><body>
 <div class="film"><div class="stage">
   <div class="scene" id="s1">
