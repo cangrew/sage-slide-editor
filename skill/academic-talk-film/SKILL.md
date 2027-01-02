@@ -123,5 +123,6 @@ Kevin's slides say the fact. Headlines are short claims ("Effectiveness on real 
 - `references/gotchas.md` — what the tools cannot catch, and the fixes.
 - `references/publishing.md` — public build, site locations, QR codes, PDF hosting.
 - `references/themes.md` — the `sage-theme/1` theme format, the built-in themes, and how to make one from a description.
+- `references/presets.md`: the `sage-preset/1` preset format, expressions, the keyframe whitelist, how presets compose with inline opacity, rotate and scale, build step start modes, the built-in presets, and `talk_preset_save` (talk only).
 - `references/legacy/` — the v1 API, gotchas, and the finished single-file ISSTA deck and its plan.
 - `evals/` — eval cases for this skill (storyboard and scaffold, split a beat, fix a validator diagnostic, convert a hand-written hold into a beat).

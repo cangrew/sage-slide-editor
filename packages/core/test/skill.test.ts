@@ -14,6 +14,7 @@ import { loadTalk } from '../src/load.ts';
 import { publishTalk } from '../src/publish.ts';
 import { validateTalk } from '../src/validate.ts';
 import { validateRendered } from '../src/talk-render.ts';
+import { BUILTIN_PRESETS, expandPreset, parsePreset } from '../src/presets/index.ts';
 import { REPO } from './helpers.ts';
 
 const SKILL = path.join(REPO, 'skill/academic-talk-film');
@@ -101,13 +102,40 @@ describe('skill v2 files', () => {
   });
 
   it('every file SKILL.md and the references name exists', () => {
-    const docs = ['SKILL.md', 'references/engine-api.md', 'references/gotchas.md', 'references/storyboard.md', 'references/publishing.md', 'references/themes.md'].map(read).join('\n');
+    const docs = ['SKILL.md', 'references/engine-api.md', 'references/gotchas.md', 'references/storyboard.md', 'references/publishing.md', 'references/themes.md', 'references/presets.md'].map(read).join('\n');
     const named = new Set([...docs.matchAll(/`((?:references|scripts|assets|evals)\/[\w./-]+?)`/g)].map((m) => m[1]!.replace(/\/$/, '')));
     expect(named.size).toBeGreaterThan(8);
     for (const p of named) expect(fs.existsSync(path.join(SKILL, p)), p).toBe(true);
     expect(read('SKILL.md')).toContain('## Inside the SAGE Talk app');
     expect(read('SKILL.md')).toContain('## Legacy single-file decks');
     expect(read('SKILL.md')).not.toMatch(/references\/example-index\.html/);
+  });
+
+  describe('references/presets.md', () => {
+    const doc = read('references/presets.md');
+    const fenced = [...doc.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]!) as Record<string, unknown>);
+    const presets = fenced.filter((f) => f.format === 'sage-preset/1');
+    const keyframes = (p: Record<string, unknown>) => (p.calls as { kf: object[] }[]).flatMap((c) => c.kf);
+
+    it('SKILL.md names it', () => expect(read('SKILL.md')).toContain('`references/presets.md`'));
+
+    it('names every built-in id', () => {
+      for (const b of BUILTIN_PRESETS) expect(doc, b.id).toContain('`' + b.id + '`');
+    });
+
+    it('every fenced example parses, and every preset example validates and expands', () => {
+      expect(fenced.length).toBeGreaterThan(2);
+      expect(presets.length).toBeGreaterThan(1);
+      for (const p of presets) {
+        const { preset, problems } = parsePreset(p);
+        expect(problems, String(p.id)).toEqual([]);
+        expect(expandPreset(preset!).problems, String(p.id)).toEqual([]);
+      }
+    });
+
+    it('no preset example animates transform', () => {
+      for (const p of presets) for (const k of keyframes(p)) expect(Object.keys(k), String(p.id)).not.toContain('transform');
+    });
   });
 
   it('keeps v1 available under legacy/', () => {
