@@ -179,7 +179,7 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   private handle(msg: CanvasMessage): void {
     const s = this.state;
-    if (msg.type === 'rotate' && !this.canRotate(msg.id)) return;
+    if (msg.type === 'rotate' && !this.canRotate(msg.id)) { this.opts.canvas.reload(); return; } // drop its preview
     switch (msg.type) {
       case 'select': {
         this.selectionGeneration += 1;

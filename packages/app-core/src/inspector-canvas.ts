@@ -282,8 +282,8 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
       return id !== undefined && from.success && to.success ? { type: 'arrow', id, from: from.data, to: to.data } : undefined;
     }
     case 'rotate': {
-      const target = memberId.safeParse(id), rotate = rotateSchema.safeParse(body.rotate);
-      return target.success && rotate.success ? { type: 'rotate', id: target.data, rotate: rotate.data } : undefined;
+      const rotate = rotateSchema.safeParse(body.rotate); // an id or an address, as a move names it
+      return id !== undefined && id.length > 0 && rotate.success ? { type: 'rotate', id, rotate: rotate.data } : undefined;
     }
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     case 'selection': {

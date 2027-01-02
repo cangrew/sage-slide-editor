@@ -362,7 +362,7 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage({ type: 'resizeMany', items: items(MAX_BATCH_OPS + 1) })).toBeUndefined();
   });
 
-  it('parses rotate: a finite angle within 360 or null, on an id', () => {
+  it('parses rotate: a finite angle within 360 or null, on an id or an address', () => {
     expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: 45 })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: 45 });
     expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: -360 })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: -360 });
     expect(parseCanvasMessage({ type: 'rotate', id: 'need3', rotate: null })).toStrictEqual({ type: 'rotate', id: 'need3', rotate: null });
@@ -371,7 +371,8 @@ describe('canvas messages', () => {
     }
     expect(parseCanvasMessage({ type: 'rotate', rotate: 45 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'rotate', id: '', rotate: 45 })).toBeUndefined();
-    expect(parseCanvasMessage({ type: 'rotate', id: 'g1>div.t', rotate: 45 })).toBeUndefined();
+    // an id-less object is turned by its address, as a move is (the sidecar gives it an id)
+    expect(parseCanvasMessage({ type: 'rotate', id: 'card>div.t', rotate: 45 })).toStrictEqual({ type: 'rotate', id: 'card>div.t', rotate: 45 });
   });
 
   it('maps rotate to setStyle rotate, titled Rotate', () => {
