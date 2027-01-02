@@ -5,7 +5,7 @@
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { allMsgs, at, drag, handle, hit, msgs, open, sel, style, tmp, useCanvasHarness } from './canvas-harness.ts';
+import { allMsgs, at, drag, handle, hit, msgs, open, sel, style, tmp, useCanvasHarness, type Msg } from './canvas-harness.ts';
 
 useCanvasHarness();
 
