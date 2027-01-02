@@ -1,0 +1,403 @@
+{
+  "jsonrpc": "2.0",
+  "id": 41,
+  "result": {
+    "cues": [
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "out",
+        "sel": "#c4-mh, #mp, #mrep, #mops, #g46wrap, #c4-eye",
+        "key": {
+          "method": "out",
+          "sel": "#c4-mh, #mp, #mrep, #mops, #g46wrap, #c4-eye",
+          "nth": 0,
+          "text": "B.out('#c4-mh, #mp, #mrep, #mops, #g46wrap, #c4-eye', 0, { dur: 0.5, stagger: 0.03 })"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          298,
+          383
+        ],
+        "count": 1,
+        "lock": null,
+        "editable": [
+          "t",
+          "method",
+          "dur",
+          "y",
+          "x",
+          "scale",
+          "blur",
+          "stagger",
+          "ease"
+        ],
+        "opts": {
+          "dur": 0.5,
+          "stagger": 0.03
+        },
+        "t": 0,
+        "dur": 0.5,
+        "calls": 1,
+        "start": 0,
+        "end": 0.65,
+        "targets": [
+          "#c4-eye",
+          "#c4-mh",
+          "#mp",
+          "#mrep",
+          "#mops",
+          "#g46wrap"
+        ],
+        "loc": {
+          "file": "beats/tools.js",
+          "line": 6,
+          "col": 5
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 6,
+          "col": 5
+        },
+        "opacity": true
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "anim",
+        "sel": "#gl",
+        "key": {
+          "method": "anim",
+          "sel": "#gl",
+          "nth": 0,
+          "text": "B.anim('#gl', 0.2, 0.4, [{ opacity: 0 }])"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          387,
+          428
+        ],
+        "count": 1,
+        "lock": null,
+        "editable": [
+          "t",
+          "dur",
+          "ease",
+          "stagger"
+        ],
+        "opts": {},
+        "t": 0.2,
+        "dur": 0.4,
+        "calls": 1,
+        "start": 0.2,
+        "end": 0.6,
+        "targets": [
+          "#gl"
+        ],
+        "loc": {
+          "file": "beats/tools.js",
+          "line": 7,
+          "col": 5
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 7,
+          "col": 5
+        },
+        "opacity": true
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "anim",
+        "sel": "#gl-drawer",
+        "key": {
+          "method": "anim",
+          "sel": "#gl-drawer",
+          "nth": 0,
+          "text": "B.anim('#gl-drawer', 0.7, 0.01, [{ transform: 'translateX(-100%)' }])"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          432,
+          501
+        ],
+        "count": 1,
+        "lock": null,
+        "editable": [
+          "t",
+          "dur",
+          "ease",
+          "stagger"
+        ],
+        "opts": {},
+        "t": 0.7,
+        "dur": 0.01,
+        "calls": 1,
+        "start": 0.7,
+        "end": 0.71,
+        "targets": [
+          "#gl-drawer"
+        ],
+        "loc": {
+          "file": "beats/tools.js",
+          "line": 8,
+          "col": 5
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 8,
+          "col": 5
+        },
+        "opacity": false
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "anim",
+        "sel": "#gl-crash",
+        "key": {
+          "method": "anim",
+          "sel": "#gl-crash",
+          "nth": 0,
+          "text": "B.anim('#gl-crash', 0.7, 0.01, [{ opacity: 0 }])"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          505,
+          553
+        ],
+        "count": 1,
+        "lock": null,
+        "editable": [
+          "t",
+          "dur",
+          "ease",
+          "stagger"
+        ],
+        "opts": {},
+        "t": 0.7,
+        "dur": 0.01,
+        "calls": 1,
+        "start": 0.7,
+        "end": 0.71,
+        "targets": [
+          "#gl-crash"
+        ],
+        "loc": {
+          "file": "beats/tools.js",
+          "line": 9,
+          "col": 5
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 9,
+          "col": 5
+        },
+        "opacity": true
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "B.lib.device.rigShow",
+        "sel": null,
+        "key": {
+          "method": "B.lib.device.rigShow",
+          "sel": null,
+          "nth": 0,
+          "text": "B.lib.device.rigShow(B, 0.1, false)"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          557,
+          592
+        ],
+        "count": 1,
+        "lock": "helper",
+        "editable": [],
+        "opts": {},
+        "t": null,
+        "dur": null,
+        "calls": 1,
+        "start": 0.1,
+        "end": 0.7,
+        "targets": [
+          "#rig"
+        ],
+        "loc": {
+          "file": "lib/device.js",
+          "line": 15,
+          "col": 30
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 10,
+          "col": 16
+        },
+        "opacity": true
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "in",
+        "sel": "#c5-eye",
+        "key": {
+          "method": "in",
+          "sel": "#c5-eye",
+          "nth": 0,
+          "text": "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          596,
+          637
+        ],
+        "count": 1,
+        "lock": null,
+        "editable": [
+          "t",
+          "method",
+          "dur",
+          "y",
+          "x",
+          "scale",
+          "blur",
+          "stagger",
+          "ease",
+          "op"
+        ],
+        "opts": {
+          "dur": 0.8,
+          "y": 14
+        },
+        "t": 0.4,
+        "dur": 0.8,
+        "calls": 1,
+        "start": 0.4,
+        "end": 1.2,
+        "targets": [
+          "#c5-eye"
+        ],
+        "loc": {
+          "file": "beats/tools.js",
+          "line": 11,
+          "col": 7
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 11,
+          "col": 7
+        },
+        "opacity": true
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "in",
+        "sel": "#tin",
+        "key": {
+          "method": "in",
+          "sel": "#tin",
+          "nth": 0,
+          "text": "B.in('#tin', 0.6, { dur: 1, x: -30, y: 0 })"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          641,
+          684
+        ],
+        "count": 1,
+        "lock": null,
+        "editable": [
+          "t",
+          "method",
+          "dur",
+          "y",
+          "x",
+          "scale",
+          "blur",
+          "stagger",
+          "ease",
+          "op"
+        ],
+        "opts": {
+          "dur": 1,
+          "x": -30,
+          "y": 0
+        },
+        "t": 0.6,
+        "dur": 1,
+        "calls": 1,
+        "start": 0.6,
+        "end": 1.6,
+        "targets": [
+          "#tin"
+        ],
+        "loc": {
+          "file": "beats/tools.js",
+          "line": 12,
+          "col": 7
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 12,
+          "col": 7
+        },
+        "opacity": true
+      },
+      {
+        "beat": "tools.rr",
+        "origin": "js",
+        "method": "B.lib.tools.tool",
+        "sel": null,
+        "key": {
+          "method": "B.lib.tools.tool",
+          "sel": null,
+          "nth": 0,
+          "text": "B.lib.tools.tool(B, 0, 1.2)"
+        },
+        "file": "beats/tools.js",
+        "range": [
+          688,
+          715
+        ],
+        "count": 1,
+        "lock": "helper",
+        "editable": [],
+        "opts": {},
+        "t": null,
+        "dur": null,
+        "calls": 11,
+        "start": 1.4,
+        "end": 4.66,
+        "targets": [
+          "#tc-rr",
+          "#m-rr/1",
+          "#m-rr/2",
+          "#m-rr/3",
+          "#m-rr/4",
+          "#m-rr/5",
+          "#m-rr/6",
+          "#m-rr/7",
+          "#m-rr/8",
+          "#m-rr/9",
+          "#m-rr/0"
+        ],
+        "loc": {
+          "file": "lib/tools.js",
+          "line": 55,
+          "col": 11
+        },
+        "beatLoc": {
+          "file": "beats/tools.js",
+          "line": 13,
+          "col": 15
+        },
+        "opacity": true
+      }
+    ],
+    "digests": {
+      "beats/tools.js": "fb9adcbc4d2166441b15a17d3b4be1af8beff6e8ce660fa16993bed48a20ca79"
+    }
+  }
+}

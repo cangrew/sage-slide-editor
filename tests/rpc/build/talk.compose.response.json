@@ -1,0 +1,61 @@
+{
+  "jsonrpc": "2.0",
+  "id": 72,
+  "result": {
+    "op": {
+      "op": "batch",
+      "args": {
+        "title": "Insert text",
+        "ops": [
+          {
+            "op": "insertElement",
+            "args": {
+              "kind": "text",
+              "root": "c5",
+              "id": "c5-x-text-3a7f",
+              "box": {
+                "x": 720,
+                "y": 480,
+                "w": 480,
+                "h": 120
+              },
+              "text": "New text",
+              "made": "app"
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "tools.d4c",
+              "builds": [
+                {
+                  "sel": "#c5-x-text-3a7f",
+                  "t": 0,
+                  "preset": "fade",
+                  "dur": 0.6
+                }
+              ]
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "results.rq1",
+              "builds": [
+                {
+                  "sel": "#c5-x-text-3a7f",
+                  "t": 0,
+                  "preset": "fade-out",
+                  "dur": 0.6
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "c5-x-text-3a7f"
+    ]
+  }
+}

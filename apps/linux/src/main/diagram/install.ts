@@ -1,9 +1,9 @@
-// Diagram editing: wires the feature into the app (its command handlers). Inert for now: the
-// canvas does not enable drawings yet, so the handlers do nothing until C1.6b wires them.
+// Diagram editing: wires the feature into the app (its command handlers). The canvas enters and
+// leaves drawings itself; the editing controller asks it to for the Edit menu items.
 import type { App } from '../app.ts';
 
-export function installDiagram(app: Pick<App, 'commands'>): void {
+export function installDiagram(app: Pick<App, 'commands' | 'editing'>): void {
   app.commands
-    .on('diagram.enterDrawing', () => {})
-    .on('diagram.leaveDrawing', () => {});
+    .on('diagram.enterDrawing', () => app.editing.enterDrawing())
+    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing());
 }
