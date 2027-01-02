@@ -4758,7 +4758,7 @@ Hovering a gallery card plays the effect, and the element returns to its prior c
 **Estimate:** about 150 changed lines.
 
 ##### Scope
-SageCanvas.preview(sel, calls, {loop}) runs el.animate with fill:'none'. It applies LoweredCall.rel with the same rule as the runtime (A3.8 for opacity, A3.9 for rotate and scale): opacity keyframes scaled by the target's inline opacity (1 when unset; never the computed value, which is 0 under .stage [data-a]{opacity:0}, talk.css:65), rotate added to the inline rotate and scale multiplied by the inline scale. It hides the overlay. stopPreview ends it. It posts {type:'preview', state}, any pointer or key stops it, and it sits behind opts.build.
+SageCanvas.preview(sel, calls, {loop}) runs el.animate with fill:'backwards' (a delayed or staggered target shows its first keyframe during its delay; nothing persists after it ends). It applies LoweredCall.rel with the same rule as the runtime (A3.8 for opacity, A3.9 for rotate and scale): opacity keyframes scaled by the target's inline opacity (1 when unset; never the computed value, which is 0 under .stage [data-a]{opacity:0}, talk.css:65), rotate added to the inline rotate and scale multiplied by the inline scale. It hides the overlay. stopPreview ends it. It posts {type:'preview', state}, any pointer or key stops it, and it sits behind opts.build.
 
 ##### Files
 - `packages/engine/src/canvas.js`
@@ -6733,7 +6733,7 @@ Arm Box and drag near #need1's edge: the box snaps to it and matches the HUD. Es
 **Estimate:** about 160 changed lines.
 
 ##### Scope
-setTool(kind) sets a crosshair; a draw drag snaps through targets and nearest, with a W x H HUD; Shift squares and Alt draws from the centre; release posts place {kind, root, box}; Escape posts tool null; it disarms after one placement. Box kinds only: the endpoint drag for line and arrow kinds (Shift on 15 degree steps, the same step as A12.5 and D8.4) is D5.4a, which C5.8 reuses.
+setTool(kind) sets a crosshair; a draw drag snaps through targets and nearest, with a W x H HUD; Shift squares and Alt draws from the centre; release posts place {tool, root, box} (tool, not kind, because the frame tag is kind: canvas); Escape posts tool null; it disarms after one placement. Box kinds only: the endpoint drag for line and arrow kinds (Shift on 15 degree steps, the same step as A12.5 and D8.4) is D5.4a, which C5.8 reuses.
 
 ##### Files
 - `packages/engine/src/canvas.js`
@@ -7346,7 +7346,7 @@ Arm Arrow and drag from #need1's right edge to #need2's left edge: the endpoints
 **Estimate:** about 130 changed lines.
 
 ##### Scope
-canvas.js: setTool('arrow') (and 'line' if A ships one) uses an exported endpoint drag: pointer down sets the tail, the drag sets the head, each endpoint snaps to target edges and centres, Shift constrains to 15 degree steps (the same step as A12.5 and D8.4), and the HUD shows length and angle; release posts place {kind:'arrow', root, x1, y1, x2, y2} in stage px. C5.8 reuses this endpoint drag for connectors.
+canvas.js: setTool('arrow') (and 'line' if A ships one) uses an exported endpoint drag: pointer down sets the tail, the drag sets the head, each endpoint snaps to target edges and centres, Shift constrains to 15 degree steps (the same step as A12.5 and D8.4), and the HUD shows length and angle; release posts place {tool:'arrow', root, x1, y1, x2, y2} in stage px. C5.8 reuses this endpoint drag for connectors.
 
 ##### Files
 - `packages/engine/src/canvas.js`
@@ -7364,7 +7364,7 @@ Endpoint order; snapped endpoints; Shift 15 degree steps; Escape disarms; both e
 **Estimate:** about 80 changed lines.
 
 ##### Scope
-app-core parses place {kind:'arrow', root, x1, y1, x2, y2} (finite endpoints, known kind). The host calls compose insert with kind arrow and the endpoints; a zero length uses A's default arrow. The toolbar Arrow button arms the tool.
+app-core parses place {tool:'arrow', root, x1, y1, x2, y2} (finite endpoints, known kind). The host calls compose insert with kind arrow and the endpoints; a zero length uses A's default arrow. The toolbar Arrow button arms the tool.
 
 ##### Files
 - `packages/app-core/src/inspector-canvas.ts`
@@ -8374,7 +8374,7 @@ Draw a connector between elements with a tool; it reroutes in the same undo step
 #### Acceptance
 - drawing from #c4-eye to #bugchip creates #c4-x-wires and a path with ids, heads and the default lifetime
 - dragging #bugchip reroutes it and one undo restores both
-- a drag between two empty points inserts A's free arrow through D5.4's place {kind:'arrow', x1, y1, x2, y2}
+- a drag between two empty points inserts A's free arrow through D5.4's place {tool:'arrow', x1, y1, x2, y2}
 - the self-test passes
 
 #### Sub-issues
@@ -8441,7 +8441,7 @@ End handles, a drop attaches with a named or fractional anchor, a drop on empty 
 **Estimate:** about 160 changed lines.
 
 ##### Scope
-setTool('connect') as one mode of D5.1's tool framework. It reuses D5.4a's endpoint drag (tail on press, head on drag, edge and centre snapping, the HUD and the shared Shift angle step), adding only a rubber band and the end-on-element hit test. A drag with at least one end on an element posts connect {from?, to?, anchors, d, heads}; a drag between two empty points posts D5.4's place {kind:'arrow', root, x1, y1, x2, y2}. app-core parses connect with caps (key length, anchor strings, d length, finite numbers) because the page runs talk JS.
+setTool('connect') as one mode of D5.1's tool framework. It reuses D5.4a's endpoint drag (tail on press, head on drag, edge and centre snapping, the HUD and the shared Shift angle step), adding only a rubber band and the end-on-element hit test. A drag with at least one end on an element posts connect {from?, to?, anchors, d, heads}; a drag between two empty points posts D5.4's place {tool:'arrow', root, x1, y1, x2, y2}. app-core parses connect with caps (key length, anchor strings, d length, finite numbers) because the page runs talk JS.
 
 ##### Files
 - `packages/engine/src/canvas.js`
@@ -8452,7 +8452,7 @@ setTool('connect') as one mode of D5.1's tool framework. It reuses D5.4a's endpo
 ##### Tests
 - A to B
 - one free end
-- both free posts place {kind:'arrow', x1, y1, x2, y2}
+- both free posts place {tool:'arrow', x1, y1, x2, y2}
 - Shift uses the shared step
 - Escape cancels
 - parse, and an oversized or malformed connect message is dropped

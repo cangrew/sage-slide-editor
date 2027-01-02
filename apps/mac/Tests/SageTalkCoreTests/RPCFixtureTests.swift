@@ -150,6 +150,15 @@ enum RPCFixtures {
         #expect(builds.contains(#""builds":null"#))
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
         #expect(clear.title == "Timing")
+        let removal = EditOp.setPreset(id: "fly-in", preset: nil)
+        let preset = String(decoding: try JSONEncoder().encode(removal), as: UTF8.self)
+        #expect(preset.contains(#""preset":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(preset.utf8)) == removal)
+        let fixture = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setPreset-remove.json"))
+        #expect(try #require(fixture.params).decode(as: EditOp.self) == removal)
+        #expect(removal.title == "Animation Preset" && removal.elementId == nil)
+        let notObject = #"{"op":"setPreset","args":{"id":"fly-in","preset":[1]}}"#
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(EditOp.self, from: Data(notObject.utf8)) }
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
@@ -190,6 +199,15 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderRadius: .set(.px(1)))).title == "Corner Radius")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(opacity: .set(.px(1)))).title == "Opacity")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
+    }
+
+    @Test func rotateStyleKeyRoundTripsTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-rotate.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        #expect(op == .setStyle(id: "need3", style: StyleArgs(rotate: .set(.px(45)))))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""rotate":45"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(rotate: .set(.px(30)))).title == "Rotate")
     }
 
     @Test func parseErrorKeepsNullId() throws {

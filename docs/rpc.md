@@ -186,11 +186,14 @@ interface EditResult {
 | `op` | `args` |
 |---|---|
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
-| `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?}, scene?}`: numbers are px (`fontWeight`, `opacity`, `zIndex`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys, `background` and `borderColor` take strings only (`fontWeight` also a number). No value may hold a character reference (`&#59`, `&amp;`) or load a resource or run script (`url(`, `image-set(`, `expression(`, `javascript:`, `@import`); else EditFailed `bad-style` (the resource and script forms are also a params error). `borderStyle` is `solid`, `dashed`, `dotted` or `none`; `opacity` is 0 to 1 and `zIndex` an integer from 0 to 2147483647, each a number, a decimal string or `var(--token)`; else EditFailed `bad-style` (and a params error). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
+| `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?, rotate?}, scene?}`: numbers are px (`fontWeight`, `opacity`, `zIndex`: unitless; `rotate`: deg), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys, `background` and `borderColor` take strings only (`fontWeight` also a number). No value may hold a character reference (`&#59`, `&amp;`) or load a resource or run script (`url(`, `image-set(`, `expression(`, `javascript:`, `@import`); else EditFailed `bad-style` (the resource and script forms are also a params error). `borderStyle` is `solid`, `dashed`, `dotted` or `none`; `opacity` is 0 to 1 and `zIndex` an integer from 0 to 2147483647, each a number, a decimal string or `var(--token)`; else EditFailed `bad-style` (and a params error). `rotate` is degrees from -360 to 360, a number (written as `45deg`) or a plain `deg` string such as `-30deg`; else EditFailed `bad-style` (and a params error). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
 | `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes). EditFailed `unsafe-attr` for on*, srcdoc, script URLs and unsafe style or paint CSS |
-| `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
 | `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
 | `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
+| `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
+| `setSvgAttrs` | `{id, attrs: {[name]: number \| string \| null}, scene?}`: allowlisted attributes of one SVG part (geometry, `d`, `points`, `transform`, paint, dash, cap, join, opacity, font, text anchor, connector `data-*`, `data-made`), each value checked against its grammar (else EditFailed `bad-attr` or `bad-value`; a non-SVG element is `not-svg`). `attrs` must not be empty. More than 32 attributes is `too-many-attrs`; a target that is or sits inside a hostile tag (as for deleteSvgParts) is `bad-tag`. A `var()` token for `fill` or `stroke` goes to inline style; any other value is written as the attribute and drops the inline declaration that would beat it. `null` removes both. One edit, so one undo |
+| `insertSvgElement` | `{parent, tag, attrs?, text?, index?, scene?}`: one `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `path`, `g`, `text` or `tspan` inside the `svg` or `g` `parent` (an id or an address; a `tspan` goes in a `text`) at `index` among its element children (default last). `attrs` are the allowlisted SVG attributes (numbers, strings) plus `id` and `class`; any other tag is EditFailed `bad-tag`, and an `id` already used in any scene of the talk is `duplicate-id`. `text` is for `text` and `tspan` only. More than 32 attributes is `too-many-attrs`, and a parent that is or sits inside a hostile tag (HOSTILE_TAGS in edit-svg.ts) is `bad-tag` |
+| `deleteSvgParts` | `{keys, scene?}`: removes 1 to 200 SVG parts or `x-wires` layers (ids or addresses) in one edit, every key resolved against the same source; a key inside another key is dropped, and a part's line goes too when nothing else is on it. All keys must be in one scene (else EditFailed `cross-scene`); an HTML element or a plain `svg` is `not-svg` (use deleteElement), and the scene root is `scene-root`. A key naming a hostile tag (script, foreignObject, iframe, a, use, image, animate, set, style, feImage, textPath, mpath, animateMotion, animateTransform, discard) is `bad-tag` |
 | `insertBeat` | `{chapter, index, beat: {id, label, notes?, hold?}}`; also adds an empty `Talk.beat` stub |
 | `deleteBeat` | `{ref}` (`'chapter.beat'`); also removes its registration |
 | `duplicateBeat` | `{ref, newId, label?}` |
@@ -198,11 +201,17 @@ interface EditResult {
 | `setHold` | `{ref, hold: number \| null}` (`null`: auto hold) |
 | `setNotes` | `{ref, notes: string \| null}` |
 | `setBuilds` | `{ref, builds: step[] \| null}`: replaces the beat's `builds` array in talk.json (formatting kept); `null` removes the member. Each step is an object with a string `sel`, a number `t` (0 or more; may be left out when `start` is `with` or `after`) and exactly one of `effect` or `preset`, passing core `checkBuildStep` with no errors; every number in the step must be finite; other keys are kept. A bad step refuses the edit (InvalidParams), never the file. Undo title `Timing` |
+| `setPreset` | `{id, preset: object \| null}`: adds or replaces the talk-local preset `id` (a lowercase slug) in talk.json's `presets` section (formatting kept); `null` removes it, and removing the last one removes `presets`. The document must be a valid `sage-preset/1` preset whose `id` matches; core refuses anything else (`bad-preset`, `bad-preset-id`, `bad-presets`). Undo title `Animation Preset` |
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
-| `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). Kind `arrow` takes `arrow: {from: {x, y}, to: {x, y}, head?, width?}` (as `setArrow`; head default `end`, width default 2) instead of `box`, and writes one `<svg class="x-arrow">`; params with both or neither are InvalidParams. `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`, or an arrow whose endpoints are equal) |
 | `pasteElement` | `{id, root, html, dx, dy, made?}`: one element (`html`, at most 256 KB as UTF-8; larger is InvalidParams) as the last child of the `.scene` element `#root`, in the chapter scene file holding it (a root in the layers file is EditFailed `layers-root`), moved by `dx`, `dy` px. Its id becomes `id`, each descendant id `d` becomes `id-d`; any of these already in a scene of the talk is EditFailed `duplicate-id`. `data-made` on it records `made` (`app`, the default, or `claude`). The html passes the safe-html allowlist (no `iframe`, `srcdoc`, event handlers or `javascript:` URLs), else EditFailed `unsafe-html`. Undo title `Paste` |
+| `setCue` | `{ref, key: {method, sel: string \| null, nth, text}, set: {t?, dur?, method?, opts?}}`: rewrites one literal cue in beat `ref` (core setCue); `opts` values are number, string, boolean or `null` (removes the key) under identifier keys; a changed call `text` fails with `cue-stale` |
+| `deleteCue` | `{ref, key: {method, sel: string \| null, nth, text}}`: removes one cue in beat `ref` (core deleteCue): its statement, or an expression body that is exactly the call; a cue in a loop, conditional, helper, absolute or unparsed row fails with `cue-locked`, one inside a larger expression or sharing its line with other code with `cue-not-statement`, a changed call `text` with `cue-stale` |
+| `insertCue` | `{ref, cue: {method, sel: string \| null, t, dur?, opts?}}`: appends `B.<method>(...)` as the last statement of beat `ref`'s registration, creating the registration in spine order when the beat has none (core insertCue); `method` is a CUE_OPTIONS method (else InvalidParams) taking only `sel`, `t`, `dur` and `opts` (else `cue-bad-method`); `opts` values are number, string or boolean under identifier keys, and each is written only as an escaped literal; every method insertCue can write takes a string `sel`, so a `null` sel fails with `cue-unsafe-value`, as does a `type` cue without `dur`; an option the method lacks fails with `cue-bad-key`, a value of the wrong type with `cue-unsafe-value`; `cue-no-slot` when a Talk.beat call the editor cannot read may register the beat, when the new registration would not run, or when the beat ends in a return that shares its line; `cue-not-found` when the registration has no beat function with a B parameter |
+| `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). Kind `arrow` takes `arrow: {from: {x, y}, to: {x, y}, head?, width?}` (as `setArrow`; head default `end`, width default 2) instead of `box`, and writes one `<svg class="x-arrow">`; params with both or neither are InvalidParams. `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`, or an arrow whose endpoints are equal) |
+| `groupElements` | `{ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}, made?: 'app' \| 'claude', scene?}`: wraps the sibling elements `ids` in `<div id class="x-group" data-made style>` at `box` (parent coordinates, px), each member moved inside in document order at its `children` place. No `children` key may be `__proto__`, `constructor` or `prototype`. The wrapper takes the last member's place; `made` defaults to `app`; `scene` defaults to the one holding `ids[0]`. EditFailed `bad-ids`, `bad-id`, `bad-box`, `bad-made`, `bad-children`, `duplicate-member`, `no-members`, `no-element`, `duplicate-element`, `id-taken`, `not-siblings`, `nested-member`, `in-svg`, `bad-parent` |
+| `ungroupElement` | `{id, children: {[id]: {left, top}}, scene?}`: removes the wrapper div `id`'s tags, keeping its children in its place, each rebased to its `children` place (the wrapper's parent coordinates, px); `children` names exactly the wrapper's child elements. No `children` key may be `__proto__`, `constructor` or `prototype`. `scene` defaults to the one holding `id`. EditFailed `no-element`, `duplicate-element`, `bad-parent`, `group-rotated`, `group-styled`, `no-members`, `child-no-id`, `group-text`, `bad-children` |
 | `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
 
 - Element ops find the one scene file (layers, chapter scenes, public scene) whose source has
@@ -233,7 +242,7 @@ interface EditResult {
 
 | Code | Name | Meaning |
 |---|---|---|
-| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-root`, `duplicate-id`, `layers-root`, `unsafe-html`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, ...) |
+| -32010 | EditFailed | The core refused the edit. `data.code` is the core's code (`no-element`, `duplicate-element`, `stale-path`, `bad-address`, `no-end-tag`, `no-root`, `duplicate-id`, `layers-root`, `unsafe-html`, `no-beat`, `no-chapter`, `duplicate-beat`, `bad-index`, `bad-prop`, `no-scene`, `invalid-spine`, `bad-style`, `bad-attr`, `bad-value`, `bad-tag`, `too-many-attrs`, `not-svg`, `overlap`, ...) |
 | -32011 | EditConflict | `talk.revert`: a file changed since the inverse was issued. `data.files` |
 
 ### Batch
@@ -285,6 +294,7 @@ element without an id that the user drilled into (a card's title), its element a
 | `editing` | `{id}` (the caret went into #id's text) or `{id: null}` (left it) | routes ⌘Z to the text's own undo |
 | `format` | `{id, bold, italic, underline, color, range}` (the text selection's formatting while editing) | the format bar's state |
 | `rect` | `{id, rect}` (the selection's box on screen changed) | moves the format bar |
+| `svg` | `{id, attrs, reload?}` (a drawing part's drag or nudges settled; `attrs` are in user units, `{x, y, ...}` or `{transform}`; `reload: true` when the part or a descendant has an inline `stroke-dasharray`, B.draw's state) | `setSvgAttrs`; with `reload` the film reloads after the rebuild |
 | `rebind` | `{}` (an edit that replaced animated parts was cancelled or typed back) | reloads the film |
 | `refused` | `{id, reason: 'block-children'}` | says to click again to select the text inside |
 
@@ -343,14 +353,21 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 | `claude.delta` | `{text}`: Markdown to append to the current assistant message |
 | `claude.tool` | `{id, name, summary, status: 'running'\|'done'\|'error'\|'denied', detail?, path?, beat?}` |
 | `claude.result` | `{cost, totalCost, usage: {inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, contextTokens}, sessionId, durationMs, turns, error?: {kind: 'budget'\|'max_turns'\|'execution'\|'interrupted'\|'process', message}}` |
+| `claude.turn` | `{turn, files, beats, elements: [{id, beat?, made?}], excluded?: [{file, reason: 'mixed'\|'created'\|'tooLarge'\|'binary'\|'external'\|'deleted'}], inverse: {patches, digests}}` |
 
+- `claude.turn` reports what one turn wrote in the talk: the talk-relative `files` the
+  `inverse` restores (apply it with `talk.revert`), the `beats` (`chapter.beat`) and `elements`
+  it changed (`made` is the element's `data-made`), and the files left out of the inverse with
+  a reason. Not sent yet: the sidecar starts emitting it with turn recording, and the chat
+  ignores it until the review card handles it.
 - `claude.tool` is sent when a call starts (`running`) and again when it ends, with the same
   `id`. `name` drops the app server prefix (`talk_frame`). `path` is talk-relative, for file
   tools inside the talk. `beat` is the beat a Write or Edit touched, the beat `talk_insert_beat`
   added or `talk_set_notes` changed (or the beat `talk_goto` and `talk_frame` moved to): the canvas
   follows edits unless the user pinned the canvas.
-- `talk_insert_beat` and `talk_set_notes` write through `talk.edit` labelled as Claude's, so
-  their `talk.changed` has `source: 'claude'`.
+- `talk_insert_beat`, `talk_set_notes` and `talk_preset_save` write through `talk.edit` labelled
+  as Claude's, so their `talk.changed` has `source: 'claude'`. A `talk_preset_save` row names no
+  beat.
 - `cost` is this request's spend; `totalCost` is the conversation's spend since the sidecar
   started. `contextTokens` is the context size of the request's last model call.
 - `error.kind: 'budget'` is the SDK's `error_max_budget_usd`: the request hit `maxBudgetUsd`
@@ -449,6 +466,27 @@ All four methods run in the request queue, one at a time with builds and edits.
 | -32021 | NotPublished | `site.stage`: `build/public/<slug>.html` does not exist. `data.path` |
 | -32022 | SiteFailed | Not a repository's top folder, a version-control command failed, a YAML file does not parse, nothing to commit |
 
+## Motion (Direct Building E2)
+
+The single feed of JS and build motion rows for the Animation pane, Timing locks and Claude. Its
+own section of `protocol.ts` (`MotionMethods`, `Cue`, `CuesResult`); fixtures in
+`tests/rpc/motion/`, checked by `motion-protocol.test.ts`. There is no Swift
+client, and `RPCFixtureTests.swift` lists `tests/rpc` without descending into it.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `talk.cues` | `{ref?, target?}` | `{cues: Cue[], digests: {[path]: sha256}}` | NoTalkOpen, UnsupportedForKind, InvalidParams |
+
+- A `Cue` is core's `TalkCue`: `{beat, origin: 'js'|'build', build?, method, sel, key?, file?,
+  range?, count, calls, start, end, targets, loc?, beatLoc?, lock, editable, opts, t, dur,
+  opacity}`. JS rows carry `key`, `file` and `range` (the call site); build rows carry `build`,
+  the step's index. `start` and `end` are beat-relative, null when the row never ran. `lock` is
+  null or one of loop, conditional, helper, absolute, computed, unparsed.
+- `ref` keeps one beat's rows, `target` the rows that animate that element key.
+- `digests` holds the sha256 of the talk's motion files by talk-relative path, and must cover
+  every file a row's `range` points into, so a later edit can tell the rows are stale. Nothing
+  is written.
+
 ## Themes and fonts
 
 A theme (`sage-theme/1`) is the look of a whole talk: light and dark palettes, the display, body
@@ -530,7 +568,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 `data.code`: `no-element`, `unsupported-image`, `unsafe-svg`, `unsafe-asset-dir`, and for
 `talk.compose` `invalid-spine`, `bad-spine`, `no-chapter`, `no-beat`, `no-scene`, `no-root`,
 `bad-intent`, `bad-id` (also an id over 128 chars), `bad-element`, `unsafe-attr`, `unsafe-html`, `duplicate-id`,
-`compose-address-multi`, and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
+`compose-address-multi`, `no-target`, and for a delete the codes `talk.edit` gives for `deleteElement` (`no-element`,
 `duplicate-element`, `stale-path`, `bad-address`, `scene-root`).
 
 | Method | Params | Result | Errors |
@@ -538,9 +576,11 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `talk.element` | `{id}` (no `#`) | `{scene, root, html, ids: string[], made: 'app'\|'claude'\|null, builds: {beat, index, step}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
-| `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (id) | `{intent: 'id', root, kind (an insert kind or `group`), made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (connect) | `{intent: 'connect', beat, root, from?, to?, anchors: {from?, to?}, d, heads: ('from' \| 'to')[], route?, made?: 'app'}` (`from` or `to`) | `{op: {op: 'batch', args: {title, ops}}, ids: [path, ...heads]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (arrowToConnector) | `{intent: 'arrowToConnector', id, from?, to?, anchors: {from?, to?}, d, heads: ('from' \| 'to')[], route?, made?: 'app'}` (`from` or `to`) | `{op: {op: 'batch', args: {title, ops}}, ids: [id, ...heads]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
 - **talk.element.** `scene` is the talk-relative scene file and `root` its root element's id;
   `html` is the element's outerHTML as written; `ids` are the ids, as written and in source order, of
@@ -581,7 +621,20 @@ Direct building: reading one element of the open talk, adding image bytes to its
   found in the scene the copy is pasted into, since another chapter's beats cannot show the copy.
   The fragments are checked as `pasteElement` checks them (`unsafe-html` first), every new id,
   descendants included, must be a wire id (`bad-id`), no new id may already be in a
-  scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
+  scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`.
+  A connect gives `batch[insertSvgElement..., setBuilds...]`, titled `Insert Connector`: the
+  `<root>-x-wires` svg layer first when the scene has none, then the path (id
+  `<root>-x-wire-<4hex>`, `d` in stage px, `data-from`, `data-to`, their anchors and `data-route`,
+  default `straight`) and one head path per end in `heads` (`<path>-head-<end>`), entering at
+  `beat` and leaving like an insert. `ids` are the path and its heads, never the layer, and the
+  result checker holds them to the batch's `insertSvgElement` ids. A connect with no attached end,
+  a self loop, bad heads or anchors, or an end on the root, the layer or a wire is `bad-intent`;
+  a missing end is `no-target`. The Linux app applies the batch and selects the path. An arrowToConnector turns the free arrow `id` (an `x-arrow` that
+  core `readArrow` still reads; anything else, a hand-edited arrow included, is `bad-intent`) into
+  `batch[deleteElement, insertSvgElement..., setBuilds...]`, titled `Convert to Connector`: the arrow
+  goes, then the layer when absent, a path under the same `id` with the arrow's last `color` as `stroke` (a color that is not hex or a
+  bare `var()` token is `bad-intent`) and its width, and its heads. It checks like a connect. Each step whose `sel` is exactly `#id` becomes
+  `#id, #id-head-...` so a head never shows outside its path; cues naming `id` still target it. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
 
 ## Presets

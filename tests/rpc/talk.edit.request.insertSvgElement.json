@@ -1,0 +1,21 @@
+{
+  "jsonrpc": "2.0",
+  "id": 59,
+  "method": "talk.edit",
+  "params": {
+    "op": "insertSvgElement",
+    "args": {
+      "parent": "need1>svg",
+      "tag": "rect",
+      "attrs": {
+        "id": "need1-box",
+        "x": 10,
+        "y": 12,
+        "width": 40,
+        "height": 30,
+        "fill": "var(--accent)"
+      },
+      "index": 0
+    }
+  }
+}

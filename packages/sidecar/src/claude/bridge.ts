@@ -23,10 +23,11 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AppGotoParams, AppGotoResult, AppStateResult, AskDecision, AskParams, AskResult, BuildResult, ClaudeInterruptResult,
-  ClaudeEffort, ClaudeNotificationName, ClaudeNotifications, ClaudeSendParams, ClaudeSendResult, EditParams, EditResult, LayoutResult,
+  ClaudeEffort, ClaudeNotificationName, ClaudeNotifications, ClaudeSendParams, ClaudeSendResult, AssetsAddParams, AssetsAddResult, EditParams, EditResult, LayoutResult,
 } from '../protocol.ts';
 import type { Log } from '../rpc.ts';
 import { locateBeat } from './beat-locator.ts';
+import { contextPreamble } from './context.ts';
 import { chromiumFrames, type FrameRenderer } from './frames.ts';
 import { resolveMaterials, type Materials } from './materials.ts';
 import { absFrom, relInside, truncate } from './paths.ts';
@@ -34,6 +35,8 @@ import { PermissionStore, WRITE_TOOLS, decide, type Decision } from './policy.ts
 import { clearSession, loadSession, planResume, saveSession, type ResumePlan } from './session-store.ts';
 import { talkTools, type TalkTool, type ToolResult } from './tools.ts';
 import type { Themer } from '../themes/index.ts';
+import type { ExpectPhase } from '../watcher.ts';
+import type { PresetLibrary } from '../presets/library.ts';
 import { Translator, summarize, type InitInfo } from './translate.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -47,23 +50,40 @@ export const SYSTEM_APPEND = [
   'You are the assistant pane of SAGE, a Mac app for editing, presenting and publishing Kevin Moran\'s animation-first research talk films.',
   'The working directory is a sage-talk/1 talk: talk.json (the spine: chapters, beats, holds, notes), scenes/*.html, beats/*.js (motion), lib/*.js, theme.css. build/ is generated.',
   'The user is watching the canvas while you work: every file you save is rebuilt and reloaded, and the canvas follows the beat you last edited.',
-  'Use the academic-talk-film skill for the format, style and voice. Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json). For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font.',
+  'Use the academic-talk-film skill for the format, style and voice. Use the talk tools: talk_layout for holds and diagnostics, talk_goto to show the user a beat, talk_frame to look at frames (it builds and renders with Chromium; then Read the PNG), talk_state for what the user is looking at, talk_materials for the paper, talk_insert_beat to add a beat and talk_set_notes to change presenter notes (both keep talk.json valid; do not hand-edit those parts of talk.json), talk_compose to insert, delete or duplicate scene elements as the GUI does. For the look of the whole talk (colors and fonts of the light slides and the dark passage) use themes: talk_theme_list, talk_theme_create (from a description; see the skill\'s references/themes.md), talk_theme_apply, and talk_fonts_search / talk_fonts_add to embed a Google font. For animation presets use talk_preset_list and talk_preset_get (built-in, this talk\'s and the user\'s library), and talk_preset_save to add one to this talk (never to the library).',
   'Do not start browsers, servers or headless Chrome yourself. Keep replies short; the user sees your tool calls.',
 ].join('\n');
+
+/** The message Claude reads: the [Context] block, the user's text, then the attached files. */
+function composeText(root: string, p: ClaudeSendParams): string {
+  const files = p.attachments?.length ? `\n\nAttached files:\n${p.attachments.map((a) => `- ${absFrom(root, a)}`).join('\n')}` : '';
+  return `${p.context ? contextPreamble(p.context) : ''}${p.text}${files}`;
+}
 
 /** The slice of the sidecar the bridge needs. */
 export interface BridgeHost {
   /** Canonical talk folder. */
   root: string;
   /** talk.json, parsed (materials, chapters). */
-  spine(): Promise<{ materials?: Record<string, string>; chapters?: { id: string; scene?: string; motion?: string; beats?: { id: string }[] }[] }>;
+  spine(): Promise<{ materials?: Record<string, string>; chapters?: { id: string; scene?: string; motion?: string; beats?: { id: string }[] }[]; presets?: unknown }>;
   layout(): Promise<LayoutResult>;
   build(): Promise<BuildResult>;
   /** The sidecar's talk.edit, labelled as Claude's write (the spine tools). */
   edit?(p: EditParams): Promise<EditResult>;
+  /** The checked assets.add, writing as Claude (talk_compose). */
+  addAsset?(p: AssetsAddParams): Promise<AssetsAddResult>;
   /** Themes and fonts (talk_theme_*, talk_fonts_*). */
   themer?: Themer;
-  expectWrite(rel: string, content: string | null, author: 'claude'): void;
+  /** Preset reads (talk_preset_list, talk_preset_get); talk_preset_save writes through edit. */
+  presets?: Pick<PresetLibrary, 'list' | 'get'>;
+  /** phase defaults to 'pre' (canUseTool); PostToolUse passes 'post'. */
+  expectWrite(rel: string, content: string | null, author: 'claude', phase?: ExpectPhase): void;
+  /** A Claude turn starts (send). */
+  turnBegin?(turn: number): void;
+  /** Claude is about to write `rel` (canUseTool allowed it): capture its before-text now. */
+  claudeWillWrite?(rel: string): void;
+  /** The turn ended (a result, or the process ended without one): flush and finish its record. */
+  turnEnd?(): Promise<unknown>;
   notify<N extends ClaudeNotificationName>(method: N, params: ClaudeNotifications[N]): void;
   /** sidecar -> app request (app.ask, app.state, app.goto). */
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
@@ -147,6 +167,9 @@ export class ClaudeBridge {
   private tools: TalkTool[];
   private closed = false;
   private effortLevel: ClaudeEffort | undefined;
+  private turnOpen = false;
+  /** The last turnEnd; the next turn begins after it, so its record is never cut short. */
+  private turnEnding: Promise<void> = Promise.resolve();
 
   constructor(private host: BridgeHost, private opts: BridgeOptions = {}) {
     this.modelId = opts.model ?? DEFAULT_MODEL;
@@ -164,7 +187,9 @@ export class ClaudeBridge {
       materials: () => this.materials,
       spine: () => host.spine(),
       ...(host.edit ? { edit: (p: EditParams) => host.edit!(p) } : {}),
+      ...(host.addAsset ? { addAsset: (p: AssetsAddParams) => host.addAsset!(p) } : {}),
       ...(host.themer ? { themer: host.themer } : {}),
+      ...(host.presets ? { presets: host.presets } : {}),
       app: {
         state: () => this.appRequest<AppStateResult>('app.state', {}),
         goto: (p: AppGotoParams) => this.appRequest<AppGotoResult>('app.goto', p),
@@ -195,7 +220,8 @@ export class ClaudeBridge {
 
   async send(p: ClaudeSendParams): Promise<ClaudeSendResult> {
     if (this.closed) throw new Error('the Claude bridge is closed');
-    this.opts.trace?.({ kind: 'send', text: p.text });
+    const text = composeText(this.host.root, p);
+    this.opts.trace?.({ kind: 'send', text });
     if (this.live && !this.running && this.live.spent > 0) await this.recycle();
     if (p.effort) this.effortLevel = p.effort;
     // Mid-request the change waits for the next message (a restart would end the running request).
@@ -203,10 +229,10 @@ export class ClaudeBridge {
     if (p.model) this.modelId = p.model;
     if (this.live && !this.running && this.live.model !== this.modelId) await this.switchModel(this.live);
     const live = await this.ensureLive();
-    const text = p.attachments?.length
-      ? `${p.text}\n\nAttached files:\n${p.attachments.map((a) => `- ${absFrom(this.host.root, a)}`).join('\n')}`
-      : p.text;
+    if (!this.turnOpen) await this.turnEnding;
     this.turns += 1;
+    // A message sent mid-turn joins the open turn, so its record keeps every write.
+    if (!this.turnOpen) { this.turnOpen = true; this.host.turnBegin?.(this.turns); }
     this.running = true;
     this.sawResult = false;
     this.host.notify('claude.status', { state: 'running' });
@@ -277,13 +303,33 @@ export class ClaudeBridge {
   handleMessage(msg: SDKMessage) {
     this.opts.trace?.({ kind: 'sdk', msg });
     const isResult = (msg as { type?: string }).type === 'result';
-    if (isResult) { this.sawResult = true; this.running = false; }
+    // Queued sends may coalesce into fewer results, so the turn ends when none is waiting.
+    const queued = isResult ? ((msg as { queued_turn_count?: number }).queued_turn_count ?? 0) : 0;
+    if (isResult) { this.sawResult = true; this.running = queued > 0; }
     this.translator.handle(msg);
     if (isResult) {
       if (this.live) this.live.spent += this.translator.lastCost;
       const sid = (msg as { session_id?: string }).session_id;
       if (sid) this.saveSession(sid);
+      if (queued === 0) this.endTurn();
     }
+  }
+
+  /** Ends the open turn once: on its result, or when the process ends without one. */
+  private endTurn() {
+    if (!this.turnOpen) return;
+    this.turnOpen = false;
+    const end = this.host.turnEnd?.() ?? Promise.resolve();
+    this.turnEnding = end.then(() => {}, (e: Error) => this.host.log('warn', `ending the turn failed: ${e.message}`));
+  }
+
+  /** The talk-relative file a write tool targets, or null (not a write, or outside the talk). */
+  private writeTarget(toolName: string | undefined, input: Record<string, unknown> | undefined): { abs: string; rel: string } | null {
+    if (!toolName || !WRITE_TOOLS.has(toolName)) return null;
+    const fp = (input?.file_path ?? input?.notebook_path) as string | undefined;
+    const abs = fp ? absFrom(this.host.root, fp) : null;
+    const rel = abs ? relInside(this.host.root, abs) : null;
+    return abs && rel !== null ? { abs, rel } : null;
   }
 
   private saveSession(sessionId: string) {
@@ -302,13 +348,9 @@ export class ClaudeBridge {
   readonly postToolUse: HookCallback = async (input) => {
     const i = input as unknown as { tool_name?: string; tool_input?: Record<string, unknown> };
     this.opts.trace?.({ kind: 'hook', input: { hook_event_name: 'PostToolUse', tool_name: i.tool_name, tool_input: i.tool_input } });
-    if (i.tool_name && WRITE_TOOLS.has(i.tool_name)) {
-      const fp = (i.tool_input?.file_path ?? i.tool_input?.notebook_path) as string | undefined;
-      const abs = fp ? absFrom(this.host.root, fp) : null;
-      const rel = abs ? relInside(this.host.root, abs) : null;
-      if (abs && rel !== null) {
-        try { this.host.expectWrite(rel, fs.readFileSync(abs, 'utf8'), 'claude'); } catch { /* deleted or unreadable */ }
-      }
+    const target = this.writeTarget(i.tool_name, i.tool_input);
+    if (target) {
+      try { this.host.expectWrite(target.rel, fs.readFileSync(target.abs, 'utf8'), 'claude', 'post'); } catch { /* deleted or unreadable */ }
     }
     return { continue: true };
   };
@@ -331,10 +373,21 @@ export class ClaudeBridge {
     if (!info.skillLoaded) this.host.log('warn', 'the bundled academic-talk-film skill is not listed in init');
   }
 
+  /**
+   * An allowed write: its before-text is captured here, because PostToolUse runs after the
+   * write lands. Writes that never reach canUseTool (Bash) are seen as external.
+   */
+  private allowWrite(toolName: string, input: Record<string, unknown>): PermissionResult {
+    const target = this.writeTarget(toolName, input);
+    if (target) this.host.claudeWillWrite?.(target.rel);
+    return { behavior: 'allow', updatedInput: input };
+  }
+
   private async apply(d: Decision, toolName: string, input: Record<string, unknown>, toolUseID: string, title: string | undefined, signal: AbortSignal): Promise<PermissionResult> {
     if (d.kind === 'allow') {
+      const allowed = this.allowWrite(toolName, input);
       if (d.announce) this.host.expectWrite(d.announce.rel, d.announce.content, 'claude');
-      return { behavior: 'allow', updatedInput: input };
+      return allowed;
     }
     if (d.kind === 'deny') {
       this.translator.denied(toolUseID, toolName, input, d.message);
@@ -360,7 +413,7 @@ export class ClaudeBridge {
       this.host.log('info', `app.ask for ${toolName} ended without approval: ${(e as Error).message}`);
     }
     if (decision === 'allowTalk') this.store.add(d.rule);
-    if (decision === 'allow' || decision === 'allowTalk') return { behavior: 'allow', updatedInput: input };
+    if (decision === 'allow' || decision === 'allowTalk') return this.allowWrite(toolName, input);
     const message = 'The user declined this action in SAGE. Do not retry it; ask in your reply if it is needed.';
     this.translator.denied(toolUseID, toolName, input, message);
     return { behavior: 'deny', message };
@@ -447,6 +500,8 @@ export class ClaudeBridge {
         this.host.log('info', `query ended: ${truncate(msg, 300)}`);
       }
     } finally {
+      // A stale process (already replaced by a newer one) must not end the newer one's turn.
+      if (this.live === live || this.live === null) this.endTurn();
       if (this.live === live) { this.live = null; this.running = false; }
     }
   }

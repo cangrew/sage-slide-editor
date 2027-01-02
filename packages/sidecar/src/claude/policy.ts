@@ -3,6 +3,7 @@
 //   reads (Read, Glob, Grep, LS, NotebookRead) inside the talk or a materials folder  allow
 //   writes (Write, Edit, MultiEdit, NotebookEdit) inside the talk                       allow, and the
 //       predicted content is announced to the watcher so the change is labelled 'claude'
+//   writes to the talk's .sage, .git or .claude folders                                  always ask (no saved rule)
 //   the app's own tools, Skill, ToolSearch, TodoWrite                                   allow
 //   AskUserQuestion                                                                     deny (no UI for it;
 //       Claude asks in its reply instead)
@@ -12,7 +13,7 @@
 // Pure functions plus a tiny store, so the policy is unit-tested without an SDK process.
 import fs from 'node:fs';
 import path from 'node:path';
-import { absFrom, relInside, within } from './paths.ts';
+import { absFrom, realRelInside, realWithin, within } from './paths.ts';
 
 export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 export const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -42,13 +43,33 @@ export type Decision =
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
-/** The path argument of a file tool, absolute. Glob/Grep without a path search the cwd. */
+const WILDCARD = /[*?[\]{}]/;
+
+/**
+ * The folder a Glob pattern searches from: its segments before the first wildcard, resolved
+ * against `dir`. A `..` after a wildcard can climb anywhere, so it searches from the file system root.
+ */
+export function globBase(dir: string, pattern: string): string {
+  const segs = pattern.split(/[\\/]/);
+  const wild = segs.findIndex((s) => WILDCARD.test(s));
+  if (wild >= 0 && segs.slice(wild).includes('..')) return path.parse(path.resolve(dir)).root;
+  return absFrom(dir, (wild < 0 ? segs : segs.slice(0, wild)).join('/') || '.');
+}
+
+/** The path argument of a file tool, absolute. Glob/Grep without a path search the cwd; Glob from its pattern's base. */
 export function toolPath(toolName: string, input: Record<string, unknown>, talkRoot: string): string | undefined {
   const p = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path);
-  if (p) return absFrom(talkRoot, p);
+  const dir = p ? absFrom(talkRoot, p) : undefined;
+  const pattern = str(input.pattern);
+  if (toolName === 'Glob' && pattern) return globBase(dir ?? talkRoot, pattern);
+  if (dir) return dir;
   if (toolName === 'Glob' || toolName === 'Grep' || toolName === 'LS') return talkRoot;
   return undefined;
 }
+
+/** Talk folders that steer the app, git or Claude Code itself (saved grants, the resumed session, hooks). */
+const CONTROL_DIRS = new Set(['.sage', '.git', '.claude']);
+const isControl = (rel: string | null): boolean => rel !== null && CONTROL_DIRS.has(rel.split('/')[0]!);
 
 const SHELL_META = /[;&|`$<>(){}\n\\]/;
 
@@ -128,13 +149,17 @@ export function decide(toolName: string, input: Record<string, unknown>, ctx: Po
     return { kind: 'deny', message: 'The SAGE chat pane cannot show multiple-choice questions. Ask the user in your reply and wait for their answer.' };
   }
   const p = toolPath(toolName, input, ctx.talkRoot);
-  if (READ_TOOLS.has(toolName) && p && ctx.readRoots.some((r) => within(p, r))) return { kind: 'allow', why: 'read in talk or materials' };
-  if (WRITE_TOOLS.has(toolName) && p) {
-    const rel = relInside(ctx.talkRoot, p);
-    if (rel !== null) {
-      const content = predictWrite(toolName, input, readText(p));
-      return content === null ? { kind: 'allow', why: 'write in talk' } : { kind: 'allow', why: 'write in talk', announce: { rel, content } };
-    }
+  // Symlinks are resolved first, so a link inside the talk cannot reach a file outside it.
+  if (READ_TOOLS.has(toolName) && p && realWithin(p, ctx.readRoots)) return { kind: 'allow', why: 'read in talk or materials' };
+  const rel = WRITE_TOOLS.has(toolName) && p ? realRelInside(ctx.talkRoot, p) : null;
+  // A write to a control file always asks: no auto-allow and no saved rule, so Claude cannot grant itself Bash.
+  if (isControl(rel)) {
+    const { rule, scope } = ruleFor(toolName, input, ctx.talkRoot);
+    return { kind: 'ask', reason: `${rel} controls SAGE, git or Claude Code; changing it needs your approval.`, rule, scope, path: p! };
+  }
+  if (p && rel !== null) {
+    const content = predictWrite(toolName, input, readText(p));
+    return content === null ? { kind: 'allow', why: 'write in talk' } : { kind: 'allow', why: 'write in talk', announce: { rel, content } };
   }
   if (ctx.rules.some((r) => matches(r, toolName, input, ctx.talkRoot))) return { kind: 'allow', why: 'saved rule' };
   const { rule, scope } = ruleFor(toolName, input, ctx.talkRoot);
@@ -144,6 +169,14 @@ export function decide(toolName: string, input: Record<string, unknown>, ctx: Po
   else if (toolName === 'Bash') reason = 'Shell commands can change files anywhere.';
   else reason = `${toolName} is not pre-approved in SAGE.`;
   return { kind: 'ask', reason, rule, scope, ...(p ? { path: p } : {}) };
+}
+
+/** A well formed rule. "Allow for this talk" never saves a Bash or write rule without a prefix, so one is not honoured. */
+function validRule(r: unknown): r is PermissionRule {
+  if (!r || typeof (r as PermissionRule).tool !== 'string') return false;
+  const { tool, prefix } = r as PermissionRule;
+  if (prefix === undefined) return tool !== 'Bash' && !WRITE_TOOLS.has(tool);
+  return typeof prefix === 'string';
 }
 
 /** "Allow for this talk" grants, persisted in <talk>/.sage/permissions.json. */
@@ -156,9 +189,7 @@ export class PermissionStore {
   static read(talkRoot: string): PermissionRule[] {
     try {
       const j = JSON.parse(fs.readFileSync(PermissionStore.file(talkRoot), 'utf8')) as { rules?: unknown };
-      return Array.isArray(j.rules)
-        ? j.rules.filter((r): r is PermissionRule => !!r && typeof (r as PermissionRule).tool === 'string' && ((r as PermissionRule).prefix === undefined || typeof (r as PermissionRule).prefix === 'string'))
-        : [];
+      return Array.isArray(j.rules) ? j.rules.filter(validRule) : [];
     } catch { return []; }
   }
 

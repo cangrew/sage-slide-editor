@@ -12,9 +12,9 @@
 // tests/rpc/*.json.
 
 import {
-  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
+  CATEGORIES, CUE_OPTIONS, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_DELETE_KEYS, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
   checkBuildStep, cssProblem, isUnsafeStyle, parseAddress, parsePreset, parseTheme, styleInRange,
-  type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
+  type CueLock, type CueOptValue, type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
 } from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
@@ -303,9 +303,10 @@ export interface WirePatch { file: string; range: [number, number]; newText: str
 export interface Inverse { patches: WirePatch[]; digests: Record<string, string> }
 
 /**
- * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless), strings are CSS
+ * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless; rotate: deg), strings are CSS
  * values, null removes. The text keys (color ... textDecoration) take strings only, fontWeight also
  * a number. opacity is 0 to 1, zIndex an integer of 0 or more, borderStyle solid/dashed/dotted/none.
+ * rotate is degrees from -360 to 360: a number (written with a deg unit) or a plain deg string.
  */
 export interface ArrowPoint { x: number; y: number }
 export type ArrowHead = 'end' | 'both' | 'none';
@@ -322,10 +323,17 @@ export interface StyleArgs {
   position?: string | null;
   background?: string | null; borderColor?: string | null; borderWidth?: number | string | null; borderStyle?: string | null;
   borderRadius?: number | string | null; opacity?: number | string | null; zIndex?: number | string | null;
+  rotate?: number | string | null;
 }
 
 /** reorderElement's target: a direction, or the sibling index to take. */
 export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
+/** Names one motion cue in a beat (core CueKey); `text` guards against a stale read. */
+export interface CueKeyArgs { method: string; sel: string | null; nth: number; text: string }
+/** setCue's changes (core CueSet): absent fields are left alone, a null opts value removes the key. */
+export interface CueSetArgs { t?: number; dur?: number; method?: string; opts?: Record<string, number | string | boolean | null> }
+/** insertCue's new call (core NewCue): a CUE_OPTIONS method, literal values only. */
+export interface NewCueArgs { method: string; sel: string | null; t: number; dur?: number; opts?: Record<string, number | string | boolean> }
 
 /**
  * talk.edit ops and their args. Element ops find the scene holding #id unless `scene` names it.
@@ -336,11 +344,21 @@ export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
-  /** Moves the endpoints of the x-arrow #id (stage px); head and width change only when given. */
-  setArrow: { id: string; from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number; scene?: string };
+  /** Allowlisted SVG attributes of an SVG part; core checks each name and value. null removes. */
+  setSvgAttrs: { id: string; attrs: Record<string, number | string | null>; scene?: string };
   deleteElement: { id: string; scene?: string };
   /** Restack #id among its element siblings: a direction, or the sibling index to take. */
   reorderElement: { id: string; to: StackTo; scene?: string };
+  /** Moves the endpoints of the x-arrow #id (stage px); head and width change only when given. */
+  setArrow: { id: string; from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number; scene?: string };
+  /**
+   * One SVG part (rect, circle, ellipse, line, polyline, polygon, path, g, text, tspan) inside the
+   * svg or g `parent` (an id or an address). attrs: allowlisted SVG attributes plus id and class;
+   * an id must be unused in every scene of the talk. index: among the parent's element children.
+   */
+  insertSvgElement: { parent: string; tag: string; attrs?: Record<string, number | string | null>; text?: string; index?: number; scene?: string };
+  /** Removes SVG parts or x-wires layers (ids or addresses, 1 to 200) of one scene in one edit. */
+  deleteSvgParts: { keys: string[]; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -349,26 +367,45 @@ export interface LeafEditOps {
   setNotes: { ref: string; notes: string | null };
   /** Replaces the beat's builds array (each step `{sel, t?, effect | preset, ...}`); null removes it. */
   setBuilds: { ref: string; builds: BuildStepArgs[] | null };
+  /** Adds or replaces the talk-local preset `id` in talk.json's presets section (a sage-preset/1 doc); null removes it. */
+  setPreset: { id: string; preset: Record<string, unknown> | null };
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
+  /**
+   * A copy of one element (`html`, at most MAX_PASTE_HTML bytes) as the last child of the
+   * .scene element #root, moved by dx, dy px: its id becomes `id`, each descendant id d becomes
+   * `${id}-${d}`, and data-made records `made` (default 'app').
+   */
+  pasteElement: { id: string; root: string; html: string; dx: number; dy: number; made?: 'app' | 'claude' };
+  setCue: { ref: string; key: CueKeyArgs; set: CueSetArgs };
+  deleteCue: { ref: string; key: CueKeyArgs };
+  insertCue: { ref: string; cue: NewCueArgs };
   /**
    * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
    * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
    */
   insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
   /**
-   * A copy of one element (`html`, at most MAX_PASTE_HTML bytes) as the last child of the
-   * .scene element #root, moved by dx, dy px: its id becomes `id`, each descendant id d becomes
-   * `${id}-${d}`, and data-made records `made` (default 'app').
+   * Wraps sibling elements in `<div id class="x-group" data-made style>`: `box` is the wrapper's
+   * box in the parent's coordinates, `children` each member's left and top inside it. `made`
+   * records who made it (default app). The scene is the one holding the first member.
    */
-  pasteElement: { id: string; root: string; html: string; dx: number; dy: number; made?: MadeBy };
+  groupElements: {
+    ids: string[]; id: string; box: { left: number; top: number; width: number; height: number };
+    children: Record<string, { left: number; top: number }>; made?: 'app' | 'claude'; scene?: string;
+  };
+  /**
+   * Removes the wrapper div `id`, keeping its children in its place: `children` gives each
+   * child's left and top in the wrapper's parent, one entry per child.
+   */
+  ungroupElement: { id: string; children: Record<string, { left: number; top: number }>; scene?: string };
 }
 /** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setSvgAttrs', 'insertSvgElement', 'deleteSvgParts', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'groupElements', 'ungroupElement'];
 export const MAX_BATCH_OPS = 200;
 export const MAX_PASTE_HTML = 256 * 1024;
 
@@ -377,6 +414,8 @@ export interface EditOps extends LeafEditOps {
   batch: { title: string; ops: LeafEditParams[] };
 }
 export type EditOpName = keyof EditOps;
+/** The most keys one deleteSvgParts takes: core's own bound, so the wire check never drifts from it. */
+export { MAX_DELETE_KEYS };
 export const EDIT_OPS: readonly EditOpName[] = [...LEAF_OPS, 'batch'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
@@ -396,7 +435,7 @@ export interface EditResult {
   /** stretchBeat only: calls rewritten, and those left alone. */
   stretch?: { stretched: number; skipped: StretchSkip[] };
   /**
-   * setText/setStyle/setAttr/reorderElement on an element address (`g1>div.t`, an element without an id):
+   * setText/setStyle/setAttr/setSvgAttrs/reorderElement on an element address (`g1>div.t`, an element without an id):
    * the id the edit gave the element, which the host selects from now on.
    */
   assigned?: string;
@@ -426,6 +465,12 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 }
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
+// Strings that load a resource or run script are refused here too; core refuses the rest (bad-style).
+const safeStr = (v: unknown): v is string => isStr(v) && !isUnsafeStyle(v);
+const styleValue = (v: unknown) => v === null || isNum(v) || safeStr(v);
+const styleText = nullable((v) => safeStr(v) && v.trim().length > 0);
+/** opacity, zIndex and rotate: the same range check as core, for numbers and strings alike. */
+const styleRange = (key: string) => nullable((v) => (isNum(v) || safeStr(v)) && styleInRange(key, v));
 const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
 const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
 const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
@@ -433,44 +478,73 @@ const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'
   isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
 const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
 const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
-// Strings that load a resource or run script are refused here too; core refuses the rest (bad-style).
-const safeStr = (v: unknown): v is string => isStr(v) && !isUnsafeStyle(v);
-const styleValue = (v: unknown) => v === null || isNum(v) || safeStr(v);
-const styleText = nullable((v) => safeStr(v) && v.trim().length > 0);
-/** opacity and zIndex: the same range check as core, for numbers and strings alike. */
-const styleRange = (key: string) => nullable((v) => (isNum(v) || safeStr(v)) && styleInRange(key, v));
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
   color: styleText, textAlign: styleText, fontWeight: styleValue, fontStyle: styleText, fontFamily: styleText, textDecoration: styleText,
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
   background: styleText, borderColor: styleText, borderWidth: styleValue, borderRadius: styleValue,
   borderStyle: nullable((v) => v === 'solid' || v === 'dashed' || v === 'dotted' || v === 'none'),
-  opacity: styleRange('opacity'), zIndex: styleRange('zIndex'),
+  opacity: styleRange('opacity'), zIndex: styleRange('zIndex'), rotate: styleRange('rotate'),
 };
 
-/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
-const isFiniteJson = (v: unknown): boolean =>
-  typeof v === 'number' ? Number.isFinite(v)
-    : Array.isArray(v) ? v.every(isFiniteJson)
-    : isObj(v) ? Object.values(v).every(isFiniteJson)
+const STACK_DIRECTIONS: readonly unknown[] = ['front', 'back', 'forward', 'backward'];
+const isStackTo = (v: unknown) => STACK_DIRECTIONS.includes(v) || (isObj(v) && keys(v, 'to', ['index']).length === 0 && isInt(v.index) && v.index >= 0);
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+/** Keys core's cue writer refuses; rejected here too so app-core and the sidecar agree at the wire. */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isOptKey = (k: string) => IDENT.test(k) && !FORBIDDEN_KEYS.has(k);
+const optNum = (v: unknown) => v === undefined || isNum(v);
+const cueOptValue = (v: unknown) => v === null || isNum(v) || isStr(v) || isBool(v);
+const isCueKey = (v: unknown) => isObj(v) && keys(v, 'key', ['method', 'sel', 'nth', 'text']).length === 0
+  && isStr(v.method) && (v.sel === null || isStr(v.sel)) && isInt(v.nth) && v.nth >= 0 && isStr(v.text);
+const isCueSet = (v: unknown) => isObj(v) && keys(v, 'set', [], ['t', 'dur', 'method', 'opts']).length === 0
+  && optNum(v.t) && optNum(v.dur) && optStr(v.method)
+  && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => isOptKey(k) && cueOptValue(x))));
+
+const isNewCue = (v: unknown) => isObj(v) && keys(v, 'cue', ['method', 'sel', 't'], ['dur', 'opts']).length === 0
+  && isStr(v.method) && Object.hasOwn(CUE_OPTIONS, v.method) && (v.sel === null || isStr(v.sel)) && isNum(v.t) && optNum(v.dur)
+  && (v.opts === undefined || (isObj(v.opts) && Object.entries(v.opts).every(([k, x]) => isOptKey(k) && (isNum(x) || isStr(x) || isBool(x)))));
+
+const CUE_KEY_ARG: [boolean, (v: unknown) => boolean, string] = [true, isCueKey, '{method, sel: string or null, nth, text}'];
+
+/** Nesting bound for untrusted JSON args, matching core's preset MAX_DEPTH, so the walk below cannot overflow the stack. */
+const MAX_JSON_DEPTH = 32;
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null) and nesting stays within MAX_JSON_DEPTH. */
+const isFiniteJson = (v: unknown, depth = 0): boolean =>
+  depth > MAX_JSON_DEPTH ? false
+    : typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every((x) => isFiniteJson(x, depth + 1))
+    : isObj(v) ? Object.values(v).every((x) => isFiniteJson(x, depth + 1))
     : true;
 // t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
 const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
   && isFiniteJson(v) && checkBuildStep(v).errors.length === 0;
-const STACK_DIRECTIONS: readonly unknown[] = ['front', 'back', 'forward', 'backward'];
-const isStackTo = (v: unknown) => STACK_DIRECTIONS.includes(v) || (isObj(v) && keys(v, 'to', ['index']).length === 0 && isInt(v.index) && v.index >= 0);
+const isPlace = (v: unknown) => isObj(v) && keys(v, 'point', ['left', 'top']).length === 0 && isNum(v.left) && isNum(v.top);
+/** Keys a children map refuses, as app-core's zod record would drop them silently. */
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const isChildMap = (v: unknown) =>
+  isObj(v) && !PROTO_KEYS.some((k) => Object.hasOwn(v, k)) && Object.values(v).every(isPlace);
+const isGroupBox = (v: unknown) => isObj(v) && keys(v, 'box', ['left', 'top', 'width', 'height']).length === 0
+  && isNum(v.left) && isNum(v.top) && isNum(v.width) && isNum(v.height) && v.width >= 0 && v.height >= 0;
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
-  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null; background/borderColor as string or null; borderWidth/borderRadius as number, string or null; borderStyle as solid, dashed, dotted, none or null; opacity as 0 to 1, zIndex as an integer of 0 or more, either as a number, a decimal string, var(--token) or null; no url(, expression(, javascript: or @import'], scene: [false, isStr, 'a string'] },
+  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null; background/borderColor as string or null; borderWidth/borderRadius as number, string or null; borderStyle as solid, dashed, dotted, none or null; opacity as 0 to 1, zIndex as an integer of 0 or more, either as a number, a decimal string, var(--token) or null; rotate as degrees from -360 to 360, a number, a deg string or null; no url(, expression(, javascript: or @import'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  setSvgAttrs: { id: [true, isStr, 'a string'], attrs: [true, (v) => isObj(v) && Object.keys(v).length > 0 && Object.values(v).every(styleValue), 'a non-empty {name: number, string or null}'], scene: [false, isStr, 'a string'] },
+  deleteElement: { id: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
+  reorderElement: { id: [true, isStr, 'a string'], to: [true, isStackTo, 'front, back, forward, backward or {index}'], scene: [false, isStr, 'a string'] },
   setArrow: {
     id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
     head: [false, isHead, 'end, both or none'],
     width: [false, isArrowWidth, `a number from ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`], scene: [false, isStr, 'a string'],
   },
-  deleteElement: { id: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
-  reorderElement: { id: [true, isStr, 'a string'], to: [true, isStackTo, 'front, back, forward, backward or {index}'], scene: [false, isStr, 'a string'] },
+  insertSvgElement: {
+    parent: [true, isStr, 'a string'], tag: [true, isStr, 'a string'], text: [false, isStr, 'a string'], scene: [false, isStr, 'a string'],
+    attrs: [false, (v) => isObj(v) && Object.values(v).every((x) => x === null || isNum(x) || isStr(x)), 'an object of numbers, strings or null'],
+    index: [false, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
+  },
+  deleteSvgParts: { keys: [true, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_DELETE_KEYS && v.every(isStr), `an array of 1 to ${MAX_DELETE_KEYS} strings`], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],
@@ -481,19 +555,34 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setHold: { ref: [true, isStr, 'a string'], hold: [true, nullable((v) => isNum(v) && v >= 0), 'a non-negative number or null'] },
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
   setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
+  // Core setPreset checks the document itself (sage-preset/1 shape, safe CSS, limits) and refuses with bad-preset.
+  setPreset: { id: [true, isStr, 'a string'], preset: [true, nullable((v) => isObj(v) && isFiniteJson(v)), `a preset object (finite numbers, nested at most ${MAX_JSON_DEPTH} deep) or null`] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  pasteElement: {
+    id: [true, isStr, 'a string'], root: [true, isStr, 'a string'],
+    html: [true, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+    dx: [true, isNum, 'a finite number'], dy: [true, isNum, 'a finite number'], made: [false, (v) => v === 'app' || v === 'claude', "'app' or 'claude'"],
+  },
+  setCue: { ref: [true, isStr, 'a string'], key: CUE_KEY_ARG, set: [true, isCueSet, '{t?, dur?, method?, opts?} with opts values number, string, boolean or null under identifier keys'] },
+  deleteCue: { ref: [true, isStr, 'a string'], key: CUE_KEY_ARG },
+  insertCue: { ref: [true, isStr, 'a string'], cue: [true, isNewCue, '{method, sel, t, dur?, opts?}: method a CUE_OPTIONS method, opts values number, string or boolean under identifier keys'] },
   insertElement: {
     kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
     box: [false, isBox, '{x, y, w, h} as finite numbers'],
     text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
   },
-  pasteElement: {
-    id: [true, isStr, 'a string'], root: [true, isStr, 'a string'],
-    html: [true, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
-    dx: [true, isNum, 'a finite number'], dy: [true, isNum, 'a finite number'], made: [false, (v) => v === 'app' || v === 'claude', "'app' or 'claude'"],
+  groupElements: {
+    ids: [true, (v) => Array.isArray(v) && v.length > 0 && v.every(isStr), 'a non-empty array of ids'], id: [true, isStr, 'a string'],
+    box: [true, isGroupBox, '{left, top, width, height} as finite numbers, width and height non-negative'],
+    children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    made: [false, (v) => v === 'app' || v === 'claude', 'app or claude'], scene: [false, isStr, 'a string'],
+  },
+  ungroupElement: {
+    id: [true, isStr, 'a string'], children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    scene: [false, isStr, 'a string'],
   },
 };
 
@@ -815,11 +904,33 @@ export interface ClaudeResultParams {
   error?: { kind: ClaudeErrorKind; message: string };
 }
 
+/** An element a turn changed: its id, the 'chapter.beat' it belongs to, and its data-made value. */
+export interface ClaudeTurnElement { id: string; beat?: string; made?: string }
+
+/** Why a file Claude wrote is left out of the turn's inverse. */
+export type ClaudeTurnExcludedReason = 'mixed' | 'created' | 'tooLarge' | 'binary' | 'external' | 'deleted';
+export const CLAUDE_TURN_EXCLUDED_REASONS: readonly ClaudeTurnExcludedReason[] = ['mixed', 'created', 'tooLarge', 'binary', 'external', 'deleted'];
+
+/** Sent once after a turn that wrote talk files: what changed and how to undo it with talk.revert. */
+export interface ClaudeTurnParams {
+  /** The claude.send `turn` this reports. */
+  turn: number;
+  /** Talk-relative paths the inverse restores, sorted. */
+  files: string[];
+  /** 'chapter.beat' refs the turn changed. */
+  beats: string[];
+  elements: ClaudeTurnElement[];
+  /** Files Claude touched that the inverse leaves alone. */
+  excluded?: { file: string; reason: ClaudeTurnExcludedReason }[];
+  inverse: Inverse;
+}
+
 export interface ClaudeNotifications {
   'claude.status': ClaudeStatusParams;
   'claude.delta': ClaudeDeltaParams;
   'claude.tool': ClaudeToolParams;
   'claude.result': ClaudeResultParams;
+  'claude.turn': ClaudeTurnParams;
 }
 export type ClaudeNotificationName = keyof ClaudeNotifications;
 
@@ -890,7 +1001,7 @@ export interface AppRequests {
 export type AppRequestName = keyof AppRequests;
 
 export const CLAUDE_METHOD_NAMES: readonly ClaudeMethodName[] = ['claude.send', 'claude.interrupt', 'claude.reset'];
-export const CLAUDE_NOTIFICATION_NAMES: readonly ClaudeNotificationName[] = ['claude.status', 'claude.delta', 'claude.tool', 'claude.result'];
+export const CLAUDE_NOTIFICATION_NAMES: readonly ClaudeNotificationName[] = ['claude.status', 'claude.delta', 'claude.tool', 'claude.result', 'claude.turn'];
 export const APP_REQUEST_NAMES: readonly AppRequestName[] = ['app.ask', 'app.state', 'app.goto'];
 
 const optStrAt = (v: Record<string, unknown>, k: string, at: string) => want(v[k] === undefined || typeof v[k] === 'string', `${at}.${k}: expected a string`);
@@ -934,6 +1045,17 @@ export const claudeResultCheckers: { [M in ClaudeMethodName]: (r: unknown) => Pr
   'claude.reset': (r) => checkEmpty(r ?? null, 'result'),
 };
 
+/** A talk-relative path: relPath (no leading '/', no '..' segment) and no backslash or drive prefix, so it cannot leave the talk. */
+const isTalkRelPath = (x: unknown) => relPath(x) && !(x as string).includes('\\') && !/^[A-Za-z]:/.test(x as string);
+const relPathAt = (x: unknown, at: string) => want(isTalkRelPath(x), `${at}: expected a relative path`);
+const checkTurnElement = (x: unknown, at: string) => shape(x, at, ['id'], ['beat', 'made'], (e) => [
+  ...want(typeof e.id === 'string' && e.id.length > 0, `${at}.id: expected a non-empty string`),
+  ...optStrAt(e, 'beat', at), ...optStrAt(e, 'made', at),
+]);
+const checkExcluded = (x: unknown, at: string) => shape(x, at, ['file', 'reason'], [], (e) => [
+  ...relPathAt(e.file, `${at}.file`), ...oneOf(e.reason, CLAUDE_TURN_EXCLUDED_REASONS, `${at}.reason`),
+]);
+
 const USAGE_FIELDS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'contextTokens'];
 const checkUsage = (u: unknown, at: string) =>
   shape(u, at, USAGE_FIELDS, [], (v) => USAGE_FIELDS.flatMap((f) => want(isInt(v[f]) && (v[f] as number) >= 0, `${at}.${f}: expected a non-negative integer`)));
@@ -963,6 +1085,14 @@ export const claudeNotificationCheckers: { [N in ClaudeNotificationName]: (p: un
       ...oneOf(e.kind, ['budget', 'max_turns', 'execution', 'interrupted', 'process'], 'params.error.kind'),
       ...strs(e, ['message'], 'params.error'),
     ])),
+  ]),
+  'claude.turn': (p) => shape(p, 'params', ['turn', 'files', 'beats', 'elements', 'inverse'], ['excluded'], (v) => [
+    ...want(isInt(v.turn) && v.turn >= 1, 'params.turn: expected a positive integer'),
+    ...checkList(v.files, 'params.files', relPathAt),
+    ...checkList(v.beats, 'params.beats', (x, at) => want(typeof x === 'string', `${at}: expected a string`)),
+    ...checkList(v.elements, 'params.elements', checkTurnElement),
+    ...(v.excluded === undefined ? [] : checkList(v.excluded, 'params.excluded', checkExcluded)),
+    ...checkInverse(v.inverse, 'params.inverse'),
   ]),
 };
 
@@ -1199,6 +1329,124 @@ export const publishNotificationCheckers: { [N in PublishNotificationName]: (p: 
   'talk.exportProgress': (p) => shape(p, 'params', ['kind', 'done', 'total'], [], (v) => [
     ...oneOf(v.kind, KINDS, 'params.kind'),
     ...want(isInt(v.done) && isInt(v.total) && v.done >= 0 && v.total >= 1 && v.done <= v.total, 'params.done/total: expected 0 <= done <= total, total >= 1'),
+  ]),
+};
+
+// =======================================================================================
+// Motion (Direct Building E2): talk.cues, the JS and build motion rows of the talk (core's
+// talkCues). Fixtures: tests/rpc/motion/, checked by motion-protocol.test.ts; no Swift client.
+// =======================================================================================
+
+export interface CuesParams {
+  /** Keep one beat's rows. */
+  ref?: string;
+  /** Keep the rows that animate this element key (Recording.elements). */
+  target?: string;
+}
+export interface CueLoc { file: string; line: number; col: number }
+/** One motion row (core's TalkCue): a JS call site joined to its recorded calls, or one build step. */
+export interface Cue {
+  beat: string;
+  origin: 'js' | 'build';
+  /** Build rows: the step's index in the beat's builds. */
+  build?: number | undefined;
+  method: string;
+  sel: string | null;
+  /** JS rows: the site's key, talk-relative motion file and character range there. */
+  key?: { method: string; sel: string | null; nth: number; text: string } | undefined;
+  file?: string | undefined;
+  range?: [number, number] | undefined;
+  count: number;
+  calls: number;
+  /** Beat-relative extent of the joined calls; null when none ran. */
+  start: number | null;
+  end: number | null;
+  targets: string[];
+  loc?: CueLoc | undefined;
+  beatLoc?: CueLoc | undefined;
+  lock: CueLock | null;
+  editable: string[];
+  opts: Record<string, CueOptValue>;
+  t: number | null;
+  dur: number | null;
+  /** Some joined call animates opacity. */
+  opacity: boolean;
+}
+export interface CuesResult {
+  cues: Cue[];
+  /** sha256 (hex) of the talk's motion files by talk-relative path; covers every file a row's range points into. */
+  digests: Record<string, string>;
+}
+export interface MotionMethods {
+  /** Reads the talk's motion rows; never writes. */
+  'talk.cues': { params: CuesParams | undefined; result: CuesResult };
+}
+export type MotionMethodName = keyof MotionMethods;
+export const MOTION_METHOD_NAMES: readonly MotionMethodName[] = ['talk.cues'];
+export const CUE_LOCKS = ['loop', 'conditional', 'helper', 'absolute', 'computed', 'unparsed'] as const satisfies readonly CueLock[];
+/** Fails to compile when core adds a lock kind CUE_LOCKS does not list. */
+const locksCovered: Exclude<CueLock, (typeof CUE_LOCKS)[number]> extends never ? true : never = true;
+void locksCovered;
+
+const numOrNull = nullable(isNum);
+const checkLoc = (v: unknown, at: string) => (v === undefined ? [] : shape(v, at, ['file', 'line', 'col'], [], (l) => [
+  ...want(relPath(l.file), `${at}.file: expected a talk-relative path`),
+  ...want(isInt(l.line) && isInt(l.col) && l.line >= 1 && l.col >= 1, `${at}.line/col: expected positive integers`),
+]));
+const checkCueKey = (v: unknown, at: string) => shape(v, at, ['method', 'sel', 'nth', 'text'], [], (k) => [
+  ...strs(k, ['method', 'text'], at),
+  ...want(k.sel === null || isStr(k.sel), `${at}.sel: expected a string or null`),
+  ...want(isInt(k.nth) && k.nth >= 0, `${at}.nth: expected a non-negative integer`),
+]);
+const isRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
+
+function checkCueRow(c: Record<string, unknown>, at: string): Problems {
+  const js = c.origin === 'js';
+  return [
+    ...oneOf(c.origin, ['js', 'build'], `${at}.origin`),
+    ...want(!js || (c.key !== undefined && c.file !== undefined && c.range !== undefined), `${at}: JS rows need key, file and range`),
+    ...want(js || (isInt(c.build) && c.build >= 0), `${at}.build: expected a step index`),
+    ...want(!js || c.build === undefined, `${at}.build: only build rows carry a step index`),
+    ...want(js || (c.key === undefined && c.file === undefined && c.range === undefined), `${at}: build rows carry no key, file or range`),
+    ...(c.key === undefined ? [] : checkCueKey(c.key, `${at}.key`)),
+    ...want(c.file === undefined || relPath(c.file), `${at}.file: expected a talk-relative path`),
+    ...want(c.range === undefined || isRange(c.range), `${at}.range: expected [start, end] offsets`),
+    ...checkLoc(c.loc, `${at}.loc`), ...checkLoc(c.beatLoc, `${at}.beatLoc`),
+  ];
+}
+
+function checkCue(v: unknown, at: string): Problems {
+  return shape(v, at, ['beat', 'origin', 'method', 'sel', 'count', 'calls', 'start', 'end', 'targets', 'lock', 'editable', 'opts', 't', 'dur', 'opacity'],
+    ['build', 'key', 'file', 'range', 'loc', 'beatLoc'], (c) => [
+      ...strs(c, ['beat', 'method'], at),
+      ...want(c.sel === null || isStr(c.sel), `${at}.sel: expected a string or null`),
+      ...want(isInt(c.count) && c.count >= 0 && isInt(c.calls) && c.calls >= 0, `${at}.count/calls: expected non-negative integers`),
+      ...['start', 'end', 't', 'dur'].flatMap((k) => want(numOrNull(c[k]), `${at}.${k}: expected a number or null`)),
+      ...strList(c.targets, `${at}.targets`), ...strList(c.editable, `${at}.editable`),
+      ...(c.lock === null ? [] : oneOf(c.lock, CUE_LOCKS, `${at}.lock`)),
+      ...want(isObj(c.opts) && Object.values(c.opts).every((o) => o === null || isNum(o) || isStr(o) || isBool(o)), `${at}.opts: expected literal values`),
+      ...want(isBool(c.opacity), `${at}.opacity: expected a boolean`),
+      ...checkCueRow(c, at),
+    ]);
+}
+
+export const motionParamCheckers: { [M in MotionMethodName]: (p: unknown) => Problems } = {
+  'talk.cues': (p) => (p === undefined ? [] : shape(p, 'params', [], ['ref', 'target'], (v) => [
+    ...optStrAt(v, 'ref', 'params'), ...optStrAt(v, 'target', 'params'),
+  ])),
+};
+
+/** Every file a row's range points into needs a digest, so a later edit can tell the row is stale. */
+const missingDigests = (cues: unknown[], digests: Record<string, unknown>): Problems => cues.flatMap((c, i) =>
+  (isObj(c) && isStr(c.file) && !Object.hasOwn(digests, c.file) ? [`result.cues[${i}].file: no digest for '${c.file}'`] : []));
+
+export const motionResultCheckers: { [M in MotionMethodName]: (r: unknown) => Problems } = {
+  'talk.cues': (r) => shape(r, 'result', ['cues', 'digests'], [], (v) => [
+    ...checkList(v.cues, 'result.cues', checkCue),
+    ...(isObj(v.digests)
+      ? Object.entries(v.digests).flatMap(([f, d]) => want(relPath(f) && isStr(d) && /^[0-9a-f]{64}$/.test(d), `result.digests['${f}']: expected a sha256 hex digest`))
+      : ['result.digests: expected an object']),
+    ...(isObj(v.digests) && Array.isArray(v.cues) ? missingDigests(v.cues, v.digests) : []),
   ]),
 };
 
@@ -1594,7 +1842,7 @@ export interface ComposeInsertIntent {
   text?: string; src?: string; alt?: string;
 }
 /** A fresh id for a new element of `kind` under `root`, unused in every scene. */
-export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' | 'group' }
 /** Elements to delete: ids (one batch with their steps removed), or one address alone (a plain deleteElement). */
 export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
 /**
@@ -1603,10 +1851,21 @@ export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
  * copies the talk.json steps naming the source ids, remapped to the new ids.
  */
 export interface ComposeDuplicateIntent { intent: 'duplicate'; ids?: string[]; html?: string; root?: string; dx?: number; dy?: number; steps?: boolean }
-export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent;
+export type ConnectEnd = 'from' | 'to';
+/**
+ * A connector drawn between elements (the canvas connect message plus its beat): at least one end attached,
+ * d in stage px. It goes in the <root>-x-wires layer and enters at `beat` like an insert; route defaults to straight.
+ */
+export interface ComposeConnectIntent {
+  intent: 'connect'; beat: string; root: string; from?: string; to?: string;
+  anchors: { from?: string; to?: string }; d: string; heads: readonly ConnectEnd[]; route?: string;
+}
+/** A free arrow (as insert placed it) turned into a connector keeping its id, stroke and width, in its root's wire layer. */
+export type ComposeArrowToConnectorIntent = { intent: 'arrowToConnector'; id: string } & Omit<ComposeConnectIntent, 'intent' | 'beat' | 'root'>;
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent | ComposeConnectIntent | ComposeArrowToConnectorIntent;
 /** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
 export type ComposeParams = ComposeIntent & { made?: 'app' };
-/** op (insert and duplicate) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+/** op (insert, duplicate, connect and arrowToConnector) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
 export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
 /** A JS motion site that animates a deleted element; it stays in the motion file. */
 export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
@@ -1635,8 +1894,10 @@ export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
 const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
 const base64 = (v: unknown) =>
   typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
-/** An id the wire carries: at most 128 chars. */
-export const elementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
+/** The element id rule of talk.element (and of Claude's talk_element): at most 128 chars. */
+export const isElementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
+/** An id the wire carries: the same rule as isElementId. */
+export const elementId = isElementId;
 const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
 const posNum = (v: unknown) => isNum(v) && v > 0;
 const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
@@ -1656,7 +1917,8 @@ const COMPOSE_INSERT: ArgSpec = {
   from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
   text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
 };
-const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+const ID_KINDS: readonly string[] = [...INSERT_KINDS, 'group'];
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'], kind: [true, isOneOf(ID_KINDS), ID_KINDS.join(', ')] };
 const isDeleteKey = (v: unknown) => elementId(v) || (isStr(v) && parseAddress(v) !== null);
 const COMPOSE_DELETE: ArgSpec = { intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, ids: [true, Array.isArray, 'an array'] };
 const checkComposeDelete = (v: Record<string, unknown>): Problems => [
@@ -1690,6 +1952,19 @@ const checkComposeDuplicate = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_DUPLICATE),
   ...want('ids' in v ? !('html' in v) : 'html' in v && 'root' in v, 'params: a duplicate takes ids or html with a root'),
 ];
+const isHeads = (v: unknown) => Array.isArray(v) && v.every((e) => e === 'from' || e === 'to') && new Set(v).size === v.length;
+const COMPOSE_CONNECT: ArgSpec = {
+  intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, beat: [true, isStr, 'a beat ref'], root: [true, elementId, 'an element id'],
+  from: [false, elementId, 'an element id'], to: [false, elementId, 'an element id'], anchors: [true, isObj, 'an object'],
+  d: [true, isStr, 'a string'], heads: [true, isHeads, 'distinct ends, from or to'], route: [false, isStr, 'a string'],
+};
+const { beat: _beat, root: _root, ...CONNECT_WIRE } = COMPOSE_CONNECT;
+const COMPOSE_ARROW_TO_CONNECTOR: ArgSpec = { ...CONNECT_WIRE, id: [true, elementId, 'an element id'] };
+const checkComposeConnect = (v: Record<string, unknown>, spec = COMPOSE_CONNECT): Problems => [
+  ...checkArgsShape(v, 'params', spec),
+  ...(isObj(v.anchors) ? shape(v.anchors, 'params.anchors', [], ['from', 'to'], (a) => strs(a, ['from', 'to'].filter((k) => k in a), 'params.anchors')) : []),
+  ...want('from' in v || 'to' in v, 'params: a connector needs from or to'),
+];
 const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...checkArgsShape(v, 'params', COMPOSE_INSERT),
   ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
@@ -1698,11 +1973,16 @@ const checkComposeInsert = (v: Record<string, unknown>): Problems => [
   ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
   ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
 ];
-/** The ids of the elements a composed batch creates, in order. */
-const createdIds = (op: unknown): unknown[] => {
-  const ops = isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops : [];
-  return ops.filter((o) => isObj(o) && (o.op === 'insertElement' || o.op === 'pasteElement') && isObj(o.args)).map((o) => (o.args as { id: unknown }).id);
+/** The id an insert, paste or SVG insert creates; none for a connector's wire layer, which only holds them. */
+const createdId = (o: unknown): unknown[] => {
+  if (!isObj(o) || !isObj(o.args)) return [];
+  if (o.op === 'insertElement' || o.op === 'pasteElement') return [o.args.id];
+  const attrs = o.op === 'insertSvgElement' && isObj(o.args.attrs) ? o.args.attrs : undefined;
+  return attrs && attrs.class !== 'x-wires' ? [attrs.id] : [];
 };
+/** The ids of the elements a composed batch creates, in order. */
+const createdIds = (op: unknown): unknown[] =>
+  isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops.flatMap(createdId) : [];
 /** The composed op exactly as talk.edit checks it, a batch, and `ids` naming the elements it creates. */
 const checkComposedBatch = (v: unknown, ids: unknown): Problems => [
   ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
@@ -1714,8 +1994,11 @@ export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Probl
     : p.intent === 'insert' ? checkComposeInsert(p)
       : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
         : p.intent === 'delete' ? checkComposeDelete(p)
-          : p.intent === 'duplicate' ? checkComposeDuplicate(p) : ['params.intent: expected insert, id, delete or duplicate'],
-  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
+          : p.intent === 'duplicate' ? checkComposeDuplicate(p)
+            : p.intent === 'connect' ? checkComposeConnect(p)
+              : p.intent === 'arrowToConnector' ? checkComposeConnect(p, COMPOSE_ARROW_TO_CONNECTOR)
+                : ['params.intent: expected insert, id, delete, duplicate, connect or arrowToConnector'],
+  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(isElementId(v.id), 'params.id: expected an element id')),
   'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
     ...want(fileName(v.name), "params.name: expected a file name without '/'"),
     ...want(base64(v.data), 'params.data: expected base64 of at most 20 MB'),

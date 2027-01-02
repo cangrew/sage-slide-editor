@@ -5,12 +5,24 @@
 // (talk.element, Delete, then the clipboard) and Arrange (stackPlan over the siblings the canvas
 // reports); the other actions arrive in later steps, so for now each one only answers whether it
 // would have run.
-import type { AssetsAddParams, AssetsAddResult, ComposeDeleteResult, ComposeParams, ComposeResult, ElementResult } from '@sage/app-core/build-protocol';
-import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
-import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
+import {
+  ELEMENT_ID,
+  type AssetsAddParams,
+  type AssetsAddResult,
+  type ComposeDeleteResult,
+  type ComposeParams,
+  type ComposeResult,
+  type ElementResult,
+} from '@sage/app-core/build-protocol';
+import { MAX_BATCH_OPS, type EditOp, type EditResult } from '@sage/app-core/edit-protocol';
+import type { CanvasBoxToolKind, CanvasPlaceBox, CanvasPlaceEnds, CanvasStackEntry } from '@sage/app-core/inspector-canvas';
 import { stackPlan, type StackSibling } from '@sage/app-core/stack-plan';
-import { selectedBeat, type AppState } from '../../shared/state.ts';
+import { selectedBeat, selectedIds, type AppState } from '../../shared/state.ts';
 import type { ArrangeDirection, InsertKind } from '../../shared/commands/build.ts';
+// A namespace import, so it sits beside a named ElementResult import of the same module.
+import type * as BuildProtocol from '@sage/app-core/build-protocol';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import { ErrorCode } from '@sage/app-core/sidecar-protocol';
 import type { Store } from '../state/store.ts';
 import { addedImage, checkDrop, replaceEdit, DROP_REFUSED_STATUS, MAX_IMAGE_BYTES, type AddedImage } from './images.ts';
 import type { ObjectClip, ObjectClipboard } from './clipboard.ts';
@@ -48,7 +60,14 @@ export interface BuildControllerOptions {
   addAsset?: (p: AssetsAddParams) => Promise<AssetsAddResult>;
   /** The system clipboard's image as PNG bytes, or undefined when it holds none (or is absent). */
   systemImage?: () => Promise<Uint8Array | undefined>;
+  /** Where an unexpected talk.element failure is reported. */
+  log?: (text: string) => void;
 }
+
+/** The answers that only mean there is no element to read: no sidecar, no talk, not editable. */
+const NO_ELEMENT_CODES: ReadonlySet<number> = new Set([ErrorCode.editFailed, ErrorCode.noTalkOpen, ErrorCode.notATalk, ErrorCode.unsupportedForKind]);
+const isNoElement = (e: unknown): boolean =>
+  e instanceof SidecarError && (e.detail.kind === 'notRunning' || NO_ELEMENT_CODES.has(e.rpcError?.code ?? 0));
 
 export const PLAYING_STATUS = 'Pause the film to insert or change objects.';
 export const NOT_EDITABLE_STATUS = 'Objects can be changed only on a paused, editable talk.';
@@ -63,9 +82,12 @@ export const NO_SCENE_STATUS = 'Show a scene to paste into.';
 export const PASTE_TOO_LARGE_STATUS = 'The clipboard image was ignored: it is over 20 MB.';
 export const BUSY_IMAGE_STATUS = 'An image is still being added; try again when it is in.';
 export const NO_ASSETS_MESSAGE = 'adding images is not available here';
+export const IMAGE_TOOL_STATUS = 'Use Insert Image to place an image for now.';
+export const ONE_OBJECT_CLIP_STATUS = 'Cut and Copy take one object for now.';
+/** A set larger than one batch can write is refused before composing. */
+export const tooManyStatus = (verb: string): string => `Select at most ${MAX_BATCH_OPS} objects to ${verb} them.`;
 
 /** The element id rule of talk.compose duplicate and talk.element (a canvas address such as `g1>div.t` fails it). */
-const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 export const isElementId = (id: string): boolean => ELEMENT_ID.test(id);
 export const NO_ARRANGE_SELECTION_STATUS = 'Select an object to arrange.';
 
@@ -81,17 +103,26 @@ function insertShape(kind: InsertKind): InsertShape {
   return kind === 'text' ? { kind, text: NEW_TEXT } : { kind };
 }
 
+/** `a box`, `an ellipse`: the kind with its article, for error lines. */
+const aKind = (kind: string): string => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
+
 /** The refs named in the status line; the rest are counted. */
 export const MAX_LISTED_JS_REFS = 3;
 
 const describeRef = (r: ComposeDeleteResult['jsRefs'][number]) => `${r.beat} ${r.file} ${r.method}${r.sel === null ? '' : `(${r.sel})`}`;
 
+/** `#a, #b`: the objects an action named; past MAX_LISTED_JS_REFS the rest are counted. */
+export function describeIds(ids: readonly string[]): string {
+  const listed = ids.slice(0, MAX_LISTED_JS_REFS).map((id) => `#${id}`).join(', ');
+  return ids.length > MAX_LISTED_JS_REFS ? `${listed}, and ${ids.length - MAX_LISTED_JS_REFS} more` : listed;
+}
+
 /** The status after a delete whose element JS still animates (the motion files are left alone). */
-export function jsRefsStatus(id: string, refs: ComposeDeleteResult['jsRefs']): string | null {
+export function jsRefsStatus(ids: readonly string[], refs: ComposeDeleteResult['jsRefs']): string | null {
   if (!refs.length) return null;
   const listed = refs.slice(0, MAX_LISTED_JS_REFS).map(describeRef).join(', ');
   const more = refs.length > MAX_LISTED_JS_REFS ? `, and ${refs.length - MAX_LISTED_JS_REFS} more` : '';
-  return `Deleted #${id}; JS still refers to it: ${listed}${more}`;
+  return `Deleted ${describeIds(ids)}; JS still refers to ${ids.length > 1 ? 'them' : 'it'}: ${listed}${more}`;
 }
 
 /**
@@ -105,8 +136,51 @@ export function stackSiblings(entries: readonly CanvasStackEntry[]): StackSiblin
 export class BuildController {
   /** A dropped or pasted image is being added, so another (talk JS can post drops) is refused. */
   private addingImage = false;
+  /** Bumped by every element fetch: an answer for an older one is dropped. */
+  private fetches = 0;
 
   constructor(private readonly opts: BuildControllerOptions) {}
+
+  /**
+   * Fetches talk.element into editing.element for each new selection, and again when the
+   * document changes under the same one (an edit, undo, a rebuild, a reload); returns the unsubscribe.
+   */
+  watchSelection(): () => void {
+    let last: string | null = null;
+    let doc: AppState['document'] | null = null;
+    return this.opts.store.subscribe((s) => {
+      const id = s.editing.selection?.id ?? null;
+      if (id === last && s.document === doc) return;
+      const moved = id !== last;
+      last = id;
+      doc = s.document;
+      void this.loadElement(id, !moved);
+    });
+  }
+
+  /**
+   * Reads `id` into editing.element, unless the selection moved on while it was asked. A refresh
+   * keeps the old answer until the new one lands, so the sections do not blink on every edit.
+   */
+  async loadElement(id: string | null, refresh = false): Promise<void> {
+    const fetch = ++this.fetches;
+    if (!refresh) this.setElement(null);
+    if (id === null) return;
+    let result: BuildProtocol.ElementResult | null = null;
+    let failure: unknown;
+    try { result = await this.opts.element(id); } catch (e) { failure = e; }
+    if (fetch !== this.fetches || this.opts.store.state.editing.selection?.id !== id) return;
+    // An element the sidecar cannot read (an address without an id, no talk open) has no
+    // element info: the sections that need it stay hidden. Only other failures are logged.
+    if (failure !== undefined && !isNoElement(failure)) {
+      this.opts.log?.(`build: talk.element ${id} failed: ${failure instanceof Error ? failure.message : String(failure)}`);
+    }
+    this.setElement(result);
+  }
+
+  private setElement(element: BuildProtocol.ElementResult | null): void {
+    if (this.opts.store.state.editing.element !== element) this.opts.store.patch('editing', { element });
+  }
 
   /** Whether a build action may run now; when not, the status line says why. */
   ready(): boolean {
@@ -127,34 +201,66 @@ export class BuildController {
     const beat = selectedBeat(this.opts.store.state);
     if (!beat) return this.refuse(NO_BEAT_STATUS);
     const root = await this.opts.activeRoot();
-    const what = `insert ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label}`;
+    const what = `insert ${aKind(label)}`;
     return this.place(what, shape.kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, ...(root ? { root } : {}) }));
   }
-  /** Deletes `id` (default: the selection) and what it holds, with its build steps, as one undo step. */
-  async delete(id = this.opts.store.state.editing.selection?.id): Promise<boolean> {
+  /**
+   * Inserts `kind` where the armed tool drew it, in scene `root` at the selected hold's beat, as one
+   * undo step. A zero box (a click) asks talk.compose for the kind's default size centred there.
+   */
+  async placeAt(kind: CanvasBoxToolKind, root: string, box: CanvasPlaceBox): Promise<boolean> {
+    if (!this.ready()) return false;
+    // An image needs a src, which only the Insert Image file dialog picks so far.
+    if (kind === 'image') return this.refuse(IMAGE_TOOL_STATUS);
+    await this.opts.saveText();
+    const beat = selectedBeat(this.opts.store.state);
+    if (!beat) return this.refuse(NO_BEAT_STATUS);
+    const shape = insertShape(kind);
+    const where = box.width && box.height
+      ? { box: { x: box.left, y: box.top, w: box.width, h: box.height } }
+      : { at: { x: box.left, y: box.top } };
+    return this.place(`place ${aKind(kind)}`, kind === 'text', () => this.opts.composeInsert({ intent: 'insert', ...shape, beat, root, ...where }));
+  }
+  /**
+   * Inserts an arrow from the drawn tail (x1, y1) to its head (x2, y2) in scene `root`, as one undo
+   * step. A zero length (a click) asks talk.compose for its default arrow centred there.
+   */
+  async placeArrow(root: string, { x1, y1, x2, y2 }: CanvasPlaceEnds): Promise<boolean> {
+    if (!this.ready()) return false;
+    await this.opts.saveText();
+    const beat = selectedBeat(this.opts.store.state);
+    if (!beat) return this.refuse(NO_BEAT_STATUS);
+    const ends = x1 === x2 && y1 === y2 ? { at: { x: x1, y: y1 } } : { from: { x: x1, y: y1 }, to: { x: x2, y: y2 } };
+    return this.place('place an arrow', false, () => this.opts.composeInsert({ intent: 'insert', kind: 'arrow', beat, root, ...ends }));
+  }
+  /** Deletes `ids` (default: every selected object) and what they hold, with their build steps, as one undo step. */
+  async delete(ids: readonly string[] = selectedIds(this.opts.store.state.editing)): Promise<boolean> {
     if (!this.ready()) return false;
     if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_EDITING_STATUS);
-    if (!id) return this.refuse(NO_SELECTION_STATUS);
+    if (!ids.length) return this.refuse(NO_SELECTION_STATUS);
+    if (ids.length > MAX_BATCH_OPS) return this.refuse(tooManyStatus('delete'));
     let composed: ComposeDeleteResult;
     try {
-      composed = await this.opts.compose({ intent: 'delete', ids: [id] });
+      composed = await this.opts.compose({ intent: 'delete', ids: [...ids] });
     } catch (e) {
-      this.opts.store.set('error', `Could not delete #${id}: ${(e as Error).message}`);
+      this.opts.store.set('error', `Could not delete ${describeIds(ids)}: ${(e as Error).message}`);
       return false;
     }
     if (!(await this.opts.apply(composed.op))) return false;
-    const status = jsRefsStatus(id, composed.jsRefs);
+    const status = jsRefsStatus(ids, composed.jsRefs);
     if (status) this.opts.store.set('status', status);
     return true;
   }
-  /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the copy. */
+  /** Duplicates the selection in its own scene, with its build steps, as one undo step, and selects the (first) copy. */
   async duplicate(): Promise<boolean> {
     if (!this.ready()) return false;
     // Ctrl+D with the caret in canvas text stays with the text, as Cut, Copy and Paste do.
     if (this.opts.store.state.editing.textEditing !== null) return this.refuse(TEXT_DUPLICATE_STATUS);
-    const id = this.selectedId();
-    if (!id) return false;
-    return this.place(`duplicate #${id}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids: [id] }));
+    const ids = selectedIds(this.opts.store.state.editing);
+    if (!ids.length) return this.refuse(NO_OBJECT_STATUS);
+    if (ids.length > MAX_BATCH_OPS) return this.refuse(tooManyStatus('duplicate'));
+    if (!ids.every(isElementId)) return this.refuse(NO_ID_STATUS);
+    return this.place(`duplicate ${describeIds(ids)}`, false, () => this.opts.composeDuplicate({ intent: 'duplicate', ids }));
   }
   /** Restacks the selection among its siblings (with a z-index change when one paints by it), as one undo step. */
   async arrange(to: ArrangeDirection): Promise<boolean> {
@@ -197,7 +303,7 @@ export class BuildController {
   async cut(): Promise<boolean> {
     const id = this.ready() && this.selectedId();
     const clip = id && (await this.read(id));
-    if (!id || !clip || !(await this.delete(id))) return false;
+    if (!id || !clip || !(await this.delete([id]))) return false;
     this.opts.clipboard.set(clip);
     return true;
   }
@@ -291,10 +397,11 @@ export class BuildController {
     return false;
   }
 
-  /** The selection's element id, or false (with a status) when nothing or only an address is selected. */
+  /** The selection's element id, or false (with a status) when nothing, a set or only an address is selected. */
   private selectedId(): string | false {
     const id = this.opts.store.state.editing.selection?.id;
     if (!id) return this.refuse(NO_OBJECT_STATUS);
+    if (selectedIds(this.opts.store.state.editing).length > 1) return this.refuse(ONE_OBJECT_CLIP_STATUS);
     return isElementId(id) ? id : this.refuse(NO_ID_STATUS);
   }
 

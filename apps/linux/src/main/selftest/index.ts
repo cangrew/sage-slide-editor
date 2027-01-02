@@ -4,7 +4,7 @@
 import type { App } from '../app.ts';
 import { SelfTestRun, type FeatureSteps, type SelfTestStep } from './runner.ts';
 import { bootStep, roundTripStep } from './steps-canvas.ts';
-import { editRoundTripStep } from './steps-editing.ts';
+import { convertArrowStep, editPointsStep, editRoundTripStep } from './steps-editing.ts';
 import { thumbsSteps } from './steps-thumbs.ts';
 import { claudeSteps } from './steps-claude.ts';
 import { themesSteps } from './steps-themes.ts';
@@ -24,6 +24,8 @@ export async function runSelfTest(app: App, out: string): Promise<number> {
     ...group('afterBoot'),
     ['round trip', async (ctx) => { if (beatFormat()) await roundTripStep(app, ctx); }],
     ['edit', async (ctx) => { if (beatFormat()) await editRoundTripStep(app, ctx, source); }],
+    ['edit points', async (ctx) => { if (beatFormat()) await editPointsStep(app, ctx, source); }],
+    ['convert arrow', async (ctx) => { if (beatFormat()) await convertArrowStep(app, ctx, source); }],
     ...group('afterEdit'),
   ]);
 }

@@ -4,6 +4,8 @@ import { addAsset, compose, element } from '@sage/app-core/build-protocol';
 import { Menu, type MenuItemConstructorOptions } from 'electron';
 import type { App } from '../app.ts';
 import type { Command } from '../../shared/commands.ts';
+import { SidecarError } from '@sage/app-core/sidecar-client';
+import type { PlaceMessage } from '../canvas/editing-controller.ts';
 import { contextMenuItems, menuShown, type ContextMenuItem } from './context-menu.ts';
 import { ObjectClipboard, objectsHaveFocus, systemClipboardPng } from './clipboard.ts';
 import { BuildController } from './controller.ts';
@@ -16,6 +18,11 @@ export function buildFeature(app: App): BuildController {
   const f = features.get(app);
   if (!f) throw new Error('the build feature is not installed');
   return f;
+}
+
+/** Sends a finished draw to the arrow path (tail and head) or the box path. */
+export function routePlace(build: Pick<BuildController, 'placeArrow' | 'placeAt'>, p: PlaceMessage): Promise<boolean> {
+  return p.tool === 'arrow' ? build.placeArrow(p.root, p) : build.placeAt(p.tool, p.root, p.box);
 }
 
 export function installBuild(app: App): void {
@@ -32,7 +39,12 @@ export function installBuild(app: App): void {
     compose: async (p) => compose(sidecar(), p),
     composeInsert: async (p) => compose(sidecar(), p),
     composeDuplicate: async (p) => compose(sidecar(), p),
-    element: async (id) => element(sidecar(), id),
+    // A missing sidecar rejects as notRunning, so the selection fetch does not log it.
+    element: (id) => {
+      const client = app.sidecar.current?.client;
+      return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
+    },
+    log: app.opts.log,
     clipboard,
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
@@ -44,7 +56,9 @@ export function installBuild(app: App): void {
     systemImage: systemClipboardPng,
   });
   features.set(app, build);
-  app.editing.onDelete((id) => { void build.delete(id); });
+  build.watchSelection();
+  app.editing.onDelete((ids) => { void build.delete(ids); });
+  app.editing.onPlace((p) => { void routePlace(build, p); });
   app.editing.onDrop((raw) => { void build.drop(raw); });
   // Shown at the pointer, and only for the current selection: talk JS could post a menu for another id.
   app.editing.onMenu((msg) => {
