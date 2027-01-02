@@ -137,7 +137,7 @@ function objects(root: string | null = 'c5', element = async (_id: string): Prom
   const selected: string[] = [];
   const copyOp = (id: string): NonNullable<ComposeResult['op']> => ({ op: 'batch', args: { title: 'Paste', ops: [{ op: 'pasteElement', args: { id, root: 'c5', html: EYE_HTML, dx: 24, dy: 24 } }] } });
   const ctl = new BuildController({
-    store, editable: () => true, clipboard,
+    store, editable: () => true, clipboard, stack: async () => null,
     element: async (id) => { const e = await element(id); calls.push(`element ${id}`); return e; },
     compose: async (p) => { calls.push('delete'); composed.push(p); return { op: { op: 'batch', args: { title: 'Delete', ops: [] } }, jsRefs: [] }; },
     composeInsert: async () => { throw new Error('no insert here'); },
