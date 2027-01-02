@@ -14,6 +14,7 @@ import type { AppState } from '../../shared/state.ts';
 import type { Store } from '../state/store.ts';
 import type { TalkHooks } from '../talk/talk-controller.ts';
 import type { App } from '../app.ts';
+import { beatBuilds, checkEditable } from '../animations/animations-controller.ts';
 
 type CuesClient = Pick<SidecarClient, 'call'>;
 
@@ -73,9 +74,7 @@ const sameKey = (a: CueKey, b: CueKey) => a.method === b.method && a.sel === b.s
 
 /** The beat's builds as build steps; throws the refusal the status line shows. */
 function beatSteps(app: App, ref: string) {
-  const beat = app.editing.currentSpine?.locate(ref)?.beat;
-  if (!beat) throw new Error(`There is no beat ${ref}.`);
-  const steps = asSteps(beat.builds ?? []);
+  const steps = asSteps(beatBuilds(app, ref));
   if (!steps) throw new Error(INVALID_STEP);
   return steps;
 }
@@ -93,7 +92,7 @@ function installConversions(app: App): void {
   const run = async (compute: () => EditOp) => {
     let op: EditOp;
     try {
-      if (!app.editing.editable || app.editing.spineStale) throw new Error('Animations cannot be changed right now.');
+      checkEditable(app);
       op = compute();
     } catch (e) {
       app.store.patch('animations', { status: message(e) });

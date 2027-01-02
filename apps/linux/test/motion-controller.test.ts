@@ -198,4 +198,16 @@ describe('motion conversion commands', () => {
     expect(app.store.state.animations.status).toMatch(/cannot be written as a beat script cue/);
     expect(apply).not.toHaveBeenCalled();
   });
+
+  it('refuses while an edit is queued and when the builds are not a list', async () => {
+    const { app, apply } = convertApp([EYE]);
+    app.store.patch('editing', { busy: true });
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    expect(app.store.state.animations.status).toBe('Wait for the last edit to finish.');
+    app.store.patch('editing', { busy: false });
+    Object.assign(app.editing, { currentSpine: { locate: () => ({ beat: { malformedBuilds: 'x' } }) } });
+    await app.commands.dispatch({ type: 'motion.toBuild', ref: 'tools.rr', key: eyeKey });
+    expect(app.store.state.animations.status).toBe('The builds of tools.rr are not a list; fix talk.json first.');
+    expect(apply).not.toHaveBeenCalled();
+  });
 });

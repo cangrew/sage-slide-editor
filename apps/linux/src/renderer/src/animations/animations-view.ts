@@ -171,6 +171,7 @@ export function rowActions(row: AnimationRow, { chapters, holds, start }: Action
 export function moveBlocker(cue: Cue, cues: readonly Cue[], chapters: readonly SpineChapter[] | null): string | null {
   const beat = chapters ? new SpineSnapshot(chapters).locate(cue.beat)?.beat : undefined;
   if (!beat) return `There is no beat ${cue.beat}.`;
+  if (beat.malformedBuilds !== undefined) return `The builds of ${cue.beat} are not a list; fix talk.json first.`;
   return toBuildBlocker(cue, cues, beat.builds ?? []);
 }
 

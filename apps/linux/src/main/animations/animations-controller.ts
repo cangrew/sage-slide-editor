@@ -61,14 +61,14 @@ function requireValidSteps(builds: Builds): Builds {
 const stepSel = (builds: Builds, index: number): unknown => (builds[index] as { sel?: unknown } | undefined)?.sel;
 
 /** The beat's builds as talk.json has them, or a refusal the status line shows. */
-function beatBuilds(app: App, ref: string): Builds {
+export function beatBuilds(app: App, ref: string): Builds {
   const beat = app.editing.currentSpine?.locate(ref)?.beat;
   if (!beat) throw new RefusedError(`There is no beat ${ref}.`);
   if (beat.malformedBuilds !== undefined) throw new RefusedError(`The builds of ${ref} are not a list; fix talk.json first.`);
   return beat.builds ?? [];
 }
 
-function checkEditable(app: App): void {
+export function checkEditable(app: App): void {
   if (app.store.state.playback.playing) throw new RefusedError('Pause the film to change animations.');
   if (!app.editing.editable) throw new RefusedError('Animations cannot be changed right now.');
   // Claude or a terminal rewrote talk.json: builds from the old spine would drop their change.
