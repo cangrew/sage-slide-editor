@@ -1,0 +1,142 @@
+// The Layers panel's main side (D6.3b): probes the canvas for the current chapter's objects on
+// boot, rebuild and chapter change, validates the page's snapshot and fills AppState['layers'];
+// layers.select seeks to a hold that shows a hidden row before selecting it.
+import { ELEMENT_ID } from '@sage/app-core/build-protocol';
+import { HoldTimeline } from '@sage/app-core/transport';
+import { chapterRows, rangeText, revealHold, visibleAt, type LayerObject, type LayerRow } from '@sage/app-core/layers';
+import { z } from 'zod';
+import type { AppState, Hold } from '../../shared/state.ts';
+import type { LayerRowView } from '../../shared/state/layers.ts';
+import type { Store } from '../state/store.ts';
+
+export const MAX_LAYER_ROWS = 2000;
+const MAX_LAYER_TEXT = 120; // code points of a name or snippet
+const MAX_LAYER_WORD = 40; // chars of a tag or kind
+const MAX_LAYER_ID = 256; // chars of a raw id; ELEMENT_ID is checked per row below
+
+const id = z.string().max(MAX_LAYER_ID);
+const text = z.string().refine((s) => Array.from(s).length <= MAX_LAYER_TEXT);
+const word = z.string().max(MAX_LAYER_WORD);
+const layerObject = z.object({
+  id, parent: id.nullable(), tag: word, kind: word, name: text.nullable(), snippet: text,
+  made: z.enum(['app', 'claude']).nullable(), locked: z.boolean(), z: z.number().finite().nullable(),
+  root: id, bits: z.string().regex(/^[01]*$/),
+});
+const snapshotSchema = z.object({
+  times: z.array(z.number().finite()),
+  rows: z.array(layerObject).max(MAX_LAYER_ROWS),
+});
+
+const isElementId = (s: string): boolean => ELEMENT_ID.test(s);
+
+/**
+ * The page's layers snapshot as LayerObjects, or null when it is malformed or not for `count` times.
+ * A row whose id or root is not an element id is left out, and a bad parent id makes it top level.
+ */
+export function parseLayersSnapshot(raw: unknown, count: number): LayerObject[] | null {
+  const r = snapshotSchema.safeParse(raw);
+  if (!r.success || r.data.rows.some((o) => o.bits.length !== count)) return null;
+  return r.data.rows
+    .filter((o) => isElementId(o.id) && isElementId(o.root))
+    .map(({ name, made, z: zIndex, parent, ...o }) => ({
+      ...o, parent: parent !== null && isElementId(parent) ? parent : null,
+      name: name ?? '', z: zIndex ?? 0, ...(made === null ? {} : { made }),
+    }));
+}
+
+export interface LayersControllerOptions {
+  store: Store<AppState>;
+  /** The canvas's layers(times) answer, unparsed; null when the page cannot probe now. */
+  probe: (times: readonly number[]) => Promise<unknown>;
+  seekHold: (index: number) => void;
+  select: (id: string) => Promise<void>;
+  selectMany: (ids: readonly string[]) => Promise<void>;
+  selectedIds: () => string[];
+  log: (text: string) => void;
+}
+
+/** The selected hold's chapter; before the first hold, the chapter of the hold ahead. */
+function chapterOf(s: AppState): string | null {
+  const { holds, duration } = s.document;
+  const held = holds.find((h) => h.index === s.playback.selectedHold);
+  return (held ?? new HoldTimeline(holds, duration).next(s.playback.t) ?? holds[0])?.chapter ?? null;
+}
+
+/** The page can answer a probe: not playing, presenting or editing text. */
+const canProbe = (s: AppState): boolean => !s.playback.playing && !s.present.running && s.editing.textEditing === null;
+
+export class LayersController {
+  private rows = new Map<string, LayerRow>();
+  private holds: readonly Hold[] = [];
+  private seen: { holds: readonly Hold[]; chapter: string | null; ready: boolean } | undefined;
+  private generation = 0;
+  private pending = false; // the last probe got no answer; retried when the page can probe again
+
+  constructor(private readonly opts: LayersControllerOptions) {}
+
+  /**
+   * Refreshes on boot (new holds), on a chapter change, and after a probe the page did not answer
+   * once it can probe again. A read-only talk has no editing overlay, so its Layers stay empty.
+   */
+  start(): () => void {
+    return this.opts.store.subscribe((s) => {
+      const chapter = chapterOf(s), prev = this.seen, ready = canProbe(s);
+      this.seen = { holds: s.document.holds, chapter, ready };
+      const retry = this.pending && ready && prev?.ready === false;
+      if (prev && prev.holds === s.document.holds && prev.chapter === chapter && !retry) return;
+      void this.refresh();
+    });
+  }
+
+  /** Probes the current chapter and replaces the rows; a malformed snapshot is dropped. */
+  async refresh(): Promise<void> {
+    const gen = ++this.generation;
+    const chapter = chapterOf(this.opts.store.state);
+    if (chapter === null) return this.show(null, [], []);
+    const holds = this.opts.store.state.document.holds.filter((h) => h.chapter === chapter);
+    const raw = await this.opts.probe(holds.map((h) => h.at));
+    if (gen !== this.generation) return;
+    this.pending = raw === null;
+    if (raw === null) return;
+    const objects = parseLayersSnapshot(raw, holds.length);
+    if (!objects) { this.opts.log('layers: dropped a malformed snapshot from the page'); return; }
+    const roots = objects.filter((o) => o.id === o.root && o.bits.includes('1')).map((o) => o.root);
+    this.show(chapter, holds, chapterRows(objects, roots));
+  }
+
+  /** Selects a row, seeking first to a hold that shows it when it is hidden now. */
+  async select(id: string, additive = false): Promise<void> {
+    const row = this.rows.get(id);
+    if (!row) throw new Error(`refused: ${id} is not in the Layers panel`);
+    const now = this.holds.findIndex((h) => h.index === this.opts.store.state.playback.selectedHold);
+    if (!visibleAt(row, now)) {
+      const i = revealHold(row, Math.max(now, 0));
+      const to = i === undefined ? undefined : this.holds[i];
+      if (to) this.opts.seekHold(to.index);
+    }
+    if (!additive) return this.opts.select(id);
+    // Like a shift-click: an added row becomes the primary, a selected one is taken out.
+    const current = this.opts.selectedIds();
+    await this.opts.selectMany(current.includes(id) ? current.filter((m) => m !== id) : [id, ...current]);
+  }
+
+  private show(chapter: string | null, holds: readonly Hold[], tree: readonly LayerRow[]): void {
+    const numbers = holds.map((h) => h.index);
+    const views: LayerRowView[] = [];
+    const rows = new Map<string, LayerRow>();
+    const walk = (list: readonly LayerRow[], parent: string | null): void => list.forEach((r) => {
+      rows.set(r.id, r);
+      views.push({
+        id: r.id, parent, depth: r.depth, tag: r.tag, label: r.label, made: r.made ?? null, locked: r.locked,
+        range: rangeText(r, numbers), visible: r.visible,
+      });
+      walk(r.children, r.id);
+    });
+    walk(tree, null);
+    this.rows = rows;
+    this.holds = holds;
+    this.opts.store.update((s) => ({
+      ...s, layers: { chapter, rows: views, hidden: s.layers.chapter === chapter ? s.layers.hidden : [] },
+    }));
+  }
+}

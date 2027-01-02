@@ -172,24 +172,46 @@ public struct StyleArgs: Codable, Equatable, Sendable {
     public var textDecoration: Settable<StyleValue>?
     /// "relative" when the canvas moves an object that sat in the page flow.
     public var position: Settable<StyleValue>?
+    // Fill and border (inspector). borderStyle: solid, dashed, dotted or none. Like color, background and
+    // borderColor decode loosely (a number becomes .px); the sidecar and core refuse anything but a string.
+    public var background: Settable<StyleValue>?
+    public var borderColor: Settable<StyleValue>?
+    public var borderWidth: Settable<StyleValue>?
+    public var borderStyle: Settable<StyleValue>?
+    public var borderRadius: Settable<StyleValue>?
+    // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+    public var opacity: Settable<StyleValue>?
+    public var zIndex: Settable<StyleValue>?
+    /// Degrees from -360 to 360: a number (written with a deg unit) or a plain deg string.
+    public var rotate: Settable<StyleValue>?
     public init(left: Settable<StyleValue>? = nil, top: Settable<StyleValue>? = nil, width: Settable<StyleValue>? = nil,
                 height: Settable<StyleValue>? = nil, fontSize: Settable<StyleValue>? = nil,
                 color: Settable<StyleValue>? = nil, textAlign: Settable<StyleValue>? = nil, fontWeight: Settable<StyleValue>? = nil,
                 fontStyle: Settable<StyleValue>? = nil, fontFamily: Settable<StyleValue>? = nil, textDecoration: Settable<StyleValue>? = nil,
-                position: Settable<StyleValue>? = nil) {
+                position: Settable<StyleValue>? = nil,
+                background: Settable<StyleValue>? = nil, borderColor: Settable<StyleValue>? = nil, borderWidth: Settable<StyleValue>? = nil,
+                borderStyle: Settable<StyleValue>? = nil, borderRadius: Settable<StyleValue>? = nil,
+                opacity: Settable<StyleValue>? = nil, zIndex: Settable<StyleValue>? = nil, rotate: Settable<StyleValue>? = nil) {
         self.left = left; self.top = top; self.width = width; self.height = height; self.fontSize = fontSize
         self.color = color; self.textAlign = textAlign; self.fontWeight = fontWeight
         self.fontStyle = fontStyle; self.fontFamily = fontFamily; self.textDecoration = textDecoration
         self.position = position
+        self.background = background; self.borderColor = borderColor; self.borderWidth = borderWidth
+        self.borderStyle = borderStyle; self.borderRadius = borderRadius; self.opacity = opacity; self.zIndex = zIndex
+        self.rotate = rotate
     }
-    private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position }
+    private enum CodingKeys: String, CodingKey { case left, top, width, height, fontSize, color, textAlign, fontWeight, fontStyle, fontFamily, textDecoration, position,
+                                             background, borderColor, borderWidth, borderStyle, borderRadius, opacity, zIndex, rotate }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func v(_ k: CodingKeys) throws -> Settable<StyleValue>? { try c.decodeSettable(StyleValue.self, forKey: k) }
         self.init(left: try v(.left), top: try v(.top), width: try v(.width), height: try v(.height), fontSize: try v(.fontSize),
                   color: try v(.color), textAlign: try v(.textAlign), fontWeight: try v(.fontWeight),
                   fontStyle: try v(.fontStyle), fontFamily: try v(.fontFamily), textDecoration: try v(.textDecoration),
-                  position: try v(.position))
+                  position: try v(.position),
+                  background: try v(.background), borderColor: try v(.borderColor), borderWidth: try v(.borderWidth),
+                  borderStyle: try v(.borderStyle), borderRadius: try v(.borderRadius),
+                  opacity: try v(.opacity), zIndex: try v(.zIndex), rotate: try v(.rotate))
     }
     /// True when only text-formatting keys are set.
     public var isTextFormat: Bool {
@@ -207,6 +229,12 @@ public struct StyleArgs: Codable, Equatable, Sendable {
         if fontWeight != nil { return "Bold" }
         if fontStyle != nil { return "Italic" }
         if textDecoration != nil { return "Underline" }
+        if background != nil { return "Fill" }
+        if borderColor != nil || borderWidth != nil || borderStyle != nil { return "Border" }
+        if borderRadius != nil { return "Corner Radius" }
+        if opacity != nil { return "Opacity" }
+        if zIndex != nil { return "Arrange" }
+        if rotate != nil { return "Rotate" }
         return "Style"
     }
     /// Pixel values; nil leaves a property alone.
@@ -275,6 +303,47 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// groupElements: the members, the wrapper's id and box, each member's place inside it, and
+/// who made it ("app" or "claude"; nil means app).
+public struct GroupArgs: Equatable, Sendable {
+    public var ids: [String]
+    public var id: String
+    public var box: Box
+    public var children: [String: Point]
+    public var made: String?
+    public var scene: String?
+    public init(ids: [String], id: String, box: Box, children: [String: Point], made: String? = nil, scene: String? = nil) {
+        self.ids = ids; self.id = id; self.box = box; self.children = children; self.made = made; self.scene = scene
+    }
+
+    /// Nested so the names never clash with SwiftUI's GroupBox in files importing both modules.
+    public struct Box: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public var width: Double
+        public var height: Double
+        public init(left: Double, top: Double, width: Double, height: Double) {
+            self.left = left; self.top = top; self.width = width; self.height = height
+        }
+    }
+
+    public struct Point: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public init(left: Double, top: Double) { self.left = left; self.top = top }
+    }
+}
+
+/// ungroupElement: the wrapper's id and each child's place in the wrapper's parent.
+public struct UngroupArgs: Equatable, Sendable {
+    public var id: String
+    public var children: [String: GroupArgs.Point]
+    public var scene: String?
+    public init(id: String, children: [String: GroupArgs.Point], scene: String? = nil) {
+        self.id = id; self.children = children; self.scene = scene
+    }
+}
+
 /// Who made an inserted or pasted element, its `data-made`: the sidecar accepts only these two.
 public enum MadeBy: String, Codable, Sendable { case app, claude }
 
@@ -336,6 +405,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    case groupElements(GroupArgs)
+    case ungroupElement(UngroupArgs)
     case insertElement(InsertElementArgs)
     /// A copy of one element as the last child of the .scene element #root, moved by dx, dy; its
     /// id becomes `id` and each descendant id d becomes `id-d`. `made` is "app" (default) or "claude".
@@ -370,6 +441,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .groupElements: "groupElements"
+        case .ungroupElement: "ungroupElement"
         case .insertElement: "insertElement"
         case .pasteElement: "pasteElement"
         case .batch: "batch"
@@ -377,7 +450,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "insertElement", "pasteElement", "batch"]
+                                  "setHold", "setNotes", "setBuilds", "stretchBeat", "setBeat", "setChapter", "groupElements", "ungroupElement",
+                                  "insertElement", "pasteElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -392,6 +466,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made
         case dx, dy
+        case ids, children
     }
 
     public init(from decoder: Decoder) throws {
@@ -418,6 +493,13 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "groupElements":
+            self = .groupElements(GroupArgs(ids: try a.decode([String].self, forKey: .ids), id: try a.decode(String.self, forKey: .id),
+                                            box: try a.decode(GroupArgs.Box.self, forKey: .box), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                            made: try a.decodeIfPresent(String.self, forKey: .made), scene: try a.decodeIfPresent(String.self, forKey: .scene)))
+        case "ungroupElement":
+            self = .ungroupElement(UngroupArgs(id: try a.decode(String.self, forKey: .id), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                               scene: try a.decodeIfPresent(String.self, forKey: .scene)))
         case "insertElement":
             self = .insertElement(InsertElementArgs(
                 kind: try a.decode(InsertElementArgs.Kind.self, forKey: .kind), root: try a.decode(String.self, forKey: .root),
@@ -483,6 +565,11 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .groupElements(let g):
+            try a.encode(g.ids, forKey: .ids); try a.encode(g.id, forKey: .id); try a.encode(g.box, forKey: .box)
+            try a.encode(g.children, forKey: .children); try a.encodeIfPresent(g.made, forKey: .made); try a.encodeIfPresent(g.scene, forKey: .scene)
+        case .ungroupElement(let u):
+            try a.encode(u.id, forKey: .id); try a.encode(u.children, forKey: .children); try a.encodeIfPresent(u.scene, forKey: .scene)
         case .insertElement(let e):
             try a.encode(e.kind, forKey: .kind); try a.encode(e.root, forKey: .root); try a.encode(e.id, forKey: .id)
             try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
@@ -515,6 +602,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .groupElements: "Group"
+        case .ungroupElement: "Ungroup"
         case .insertElement: "Insert"
         case .pasteElement: "Paste"
         case .batch(let title, _): title

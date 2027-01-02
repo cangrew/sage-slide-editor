@@ -11,7 +11,11 @@
 // apps/mac/Sources/SageTalkCore/SidecarClient.swift, and both sides decode the fixtures in
 // tests/rpc/*.json.
 
-import { MADE_BY, PRIMITIVE_KINDS, checkBuildStep, parseAddress, parseTheme, type MadeBy, type PrimitiveBox, type PrimitiveKind, type Theme } from '@sage/core';
+import {
+  CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS, SUB_SELECTOR,
+  checkBuildStep, cssProblem, isUnsafeStyle, parseAddress, parsePreset, parseTheme, styleInRange,
+  type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox, type PrimitiveKind, type Theme,
+} from '@sage/core';
 
 export const JSONRPC = '2.0' as const;
 /** Bumped on any incompatible change; reported by app.ping. */
@@ -299,8 +303,10 @@ export interface WirePatch { file: string; range: [number, number]; newText: str
 export interface Inverse { patches: WirePatch[]; digests: Record<string, string> }
 
 /**
- * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
- * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
+ * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless; rotate: deg), strings are CSS
+ * values, null removes. The text keys (color ... textDecoration) take strings only, fontWeight also
+ * a number. opacity is 0 to 1, zIndex an integer of 0 or more, borderStyle solid/dashed/dotted/none.
+ * rotate is degrees from -360 to 360: a number (written with a deg unit) or a plain deg string.
  */
 export interface ArrowPoint { x: number; y: number }
 export type ArrowHead = 'end' | 'both' | 'none';
@@ -315,6 +321,9 @@ export interface StyleArgs {
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
   /** 'relative' when the canvas moves an object that sat in the page flow. */
   position?: string | null;
+  background?: string | null; borderColor?: string | null; borderWidth?: number | string | null; borderStyle?: string | null;
+  borderRadius?: number | string | null; opacity?: number | string | null; zIndex?: number | string | null;
+  rotate?: number | string | null;
 }
 
 /** reorderElement's target: a direction, or the sibling index to take. */
@@ -346,6 +355,20 @@ export interface LeafEditOps {
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
   /**
+   * Wraps sibling elements in `<div id class="x-group" data-made style>`: `box` is the wrapper's
+   * box in the parent's coordinates, `children` each member's left and top inside it. `made`
+   * records who made it (default app). The scene is the one holding the first member.
+   */
+  groupElements: {
+    ids: string[]; id: string; box: { left: number; top: number; width: number; height: number };
+    children: Record<string, { left: number; top: number }>; made?: 'app' | 'claude'; scene?: string;
+  };
+  /**
+   * Removes the wrapper div `id`, keeping its children in its place: `children` gives each
+   * child's left and top in the wrapper's parent, one entry per child.
+   */
+  ungroupElement: { id: string; children: Record<string, { left: number; top: number }>; scene?: string };
+  /**
    * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
    * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
    */
@@ -361,7 +384,7 @@ export interface LeafEditOps {
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements', 'ungroupElement', 'insertElement', 'pasteElement'];
 export const MAX_BATCH_OPS = 200;
 export const MAX_PASTE_HTML = 256 * 1024;
 
@@ -419,7 +442,9 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 }
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
-const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
+// Strings that load a resource or run script are refused here too; core refuses the rest (bad-style).
+const safeStr = (v: unknown): v is string => isStr(v) && !isUnsafeStyle(v);
+const styleValue = (v: unknown) => v === null || isNum(v) || safeStr(v);
 const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
 const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
 const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
@@ -427,12 +452,25 @@ const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'
   isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
 const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
 const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
-const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
+const styleText = nullable((v) => safeStr(v) && v.trim().length > 0);
+/** opacity, zIndex and rotate: the same range check as core, for numbers and strings alike. */
+const styleRange = (key: string) => nullable((v) => (isNum(v) || safeStr(v)) && styleInRange(key, v));
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
   color: styleText, textAlign: styleText, fontWeight: styleValue, fontStyle: styleText, fontFamily: styleText, textDecoration: styleText,
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
+  background: styleText, borderColor: styleText, borderWidth: styleValue, borderRadius: styleValue,
+  borderStyle: nullable((v) => v === 'solid' || v === 'dashed' || v === 'dotted' || v === 'none'),
+  opacity: styleRange('opacity'), zIndex: styleRange('zIndex'), rotate: styleRange('rotate'),
 };
+
+const isPlace = (v: unknown) => isObj(v) && keys(v, 'point', ['left', 'top']).length === 0 && isNum(v.left) && isNum(v.top);
+/** Keys a children map refuses, as app-core's zod record would drop them silently. */
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const isChildMap = (v: unknown) =>
+  isObj(v) && !PROTO_KEYS.some((k) => Object.hasOwn(v, k)) && Object.values(v).every(isPlace);
+const isGroupBox = (v: unknown) => isObj(v) && keys(v, 'box', ['left', 'top', 'width', 'height']).length === 0
+  && isNum(v.left) && isNum(v.top) && isNum(v.width) && isNum(v.height) && v.width >= 0 && v.height >= 0;
 
 /** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
 const isFiniteJson = (v: unknown): boolean =>
@@ -448,7 +486,7 @@ const isStackTo = (v: unknown) => STACK_DIRECTIONS.includes(v) || (isObj(v) && k
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
-  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
+  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null; background/borderColor as string or null; borderWidth/borderRadius as number, string or null; borderStyle as solid, dashed, dotted, none or null; opacity as 0 to 1, zIndex as an integer of 0 or more, either as a number, a decimal string, var(--token) or null; rotate as degrees from -360 to 360, a number, a deg string or null; no url(, expression(, javascript: or @import'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
   setArrow: {
     id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
@@ -470,6 +508,16 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  groupElements: {
+    ids: [true, (v) => Array.isArray(v) && v.length > 0 && v.every(isStr), 'a non-empty array of ids'], id: [true, isStr, 'a string'],
+    box: [true, isGroupBox, '{left, top, width, height} as finite numbers, width and height non-negative'],
+    children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    made: [false, (v) => v === 'app' || v === 'claude', 'app or claude'], scene: [false, isStr, 'a string'],
+  },
+  ungroupElement: {
+    id: [true, isStr, 'a string'], children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    scene: [false, isStr, 'a string'],
+  },
   insertElement: {
     kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
@@ -705,6 +753,21 @@ export interface ClaudeSendParams {
    * `claude-fable-5-1`. A running conversation switches with Query.setModel. Absent: unchanged.
    */
   model?: string;
+  /**
+   * What the message is about (the pane's context chip): the canvas selection and the hold it
+   * sits in. The sidecar puts it in front of the text as a [Context] block. Absent: no context.
+   */
+  context?: ClaudeSendContext;
+}
+export interface ClaudeSendContext {
+  /** Selected element ids, possibly none. */
+  selection: string[];
+  /** The hold's beat, 1-based number and label. */
+  beat?: string;
+  hold?: number;
+  label?: string;
+  /** What Ask Claude was opened on (element, beat, cue, turn, preset, ...). */
+  topic?: string;
 }
 /** The models the pane offers, most capable first (any `claude-` id is accepted). */
 export const CLAUDE_MODELS = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
@@ -874,12 +937,26 @@ function shape(v: unknown, at: string, required: string[], optional: string[], b
   return [...keys(v, at, required, optional), ...body(v)];
 }
 
+/** Most element ids one claude.send context may carry. */
+export const MAX_CONTEXT_SELECTION = 64;
+const ELEMENT_ID_RE = /^[^\s>]+$/;
+
+/** Checks shape and ids only; contextPreamble (F2.2) escapes and caps the free text fields. */
+const checkSendContext = (c: unknown, at: string) => shape(c, at, ['selection'], ['beat', 'hold', 'label', 'topic'], (v) => [
+  ...checkList(v.selection, `${at}.selection`, (x, i) => want(typeof x === 'string' && ELEMENT_ID_RE.test(x), `${i}: expected an element id`)),
+  ...want(!Array.isArray(v.selection) || v.selection.length <= MAX_CONTEXT_SELECTION, `${at}.selection: at most ${MAX_CONTEXT_SELECTION} ids`),
+  ...optStrAt(v, 'beat', at), ...optStrAt(v, 'label', at),
+  ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), `${at}.hold: expected a positive integer`),
+  ...want(v.topic === undefined || (typeof v.topic === 'string' && v.topic.length > 0), `${at}.topic: expected a non-empty string`),
+]);
+
 export const claudeParamCheckers: { [M in ClaudeMethodName]: (p: unknown) => Problems } = {
-  'claude.send': (p) => shape(p, 'params', ['text'], ['attachments', 'effort', 'model'], (v) => [
+  'claude.send': (p) => shape(p, 'params', ['text'], ['attachments', 'effort', 'model', 'context'], (v) => [
     ...want(typeof v.text === 'string' && v.text.trim().length > 0, 'params.text: expected a non-empty string'),
     ...(v.model === undefined ? [] : want(typeof v.model === 'string' && /^claude-[a-z0-9.-]+(\[1m\])?$/.test(v.model), 'params.model: expected a Claude model id (claude-...)')),
     ...(v.effort === undefined ? [] : oneOf(v.effort, CLAUDE_EFFORTS, 'params.effort')),
     ...(v.attachments === undefined ? [] : checkList(v.attachments, 'params.attachments', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a path`))),
+    ...(v.context === undefined ? [] : checkSendContext(v.context, 'params.context')),
   ]),
   'claude.interrupt': (p) => checkEmpty(p),
   'claude.reset': (p) => checkEmpty(p),
@@ -1551,7 +1628,7 @@ export interface ComposeInsertIntent {
   text?: string; src?: string; alt?: string;
 }
 /** A fresh id for a new element of `kind` under `root`, unused in every scene. */
-export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' | 'group' }
 /** Elements to delete: ids (one batch with their steps removed), or one address alone (a plain deleteElement). */
 export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
 /**
@@ -1613,7 +1690,8 @@ const COMPOSE_INSERT: ArgSpec = {
   from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
   text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
 };
-const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+const ID_KINDS: readonly string[] = [...INSERT_KINDS, 'group'];
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'], kind: [true, isOneOf(ID_KINDS), ID_KINDS.join(', ')] };
 const isDeleteKey = (v: unknown) => elementId(v) || (isStr(v) && parseAddress(v) !== null);
 const COMPOSE_DELETE: ArgSpec = { intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, ids: [true, Array.isArray, 'an array'] };
 const checkComposeDelete = (v: Record<string, unknown>): Problems => [
@@ -1695,5 +1773,182 @@ export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Prob
     ...want(posNum(v.width), 'result.width: expected a positive number'),
     ...want(posNum(v.height), 'result.height: expected a positive number'),
     ...want(typeof v.existed === 'boolean', 'result.existed: expected a boolean'),
+  ]),
+};
+
+// =======================================================================================
+// Presets (sage-preset/1): the built-in, talk and personal library presets the Timing picker
+// offers, one document, and its expansion into the calls the runtime and the preview play.
+// Fixtures: tests/rpc/presets/ (a subfolder: the Mac app has no preset UI), checked by
+// presets-protocol.test.ts and app-core's preset-protocol.ts. Implementation: src/presets/.
+// =======================================================================================
+
+/** Where a preset lives: built into the app, the open talk's presets member, or the personal library.
+ *  The single definition: presets/library.ts aliases it as LibraryScope. */
+export type PresetWireScope = PresetScope | 'library';
+export const PRESET_SCOPES: readonly PresetWireScope[] = ['builtin', 'talk', 'library'];
+
+export interface PresetSummary {
+  id: string;
+  scope: PresetWireScope;
+  name: string;
+  category: Preset['category'];
+  dur: number;
+  description?: string;
+  made?: 'app' | 'claude';
+  /** Library presets: the absolute .sagepreset file. */
+  path?: string;
+}
+export interface PresetsListResult {
+  /** Built-in, then talk, then library presets; a talk preset shadows a built-in of the same id. */
+  presets: PresetSummary[];
+  /** The talk's presets member: `presets.<id>.field: message` for documents that do not parse. */
+  problems: string[];
+  /** Library files skipped, and why. */
+  notes: string[];
+}
+export interface PresetsGetParams { id: string; scope: PresetWireScope }
+export interface PresetsGetResult { id: string; scope: PresetWireScope; doc: Preset; path?: string }
+export interface PresetsExpandParams {
+  /** A preset by id and scope, or ... */
+  id?: string;
+  scope?: PresetWireScope;
+  /** ... a draft document (the preset editor). Exactly one of id, doc. */
+  doc?: unknown;
+  /** Step overrides; bad values fall back to defaults with a problem. */
+  params?: Record<string, unknown>;
+  dur?: number;
+}
+export interface PresetsSaveParams { doc: unknown; replace: boolean }
+export interface PresetsImportParams { text: string }
+export interface PresetsWriteResult { id: string; scope: 'library'; doc: Preset; path: string }
+export interface PresetsExportResult { text: string; filename: string }
+export interface PresetsExpandResult {
+  /** null when any call fails to evaluate (problems say why). */
+  calls: LoweredCall[] | null;
+  problems: string[];
+}
+
+export interface PresetMethods {
+  /** Works with no talk open (built-in and library presets only). */
+  'presets.list': { params: Empty | undefined; result: PresetsListResult };
+  /** PresetInvalid when no preset has that id in that scope. */
+  'presets.get': { params: PresetsGetParams; result: PresetsGetResult };
+  /** PresetInvalid (data.problems) for an unknown id or a doc that does not parse. */
+  'presets.expand': { params: PresetsExpandParams; result: PresetsExpandResult };
+  /** Writes doc into the library. PresetInvalid for an invalid doc, or a taken id with replace false. */
+  'presets.save': { params: PresetsSaveParams; result: PresetsWriteResult };
+  /** Preset text (never a path) into the library; a taken id becomes id-2, id-3 and so on. */
+  'presets.import': { params: PresetsImportParams; result: PresetsWriteResult };
+  /** The canonical text of a preset, for the main process to write where the user chose. */
+  'presets.export': { params: PresetsGetParams; result: PresetsExportResult };
+}
+export type PresetMethodName = keyof PresetMethods;
+export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = [
+  'presets.list', 'presets.get', 'presets.expand', 'presets.save', 'presets.import', 'presets.export',
+];
+/** The preview expands on every debounced change, so it must not wait behind a build. list and get
+ *  are queued so they see the talk's presets after an earlier edit. expand by id with scope 'talk'
+ *  may therefore run against the talk as it was before an edit still in the queue: it can be one
+ *  edit stale, and the preview re-expands on its next debounce. The doc form has no such dependency. */
+export const PRESET_CONCURRENT: readonly PresetMethodName[] = ['presets.expand'];
+
+export const PresetErrorCode = {
+  /** An unknown preset id, or a document that is not valid sage-preset/1. data.problems. */
+  PresetInvalid: -32040,
+} as const;
+
+/** Keeps <id>.sagepreset well under the 255 byte filename limit. */
+export const MAX_PRESET_ID = 128;
+/** The largest preset text import takes and export gives, as for a library file. */
+export const MAX_PRESET_TEXT = 64 * 1024;
+const presetText = (v: unknown, at: string) => (!isStr(v) ? [`${at}: expected a string`]
+  : want(Buffer.byteLength(v, 'utf8') <= MAX_PRESET_TEXT, `${at}: expected at most 64 KB of text`));
+const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
+const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
+const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
+const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
+  ...want(presetId(v.id), `${at}.id: expected a preset id`),
+  ...oneOf(v.scope, PRESET_SCOPES, `${at}.scope`),
+  ...want(v.path === undefined || presetPath(v.path), `${at}.path: expected an absolute .sagepreset path`),
+];
+/** Results carry path exactly for library presets. */
+const checkResultPath = (v: Record<string, unknown>, at: string) => v.scope === 'library'
+  ? want(v.path !== undefined, `${at}.path: required for library presets`)
+  : want(v.path === undefined, `${at}.path: only for library presets`);
+const checkGetResult = (v: Record<string, unknown>) => [
+  ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+  ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
+];
+const checkWriteResult = (r: unknown) => shape(r, 'result', ['id', 'scope', 'doc', 'path'], [], (v) => [
+  ...want(v.scope === 'library', 'result.scope: expected library'), ...(v.scope === 'library' ? checkGetResult(v) : []),
+]);
+const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
+  ...checkScopeAndPath(s, at), ...checkResultPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
+  ...oneOf(s.category, CATEGORIES, `${at}.category`),
+  ...want(isNum(s.dur) && s.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(s.made === undefined || s.made === 'app' || s.made === 'claude', `${at}.made: bad value`),
+]);
+/** A CSS-bound string must pass the same cssProblem guard the expander applies. */
+const safeCss = (v: unknown, at: string): Problems => {
+  if (!isStr(v)) return [`${at}: expected a string`];
+  const problem = cssProblem(v);
+  return problem === null ? [] : [`${at}: ${problem}`];
+};
+const checkKfValue = (x: unknown, at: string) => (isNum(x) ? [] : isStr(x) ? safeCss(x, at) : [`${at}: expected numbers and strings`]);
+const checkKeyframe = (k: unknown, at: string) => shape(k, at, [], [...KEYFRAME_PROPS], (f) =>
+  Object.entries(f).flatMap(([prop, x]) => checkKfValue(x, `${at}.${prop}`)));
+const isSub = (v: unknown) => isStr(v) && v.length <= MAX_SUB && SUB_SELECTOR.test(v);
+const checkLoweredCall = (x: unknown, at: string) => shape(x, at, ['fn', 'at', 'dur', 'kf', 'kind', 'rel'], ['sub', 'ease', 'stagger'], (c) => [
+  ...oneOf(c.fn, LOWERED_FNS, `${at}.fn`),
+  ...want(isNum(c.at) && c.at >= 0, `${at}.at: expected seconds >= 0`),
+  ...want(isNum(c.dur) && c.dur > 0, `${at}.dur: expected positive seconds`),
+  ...want(!Array.isArray(c.kf) || c.kf.length > 0, `${at}.kf: expected at least one keyframe`),
+  ...checkList(c.kf, `${at}.kf`, checkKeyframe),
+  ...oneOf(c.kind, CATEGORIES, `${at}.kind`),
+  ...checkList(c.rel, `${at}.rel`, (r, a) => oneOf(r, RELATIVE_PROPS, a)),
+  ...want(!Array.isArray(c.rel) || new Set(c.rel).size === c.rel.length, `${at}.rel: duplicate entries`),
+  ...want(c.sub === undefined || isSub(c.sub), `${at}.sub: expected a class suffix like " .w"`),
+  ...(c.ease === undefined ? [] : safeCss(c.ease, `${at}.ease`)),
+  ...want(c.stagger === undefined || (isNum(c.stagger) && c.stagger >= 0), `${at}.stagger: expected seconds >= 0`),
+]);
+
+export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Problems } = {
+  'presets.list': (p) => checkEmpty(p),
+  'presets.get': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
+  'presets.expand': (p) => shape(p, 'params', [], ['id', 'scope', 'doc', 'params', 'dur'], (v) => {
+    if ((v.id === undefined) === (v.doc === undefined)) return ['params: expected exactly one of id, doc'];
+    return [
+      ...(v.doc === undefined ? checkScopeAndPath(v, 'params') : [
+        ...want(isObj(v.doc), 'params.doc: expected an object'),
+        ...want(v.scope === undefined, 'params.scope: only with id'),
+      ]),
+      ...want(v.params === undefined || isObj(v.params), 'params.params: expected an object'),
+      ...want(v.dur === undefined || (isNum(v.dur) && v.dur > 0 && v.dur <= MAX_SECONDS), `params.dur: expected seconds in (0, ${MAX_SECONDS}]`),
+    ];
+  }),
+  'presets.save': (p) => shape(p, 'params', ['doc', 'replace'], [], (v) => [
+    ...want(isObj(v.doc), 'params.doc: expected an object'),
+    ...want(typeof v.replace === 'boolean', 'params.replace: expected a boolean'),
+  ]),
+  'presets.import': (p) => shape(p, 'params', ['text'], [], (v) => presetText(v.text, 'params.text')),
+  'presets.export': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
+};
+
+export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Problems } = {
+  'presets.list': (r) => shape(r, 'result', ['presets', 'problems', 'notes'], [], (v) => [
+    ...checkList(v.presets, 'result.presets', checkSummary),
+    ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
+  ]),
+  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], checkGetResult),
+  'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
+    ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
+    ...strList(v.problems, 'result.problems'),
+  ]),
+  'presets.save': checkWriteResult,
+  'presets.import': checkWriteResult,
+  'presets.export': (r) => shape(r, 'result', ['text', 'filename'], [], (v) => [
+    ...presetText(v.text, 'result.text'),
+    ...want(isStr(v.filename) && v.filename.endsWith('.sagepreset') && presetId(v.filename.slice(0, -'.sagepreset'.length)), 'result.filename: expected <id>.sagepreset'),
   ]),
 };

@@ -4,7 +4,7 @@ import { attrValueRange, isLocalRef, sceneElements, type SceneElement } from './
 import type { SourceFile } from './load.ts';
 import { applyPatches, EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type ArrowPoint, type ArrowSpec, type MadeBy, type PrimitiveBox, type PrimitiveKind } from './primitives.ts';
-import { checkFragment } from './safe-html.ts';
+import { checkFragment, styleDanger, unsafeCssUrl } from './safe-html.ts';
 
 /** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
 function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
@@ -229,12 +229,61 @@ function insertPoint(text: string, el: SceneElement): number {
   return i;
 }
 
+/** Attributes whose value is a URL a browser may load or navigate to. */
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'data']);
+/** Attributes whose value is CSS that may load a url(...), checked as pasteElement checks them. */
+const CSS_ATTRS = new Set(['style', 'fill', 'stroke', 'mask', 'clip-path']);
+/** SVG animation attributes that can write a URL into another attribute (`<set attributeName="href">`). */
+const ANIM_ATTRS = new Set(['to', 'from']);
+/** URL schemes that run script. */
+const SCRIPT_SCHEME = /^(?:javascript|vbscript):/i;
+/** data: MIME types a frame renders as a document that may run script. */
+const SCRIPT_MIMES = new Set(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml']);
+
+/**
+ * True when `value` is a script URL as a browser reads it: leading whitespace and control
+ * characters dropped, tabs and line breaks removed anywhere, any case, and for data: URLs the
+ * MIME type trimmed of whitespace.
+ */
+function isScriptUrl(value: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  const url = value.replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '');
+  if (SCRIPT_SCHEME.test(url)) return true;
+  if (!/^data:/i.test(url)) return false;
+  const mime = url.slice(5).split(',')[0]!.split(';')[0]!.trim().toLowerCase();
+  return SCRIPT_MIMES.has(mime);
+}
+
+/** The URLs a value of attribute `lower` can carry (`values` is a `;` separated list). */
+function urlsIn(lower: string, value: string): string[] {
+  if (URL_ATTRS.has(lower) || ANIM_ATTRS.has(lower)) return [value];
+  return lower === 'values' ? value.split(';') : [];
+}
+
+/**
+ * Refuse attributes that run script: event handlers (on*), srcdoc, and script URLs in URL
+ * attributes and SVG animation values, and style or paint CSS that pasteElement would refuse.
+ * Removing an attribute (`null`) is always allowed.
+ */
+function checkSafeAttr(name: string, value: string | true | null) {
+  if (value === null) return;
+  const lower = name.toLowerCase();
+  if (lower.startsWith('on') || lower === 'srcdoc') throw new EditError('unsafe-attr', `setAttr does not write ${name} (it runs script)`);
+  if (typeof value !== 'string') return;
+  if (urlsIn(lower, value).some(isScriptUrl)) throw new EditError('unsafe-attr', `setAttr does not write a script URL into ${name}`);
+  const css = CSS_ATTRS.has(lower) ? styleDanger(value) ?? unsafeCssUrl(value) : null;
+  if (css !== null) throw new EditError('unsafe-attr', `setAttr does not write ${name} with ${css} (it loads or runs outside the talk)`);
+}
+
 /**
  * Set, add (value string, or `true` for a bare attribute) or remove (`null`) an attribute.
- * An existing value is replaced inside its quotes; quoting style is kept.
+ * An existing value is replaced inside its quotes; quoting style is kept (an unquoted value
+ * that holds `&` is quoted, so a character reference cannot hide a script URL). Throws EditError
+ * 'unsafe-attr' for event handlers, srcdoc and script URLs (checkSafeAttr).
  */
 export function setAttr(scene: SourceFile, id: string, name: string, value: string | true | null): Edit {
   if (!/^[^\s"'>/=]+$/.test(name)) throw new EditError('bad-attr', `bad attribute name "${name}"`);
+  checkSafeAttr(name, value);
   const el = byId(scene, id), text = scene.text;
   if (hasDuplicateAttr(text, el, name)) throw new EditError('duplicate-attr', `#${id} repeats the ${name} attribute (an HTML parse error); fix the source first`);
   const loc = el.loc.attrs?.[name.toLowerCase()];
@@ -247,7 +296,7 @@ export function setAttr(scene: SourceFile, id: string, name: string, value: stri
     const vr = attrValueRange(text, loc);
     if (value === true) return edit(scene, [loc.startOffset, loc.endOffset], name);
     if (!vr) return edit(scene, [loc.startOffset, loc.endOffset], `${name}="${escAttr(value, '"')}"`);
-    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
+    if (!vr.quote) return edit(scene, [vr.start, vr.end], /^[^\s"'=<>`&]+$/.test(value) ? value : `"${escAttr(value, '"')}"`);
     return edit(scene, [vr.start, vr.end], escAttr(value, vr.quote));
   }
   if (value === null) return makeEdit({ [scene.path]: text }, []);
@@ -271,33 +320,102 @@ export interface StyleProps {
   textDecoration?: string | null | undefined;
   // 'relative' when the canvas moves an object that sat in the page flow.
   position?: string | null | undefined;
+  // Fill and border (the inspector). borderStyle: solid, dashed, dotted or none.
+  background?: string | null | undefined;
+  borderColor?: string | null | undefined;
+  borderWidth?: number | string | null | undefined;
+  borderStyle?: string | null | undefined;
+  borderRadius?: number | string | null | undefined;
+  // Written without a unit: opacity 0 to 1, zIndex an integer of 0 or more.
+  opacity?: number | string | null | undefined;
+  zIndex?: number | string | null | undefined;
+  // The CSS rotate property: a number is degrees (written as 15deg), a string a plain deg value,
+  // -360 to 360. It composes with the transform the engine animates, so entrances end rotated.
+  rotate?: number | string | null | undefined;
 }
 
 /** The properties setStyle writes. */
-export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position'] as const;
+export const STYLE_KEYS = ['left', 'top', 'width', 'height', 'fontSize', 'color', 'textAlign', 'fontWeight', 'fontStyle', 'fontFamily', 'textDecoration', 'position',
+  'background', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'zIndex', 'rotate'] as const;
 /** The positions setStyle writes (the canvas makes an object in the page flow relative). */
 const POSITIONS = new Set(['relative', 'absolute', 'static']);
 /** Properties whose numbers are written without a unit. */
-const UNITLESS = new Set(['fontWeight']);
+const UNITLESS = new Set(['fontWeight', 'opacity', 'zIndex']);
+/** Properties whose numbers take a unit other than px. */
+const UNIT: Readonly<Record<string, string>> = { rotate: 'deg' };
+/** Properties that take strings only (the text keys, fills and the enumerated keys). */
+const STRING_KEYS = new Set(['color', 'textAlign', 'fontStyle', 'fontFamily', 'textDecoration', 'position', 'background', 'borderColor', 'borderStyle']);
+/** The border styles setStyle writes. */
+const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'none']);
+/** The largest z-index setStyle writes (a CSS integer that never prints in exponent form). */
+const Z_INDEX_MAX = 2147483647;
+/** A var(--token) reference, the only non-numeric string opacity and zIndex take. */
+const VAR_TOKEN = /^var\(--[\w-]+\)$/;
+/** The largest rotation, either way, setStyle writes (degrees). */
+const ROTATE_MAX = 360;
+/**
+ * Range checks for the numeric keys: the string form, the value (a string's leading number),
+ * what the error names, and whether a var(--token) passes.
+ */
+const NUMBER_RANGES: Record<string, [text: RegExp, ok: (n: number) => boolean, what: string, token: boolean]> = {
+  opacity: [/^(?:\d+(?:\.\d+)?|\.\d+)$/, (n) => n >= 0 && n <= 1, 'a number from 0 to 1 or var(--token)', true],
+  zIndex: [/^\d+$/, (n) => Number.isInteger(n) && n >= 0 && n <= Z_INDEX_MAX, `an integer from 0 to ${Z_INDEX_MAX} or var(--token)`, true],
+  rotate: [/^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/, (n) => Math.abs(n) <= ROTATE_MAX, `degrees from -${ROTATE_MAX} to ${ROTATE_MAX} (a number or a deg value)`, false],
+};
+/**
+ * A character reference: setStyle writes an existing style attribute's text raw, so the HTML
+ * parser would decode `&#59` into a `;` that ends the declaration.
+ */
+const CHAR_REF = /&[#A-Za-z]/;
+/** Values that load a resource or run script (url( and its kin, expression(, javascript:, @import). */
+const UNSAFE_CSS = /(?:url|src|image|image-set|image-rect|cross-fade|element|expression)\s*\(|javascript:|@import/i;
+
+/** True when a style string would load a resource or run script. Shared with the sidecar's wire check. */
+export const isUnsafeStyle = (v: string) => UNSAFE_CSS.test(v);
+
+/** CSS whitespace (space, tab, LF, FF, CR) at either end; trim() would also strip U+00A0 and kin, which CSS keeps. */
+const CSS_PAD = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
+
+/**
+ * opacity and zIndex: true when `v` is in range, as a number or a plain decimal string, or is a
+ * var(--token). rotate: in range as a number or a plain deg string. Other keys are always in
+ * range. Shared with the sidecar's wire check.
+ */
+export function styleInRange(key: string, v: number | string): boolean {
+  const range = NUMBER_RANGES[key];
+  if (!range) return true;
+  if (typeof v === 'number') return range[1](v);
+  const t = v.replace(CSS_PAD, '');
+  return (range[3] && VAR_TOKEN.test(t)) || (range[0].test(t) && range[1](parseFloat(t)));
+}
 
 const kebab = (p: string) => p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const cssValue = (v: number | string, key = '') =>
-  (typeof v === 'number' ? `${+v.toFixed(3)}${UNITLESS.has(key) ? '' : 'px'}` : v);
+  (typeof v === 'number' ? `${+v.toFixed(3)}${UNITLESS.has(key) ? '' : UNIT[key] ?? 'px'}` : v);
 
 /**
  * A string must be a single declaration's value: outside quoted strings no `;`, braces, angle
  * brackets, line breaks or stray quotes, which would end the declaration (or the attribute)
- * and smuggle in others.
+ * and smuggle in others; anywhere, no character reference and nothing that loads a resource.
  */
 function checkStyleValue(key: string, v: unknown) {
   if (v === null || v === undefined) return;
   if (typeof v === 'number') {
+    if (STRING_KEYS.has(key)) throw new EditError('bad-style', `${key}: expected a string or null`);
     if (!Number.isFinite(v)) throw new EditError('bad-style', `${key}: not a finite number`);
     return;
   }
   if (typeof v !== 'string') throw new EditError('bad-style', `${key}: expected a number, a string or null`);
   const bare = v.replace(/"[^"\n\r]*"|'[^'\n\r]*'/g, '');
-  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (!v.trim() || /[;{}<>"'\n\r\\]/.test(bare) || CHAR_REF.test(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} is not a single CSS value`);
+  if (isUnsafeStyle(v)) throw new EditError('bad-style', `${key}: ${JSON.stringify(v)} may not load a resource or run script`);
+}
+
+/** opacity, zIndex and rotate: a number or string must be in range (see styleInRange). */
+function checkStyleRange(key: string, v: unknown) {
+  const range = NUMBER_RANGES[key];
+  if (!range || v === null || v === undefined) return;
+  if (!styleInRange(key, v as number | string)) throw new EditError('bad-style', `${key}: expected ${range[2]}`);
 }
 
 interface Decl { name: string; start: number; end: number; valueStart: number; valueEnd: number }
@@ -362,7 +480,7 @@ export function patchStyle(css: string, props: Readonly<Record<string, number | 
 }
 
 /**
- * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight: unitless),
+ * Set STYLE_KEYS properties in #id's inline style. Numbers are px (fontWeight, opacity, zIndex: unitless; rotate: deg),
  * strings CSS values; null removes (every occurrence).
  */
 export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit {
@@ -370,6 +488,8 @@ export function setStyle(scene: SourceFile, id: string, props: StyleProps): Edit
     if (!(STYLE_KEYS as readonly string[]).includes(k)) throw new EditError('bad-style', `setStyle cannot set ${k}`);
     checkStyleValue(k, v);
     if (k === 'position' && v != null && !POSITIONS.has(v as string)) throw new EditError('bad-style', `position: ${JSON.stringify(v)} is not relative, absolute or static`);
+    if (k === 'borderStyle' && v != null && !BORDER_STYLES.has(v as string)) throw new EditError('bad-style', `borderStyle: ${JSON.stringify(v)} is not solid, dashed, dotted or none`);
+    checkStyleRange(k, v);
   }
   const el = byId(scene, id), text = scene.text;
   const loc = el.loc.attrs?.style;

@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { applyPatches, EditError, type Patch } from './patch.ts';
 
-export { setText, setStyle, setAttr, setArrow, type ArrowProps, deleteElement, reorderElement, type StackTo, elementRemovalRange, isSceneRoot, insertElement, insertChildPatch, type InsertElementArgs, pasteElement, pasteIds, type PasteElementArgs, patchStyle, STYLE_KEYS, type StyleProps, isAddress, parseAddress, resolveAddress, newIdFor, assignId, stepClass, type AddressStep } from './edit-html.ts';
+export { setText, setStyle, setAttr, setArrow, type ArrowProps, deleteElement, reorderElement, type StackTo, elementRemovalRange, isSceneRoot, insertElement, insertChildPatch, type InsertElementArgs, pasteElement, pasteIds, type PasteElementArgs, patchStyle, STYLE_KEYS, isUnsafeStyle, styleInRange, type StyleProps, isAddress, parseAddress, resolveAddress, newIdFor, assignId, stepClass, type AddressStep } from './edit-html.ts';
 export { insertBeat, deleteBeat, duplicateBeat, moveBeat, setHold, setNotes, setBuilds, setBeatProps, setChapterProps, spineSources, type SpineSources, type InsertBeatOptions, type BuildStepInput, type BeatProps, type ChapterProps } from './edit-spine.ts';
+export { groupElements, ungroupElement, type GroupBox, type GroupOptions, type UngroupOptions } from './edit-group.ts';
 export { stretchBeat, type StretchResult, type StretchSkip } from './stretch.ts';
 export { applyPatches, applyToTexts, makeEdit, EditError, type Edit, type Patch } from './patch.ts';
 

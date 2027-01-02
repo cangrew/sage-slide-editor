@@ -186,8 +186,8 @@ interface EditResult {
 | `op` | `args` |
 |---|---|
 | `setText` | `{id, html, scene?}`: inner HTML of `#id` |
-| `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?}, scene?}`: numbers are px (`fontWeight`: unitless), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys take strings only (`fontWeight` also a number). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
-| `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes) |
+| `setStyle` | `{id, style: {left?, top?, width?, height?, fontSize?, color?, textAlign?, fontWeight?, fontStyle?, fontFamily?, textDecoration?, position?, background?, borderColor?, borderWidth?, borderStyle?, borderRadius?, opacity?, zIndex?, rotate?}, scene?}`: numbers are px (`fontWeight`, `opacity`, `zIndex`: unitless; `rotate`: deg), strings one CSS value each (no `;`, braces or line breaks outside quotes; else EditFailed `bad-style`), `null` removes. The text keys, `background` and `borderColor` take strings only (`fontWeight` also a number). No value may hold a character reference (`&#59`, `&amp;`) or load a resource or run script (`url(`, `image-set(`, `expression(`, `javascript:`, `@import`); else EditFailed `bad-style` (the resource and script forms are also a params error). `borderStyle` is `solid`, `dashed`, `dotted` or `none`; `opacity` is 0 to 1 and `zIndex` an integer from 0 to 2147483647, each a number, a decimal string or `var(--token)`; else EditFailed `bad-style` (and a params error). `rotate` is degrees from -360 to 360, a number (written as `45deg`) or a plain `deg` string such as `-30deg`; else EditFailed `bad-style` (and a params error). `position` is `relative`, `absolute` or `static`: the canvas sets `relative` when it moves an object that sat in the page flow |
+| `setAttr` | `{id, name, value: string \| true \| null, scene?}` (`true` = bare attribute, `null` removes). EditFailed `unsafe-attr` for on*, srcdoc, script URLs and unsafe style or paint CSS |
 | `setArrow` | `{id, from: {x, y}, to: {x, y}, head?, width?, scene?}`: moves the endpoints (finite stage px) of the `x-arrow` `#id` and regenerates its box, viewBox and inside; `head` (`end`, `both` or `none`) and `width` (1 to 24) change only when given. Every other attribute is kept. EditFailed `not-arrow`, `arrow-edited` (hand-edited insides), `bad-arrow` (equal endpoints) |
 | `deleteElement` | `{id, scene?}`: removes `#id` with its children (and its line when it stands alone); the scene root is EditFailed `scene-root` |
 | `reorderElement` | `{id, to: 'front' \| 'back' \| 'forward' \| 'backward' \| {index}, scene?}`: restacks `#id` among its element siblings (DOM order); `{index}` is the 0-based sibling position to take, out of range is EditFailed `bad-index`; already there is an empty edit |
@@ -201,6 +201,8 @@ interface EditResult {
 | `stretchBeat` | `{ref, factor}` |
 | `setBeat` | `{ref, props: {label?, backup?, dark?}}` (flags: `null` removes) |
 | `setChapter` | `{chapter, props: {label?, dark?, private?, backup?}}` |
+| `groupElements` | `{ids, id, box: {left, top, width, height}, children: {[id]: {left, top}}, made?: 'app' \| 'claude', scene?}`: wraps the sibling elements `ids` in `<div id class="x-group" data-made style>` at `box` (parent coordinates, px), each member moved inside in document order at its `children` place. No `children` key may be `__proto__`, `constructor` or `prototype`. The wrapper takes the last member's place; `made` defaults to `app`; `scene` defaults to the one holding `ids[0]`. EditFailed `bad-ids`, `bad-id`, `bad-box`, `bad-made`, `bad-children`, `duplicate-member`, `no-members`, `no-element`, `duplicate-element`, `id-taken`, `not-siblings`, `nested-member`, `in-svg`, `bad-parent` |
+| `ungroupElement` | `{id, children: {[id]: {left, top}}, scene?}`: removes the wrapper div `id`'s tags, keeping its children in its place, each rebased to its `children` place (the wrapper's parent coordinates, px); `children` names exactly the wrapper's child elements. No `children` key may be `__proto__`, `constructor` or `prototype`. `scene` defaults to the one holding `id`. EditFailed `no-element`, `duplicate-element`, `bad-parent`, `group-rotated`, `group-styled`, `no-members`, `child-no-id`, `group-text`, `bad-children` |
 | `insertElement` | `{kind, root, id, box: {x, y, w, h}, text?, src?, alt?, made?}`: a new `x-<kind>` element (`text`, `box`, `ellipse` or `image`; an image needs `src`) as the last child of the `.scene` element `#root`, at the box in px (finite numbers). Kind `arrow` takes `arrow: {from: {x, y}, to: {x, y}, head?, width?}` (as `setArrow`; head default `end`, width default 2) instead of `box`, and writes one `<svg class="x-arrow">`; params with both or neither are InvalidParams. `made` is `app` (default) or `claude`, written as `data-made`. EditFailed `no-element` when no scene has `#root`, `layers-root` when `#root` is in the layers file, `duplicate-id` when any scene already has `#id`, `no-root` when `#root` is not a `.scene` element, `unsafe-attr` when an image `src` is not a file in the talk (any URL scheme, such as `javascript:` or `data:`, a network path such as `//host/x` or `\\host/x`, since a backslash reads as a slash, an absolute path such as `/x`, or a `..` segment), `bad-element` when the template refuses the args (for example an image without `src`, or an arrow whose endpoints are equal) |
 | `pasteElement` | `{id, root, html, dx, dy, made?}`: one element (`html`, at most 256 KB as UTF-8; larger is InvalidParams) as the last child of the `.scene` element `#root`, in the chapter scene file holding it (a root in the layers file is EditFailed `layers-root`), moved by `dx`, `dy` px. Its id becomes `id`, each descendant id `d` becomes `id-d`; any of these already in a scene of the talk is EditFailed `duplicate-id`. `data-made` on it records `made` (`app`, the default, or `claude`). The html passes the safe-html allowlist (no `iframe`, `srcdoc`, event handlers or `javascript:` URLs), else EditFailed `unsafe-html`. Undo title `Paste` |
 | `batch` | `{title, ops: {op, args}[]}`: 1 to 200 leaf ops as one edit (below) |
@@ -312,7 +314,7 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
 
 | Method | Params | Result | Errors |
 |---|---|---|---|
-| `claude.send` | `{text: string, attachments?: string[], effort?: 'low'\|'medium'\|'high'\|'xhigh'\|'max', model?: string}` | `{turn}` | NoTalkOpen, UnsupportedForKind (legacy), InvalidParams |
+| `claude.send` | `{text: string, attachments?: string[], effort?: 'low'\|'medium'\|'high'\|'xhigh'\|'max', model?: string, context?: {selection: string[], beat?: string, hold?: number, label?: string, topic?: string}}` | `{turn}` | NoTalkOpen, UnsupportedForKind (legacy), InvalidParams |
 | `claude.interrupt` | none | `{interrupted: boolean}` | |
 | `claude.reset` | none | `{}` | NoTalkOpen |
 
@@ -327,6 +329,9 @@ The chat pane's protocol. It lives in its own section of `protocol.ts` (`ClaudeM
   `claude-haiku-5-5`; any `claude-…` id passes validation). It applies the same way: a new process
   starts with it, an idle live one switches with `Query.setModel` (else it restarts and resumes
   the conversation), and a change sent mid-request waits. The default is `claude-opus-5-5`.
+- `context` is the pane's context chip: the selected element ids (possibly none), the hold's
+  beat, 1-based number and label, and the `topic` Ask Claude was opened on. At most 64 ids, each
+  without whitespace or `>`. Absent: the message carries no context. Fixture: `claude.send.request.context.json`.
 - The `claude.*` methods skip the request queue (like `app.ping`), so Stop works while a build
   runs. The bridge is created on the first `claude.*` call and closed by `talk.open`,
   `talk.close` and shutdown.
@@ -411,7 +416,9 @@ All four methods run in the request queue, one at a time with builds and edits.
   end card in). `warnings` are the core's non-fatal diagnostics, among them
   `publish-private-text` (a private chapter or beat label, or the opening of a speaker note, in
   a file the public build ships) and `publish-private-leak` (the same, found only in the
-  finished page; text the engine itself carries is not counted). A failed cut is PublishFailed
+  finished page; text the engine itself carries is not counted), and `publish-asset-large` /
+  `publish-size-large` (one inlined asset over 5 MB, or inlined assets over 25 MB in total,
+  counted as base64 per reference, each naming the files). A failed cut is PublishFailed
   with `data.diagnostics`.
 - `talk.export` rebuilds first (PublishFailed if the build fails), then renders
   `build/index.html` (backups included) in headless Chromium through `@sage/render`. `holds` are
@@ -533,7 +540,7 @@ Direct building: reading one element of the open talk, adding image bytes to its
 | `talk.element` | `{id}` (no `#`) | `{scene, root, html, ids: string[], made: 'app'\|'claude'\|null, builds: {beat, index, step}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `assets.add` | `{name, data}` (data is base64, at most 20 MB decoded) | `{path, width, height, existed}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (insert) | `{intent: 'insert', kind, beat, root?, box?, from?, to?, head?, at?, text?, src?, alt?, natural?: {w, h}, made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}}, ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
-| `talk.compose` (id) | `{intent: 'id', root, kind, made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
+| `talk.compose` (id) | `{intent: 'id', root, kind (an insert kind or `group`), made?: 'app'}` | `{ids: [id]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (delete) | `{intent: 'delete', ids: (id \| address)[], made?: 'app'}` | `{op: {op: 'batch', args: {title, ops}} \| {op: 'deleteElement', args: {id: address}}, jsRefs: {beat, file, range, method, sel}[], stepRefs?: {beat, index, sel}[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 | `talk.compose` (duplicate) | `{intent: 'duplicate', ids?: id[], html?, root?, dx?, dy?, steps?: boolean, made?: 'app'}` (`ids`, or `html` with `root`) | `{op: {op: 'batch', args: {title, ops}}, ids: id[]}` | NoTalkOpen, UnsupportedForKind, InvalidParams, EditFailed |
 
@@ -578,6 +585,59 @@ Direct building: reading one element of the open talk, adding image bytes to its
   descendants included, must be a wire id (`bad-id`), no new id may already be in a
   scene (`duplicate-id`), and an element named twice (itself or inside another) is `bad-intent`. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
+
+## Presets
+
+A preset (`sage-preset/1`) is a named, parameterised animation the Timing picker offers. The
+schema is `PresetSchema` in `packages/core/src/presets/schema.ts`. Presets come from three
+scopes: `builtin` (shipped in `@sage/core`), `talk` (the open talk's `presets` member of
+talk.json) and `library` (`<id>.sagepreset` files in the personal preset folder, next to the
+theme library; `SAGE_PRESET_LIBRARY` for the sidecar). Its own section of `protocol.ts`
+(`PresetMethods`, `PresetErrorCode`); fixtures in `tests/rpc/presets/` (a subfolder: the Mac app
+has no preset UI), checked by `presets-protocol.test.ts` and app-core's `preset-protocol.ts`.
+Source: `packages/sidecar/src/presets/`.
+
+| Method | Params | Result | Errors |
+|---|---|---|---|
+| `presets.list` | none | `{presets: PresetSummary[], problems: string[], notes: string[]}` | |
+| `presets.get` | `{id, scope}` | `{id, scope, doc, path?}` | InvalidParams, PresetInvalid |
+| `presets.expand` | `{id, scope}` or `{doc}`, plus `{params?, dur?}` | `{calls: LoweredCall[] \| null, problems: string[]}` | InvalidParams, PresetInvalid |
+| `presets.save` | `{doc, replace: boolean}` | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.import` | `{text}` (at most 64 KB) | `{id, scope: 'library', doc, path}` | InvalidParams, PresetInvalid |
+| `presets.export` | `{id, scope}` | `{text, filename}` | InvalidParams, PresetInvalid |
+
+```ts
+interface PresetSummary { id: string; scope: 'builtin' | 'talk' | 'library'; name: string;
+  category: 'entrance' | 'emphasis' | 'exit' | 'path'; dur: number; description?: string;
+  made?: 'app' | 'claude'; path?: string /* library only: the absolute .sagepreset file */ }
+```
+
+- **No talk needed.** With no talk open (or a legacy deck) the `talk` scope is empty, so
+  `presets.list` gives the built-in and library presets and `presets.get` of a talk id is
+  PresetInvalid. `presets.list` orders built-in, then talk, then library presets; `problems`
+  lists talk presets that do not parse (`presets.<id>.field: message`) and `notes` the talk
+  presets that shadow a built-in and the library files skipped, and why (a symlink, over 64 KB,
+  invalid, a mismatched id). An id over 128 characters is left out the same way, so every listed
+  id passes the `presets.get` params check. A talk.json that
+  cannot be read (mid-save, say) leaves the `talk` scope empty, with a `talk.json: reason`
+  problem, so the built-in and library presets still list.
+- **Expand.** `presets.expand` lowers a preset into the calls the runtime and the preview play,
+  with `params` overrides and `dur`. A bad override falls back to its default with a problem
+  (`params.distance: 5000 is clamped to 2000`); a call that fails to evaluate gives
+  `calls: null` with the reason in `problems`. It skips the request queue (the preview expands on
+  every debounced change), so a talk id may be one edit stale; `presets.list` and `presets.get`
+  are queued with edits.
+- **Writes.** `presets.save`, `presets.import` and `presets.export` are queued and write only
+  `<id>.sagepreset` files in the library folder (created when missing, atomically). `save` with
+  `replace: false` refuses an id already in the library or built in. `import` takes the file's
+  text, never a path: the main process reads the file the user picked. A taken id becomes
+  `id-2`, `id-3` and so on. `export` gives the canonical text and a `filename` for the main
+  process to write where the user chose. An id over 128 characters is refused, and so is an
+  import whose renamed id would be.
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32040 | PresetInvalid | No preset has that id in that scope, the `doc` or `text` is not valid sage-preset/1, or the library refused the write (a taken id with `replace: false`, a refused folder or a failed file write), or an export would pass 64 KB. `data.problems`: `field: message` |
 
 ## Setup (Phase 6)
 

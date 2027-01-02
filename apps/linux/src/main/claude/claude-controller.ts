@@ -19,7 +19,8 @@ import type { MaterialEntryView, MaterialPreview } from '../../shared/state/clau
 import type { Store } from '../state/store.ts';
 import type { FilmRoots } from '../films/film-roots.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
-import { canvasStateResult, chatView, holdOfBeat } from './chat-view.ts';
+import { askDraft, canvasStateResult, chatView, contextFor, holdOfBeat } from './chat-view.ts';
+import type { AskAbout } from '../../shared/commands/claude.ts';
 import { listedPaths } from './materials-access.ts';
 import { buildPreview } from './preview.ts';
 
@@ -42,6 +43,8 @@ export interface ClaudeControllerOptions {
   spine?: () => SpineSnapshot | undefined;
 }
 
+/** The Ask Claude topics about one element, which default their id to the selection. */
+const ELEMENT_TOPICS: ReadonlySet<string> = new Set(['element', 'turn', 'motion', 'cue']);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const realOrSelf = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 
@@ -55,6 +58,10 @@ export class ClaudeController implements TalkHooks {
   private talkRoot: string | undefined;
   /** Folders registered for previews (real path to root id), released when the talk closes. */
   private readonly previewRoots = new Map<string, string>();
+  /** What the chip was last worked out from (selection, selectedHold, t, holds, duration). */
+  private contextInputs: readonly unknown[] | undefined;
+  /** Bumped by every Ask Claude so the renderer focuses the composer (ClaudeState.focusRequest). */
+  private focusRequest = 0;
 
   constructor(private readonly opts: ClaudeControllerOptions) {
     this.chat = new ClaudeChat(opts.settings);
@@ -75,7 +82,21 @@ export class ClaudeController implements TalkHooks {
         return { t: follows ? p.t : opts.store.state.playback.t };
       },
     });
+    opts.store.subscribe((s) => this.followSelection(s));
+    this.followSelection(opts.store.state);
     this.sync();
+  }
+
+  /** The chip follows the selection and its hold; app-core ignores an unchanged context and a pin.
+   *  Runs only when an input moved, and a removed chip comes back only with a new selection. */
+  private followSelection(s: AppState): void {
+    const inputs = [s.editing.selection, s.playback.selectedHold, s.playback.t, s.document.holds, s.document.duration];
+    const last = this.contextInputs;
+    if (last && inputs.every((v, i) => v === last[i])) return;
+    this.contextInputs = inputs;
+    const sameSelection = last !== undefined && s.editing.selection?.id === (last[0] as AppState['editing']['selection'])?.id;
+    if (sameSelection && this.chat.state.contextDismissed) return;
+    this.chat.setContext(contextFor(s));
   }
 
   // --- talk hooks --------------------------------------------------------------------
@@ -117,6 +138,29 @@ export class ClaudeController implements TalkHooks {
   }
 
   setEffort(effort: Effort): void { this.chat.setEffort(effort); }
+
+  /** Ask Claude about something: pins its context, prefills the draft and asks for the composer.
+   *  An element-scoped ask defaults its id to the selection; the beat defaults to the cue's beat,
+   *  then to the chip's beat and hold. A beat without an id or topic asks about the beat. */
+  askAbout(p: AskAbout): void {
+    const chip = contextFor(this.opts.store.state);
+    const passedBeat = p.beat ?? p.cue?.beat;
+    const topic = p.topic ?? (p.id === undefined && passedBeat !== undefined ? 'beat' : undefined);
+    const id = p.id ?? (topic === undefined || ELEMENT_TOPICS.has(topic) ? chip?.selection[0] : undefined);
+    const beat = passedBeat ?? chip?.beat;
+    const h = passedBeat !== undefined ? holdOfBeat(this.opts.store.state.document.holds, passedBeat) : undefined;
+    const held = h ? { hold: h.index, label: h.label } : passedBeat === undefined ? chip : undefined;
+    const hold = held?.hold !== undefined ? { hold: held.hold, label: held.label } : {};
+    const subject = { ...p, id, beat, topic: topic ?? (id ? 'element' : 'beat') } as const;
+    this.focusRequest += 1;
+    this.chat.pinContext({
+      selection: id ? [id] : [],
+      ...(beat !== undefined ? { beat } : {}),
+      ...hold,
+      topic: subject.topic,
+    });
+    this.chat.setDraft(askDraft(subject));
+  }
 
   /** Moves the canvas to the hold of a beat Claude edited (the rebuild then reloads it there). */
   private follow(beat: string): void {
@@ -185,6 +229,6 @@ export class ClaudeController implements TalkHooks {
   // --- state ---------------------------------------------------------------------------
 
   private sync(): void {
-    this.opts.store.set('claude', { ...chatView(this.chat.state), materials: this.materials, preview: this.preview });
+    this.opts.store.set('claude', { ...chatView(this.chat.state), materials: this.materials, preview: this.preview, focusRequest: this.focusRequest });
   }
 }

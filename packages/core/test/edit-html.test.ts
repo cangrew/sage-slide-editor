@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { deleteElement, insertChildPatch, insertElement, pasteElement, pasteIds, patchStyle, reorderElement, setArrow, setAttr, setStyle, setText, type StackTo } from '../src/edit-html.ts';
+import { deleteElement, insertChildPatch, insertElement, pasteElement, pasteIds, patchStyle, reorderElement, setArrow, setAttr, setStyle, setText, styleInRange, type StackTo } from '../src/edit-html.ts';
 import { readArrow, template } from '../src/primitives.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
@@ -134,6 +134,96 @@ describe('setStyle', () => {
     expect(code(() => setStyle(file(text), 'T', { color: '' }))).toBe('bad-style');
     expect(code(() => setStyle(file(text), 'T', { fontSize: Number.NaN }))).toBe('bad-style');
   });
+  it('writes fill, border, radius, opacity and zIndex (opacity and zIndex unitless)', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    const e = setStyle(file(text), 'T', {
+      background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'dashed', borderRadius: 8, opacity: 0.5, zIndex: 3,
+    });
+    expect(applyPatches(text, e.patches)).toBe(
+      '<div id="T" style="left:1px;background:var(--a1);border-color:#000;border-width:2px;border-style:dashed;border-radius:8px;opacity:0.5;z-index:3">a</div>');
+  });
+  it('refuses out-of-range opacity, zIndex and unknown border styles', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { opacity: 2 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { opacity: '-0.1' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderStyle: 'groove' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 1.5 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: -1 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { opacity: '0.25', zIndex: '4', borderStyle: null }))).toBeUndefined();
+  });
+  it('refuses character references, which an existing style attribute would decode into new declarations', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 'red&#59position:fixed' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 'var(--z)&#59z-index:-5' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderColor: 'red&#x3bopacity:0' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '"a&#34;;position:fixed"' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '"Black & White", serif' }))).toBeUndefined();
+  });
+  it('refuses values that load a resource or run script', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 'url(javascript:alert(1))' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'expression(alert(1))' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'URL(https://x.example/t)' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'image-set("https://x.example/t" 1x)' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { color: 'javascript:x' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '@import x' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'linear-gradient(red, blue)' }))).toBeUndefined();
+  });
+  it('takes only strings for background and borderColor', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 5 as never }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderColor: 5 as never }))).toBe('bad-style');
+  });
+  it('takes opacity and zIndex only as plain decimals, in range, or a var(--token)', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const zIndex of ['0x10', '.5e1', '4.0', 1e21, 2147483648, 'var(--a) 7', 'var(--a', 'auto']) {
+      expect(code(() => setStyle(file(text), 'T', { zIndex }))).toBe('bad-style');
+    }
+    for (const opacity of ['0x1', '5e-1', '50%', 'var(--a) 7', 'var(--a']) {
+      expect(code(() => setStyle(file(text), 'T', { opacity }))).toBe('bad-style');
+    }
+    const e = setStyle(file(text), 'T', { zIndex: 2147483647, opacity: ' .25 ' });
+    expect(applyPatches(text, e.patches)).toBe('<div id="T" style="z-index:2147483647;opacity: .25 ">a</div>');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 'var(--z-top)', opacity: '1.0' }))).toBeUndefined();
+  });
+  it('writes rotate in degrees: a number gets a deg unit, a deg string is kept, null removes', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    expect(applyPatches(text, setStyle(file(text), 'T', { rotate: 15 }).patches)).toBe('<div id="T" style="left:1px;rotate:15deg">a</div>');
+    expect(applyPatches(text, setStyle(file(text), 'T', { rotate: -22.5 }).patches)).toBe('<div id="T" style="left:1px;rotate:-22.5deg">a</div>');
+    expect(applyPatches(text, setStyle(file(text), 'T', { rotate: '45deg' }).patches)).toBe('<div id="T" style="left:1px;rotate:45deg">a</div>');
+    const rotated = '<div id="T" style="left:1px;rotate:30deg">a</div>';
+    expect(applyPatches(rotated, setStyle(file(rotated), 'T', { rotate: null }).patches)).toBe(text);
+    expect(applyPatches(rotated, setStyle(file(rotated), 'T', { rotate: 90 }).patches)).toBe('<div id="T" style="left:1px;rotate:90deg">a</div>');
+  });
+  it('refuses rotate out of -360 to 360 and strings that are not a plain deg value', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const rotate of [361, -360.5, '720deg', '-361deg', '15', '0.5turn', '1rad', '15 deg', 'var(--r)', 'x 15deg', '1e1deg', 'calc(1deg)', '\u3000 15deg', '\u00a015deg', '15deg\ufeff']) {
+      expect(code(() => setStyle(file(text), 'T', { rotate }))).toBe('bad-style');
+    }
+    for (const rotate of [360, -360, 0, '-360deg', '.5deg', ' 12.25deg ']) {
+      expect(code(() => setStyle(file(text), 'T', { rotate }))).toBeUndefined();
+    }
+    expect(styleInRange('rotate', 400)).toBe(false);
+    expect(styleInRange('rotate', '15deg')).toBe(true);
+  });
+  it('round trips rotate byte-identically (the inverse restores the bytes; so does removing it)', () => {
+    const styled = ['<div id="T" style="left:1px">a</div>', '<div id="T" style="left: 4px; top: 2px">a</div>', "<div id='T' style='opacity:.5'>a</div>",
+      '<div id="T" style="left:1px;\r\n top:2px">a</div>'];
+    fc.assert(fc.property(fc.constantFrom(...styled, '<div id="T">a</div>', '<div id="T" style="font-family:&quot;A&quot;">a</div>'), fc.integer({ min: -360, max: 360 }), (text, deg) => {
+      const e = setStyle(file(text), 'T', { rotate: deg });
+      const once = applyPatches(text, e.patches);
+      expect(once).toContain(`rotate${once.includes('rotate: ') ? ': ' : ':'}${deg}deg`);
+      expect(applyPatches(once, e.inverse)).toBe(text);
+      if (!styled.includes(text)) return;
+      expect(applyPatches(once, setStyle(file(once), 'T', { rotate: null }).patches)).toBe(text);
+    }));
+  });
   it('adds a style attribute when there is none', () => {
     const text = '<div id="T"\n  class="x">a</div>';
     const e = setStyle(file(text), 'T', { left: 10, top: 20 });
@@ -157,6 +247,56 @@ describe('setAttr', () => {
     expect(() => setAttr(file('<p id="a">x</p>'), 'a', 'x y', 'v')).toThrow(/bad attribute name/);
     expect(() => setAttr(file('<p id="a" hidden title="hidden" hidden>x</p>'), 'a', 'hidden', null)).toThrow(/repeats the hidden/);
     expect(setAttr(file('<p id="a" hidden title="hidden">x</p>'), 'a', 'hidden', null).patches).toHaveLength(1);
+  });
+  it('refuses event handlers and srcdoc in any case', () => {
+    for (const n of ['onclick', 'ONLOAD', 'onMouseOver', 'srcdoc', 'SrcDoc']) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, 'v')).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('refuses script URLs in URL attributes', () => {
+    const urls = [' JaVaScript:alert(1)', '\x01\tjavascript:x', 'java\tscript:x', 'VBScript:x', 'data:text/html,<b>', ' DATA:TEXT/HTML;base64,x'];
+    for (const n of ['src', 'href', 'xlink:href', 'poster', 'action', 'formaction', 'HREF']) {
+      for (const u of urls) expect(() => setAttr(file('<a id="a">x</a>'), 'a', n, u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+  });
+  it('still accepts asset URLs, data-name and harmless values', () => {
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'assets/a.png').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'data-name', 'Title card').patches).toHaveLength(1);
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data:image/png;base64,AA').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'title', 'javascript:is fine as text').patches).toHaveLength(1);
+  });
+  it('quotes an unquoted value that holds a character reference', () => {
+    const scene = file('<a id="a" href=x>x</a>');
+    const out = applyPatches(scene.text, setAttr(scene, 'a', 'href', '&#106;avascript:x').patches);
+    expect(out).toBe('<a id="a" href="&amp;#106;avascript:x">x</a>');
+    expect(sceneElements(out)[0]!.attrs.get('href')).toBe('&#106;avascript:x');
+    expect(applyPatches(scene.text, setAttr(scene, 'a', 'href', 'b.html').patches)).toBe('<a id="a" href=b.html>x</a>');
+  });
+  it('refuses data: URLs whose MIME type renders script, with whitespace around it', () => {
+    for (const u of ['data: text/html,<script>x</script>', 'data:\ttext/html ,x', 'data:image/svg+xml,<svg onload=x>', 'DATA:Application/XHTML+XML;base64,x', 'data:text/xml,x', 'data:application/xml,x']) {
+      expect(() => setAttr(file('<iframe id="a"></iframe>'), 'a', 'src', u)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<img id="a">'), 'a', 'src', 'data: image/jpeg;base64,AA').patches).toHaveLength(1);
+  });
+  it('refuses script URLs in SVG animation values', () => {
+    for (const [n, v] of [['to', 'javascript:x'], ['from', ' JavaScript:x'], ['values', 'a.html; javascript:x'], ['VALUES', 'javascript:x']] as const) {
+      expect(() => setAttr(file('<set id="a"/>'), 'a', n, v)).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<animate id="a"/>'), 'a', 'values', '0;1;0').patches).toHaveLength(1);
+    expect(setAttr(file('<set id="a"/>'), 'a', 'to', '#b').patches).toHaveLength(1);
+  });
+  it('refuses unsafe style and paint CSS and data script URLs', () => {
+    for (const [n, v] of [['style', 'background:url(https://evil.example/x)'], ['style', 'color:\\72ed'], ['data', 'javascript:x'],
+      ['fill', '\\75rl(https://evil.example/#a)'], ['stroke', 'u\\rl(https://e/#a)'], ['mask', 'image-set("https://e/x.png")'],
+      ['style', 'background:url("assets/a/*"),url(https://evil.example/x),url("*/")']] as const) {
+      expect(() => setAttr(file('<p id="a">x</p>'), 'a', n, v), `${n}=${v}`).toThrow(expect.objectContaining({ code: 'unsafe-attr' }));
+    }
+    expect(setAttr(file('<rect id="a"/>'), 'a', 'fill', 'url(#g)').patches).toHaveLength(1);
+    expect(setAttr(file('<p id="a">x</p>'), 'a', 'style', 'background:url(assets/a.png)').patches).toHaveLength(1);
+  });
+  it('removes an existing event handler or srcdoc', () => {
+    expect(setAttr(file('<p id="a" onclick="x">x</p>'), 'a', 'onclick', null).patches).toHaveLength(1);
+    expect(setAttr(file('<iframe id="a" srcdoc="x"></iframe>'), 'a', 'srcdoc', null).patches).toHaveLength(1);
   });
 });
 

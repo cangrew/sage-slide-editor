@@ -133,9 +133,25 @@ export class CanvasBridge {
     return (await this.safe('if (!window.SageCanvas || !SageCanvas.on) return false; SageCanvas.setTool(kind); return true;', { kind })) === true;
   }
 
+  /** The layers snapshot at `times` (D6.1), parsed but unchecked: main validates it. Null when the page cannot probe. */
+  async layers(times: readonly number[]): Promise<unknown> {
+    const body = 'if (!window.SageCanvas || !SageCanvas.layers) return null; const r = SageCanvas.layers([...times]); return r ? JSON.stringify(r) : null;';
+    return parsed(await this.safe(body, { times }));
+  }
+
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
   async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;
+  }
+
+  /** canvas.js planGroup(ids): a live-DOM trial, the page's answer as it came (main checks it), or null. */
+  async planGroup(ids: readonly string[]): Promise<unknown> {
+    return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planGroup([...ids])) : null;', { ids }));
+  }
+
+  /** canvas.js planUngroup(id), unchecked like planGroup's. */
+  async planUngroup(id: string): Promise<unknown> {
+    return parsed(await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.planUngroup(id)) : null;', { id }));
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {

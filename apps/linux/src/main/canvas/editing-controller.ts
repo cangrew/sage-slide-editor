@@ -53,7 +53,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   private placeListener: ((place: PlaceMessage) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** Counts the page's select and selection messages, so an older answer never overwrites a newer one. */
   private selectionGeneration = 0;
 
@@ -145,9 +145,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -159,11 +159,12 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!this.state.canEdit || this.suspended) return;
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
-    const ids = pending ? [pending.id] : this.restoreIds();
+    const ids = pending ? (pending.ids && pending.ids.length > 1 ? [...pending.ids] : [pending.id]) : this.restoreIds();
     this.patch({ textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
-    const obj = await bridge.enable(src, ids.length === 1 ? ids[0]! : null);
+    const obj = await bridge.enable(src, pending ? pending.id : ids.length === 1 ? ids[0]! : null);
     if (!ids.length || this.suspended) return;
-    if (ids.length > 1) { await this.restoreSet(bridge, ids); return; }
+    // a pending set that cannot be selected keeps the one selection enable made
+    if (ids.length > 1) { await this.restoreSet(bridge, ids, pending ? obj : null); return; }
     this.patch({ selection: obj, multi: [] });
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
@@ -176,11 +177,11 @@ export class EditingController implements CanvasListener, TalkHooks {
   }
 
   /** Reselects the set silently; members gone from the page drop out (one left is a plain selection). */
-  private async restoreSet(bridge: CanvasBridge, ids: readonly string[]): Promise<void> {
+  private async restoreSet(bridge: CanvasBridge, ids: readonly string[], fallback: SelectionItem | null): Promise<void> {
     const generation = ++this.selectionGeneration;
     const r = await bridge.selectMany(ids, true);
     if (this.suspended || generation !== this.selectionGeneration) return; // a newer selection won
-    this.patch({ selection: r?.object ?? null, multi: multiOf(r?.items ?? []) });
+    this.patch({ selection: r?.object ?? fallback, multi: multiOf(r?.items ?? []) });
   }
 
   canvasMessage(raw: Record<string, unknown>): void {
@@ -190,6 +191,7 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   private handle(msg: CanvasMessage): void {
     const s = this.state;
+    if (!this.believes(msg)) { this.opts.canvas.reload(); return; } // drop its preview
     switch (msg.type) {
       case 'select': {
         this.selectionGeneration += 1;
@@ -241,6 +243,22 @@ export class EditingController implements CanvasListener, TalkHooks {
         const op = canvasMessageEditOp(msg);
         if (op) void this.applyNow(op, !canvasMessageNeedsReload(msg));
       }
+    }
+  }
+
+  /**
+   * Only a turn of the one selected, rotatable object, or a batch of selected objects, is believed
+   * (the same trust as delete). A rotateMany turns a set; a resizeMany also carries an x-group's
+   * unselected children, so it needs only one selected id.
+   */
+  private believes(msg: CanvasMessage): boolean {
+    const s = this.state, selected = new Set(selectedIds(s));
+    switch (msg.type) {
+      case 'rotate': return s.selection?.id === msg.id && s.selection.rotatable === true && s.multi.length === 0;
+      case 'moveMany': return msg.items.every((i) => selected.has(i.id));
+      case 'rotateMany': return s.multi.length > 0 && msg.items.every((i) => selected.has(i.id));
+      case 'resizeMany': return msg.items.some((i) => selected.has(i.id));
+      default: return true;
     }
   }
 

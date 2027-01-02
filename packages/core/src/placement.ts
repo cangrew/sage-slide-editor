@@ -21,7 +21,7 @@ const DEFAULT_SIZES: Record<PrimitiveKind, { w: number; h: number }> = {
 };
 const DEFAULT_ARROW_LENGTH = 320;
 const HEX_IDS = 0x10000;
-const ELEMENT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
+const ELEMENT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow', 'group'];
 const ROOT_ID = /^[A-Za-z_][\w-]*$/;
 
 /** Rounds to hundredths, as primitives.ts does, so boxes stay short in the source. */
@@ -60,7 +60,7 @@ export const pasteIdMap = pasteIdPairs;
  * A fresh id `${root}-x-${kind}-<4hex>` that is not in `taken`. rand (in [0, 1)) picks the start;
  * taken candidates step to the next hex value, so the result is deterministic for a given rand.
  */
-export function newElementId(root: string, kind: PrimitiveKind | 'arrow', taken: ReadonlySet<string>, rand: () => number = Math.random): string {
+export function newElementId(root: string, kind: PrimitiveKind | 'arrow' | 'group', taken: ReadonlySet<string>, rand: () => number = Math.random): string {
   if (!ROOT_ID.test(root)) throw new Error(`bad root id ${JSON.stringify(root)}`);
   if (!ELEMENT_KINDS.includes(kind)) throw new Error(`unknown kind ${JSON.stringify(kind)}: expected ${ELEMENT_KINDS.join(', ')}`);
   const r = rand();

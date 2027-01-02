@@ -1,14 +1,15 @@
 // Pure mappings between app-core's chat model and this feature's AppState slice, and the answers
 // to the sidecar's app.state (TalkWindowModel+Claude.swift claudeState, follow).
 import type { ChatState } from '@sage/app-core/claude-chat';
-import { SELECTED_TEXT_MAX, type SelectedObject, type StateResult } from '@sage/app-core/claude-protocol';
+import { SELECTED_TEXT_MAX, type SelectedObject, type SendContext, type StateResult } from '@sage/app-core/claude-protocol';
 import type { CanvasObject, SpineSnapshot } from '@sage/app-core/inspector';
 import { HoldTimeline } from '@sage/app-core/transport';
 import { selectedIds, type AppState, type Hold } from '../../shared/state.ts';
 import type { ClaudeState } from '../../shared/state/claude.ts';
+import type { AskAbout } from '../../shared/commands/claude.ts';
 
-/** The chat part of the slice (materials and the preview are kept by the controller). */
-export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview'> {
+/** The chat part of the slice (materials, the preview and focusRequest are kept by the controller). */
+export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview' | 'focusRequest'> {
   return {
     entries: c.entries,
     phase: c.phase,
@@ -27,6 +28,25 @@ export function chatView(c: ChatState): Omit<ClaudeState, 'materials' | 'preview
     chosenModel: c.chosenModel,
     attachments: c.attachments,
     expanded: [...c.expanded],
+    // A removed chip shows nothing, though app-core keeps the context to notice when it changes.
+    ...(c.context && !c.contextDismissed ? { context: c.context } : {}),
+    contextPinned: c.contextPinned,
+  };
+}
+
+/** The context the selection implies (the chip): the selected id and the inspector's hold, else
+ *  the hold at t. None without a selection, so a message never carries a context nobody chose. */
+export function contextFor(s: AppState): SendContext | undefined {
+  const sel = s.editing.selection;
+  if (!sel) return undefined;
+  const { holds, duration } = s.document;
+  const picked = s.playback.selectedHold;
+  const h = (picked !== null ? holds.find((x) => x.index === picked) : undefined)
+    ?? new HoldTimeline(holds, duration).current(s.playback.t);
+  return {
+    selection: [sel.id],
+    ...(h?.beat !== undefined ? { beat: h.beat } : {}),
+    ...(h ? { hold: h.index, label: h.label } : {}),
   };
 }
 
@@ -96,4 +116,30 @@ function selectedObject(o: CanvasObject, scene: string, spine: SpineSnapshot | u
 /** The hold of the beat Claude edited, if the talk has one. */
 export function holdOfBeat(holds: readonly Hold[], beat: string): Hold | undefined {
   return holds.find((h) => h.beat === beat);
+}
+
+/** What Ask Claude is about once the selection and chip filled the gaps: a topic, id and beat. */
+export type AskSubject = AskAbout & { readonly topic: NonNullable<AskAbout['topic']> };
+
+/** The draft Ask Claude prefills for `a`, for the person to finish (a passed draft wins). */
+export function askDraft(a: AskSubject): string {
+  if (a.draft !== undefined) return a.draft;
+  const el = a.id ? `#${a.id}` : 'this';
+  const where = a.beat ? ` in ${a.beat}` : '';
+  switch (a.topic) {
+    case 'element': return `Change ${el}${where} so that `;
+    case 'beat': return a.beat ? `Change the beat ${a.beat} so that ` : 'Change this beat so that ';
+    case 'turn': return `You changed ${el}${where}. About that change: `;
+    case 'motion': return `Change the motion of ${el}${where} so that `;
+    case 'preset': {
+      const kind = a.category ? `a preset in the ${a.category} category` : 'an animation preset';
+      return `Create ${kind}${a.id ? ` for #${a.id}` : ''} that `;
+    }
+    case 'cue': {
+      if (!a.cue) return `Change the locked motion of ${el}${where} so that `;
+      const { method, sel, reason, file, line } = a.cue;
+      const at = file ? ` (${file}${line !== undefined ? `:${line}` : ''})` : '';
+      return `The ${method} cue on ${sel}${where}${at} is locked${reason ? `: ${reason}` : ''}. Change it so that `;
+    }
+  }
 }
