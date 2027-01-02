@@ -215,7 +215,10 @@
      * exists and shows, and report its state at the new time; otherwise clear it.
      */
     revalidate() {
-      if (!this.on || this.suspended || !this.sel || this.editing || this.drag) return;
+      if (!this.on || this.suspended || this.editing || this.drag) return;
+      const s = this.scopeEl(); // an entered drawing that stopped showing is left, clearing its part
+      if (this.scope && !(s && this.visible(s))) { this.leaveDiagram(); this.select(null); return; }
+      if (!this.sel) return;
       const el = this.el(this.sel);
       if (!el || !this.visible(el)) { this.select(null); return; }
       const msg = this.info(this.sel);

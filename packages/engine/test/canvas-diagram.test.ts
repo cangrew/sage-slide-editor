@@ -107,6 +107,24 @@ describe('the drawing scope (C1.3a)', () => {
     await p.close();
   });
 
+  it('a drawing that stops showing is left when the film is rechecked, with or without a part selected', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const hideAndRecheck = (shown: string) => p.evaluate((d) => {
+      document.getElementById('dia')!.style.display = d;
+      (window as any).SageCanvas.revalidate();
+    }, shown);
+    await dbl(p, 180, 140);
+    await hideAndRecheck('none');
+    expect(await lastSelect(p)).toEqual({ type: 'select', id: null, scope: null });
+    await hideAndRecheck('');
+    await dbl(p, 180, 140);
+    await click(p, 300, 270); // nothing painted, inside the drawing
+    await hideAndRecheck('none');
+    expect(await lastSelect(p)).toEqual({ type: 'select', id: null, scope: null });
+    expect(await p.evaluate(() => (window as any).SageCanvas.scope)).toBe(null);
+    await p.close();
+  });
+
   it('hover outside the scope predicts the click, and adopt renames the scope', async () => {
     const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
     await dbl(p, 180, 140);
