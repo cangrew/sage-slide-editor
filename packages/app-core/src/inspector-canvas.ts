@@ -140,10 +140,11 @@ const textInfoSchema = z.object({
   bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), align: z.string(), family: z.string(),
 });
 // The page runs talk JS, so an svg block is bounded: short names, values and paint strings, and
-// no more attributes than an edit op may carry.
-const SVG_MAX_ATTRS = 32;
+// no more attributes than an edit op may carry. SVG_MAX_ATTRS and SVG_MAX_VALUE are core's MAX_ATTRS
+// and MAX_VALUE (app-core does not import core; inspector-security.test ties them).
+export const SVG_MAX_ATTRS = 32;
 const SVG_MAX_NAME = 64;
-const SVG_MAX_VALUE = 4096;
+export const SVG_MAX_VALUE = 4096;
 const SVG_MAX_PAINT = 256;
 const SVG_MAX_KIND = 32;
 const paintText = z.string().max(SVG_MAX_PAINT);

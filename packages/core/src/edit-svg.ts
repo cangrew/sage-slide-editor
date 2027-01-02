@@ -9,9 +9,9 @@ import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
 
 export type SvgAttrValue = number | string | null;
 
-const MAX_VALUE = 4096;
+export const MAX_VALUE = 4096;
 /** The most attributes one setSvgAttrs or insertSvgElement writes. */
-const MAX_ATTRS = 32;
+export const MAX_ATTRS = 32;
 /** The most keys one deleteSvgParts takes; the sidecar wire check and the app schema use this bound. */
 export const MAX_DELETE_KEYS = 200;
 
@@ -99,8 +99,9 @@ function attrEntries(attrs: Readonly<Record<string, SvgAttrValue | undefined>> |
   return entries;
 }
 
-/** Parts no diagram op edits, deletes or inserts into: they run script, load content or restyle the page. */
-const HOSTILE_TAGS = new Set(['script', 'foreignobject', 'iframe', 'a', 'use', 'image', 'animate', 'set', 'style']);
+/** Parts no diagram op edits, deletes or inserts into: they run script, load content, animate or restyle the page. */
+const HOSTILE_TAGS = new Set(['script', 'foreignobject', 'iframe', 'a', 'use', 'image', 'animate', 'set', 'style',
+  'feimage', 'textpath', 'mpath', 'animatemotion', 'animatetransform', 'discard']);
 function refuseHostile(el: SceneElement, key: string) {
   if (HOSTILE_TAGS.has(el.tag.toLowerCase())) throw new EditError('bad-tag', `${key} is a <${el.tag}>, which diagram ops leave alone`);
 }
@@ -108,18 +109,19 @@ function refuseHostile(el: SceneElement, key: string) {
 /** SVG elements whose children are parsed as HTML. */
 const HTML_POINTS = new Set(['foreignobject', 'desc', 'title']);
 
-/** The element an id or address names; it must be an svg or sit inside one, with no hostile tag on the way up. */
+/** The element an id or address names; it must be an svg or sit inside one, with no hostile tag on the way
+ *  up to the outermost svg (a nested svg does not end the walk: it may sit inside an <a>). */
 function svgPart(scene: SourceFile, id: string): SceneElement {
   const el = isAddress(id) ? resolveAddress(scene, id).el : byId(scene, id);
   refuseHostile(el, id);
   const els = sceneElements(scene.text);
-  let i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
-  while (i >= 0 && els[i]!.tag.toLowerCase() !== 'svg') {
-    i = els[i]!.parent;
-    if (i >= 0 && HTML_POINTS.has(els[i]!.tag.toLowerCase())) i = -1; // HTML content, not SVG
-    if (i >= 0) refuseHostile(els[i]!, `an ancestor of ${id}`);
-  }
-  if (i < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
+  const i = els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
+  const up = (i < 0 ? [] : [i, ...ancestors(els, i)]).map((a) => els[a]!);
+  const html = up.findIndex((e, k) => k > 0 && HTML_POINTS.has(e.tag.toLowerCase())); // HTML content, not SVG
+  const svgChain = html < 0 ? up : up.slice(0, html);
+  const top = svgChain.findLastIndex((e) => e.tag.toLowerCase() === 'svg');
+  if (top < 0) throw new EditError('not-svg', `${id} is not an SVG element`);
+  svgChain.slice(1, top + 1).forEach((e) => refuseHostile(e, `an ancestor of ${id}`));
   return el;
 }
 

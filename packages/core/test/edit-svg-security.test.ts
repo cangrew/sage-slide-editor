@@ -6,9 +6,11 @@ import { deleteSvgParts, insertSvgElement, setSvgAttrs, type SvgAttrValue } from
 import type { SourceFile } from '../src/load.ts';
 import { EditError } from '../src/patch.ts';
 
-const HOSTILE = ['script', 'foreignObject', 'iframe', 'a', 'use', 'image', 'animate', 'set', 'style'];
+const HOSTILE = ['script', 'foreignObject', 'iframe', 'a', 'use', 'image', 'animate', 'set', 'style',
+  'feImage', 'textPath', 'mpath', 'animateMotion', 'animateTransform', 'discard'];
 const SCENE = `<div id="d1"><svg id="s1" viewBox="0 0 100 100"><g id="g1"><rect id="r1" x="1" y="1" width="9" height="9"/></g>`
-  + HOSTILE.map((t) => `<${t} id="h-${t}"></${t}>`).join('') + `<a id="l"><rect id="r2"/><g id="g2"></g></a></svg></div>`;
+  + HOSTILE.map((t) => `<${t} id="h-${t}"></${t}>`).join('') + `<a id="l"><rect id="r2"/><g id="g2"></g></a>`
+  + `<a id="l2" href="javascript:alert(1)"><svg id="inner"><g id="ig"><rect id="ir"/></g></svg></a></svg></div>`;
 const scene = (): SourceFile => ({ path: 'scenes/sec.html', text: SCENE });
 
 /** Runs `op` on a fresh scene and returns the EditError code, checking the scene text is untouched. */
@@ -48,6 +50,7 @@ const ATTRS: [string, Record<string, SvgAttrValue>, string][] = [
   ['d over 4096 characters', { d: LONG }, 'bad-value'],
   ['points over 4096 characters', { points: '1,1 '.repeat(1100) }, 'bad-value'],
   ['33 attributes', { ...FULL, 'data-route': 'elbow' }, 'too-many-attrs'],
+  ['33 attributes, one a handler (counted first)', { onclick: 'x()', ...FULL }, 'too-many-attrs'],
 ];
 
 describe('setSvgAttrs refuses hostile writes', () => {
@@ -59,8 +62,8 @@ describe('setSvgAttrs refuses hostile writes', () => {
     expect(refusal((s) => setSvgAttrs(s, `h-${tag}`, { x: 1 }))).toBe('bad-tag');
   });
 
-  it('a target inside an <a>', () => {
-    expect(refusal((s) => setSvgAttrs(s, 'r2', { x: 1 }))).toBe('bad-tag');
+  it.each(['r2', 'ir'])('a target inside an <a>, past a nested svg too (#%s)', (id) => {
+    expect(refusal((s) => setSvgAttrs(s, id, { x: 1 }))).toBe('bad-tag');
   });
 
   it('accepts 32 attributes', () => {
@@ -70,7 +73,7 @@ describe('setSvgAttrs refuses hostile writes', () => {
 });
 
 describe('insertSvgElement refuses hostile parts', () => {
-  it.each([...HOSTILE, 'SCRIPT', 'svg', 'feImage'])('the tag <%s>', (tag) => {
+  it.each([...HOSTILE, 'SCRIPT', 'svg'])('the tag <%s>', (tag) => {
     expect(refusal((s) => insertSvgElement(s, { parent: 'g1', tag }))).toBe('bad-tag');
   });
 
@@ -78,12 +81,12 @@ describe('insertSvgElement refuses hostile parts', () => {
     expect(refusal((s) => insertSvgElement(s, { parent: 'g1', tag: 'rect', attrs }))).toBe(code);
   });
 
-  it.each(HOSTILE.filter((t) => t !== 'foreignObject'))('a <%s> parent', (tag) => {
+  it.each(HOSTILE)('a <%s> parent', (tag) => {
     expect(refusal((s) => insertSvgElement(s, { parent: `h-${tag}`, tag: 'rect' }))).toBe('bad-tag');
   });
 
-  it('a parent inside an <a>', () => {
-    expect(refusal((s) => insertSvgElement(s, { parent: 'g2', tag: 'rect' }))).toBe('bad-tag');
+  it.each(['g2', 'ig', 'inner'])('a parent inside an <a>, past a nested svg too (#%s)', (parent) => {
+    expect(refusal((s) => insertSvgElement(s, { parent, tag: 'rect' }))).toBe('bad-tag');
   });
 
   it('refuses text over 4096 characters, and an id or class that carries markup', () => {

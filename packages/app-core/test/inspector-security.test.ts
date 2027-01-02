@@ -1,12 +1,18 @@
 // Adversarial canvas messages (C4.12): the canvas page runs talk JS, so an svg message or a select's
 // svg info block that is oversized or malformed is dropped before it can become an edit.
 import { describe, expect, it } from 'vitest';
+import { MAX_ATTRS, MAX_VALUE } from '../../core/src/edit-svg.ts';
 import { canvasMessageEditOp, canvasObject, parseCanvasMessage } from '../src/inspector.ts';
+import { SVG_MAX_ATTRS, SVG_MAX_VALUE } from '../src/inspector-canvas.ts';
 
 const wide = (n: number, v: unknown) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`data-a${i}`, v]));
 
 describe('svg messages from the canvas page', () => {
   const msg = { type: 'svg', id: 'dia>svg>rect', attrs: { x: 1 } };
+
+  it("bounds attrs and values as core's ops do", () => {
+    expect([SVG_MAX_ATTRS, SVG_MAX_VALUE]).toEqual([MAX_ATTRS, MAX_VALUE]);
+  });
 
   it.each<[string, Record<string, unknown>]>([
     ['33 attributes', { attrs: wide(33, 1) }],
