@@ -1,6 +1,7 @@
 // The Animation pane's model of JS motion rows (Direct Building E5b): the edit ops a row commits
 // (setCue and deleteCue, each carrying the row's CueKey so the sidecar refuses a stale row with
-// cue-stale), the text that explains a locked row, and the option fields a row's popover lists.
+// cue-stale), the text that explains a locked row, the context Ask Claude gets about it, and the
+// option fields a row's popover lists.
 // OPTION_DEFAULTS and EFFECT_FAMILIES mirror packages/core/src/cues.ts; test/cues-model.test.ts
 // keeps them in step.
 
@@ -48,6 +49,38 @@ export function lockText(cue: Cue): string | null {
   if (cue.lock === null) return null;
   const reason = lockLabel(cue.lock);
   return cue.loc ? `${reason} · ${cue.loc.file}:${cue.loc.line}` : reason;
+}
+
+const ranTimes = (cue: Cue): string => (cue.count > 1 ? ` (it ran ${cue.count} times)` : '');
+
+// Why a locked cue is locked, phrased to follow "is locked: " in the Ask Claude draft.
+const ASK_REASONS: Record<CueLock, (cue: Cue) => string> = {
+  loop: (cue) => `it runs inside a loop${ranTimes(cue)}`,
+  conditional: () => 'it runs only under a condition',
+  helper: (cue) => `the helper ${cue.method} makes it${ranTimes(cue)}`,
+  absolute: () => 'it uses talk time, not beat time',
+  computed: () => 'it uses a computed value',
+  unparsed: () => 'the editor cannot read its call',
+};
+
+/** The reason Ask Claude gives for a locked cue, or null for an unlocked one. */
+export function cueAskText(cue: Cue): string | null {
+  return cue.lock === null ? null : ASK_REASONS[cue.lock](cue);
+}
+
+/** The cue context of claude.askAbout: beat, method, target, lock reason and file:line. */
+export interface CueAsk { beat: string; method: string; sel: string; reason?: string; file?: string; line?: number }
+
+/** The claude.askAbout cue context for a row; a helper row names its first target. */
+export function cueAskContext(cue: Cue): CueAsk {
+  const reason = cueAskText(cue);
+  return {
+    beat: cue.beat,
+    method: cue.method,
+    sel: cue.sel ?? cue.targets[0] ?? cue.method,
+    ...(reason !== null ? { reason } : {}),
+    ...(cue.loc ? { file: cue.loc.file, line: cue.loc.line } : {}),
+  };
 }
 
 /** The row's CueKey, the text guard the sidecar checks; build rows have none. */

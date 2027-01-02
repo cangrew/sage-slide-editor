@@ -59,6 +59,32 @@ describe('lockLabel', () => {
   });
 });
 
+describe('Ask Claude about a locked cue', () => {
+  const helper: Cue = {
+    ...js, method: 'B.lib.tools.tool', sel: null, key: undefined, targets: ['#tc-rr', '#m-rr/1'], lock: 'helper',
+    loc: { file: 'lib/tools.js', line: 55, col: 11 },
+  };
+
+  it('explains helper, loop and computed cues for the draft', () => {
+    expect(M.cueAskText(helper)).toBe('the helper B.lib.tools.tool makes it');
+    expect(M.cueAskText({ ...helper, count: 3 })).toBe('the helper B.lib.tools.tool makes it (it ran 3 times)');
+    expect(M.cueAskText({ ...js, lock: 'loop', count: 4 })).toBe('it runs inside a loop (it ran 4 times)');
+    expect(M.cueAskText({ ...js, lock: 'computed' })).toBe('it uses a computed value');
+    expect(M.cueAskText(js)).toBeNull();
+  });
+
+  it('gives the context with beat, method, target, reason and file:line', () => {
+    expect(M.cueAskContext(helper)).toStrictEqual({
+      beat: 'tools.rr', method: 'B.lib.tools.tool', sel: '#tc-rr',
+      reason: 'the helper B.lib.tools.tool makes it', file: 'lib/tools.js', line: 55,
+    });
+    expect(M.cueAskContext({ ...js, lock: 'loop', loc: undefined })).toStrictEqual({
+      beat: 'tools.rr', method: 'in', sel: '#c5-eye', reason: 'it runs inside a loop',
+    });
+    expect(M.cueAskContext({ ...helper, targets: [] }).sel).toBe('B.lib.tools.tool');
+  });
+});
+
 describe('optionFields', () => {
   it('lists the options in engine order with their defaults, leaving dur to its own field', () => {
     expect(M.optionFields('out')).toStrictEqual([

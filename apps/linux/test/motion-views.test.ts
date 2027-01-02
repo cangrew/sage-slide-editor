@@ -5,7 +5,8 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cue, CuesResult } from '@sage/app-core/cues-protocol';
-import { removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
+import { cueAskContext, removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
+import { commandSchema } from '../src/shared/commands.ts';
 
 const sent = vi.hoisted(() => [] as unknown[]);
 vi.mock('../src/renderer/src/store.ts', () => ({ send: (cmd: unknown) => { sent.push(cmd); }, useAppState: () => ({}) }));
@@ -53,6 +54,29 @@ describe('CueRow', () => {
     expect(html).toContain('×3');
     expect(html).toContain('Ask Claude');
     expect(html).not.toMatch(/<input|<select/);
+  });
+
+  it('fires onAsk with the row cue when Ask Claude is clicked, without selecting the target', () => {
+    // Arrange
+    const onAsk = vi.fn();
+    const stopPropagation = vi.fn();
+    const ask = elements(CueRow({ cue: helper, onAsk })).find((e) => e.props.children === 'Ask Claude')!;
+    // Act
+    (ask.props.onClick as (e: unknown) => void)({ stopPropagation });
+    // Assert
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith(helper);
+    expect(stopPropagation).toHaveBeenCalledOnce();
+    expect(sent).toStrictEqual([]);
+  });
+
+  it('asks Claude about a locked cue by default with claude.askAbout', () => {
+    // Arrange
+    const ask = elements(CueRow({ cue: helper })).find((e) => e.props.children === 'Ask Claude')!;
+    // Act
+    (ask.props.onClick as (e: unknown) => void)({ stopPropagation: () => {} });
+    // Assert
+    expect(sent).toStrictEqual([{ type: 'claude.askAbout', id: 'tc-rr', topic: 'cue', cue: cueAskContext(helper) }]);
+    expect(commandSchema.safeParse(sent[0]).success).toBe(true);
   });
 
   it('commits t, dur, effect and delete as the cue model ops through edit.apply', () => {

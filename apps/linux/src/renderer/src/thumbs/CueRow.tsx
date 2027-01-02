@@ -1,9 +1,10 @@
 // One JS motion row of the Animation pane and the Timing section (Direct Building E5b). A literal
 // row edits inline: an effect select (swaps within the method's family), t and dur fields, and
 // delete, each committed through applyEdit as a cues-model op. A locked row explains why, with
-// file:line and how many times it ran, and may offer to ask Claude. Clicking a row selects its target.
+// file:line and how many times it ran, and offers to ask Claude about it (claude.askAbout by
+// default). Clicking a row selects its target.
 import type { Cue } from '@sage/app-core/cues-protocol';
-import { EFFECT_FAMILIES, lockText, OPTION_DEFAULTS, removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
+import { cueAskContext, EFFECT_FAMILIES, lockText, OPTION_DEFAULTS, removeCue, retime, setDur, swapEffect } from '@sage/app-core/cues-model';
 import { send } from '../store.ts';
 import { applyEdit, NumberField } from './inspector-controls.tsx';
 
@@ -18,6 +19,12 @@ function targetId(cue: Cue): string | null {
 }
 
 /** The written dur, else the method's default dur, else null (the method has no dur). */
+/** Asks Claude about a locked row: the cue topic with its beat, method, target, reason and file:line. */
+function askClaude(cue: Cue): void {
+  const id = targetId(cue);
+  send({ type: 'claude.askAbout', ...(id !== null ? { id } : {}), topic: 'cue', cue: cueAskContext(cue) });
+}
+
 function durOf(cue: Cue): number | null {
   if (cue.dur !== null) return cue.dur;
   const d = Object.hasOwn(OPTION_DEFAULTS, cue.method) ? OPTION_DEFAULTS[cue.method]!.dur : undefined;
@@ -75,7 +82,7 @@ function body(cue: Cue, onAsk: Props['onAsk']) {
   return editableBody(cue, cue.key);
 }
 
-export function CueRow({ cue, selected = false, onAsk }: Props) {
+export function CueRow({ cue, selected = false, onAsk = askClaude }: Props) {
   const id = targetId(cue);
   const locked = cue.lock !== null;
   return (
