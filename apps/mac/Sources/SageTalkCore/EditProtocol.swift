@@ -340,6 +340,47 @@ public struct InsertElementArgs: Codable, Equatable, Sendable {
     }
 }
 
+/// groupElements: the members, the wrapper's id and box, each member's place inside it, and
+/// who made it ("app" or "claude"; nil means app).
+public struct GroupArgs: Equatable, Sendable {
+    public var ids: [String]
+    public var id: String
+    public var box: Box
+    public var children: [String: Point]
+    public var made: String?
+    public var scene: String?
+    public init(ids: [String], id: String, box: Box, children: [String: Point], made: String? = nil, scene: String? = nil) {
+        self.ids = ids; self.id = id; self.box = box; self.children = children; self.made = made; self.scene = scene
+    }
+
+    /// Nested so the names never clash with SwiftUI's GroupBox in files importing both modules.
+    public struct Box: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public var width: Double
+        public var height: Double
+        public init(left: Double, top: Double, width: Double, height: Double) {
+            self.left = left; self.top = top; self.width = width; self.height = height
+        }
+    }
+
+    public struct Point: Codable, Equatable, Sendable {
+        public var left: Double
+        public var top: Double
+        public init(left: Double, top: Double) { self.left = left; self.top = top }
+    }
+}
+
+/// ungroupElement: the wrapper's id and each child's place in the wrapper's parent.
+public struct UngroupArgs: Equatable, Sendable {
+    public var id: String
+    public var children: [String: GroupArgs.Point]
+    public var scene: String?
+    public init(id: String, children: [String: GroupArgs.Point], scene: String? = nil) {
+        self.id = id; self.children = children; self.scene = scene
+    }
+}
+
 /// One talk.edit operation (`{op, args}` on the wire).
 public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
@@ -373,6 +414,8 @@ public enum EditOp: Codable, Equatable, Sendable {
     /// Appends one literal motion cue to beat `ref`, adding its registration when the beat has none.
     case insertCue(ref: String, cue: NewCue)
     case insertElement(InsertElementArgs)
+    case groupElements(GroupArgs)
+    case ungroupElement(UngroupArgs)
     /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
     indirect case batch(title: String, ops: [EditOp])
 
@@ -409,13 +452,15 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .deleteCue: "deleteCue"
         case .insertCue: "insertCue"
         case .insertElement: "insertElement"
+        case .groupElements: "groupElements"
+        case .ungroupElement: "ungroupElement"
         case .batch: "batch"
         }
     }
 
     public static let allNames = ["setText", "setStyle", "setAttr", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
                                   "setHold", "setNotes", "setBuilds", "setPreset", "stretchBeat", "setBeat", "setChapter", "setCue", "deleteCue",
-                                  "insertCue", "pasteElement", "insertElement", "batch"]
+                                  "insertCue", "pasteElement", "insertElement", "groupElements", "ungroupElement", "batch"]
 
     /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
     public static let maxBatchOps = 200
@@ -429,6 +474,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, builds, preset, factor, props, title, ops, key, set, cue
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made, dx, dy
+        case ids, children
     }
 
     public init(from decoder: Decoder) throws {
@@ -468,6 +514,13 @@ public enum EditOp: Codable, Equatable, Sendable {
                 arrow: try a.decodeIfPresent(InsertElementArgs.Arrow.self, forKey: .arrow),
                 text: try a.decodeIfPresent(String.self, forKey: .text), src: try a.decodeIfPresent(String.self, forKey: .src),
                 alt: try a.decodeIfPresent(String.self, forKey: .alt), made: try a.decodeIfPresent(InsertElementArgs.MadeBy.self, forKey: .made)))
+        case "groupElements":
+            self = .groupElements(GroupArgs(ids: try a.decode([String].self, forKey: .ids), id: try a.decode(String.self, forKey: .id),
+                                            box: try a.decode(GroupArgs.Box.self, forKey: .box), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                            made: try a.decodeIfPresent(String.self, forKey: .made), scene: try a.decodeIfPresent(String.self, forKey: .scene)))
+        case "ungroupElement":
+            self = .ungroupElement(UngroupArgs(id: try a.decode(String.self, forKey: .id), children: try a.decode([String: GroupArgs.Point].self, forKey: .children),
+                                               scene: try a.decodeIfPresent(String.self, forKey: .scene)))
         case "batch":
             let ops = try a.decode([EditOp].self, forKey: .ops)
             if ops.contains(where: { $0.name == "batch" }) {
@@ -540,6 +593,11 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encodeIfPresent(e.box, forKey: .box); try a.encodeIfPresent(e.arrow, forKey: .arrow)
             try a.encodeIfPresent(e.text, forKey: .text); try a.encodeIfPresent(e.src, forKey: .src)
             try a.encodeIfPresent(e.alt, forKey: .alt); try a.encodeIfPresent(e.made, forKey: .made)
+        case .groupElements(let g):
+            try a.encode(g.ids, forKey: .ids); try a.encode(g.id, forKey: .id); try a.encode(g.box, forKey: .box)
+            try a.encode(g.children, forKey: .children); try a.encodeIfPresent(g.made, forKey: .made); try a.encodeIfPresent(g.scene, forKey: .scene)
+        case .ungroupElement(let u):
+            try a.encode(u.id, forKey: .id); try a.encode(u.children, forKey: .children); try a.encodeIfPresent(u.scene, forKey: .scene)
         case .batch(let title, let ops):
             try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
@@ -570,6 +628,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .deleteCue: "Delete Animation"
         case .insertCue: "Add Animation"
         case .insertElement: "Insert"
+        case .groupElements: "Group"
+        case .ungroupElement: "Ungroup"
         case .batch(let title, _): title
         }
     }

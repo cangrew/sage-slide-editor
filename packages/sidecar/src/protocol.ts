@@ -374,12 +374,26 @@ export interface LeafEditOps {
    * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
    */
   insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
+  /**
+   * Wraps sibling elements in `<div id class="x-group" data-made style>`: `box` is the wrapper's
+   * box in the parent's coordinates, `children` each member's left and top inside it. `made`
+   * records who made it (default app). The scene is the one holding the first member.
+   */
+  groupElements: {
+    ids: string[]; id: string; box: { left: number; top: number; width: number; height: number };
+    children: Record<string, { left: number; top: number }>; made?: 'app' | 'claude'; scene?: string;
+  };
+  /**
+   * Removes the wrapper div `id`, keeping its children in its place: `children` gives each
+   * child's left and top in the wrapper's parent, one entry per child.
+   */
+  ungroupElement: { id: string; children: Record<string, { left: number; top: number }>; scene?: string };
 }
 /** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'groupElements', 'ungroupElement'];
 export const MAX_BATCH_OPS = 200;
 export const MAX_PASTE_HTML = 256 * 1024;
 
@@ -491,6 +505,13 @@ const isFiniteJson = (v: unknown, depth = 0): boolean =>
 // t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
 const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
   && isFiniteJson(v) && checkBuildStep(v).errors.length === 0;
+const isPlace = (v: unknown) => isObj(v) && keys(v, 'point', ['left', 'top']).length === 0 && isNum(v.left) && isNum(v.top);
+/** Keys a children map refuses, as app-core's zod record would drop them silently. */
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const isChildMap = (v: unknown) =>
+  isObj(v) && !PROTO_KEYS.some((k) => Object.hasOwn(v, k)) && Object.values(v).every(isPlace);
+const isGroupBox = (v: unknown) => isObj(v) && keys(v, 'box', ['left', 'top', 'width', 'height']).length === 0
+  && isNum(v.left) && isNum(v.top) && isNum(v.width) && isNum(v.height) && v.width >= 0 && v.height >= 0;
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
@@ -531,6 +552,16 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
     box: [false, isBox, '{x, y, w, h} as finite numbers'],
     text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
+  groupElements: {
+    ids: [true, (v) => Array.isArray(v) && v.length > 0 && v.every(isStr), 'a non-empty array of ids'], id: [true, isStr, 'a string'],
+    box: [true, isGroupBox, '{left, top, width, height} as finite numbers, width and height non-negative'],
+    children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    made: [false, (v) => v === 'app' || v === 'claude', 'app or claude'], scene: [false, isStr, 'a string'],
+  },
+  ungroupElement: {
+    id: [true, isStr, 'a string'], children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    scene: [false, isStr, 'a string'],
   },
 };
 

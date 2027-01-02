@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
-  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat,
+  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
+import { guardMotionTargets } from './edit-guards.ts';
 import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
@@ -154,6 +155,12 @@ function insertEdit(talk: LoadedTalk, args: Extract<EditParams, { op: 'insertEle
   return insertElement(scene, args);
 }
 
+/** A group or ungroup edit, once guardMotionTargets accepts it (for every author). */
+function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
+  guardMotionTargets(talk, e, wrapper);
+  return e;
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -196,6 +203,8 @@ export function computeEdit(
       case 'deleteCue': return deleteCue(spine(), p.args.ref, p.args.key);
       case 'insertCue': return insertCue(spine(), p.args.ref, p.args.cue);
       case 'insertElement': return insertEdit(talk, p.args);
+      case 'groupElements': return guarded(talk, groupElements(sceneFor(talk, p.args.ids[0] ?? '', p.args.scene), p.args, takenIds(talk)), p.args.id);
+      case 'ungroupElement': return guarded(talk, ungroupElement(sceneFor(talk, p.args.id, p.args.scene), p.args), p.args.id);
     }
   } catch (e) { return failed(e); }
 }

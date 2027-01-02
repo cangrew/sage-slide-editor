@@ -32,7 +32,7 @@ export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
   'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'batch',
+  'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'setCue', 'deleteCue', 'insertCue', 'pasteElement', 'insertElement', 'groupElements', 'ungroupElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
@@ -74,6 +74,11 @@ const cueOpts = optsOf(z.union([z.number(), str, z.boolean(), z.null()]));
 export const CUE_METHODS: readonly string[] = ['anim', 'in', 'out', 'show', 'hide', 'tween', 'count', 'type', 'words', 'draw'];
 /** insertCue's option values: literals only, so no null (there is no key to remove). */
 const newCueOpts = optsOf(z.union([z.number(), str, z.boolean()]));
+// zod's record drops a "__proto__" key silently, so refuse prototype keys before it, as the
+// sidecar checker does (a member whose id is one of them cannot be grouped or ungrouped).
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const noProtoKeys = (v: unknown) => typeof v !== 'object' || v === null || !PROTO_KEYS.some((k) => Object.hasOwn(v, k));
+const childMap = z.unknown().refine(noProtoKeys, 'prototype key').pipe(z.record(str, z.object({ left: z.number(), top: z.number() })));
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
@@ -135,6 +140,13 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
   }).refine((a) => (a.kind === 'arrow' ? a.arrow !== undefined && a.box === undefined : a.box !== undefined && a.arrow === undefined),
     'an arrow takes arrow {from, to} and no box; every other kind a box and no arrow')),
+  op('groupElements', z.object({
+    ids: z.array(str).min(1), id: str,
+    box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
+    children: childMap,
+    made: opt(z.enum(['app', 'claude'])), scene: opt(str),
+  })),
+  op('ungroupElement', z.object({ id: str, children: childMap, scene: opt(str) })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -215,7 +227,7 @@ const TITLES: Record<LeafOpName, string> = {
   setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
   setPreset: 'Animation Preset', stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', setCue: 'Animation Options',
-  deleteCue: 'Delete Animation', insertCue: 'Add Animation', pasteElement: 'Paste', insertElement: 'Insert',
+  deleteCue: 'Delete Animation', insertCue: 'Add Animation', pasteElement: 'Paste', insertElement: 'Insert', groupElements: 'Group', ungroupElement: 'Ungroup',
 };
 
 /** A setCue that changes only t or dur (at least one of them). */
