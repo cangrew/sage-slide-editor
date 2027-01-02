@@ -118,6 +118,11 @@ describe('RPC fixtures', () => {
     expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, ids: [] } }).success).toBe(false);
     expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, width: -1 } } }).success).toBe(false);
     expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, box: { ...args.box, height: -1 } } }).success).toBe(false);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const children = JSON.parse(`{"${key}": {"left": 1, "top": 2}, "a": {"left": 0, "top": 0}}`);
+      expect(editOpSchema.safeParse({ op: 'groupElements', args: { ...args, children } }).success).toBe(false);
+      expect(editOpSchema.safeParse({ op: 'ungroupElement', args: { id: 'g', children } }).success).toBe(false);
+    }
   });
 
   it('text style keys round-trip the fixture', () => {

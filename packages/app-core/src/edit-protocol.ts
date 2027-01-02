@@ -42,6 +42,12 @@ export const styleArgsSchema = z.object({
   fontStyle: settable(str), fontFamily: settable(str), textDecoration: settable(str), position: settable(str),
 }) satisfies z.ZodType<StyleArgs>;
 
+// zod's record drops a "__proto__" key silently, so refuse prototype keys before it, as the
+// sidecar checker does (a member whose id is one of them cannot be grouped or ungrouped).
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const noProtoKeys = (v: unknown) => typeof v !== 'object' || v === null || !PROTO_KEYS.some((k) => Object.hasOwn(v, k));
+const childMap = z.unknown().refine(noProtoKeys, 'prototype key').pipe(z.record(str, z.object({ left: z.number(), top: z.number() })));
+
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });
 
@@ -67,10 +73,10 @@ export const editOpSchema = z.discriminatedUnion('op', [
   op('groupElements', z.object({
     ids: z.array(str).min(1), id: str,
     box: z.object({ left: z.number(), top: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative() }),
-    children: z.record(str, z.object({ left: z.number(), top: z.number() })),
+    children: childMap,
     made: opt(z.enum(['app', 'claude'])), scene: opt(str),
   })),
-  op('ungroupElement', z.object({ id: str, children: z.record(str, z.object({ left: z.number(), top: z.number() })), scene: opt(str) })),
+  op('ungroupElement', z.object({ id: str, children: childMap, scene: opt(str) })),
 ]) satisfies z.ZodType<EditOp>;
 
 export const wirePatchSchema = z.object({

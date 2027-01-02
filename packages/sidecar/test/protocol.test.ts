@@ -87,6 +87,11 @@ describe('editing fixtures', () => {
     expect(check({ op: 'ungroupElement', args: { id: 'g', children: group.children, scene: 'scenes/x.html' } })).toEqual([]);
     expect(check({ op: 'ungroupElement', args: { id: 'g', children: { a: { left: 0 } } } })).toHaveLength(1);
     expect(check({ op: 'ungroupElement', args: { children: group.children } })).toHaveLength(1);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const children = JSON.parse(`{"${key}": {"left": 1, "top": 2}, "a": {"left": 0, "top": 0}}`);
+      expect(check({ op: 'groupElements', args: { ...group, children } })).toHaveLength(1);
+      expect(check({ op: 'ungroupElement', args: { id: 'g', children } })).toHaveLength(1);
+    }
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });
