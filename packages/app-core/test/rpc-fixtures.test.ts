@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { EDIT_OP_NAMES, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx, styleArgsSchema } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -118,6 +118,15 @@ describe('RPC fixtures', () => {
     const after = { sel: '#b', preset: 'fly-in', start: 'after' };
     expect(editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } })).toStrictEqual({ op: 'setBuilds', args: { ref: 'a.b', builds: [after] } });
     expect(() => editOpSchema.parse({ op: 'setBuilds', args: { ref: 'a.b', builds: [{ sel: '#b', t: '1' }] } })).toThrow();
+    const removal = editOpSchema.parse((fixtureJSON('talk.edit.request.setPreset-remove.json') as { params: unknown }).params);
+    expect(JSON.stringify(removal)).toContain('"preset":null');
+    expect(editOpTitle(removal)).toBe('Animation Preset');
+    expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in' } })).toThrow();
+    expect(() => editOpSchema.parse({ op: 'setPreset', args: { id: 'fly-in', preset: [] } })).toThrow();
+    const proto = JSON.parse('{"op":"setPreset","args":{"id":"a","preset":{"__proto__":{"x":1},"id":"a"}}}');
+    expect(() => editOpSchema.parse(proto)).toThrow();
+    const kept = { op: 'setPreset', args: { id: 'a', preset: { id: 'a', calls: [{ fn: 'anim' }] } } };
+    expect(editOpSchema.parse(kept)).toStrictEqual(kept);
   });
 
   it('text style keys round-trip the fixture', () => {
@@ -148,6 +157,26 @@ describe('RPC fixtures', () => {
     expect(editOpTitle(editOpSchema.parse({ op: 'insertElement', args }))).toBe('Insert');
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, made: 'robot' } })).toThrow();
     expect(() => editOpSchema.parse({ op: 'insertElement', args: { ...args, box: { x: 1, y: 2, w: 3, h: Infinity } } })).toThrow();
+  });
+
+  it('fill, border, radius, opacity and zIndex round-trip the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-fill.json') as { params: unknown }).params);
+    const style = { background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'solid', borderRadius: 8, opacity: 0.5, zIndex: 3 };
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'c5-eye', style } });
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { background: 'red' } } })).toBe('Fill');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderWidth: 1 } } })).toBe('Border');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { borderRadius: 1 } } })).toBe('Corner Radius');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { opacity: 1 } } })).toBe('Opacity');
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { zIndex: 1 } } })).toBe('Arrange');
+  });
+
+  it('rotate round-trips the fixture', () => {
+    const op = editOpSchema.parse((fixtureJSON('talk.edit.request.setStyle-rotate.json') as { params: unknown }).params);
+    expect(op).toStrictEqual({ op: 'setStyle', args: { id: 'need3', style: { rotate: 45 } } });
+    expect(styleArgsSchema.parse({ rotate: '30deg' })).toStrictEqual({ rotate: '30deg' });
+    expect(styleArgsSchema.parse({ rotate: null })).toStrictEqual({ rotate: null });
+    expect(styleArgsSchema.safeParse({ rotate: { deg: 45 } }).success).toBe(false);
+    expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { rotate: 30 } } })).toBe('Rotate');
   });
 
   it('parse error keeps a null id', () => {

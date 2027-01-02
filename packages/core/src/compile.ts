@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseJs } from 'acorn';
+import { filmSpine, talkCatalog } from './builds.ts';
 import { diag, type Diagnostic } from './diagnostics.ts';
 import { loadTalk, type LoadedTalk, type SourceFile } from './load.ts';
 
@@ -68,7 +69,7 @@ export function renderIndex(talk: LoadedTalk, talkName = path.basename(talk.dir 
   if (D.length) return { html: null, diagnostics: D };
   const script = (f: SourceFile) => `<script>\n${trimEnd(f.text)}\n//# sourceURL=${f.path}\n</script>`;
   // </script> inside JSON would end the block early; escape '<' defensively.
-  const spineJson = JSON.stringify(raw).replace(/</g, '\\u003c');
+  const spineJson = JSON.stringify(filmSpine(raw, talkCatalog(raw))).replace(/</g, '\\u003c');
   const html = `<!doctype html>
 <html lang="en">
 <head>

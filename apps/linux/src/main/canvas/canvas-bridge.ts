@@ -4,6 +4,7 @@ import {
   canvasCommand, canvasCommandValue, parseCanvasMessage, parseCanvasStack,
   type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
 } from '@sage/app-core/inspector-canvas';
+import type { LoweredCall } from '@sage/app-core/preset-protocol';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
@@ -79,6 +80,17 @@ export class CanvasBridge {
   /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
   async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
     return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;
+  }
+
+  /** Plays lowered anim calls on the element `key` names, without touching the film; true when started. */
+  async preview(key: string, calls: readonly LoweredCall[], loop = false): Promise<boolean> {
+    const body = 'return !!(window.SageCanvas && SageCanvas.on && SageCanvas.preview(key, calls, { loop }));';
+    return (await this.safe(body, { key, calls, loop })) === true;
+  }
+
+  /** Ends a running preview; true when one was running. */
+  async stopPreview(): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.stopPreview && SageCanvas.stopPreview());')) === true;
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {

@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 55,
+  "method": "talk.edit",
+  "params": {
+    "op": "setStyle",
+    "args": {
+      "id": "need3",
+      "style": {
+        "rotate": 45
+      }
+    }
+  }
+}

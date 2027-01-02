@@ -20,8 +20,8 @@ const withTalk = (): AppState => ({
   document: { ...initialState.document, talk: { root: '/t', name: 't', displayName: 't', kind: 'beatFormat', isPackage: true } },
 });
 
-function viewItem(h: MenuHost, label: string): MenuItemConstructorOptions | undefined {
-  const view = menuTemplate(h, h.store.state).find((m) => m.label === '&View');
+function viewItem(h: MenuHost, label: string, menu = '&View'): MenuItemConstructorOptions | undefined {
+  const view = menuTemplate(h, h.store.state).find((m) => m.label === menu);
   return (view?.submenu as MenuItemConstructorOptions[]).find((i) => i.label === label);
 }
 
@@ -32,6 +32,15 @@ describe('animations menu', () => {
     expect(show?.enabled).toBe(true);
     (show?.click as () => void)();
     expect(h.sent).toEqual([{ type: 'animations.show' }]);
+  });
+
+  it('adds Format > Add Animation..., opening the gallery', () => {
+    const h = host(withTalk());
+    const add = viewItem(h, 'Add Animation...', 'F&ormat');
+    expect(add?.accelerator).toBe('CmdOrCtrl+Shift+A');
+    (add?.click as () => void)();
+    expect(h.sent).toEqual([{ type: 'animations.show', gallery: true }]);
+    expect(viewItem(host(initialState), 'Add Animation...', 'F&ormat')?.enabled).toBe(false);
   });
 
   it('disables Show Animations without a talk', () => {
@@ -58,5 +67,9 @@ describe('installAnimations', () => {
     installAnimations(app);
     await app.commands.dispatch({ type: 'animations.show' });
     expect(app.store.state.animations.shown).toBe(1);
+    await app.commands.dispatch({ type: 'animations.show', gallery: true });
+    expect(app.store.state.animations).toMatchObject({ shown: 2, gallery: true });
+    await app.commands.dispatch({ type: 'animations.show' });
+    expect(app.store.state.animations).toMatchObject({ shown: 3, gallery: false });
   });
 });

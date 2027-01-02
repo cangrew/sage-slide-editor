@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { insertChildPatch, insertElement, patchStyle, setAttr, setStyle, setText } from '../src/edit-html.ts';
+import { insertChildPatch, insertElement, patchStyle, setAttr, setStyle, setText, styleInRange } from '../src/edit-html.ts';
 import { parseDecls } from '../src/edit-html.ts';
 import { sceneElements } from '../src/html.ts';
 import { applyPatches, makeEdit, type Edit } from '../src/patch.ts';
@@ -131,6 +131,96 @@ describe('setStyle', () => {
     expect(code(() => setStyle(file(text), 'T', { fontFamily: '"a;b", serif' }))).toBeUndefined(); // ; inside quotes is fine
     expect(code(() => setStyle(file(text), 'T', { color: '' }))).toBe('bad-style');
     expect(code(() => setStyle(file(text), 'T', { fontSize: Number.NaN }))).toBe('bad-style');
+  });
+  it('writes fill, border, radius, opacity and zIndex (opacity and zIndex unitless)', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    const e = setStyle(file(text), 'T', {
+      background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'dashed', borderRadius: 8, opacity: 0.5, zIndex: 3,
+    });
+    expect(applyPatches(text, e.patches)).toBe(
+      '<div id="T" style="left:1px;background:var(--a1);border-color:#000;border-width:2px;border-style:dashed;border-radius:8px;opacity:0.5;z-index:3">a</div>');
+  });
+  it('refuses out-of-range opacity, zIndex and unknown border styles', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { opacity: 2 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { opacity: '-0.1' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderStyle: 'groove' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 1.5 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: -1 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { opacity: '0.25', zIndex: '4', borderStyle: null }))).toBeUndefined();
+  });
+  it('refuses character references, which an existing style attribute would decode into new declarations', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 'red&#59position:fixed' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 'var(--z)&#59z-index:-5' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderColor: 'red&#x3bopacity:0' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '"a&#34;;position:fixed"' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '"Black & White", serif' }))).toBeUndefined();
+  });
+  it('refuses values that load a resource or run script', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 'url(javascript:alert(1))' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'expression(alert(1))' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'URL(https://x.example/t)' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'image-set("https://x.example/t" 1x)' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { color: 'javascript:x' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '@import x' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'linear-gradient(red, blue)' }))).toBeUndefined();
+  });
+  it('takes only strings for background and borderColor', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 5 as never }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderColor: 5 as never }))).toBe('bad-style');
+  });
+  it('takes opacity and zIndex only as plain decimals, in range, or a var(--token)', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const zIndex of ['0x10', '.5e1', '4.0', 1e21, 2147483648, 'var(--a) 7', 'var(--a', 'auto']) {
+      expect(code(() => setStyle(file(text), 'T', { zIndex }))).toBe('bad-style');
+    }
+    for (const opacity of ['0x1', '5e-1', '50%', 'var(--a) 7', 'var(--a']) {
+      expect(code(() => setStyle(file(text), 'T', { opacity }))).toBe('bad-style');
+    }
+    const e = setStyle(file(text), 'T', { zIndex: 2147483647, opacity: ' .25 ' });
+    expect(applyPatches(text, e.patches)).toBe('<div id="T" style="z-index:2147483647;opacity: .25 ">a</div>');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 'var(--z-top)', opacity: '1.0' }))).toBeUndefined();
+  });
+  it('writes rotate in degrees: a number gets a deg unit, a deg string is kept, null removes', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    expect(applyPatches(text, setStyle(file(text), 'T', { rotate: 15 }).patches)).toBe('<div id="T" style="left:1px;rotate:15deg">a</div>');
+    expect(applyPatches(text, setStyle(file(text), 'T', { rotate: -22.5 }).patches)).toBe('<div id="T" style="left:1px;rotate:-22.5deg">a</div>');
+    expect(applyPatches(text, setStyle(file(text), 'T', { rotate: '45deg' }).patches)).toBe('<div id="T" style="left:1px;rotate:45deg">a</div>');
+    const rotated = '<div id="T" style="left:1px;rotate:30deg">a</div>';
+    expect(applyPatches(rotated, setStyle(file(rotated), 'T', { rotate: null }).patches)).toBe(text);
+    expect(applyPatches(rotated, setStyle(file(rotated), 'T', { rotate: 90 }).patches)).toBe('<div id="T" style="left:1px;rotate:90deg">a</div>');
+  });
+  it('refuses rotate out of -360 to 360 and strings that are not a plain deg value', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const rotate of [361, -360.5, '720deg', '-361deg', '15', '0.5turn', '1rad', '15 deg', 'var(--r)', 'x 15deg', '1e1deg', 'calc(1deg)', '\u3000 15deg', '\u00a015deg', '15deg\ufeff']) {
+      expect(code(() => setStyle(file(text), 'T', { rotate }))).toBe('bad-style');
+    }
+    for (const rotate of [360, -360, 0, '-360deg', '.5deg', ' 12.25deg ']) {
+      expect(code(() => setStyle(file(text), 'T', { rotate }))).toBeUndefined();
+    }
+    expect(styleInRange('rotate', 400)).toBe(false);
+    expect(styleInRange('rotate', '15deg')).toBe(true);
+  });
+  it('round trips rotate byte-identically (the inverse restores the bytes; so does removing it)', () => {
+    const styled = ['<div id="T" style="left:1px">a</div>', '<div id="T" style="left: 4px; top: 2px">a</div>', "<div id='T' style='opacity:.5'>a</div>",
+      '<div id="T" style="left:1px;\r\n top:2px">a</div>'];
+    fc.assert(fc.property(fc.constantFrom(...styled, '<div id="T">a</div>', '<div id="T" style="font-family:&quot;A&quot;">a</div>'), fc.integer({ min: -360, max: 360 }), (text, deg) => {
+      const e = setStyle(file(text), 'T', { rotate: deg });
+      const once = applyPatches(text, e.patches);
+      expect(once).toContain(`rotate${once.includes('rotate: ') ? ': ' : ':'}${deg}deg`);
+      expect(applyPatches(once, e.inverse)).toBe(text);
+      if (!styled.includes(text)) return;
+      expect(applyPatches(once, setStyle(file(once), 'T', { rotate: null }).patches)).toBe(text);
+    }));
   });
   it('adds a style attribute when there is none', () => {
     const text = '<div id="T"\n  class="x">a</div>';

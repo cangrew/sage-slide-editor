@@ -4758,7 +4758,7 @@ Hovering a gallery card plays the effect, and the element returns to its prior c
 **Estimate:** about 150 changed lines.
 
 ##### Scope
-SageCanvas.preview(sel, calls, {loop}) runs el.animate with fill:'none'. It applies LoweredCall.rel with the same rule as the runtime (A3.8 for opacity, A3.9 for rotate and scale): opacity keyframes scaled by the target's inline opacity (1 when unset; never the computed value, which is 0 under .stage [data-a]{opacity:0}, talk.css:65), rotate added to the inline rotate and scale multiplied by the inline scale. It hides the overlay. stopPreview ends it. It posts {type:'preview', state}, any pointer or key stops it, and it sits behind opts.build.
+SageCanvas.preview(sel, calls, {loop}) runs el.animate with fill:'backwards' (a delayed or staggered target shows its first keyframe during its delay; nothing persists after it ends). It applies LoweredCall.rel with the same rule as the runtime (A3.8 for opacity, A3.9 for rotate and scale): opacity keyframes scaled by the target's inline opacity (1 when unset; never the computed value, which is 0 under .stage [data-a]{opacity:0}, talk.css:65), rotate added to the inline rotate and scale multiplied by the inline scale. It hides the overlay. stopPreview ends it. It posts {type:'preview', state}, any pointer or key stops it, and it sits behind opts.build.
 
 ##### Files
 - `packages/engine/src/canvas.js`
@@ -7308,7 +7308,7 @@ A spin preset on an element with inline rotate:30deg starts at 30deg and ends a 
 **Estimate:** about 60 changed lines.
 
 ##### Scope
-talk-layout.js runBuilds: for a lowered call with rel, a rotate keyframe value is added to the target's static rotate (the inline or computed rotate property, which D8.1 writes), and a scale keyframe value is multiplied by the static scale, the same composition B7.1 uses in preview. Opacity keeps A3.8's op scaling. Calls without rel produce byte-identical keyframes.
+talk-layout.js runBuilds: for a lowered call with rel, a rotate keyframe value is added to the target's static rotate (the inline rotate property, which D8.1 writes; a rotate or scale from a stylesheet is not composed, since WAAPI fills from earlier builds pollute the computed value during layout), and a scale keyframe value is multiplied by the static scale, the same composition B7.1 uses in preview. Opacity keeps A3.8's op scaling. Calls without rel produce byte-identical keyframes.
 
 ##### Files
 - `packages/engine/src/talk-layout.js`

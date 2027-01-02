@@ -22,6 +22,9 @@ import { motionParamCheckers, type CuesParams, type MotionMethodName } from './p
 import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './protocol.ts';
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
+import { PRESET_CONCURRENT, presetParamCheckers, type PresetMethodName } from './protocol.ts';
+import { PresetLibrary } from './presets/library.ts';
+import { PresetReader } from './presets/rpc.ts';
 
 const VERSION = '0.0.0';
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
@@ -118,6 +121,26 @@ themeMethod('theme.extract', (p) => themer.extract(p ?? {}));
 themeMethod('fonts.search', (p) => themer.searchFonts(p));
 themeMethod('fonts.add', (p) => themer.addFont(p));
 themeMethod('fonts.list', () => themer.listFonts());
+
+// --- Presets (sage-preset/1) ------------------------------------------------------------------
+// No talk needed: with none open the talk scope is empty. expand skips the queue (the preview);
+// the writes are queued and touch only the library folder.
+const presets = new PresetReader(new PresetLibrary(), async () =>
+  session.root && session.kind === 'beatFormat' ? ((await session.spine()) as { presets?: unknown }).presets : undefined);
+function presetMethod<M extends PresetMethodName>(name: M, fn: (params: never) => unknown) {
+  peer.handle(name, (params) => {
+    if (shuttingDown) throw new RpcError(ErrorCode.ShuttingDown, 'sidecar is shutting down');
+    const problems = presetParamCheckers[name](params);
+    if (problems.length) throw new RpcError(ErrorCode.InvalidParams, problems.join('; '), { problems });
+    return fn(params as never);
+  }, { concurrent: PRESET_CONCURRENT.includes(name) });
+}
+presetMethod('presets.list', () => presets.list());
+presetMethod('presets.get', (p) => presets.get(p));
+presetMethod('presets.expand', (p) => presets.expand(p));
+presetMethod('presets.save', (p) => presets.save(p));
+presetMethod('presets.import', (p) => presets.importText(p));
+presetMethod('presets.export', (p) => presets.exportText(p));
 
 // --- Claude bridge (Phase 4) ---------------------------------------------------------------
 // One bridge per open talk, created on the first claude.* call and closed with the talk.

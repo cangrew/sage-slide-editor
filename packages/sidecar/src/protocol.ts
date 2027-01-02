@@ -13,7 +13,7 @@
 
 import {
   CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS,
-  SUB_SELECTOR, checkBuildStep, cssProblem, parsePreset, parseTheme,
+  SUB_SELECTOR, checkBuildStep, cssProblem, isUnsafeStyle, parsePreset, parseTheme, styleInRange,
   type CueLock, type CueOptValue, type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox,
   type PrimitiveKind, type Theme,
 } from '@sage/core';
@@ -304,14 +304,19 @@ export interface WirePatch { file: string; range: [number, number]; newText: str
 export interface Inverse { patches: WirePatch[]; digests: Record<string, string> }
 
 /**
- * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
- * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
+ * Inline-style properties: numbers are px (fontWeight, opacity, zIndex: unitless; rotate: deg), strings are CSS
+ * values, null removes. The text keys (color ... textDecoration) take strings only, fontWeight also
+ * a number. opacity is 0 to 1, zIndex an integer of 0 or more, borderStyle solid/dashed/dotted/none.
+ * rotate is degrees from -360 to 360: a number (written with a deg unit) or a plain deg string.
  */
 export interface StyleArgs {
   left?: number | string | null; top?: number | string | null; width?: number | string | null; height?: number | string | null; fontSize?: number | string | null;
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
   /** 'relative' when the canvas moves an object that sat in the page flow. */
   position?: string | null;
+  background?: string | null; borderColor?: string | null; borderWidth?: number | string | null; borderStyle?: string | null;
+  borderRadius?: number | string | null; opacity?: number | string | null; zIndex?: number | string | null;
+  rotate?: number | string | null;
 }
 
 /**
@@ -331,6 +336,8 @@ export interface LeafEditOps {
   setNotes: { ref: string; notes: string | null };
   /** Replaces the beat's builds array (each step `{sel, t?, effect | preset, ...}`); null removes it. */
   setBuilds: { ref: string; builds: BuildStepArgs[] | null };
+  /** Adds or replaces the talk-local preset `id` in talk.json's presets section (a sage-preset/1 doc); null removes it. */
+  setPreset: { id: string; preset: Record<string, unknown> | null };
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
@@ -341,7 +348,7 @@ export interface LeafEditOps {
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'setPreset', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
 export const MAX_BATCH_OPS = 200;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
@@ -398,19 +405,29 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 }
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
-const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
-const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
+// Strings that load a resource or run script are refused here too; core refuses the rest (bad-style).
+const safeStr = (v: unknown): v is string => isStr(v) && !isUnsafeStyle(v);
+const styleValue = (v: unknown) => v === null || isNum(v) || safeStr(v);
+const styleText = nullable((v) => safeStr(v) && v.trim().length > 0);
+/** opacity, zIndex and rotate: the same range check as core, for numbers and strings alike. */
+const styleRange = (key: string) => nullable((v) => (isNum(v) || safeStr(v)) && styleInRange(key, v));
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
   color: styleText, textAlign: styleText, fontWeight: styleValue, fontStyle: styleText, fontFamily: styleText, textDecoration: styleText,
   position: nullable((v) => v === 'relative' || v === 'absolute' || v === 'static'),
+  background: styleText, borderColor: styleText, borderWidth: styleValue, borderRadius: styleValue,
+  borderStyle: nullable((v) => v === 'solid' || v === 'dashed' || v === 'dotted' || v === 'none'),
+  opacity: styleRange('opacity'), zIndex: styleRange('zIndex'), rotate: styleRange('rotate'),
 };
 
-/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
-const isFiniteJson = (v: unknown): boolean =>
-  typeof v === 'number' ? Number.isFinite(v)
-    : Array.isArray(v) ? v.every(isFiniteJson)
-    : isObj(v) ? Object.values(v).every(isFiniteJson)
+/** Nesting bound for untrusted JSON args, matching core's preset MAX_DEPTH, so the walk below cannot overflow the stack. */
+const MAX_JSON_DEPTH = 32;
+/** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null) and nesting stays within MAX_JSON_DEPTH. */
+const isFiniteJson = (v: unknown, depth = 0): boolean =>
+  depth > MAX_JSON_DEPTH ? false
+    : typeof v === 'number' ? Number.isFinite(v)
+    : Array.isArray(v) ? v.every((x) => isFiniteJson(x, depth + 1))
+    : isObj(v) ? Object.values(v).every((x) => isFiniteJson(x, depth + 1))
     : true;
 // t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
 const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
@@ -418,7 +435,7 @@ const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefin
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
-  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
+  setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null; background/borderColor as string or null; borderWidth/borderRadius as number, string or null; borderStyle as solid, dashed, dotted, none or null; opacity as 0 to 1, zIndex as an integer of 0 or more, either as a number, a decimal string, var(--token) or null; rotate as degrees from -360 to 360, a number, a deg string or null; no url(, expression(, javascript: or @import'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
@@ -430,6 +447,8 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setHold: { ref: [true, isStr, 'a string'], hold: [true, nullable((v) => isNum(v) && v >= 0), 'a non-negative number or null'] },
   setNotes: { ref: [true, isStr, 'a string'], notes: [true, nullable(isStr), 'a string or null'] },
   setBuilds: { ref: [true, isStr, 'a string'], builds: [true, nullable((v) => Array.isArray(v) && v.every(isBuildStep)), 'an array of steps ({sel, t >= 0 (optional for with and after starts), effect or preset}, finite numbers) or null'] },
+  // Core setPreset checks the document itself (sage-preset/1 shape, safe CSS, limits) and refuses with bad-preset.
+  setPreset: { id: [true, isStr, 'a string'], preset: [true, nullable((v) => isObj(v) && isFiniteJson(v)), `a preset object (finite numbers, nested at most ${MAX_JSON_DEPTH} deep) or null`] },
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
@@ -1631,6 +1650,10 @@ export interface PresetsExpandParams {
   params?: Record<string, unknown>;
   dur?: number;
 }
+export interface PresetsSaveParams { doc: unknown; replace: boolean }
+export interface PresetsImportParams { text: string }
+export interface PresetsWriteResult { id: string; scope: 'library'; doc: Preset; path: string }
+export interface PresetsExportResult { text: string; filename: string }
 export interface PresetsExpandResult {
   /** null when any call fails to evaluate (problems say why). */
   calls: LoweredCall[] | null;
@@ -1644,9 +1667,17 @@ export interface PresetMethods {
   'presets.get': { params: PresetsGetParams; result: PresetsGetResult };
   /** PresetInvalid (data.problems) for an unknown id or a doc that does not parse. */
   'presets.expand': { params: PresetsExpandParams; result: PresetsExpandResult };
+  /** Writes doc into the library. PresetInvalid for an invalid doc, or a taken id with replace false. */
+  'presets.save': { params: PresetsSaveParams; result: PresetsWriteResult };
+  /** Preset text (never a path) into the library; a taken id becomes id-2, id-3 and so on. */
+  'presets.import': { params: PresetsImportParams; result: PresetsWriteResult };
+  /** The canonical text of a preset, for the main process to write where the user chose. */
+  'presets.export': { params: PresetsGetParams; result: PresetsExportResult };
 }
 export type PresetMethodName = keyof PresetMethods;
-export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = ['presets.list', 'presets.get', 'presets.expand'];
+export const PRESET_METHOD_NAMES: readonly PresetMethodName[] = [
+  'presets.list', 'presets.get', 'presets.expand', 'presets.save', 'presets.import', 'presets.export',
+];
 /** The preview expands on every debounced change, so it must not wait behind a build. list and get
  *  are queued so they see the talk's presets after an earlier edit. expand by id with scope 'talk'
  *  may therefore run against the talk as it was before an edit still in the queue: it can be one
@@ -1659,7 +1690,11 @@ export const PresetErrorCode = {
 } as const;
 
 /** Keeps <id>.sagepreset well under the 255 byte filename limit. */
-const MAX_PRESET_ID = 128;
+export const MAX_PRESET_ID = 128;
+/** The largest preset text import takes and export gives, as for a library file. */
+export const MAX_PRESET_TEXT = 64 * 1024;
+const presetText = (v: unknown, at: string) => (!isStr(v) ? [`${at}: expected a string`]
+  : want(Buffer.byteLength(v, 'utf8') <= MAX_PRESET_TEXT, `${at}: expected at most 64 KB of text`));
 const presetId = (v: unknown) => typeof v === 'string' && v.length <= MAX_PRESET_ID && PRESET_ID.test(v);
 const presetPath = (v: unknown) => absPath(v) && String(v).endsWith('.sagepreset') && !String(v).split('/').includes('..');
 const checkPresetDoc = (v: unknown, at: string): Problems => parsePreset(v).problems.map((p) => `${at}.${p.replace(/^preset:\s*/, '')}`);
@@ -1672,6 +1707,13 @@ const checkScopeAndPath = (v: Record<string, unknown>, at: string) => [
 const checkResultPath = (v: Record<string, unknown>, at: string) => v.scope === 'library'
   ? want(v.path !== undefined, `${at}.path: required for library presets`)
   : want(v.path === undefined, `${at}.path: only for library presets`);
+const checkGetResult = (v: Record<string, unknown>) => [
+  ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
+  ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
+];
+const checkWriteResult = (r: unknown) => shape(r, 'result', ['id', 'scope', 'doc', 'path'], [], (v) => [
+  ...want(v.scope === 'library', 'result.scope: expected library'), ...(v.scope === 'library' ? checkGetResult(v) : []),
+]);
 const checkSummary = (x: unknown, at: string) => shape(x, at, ['id', 'scope', 'name', 'category', 'dur'], ['description', 'made', 'path'], (s) => [
   ...checkScopeAndPath(s, at), ...checkResultPath(s, at), ...strs(s, ['name'], at), ...optStrAt(s, 'description', at),
   ...oneOf(s.category, CATEGORIES, `${at}.category`),
@@ -1716,6 +1758,12 @@ export const presetParamCheckers: { [M in PresetMethodName]: (p: unknown) => Pro
       ...want(v.dur === undefined || (isNum(v.dur) && v.dur > 0 && v.dur <= MAX_SECONDS), `params.dur: expected seconds in (0, ${MAX_SECONDS}]`),
     ];
   }),
+  'presets.save': (p) => shape(p, 'params', ['doc', 'replace'], [], (v) => [
+    ...want(isObj(v.doc), 'params.doc: expected an object'),
+    ...want(typeof v.replace === 'boolean', 'params.replace: expected a boolean'),
+  ]),
+  'presets.import': (p) => shape(p, 'params', ['text'], [], (v) => presetText(v.text, 'params.text')),
+  'presets.export': (p) => shape(p, 'params', ['id', 'scope'], [], (v) => checkScopeAndPath(v, 'params')),
 };
 
 export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Problems } = {
@@ -1723,12 +1771,15 @@ export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Pr
     ...checkList(v.presets, 'result.presets', checkSummary),
     ...strList(v.problems, 'result.problems'), ...strList(v.notes, 'result.notes'),
   ]),
-  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], (v) => [
-    ...checkScopeAndPath(v, 'result'), ...checkResultPath(v, 'result'), ...checkPresetDoc(v.doc, 'result.doc'),
-    ...want(!isObj(v.doc) || v.doc.id === v.id, 'result.doc.id: must equal result.id'),
-  ]),
+  'presets.get': (r) => shape(r, 'result', ['id', 'scope', 'doc'], ['path'], checkGetResult),
   'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
     ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
     ...strList(v.problems, 'result.problems'),
+  ]),
+  'presets.save': checkWriteResult,
+  'presets.import': checkWriteResult,
+  'presets.export': (r) => shape(r, 'result', ['text', 'filename'], [], (v) => [
+    ...presetText(v.text, 'result.text'),
+    ...want(isStr(v.filename) && v.filename.endsWith('.sagepreset') && presetId(v.filename.slice(0, -'.sagepreset'.length)), 'result.filename: expected <id>.sagepreset'),
   ]),
 };
