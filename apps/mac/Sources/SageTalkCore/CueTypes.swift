@@ -74,7 +74,7 @@ public struct CueSet: Codable, Equatable, Sendable {
 }
 
 /// insertCue's new call: a CUE_OPTIONS method, its selector (always sent, nil as null), time,
-/// and optional duration and literal options. The sidecar refuses a `.remove` option value.
+/// and optional duration and literal options. Decoding refuses a `.remove` option value, as the sidecar does.
 public struct NewCue: Codable, Equatable, Sendable {
     public var method: String
     public var sel: String?
@@ -85,11 +85,20 @@ public struct NewCue: Codable, Equatable, Sendable {
         self.method = method; self.sel = sel; self.t = t; self.dur = dur; self.opts = opts
     }
     private enum CodingKeys: String, CodingKey { case method, sel, t, dur, opts }
+    /// Refuses what the sidecar and app-core refuse: a missing `sel` and a null option value.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(method: try c.decode(String.self, forKey: .method), sel: try c.decodeIfPresent(String.self, forKey: .sel),
-                  t: try c.decode(Double.self, forKey: .t), dur: try c.decodeNonNull(Double.self, forKey: .dur),
-                  opts: try c.decodeNonNull([String: CueOptValue].self, forKey: .opts))
+        guard c.contains(.sel) else {
+            throw DecodingError.keyNotFound(CodingKeys.sel, .init(codingPath: c.codingPath, debugDescription: "sel must be sent, as null for none"))
+        }
+        var sel: String? = nil
+        if try !c.decodeNil(forKey: .sel) { sel = try c.decode(String.self, forKey: .sel) }
+        let opts = try c.decodeNonNull([String: CueOptValue].self, forKey: .opts)
+        if opts?.values.contains(.remove) == true {
+            throw DecodingError.dataCorruptedError(forKey: .opts, in: c, debugDescription: "an insertCue option value cannot be null")
+        }
+        self.init(method: try c.decode(String.self, forKey: .method), sel: sel,
+                  t: try c.decode(Double.self, forKey: .t), dur: try c.decodeNonNull(Double.self, forKey: .dur), opts: opts)
     }
     /// `sel` goes out explicitly (null when nil); absent `dur` and `opts` stay off the wire.
     public func encode(to encoder: Encoder) throws {

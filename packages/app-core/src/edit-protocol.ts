@@ -51,16 +51,16 @@ export const styleArgsSchema = z.object({
 
 /** Keys the sidecar refuses. zod's record silently drops __proto__, so check the raw input first. */
 const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
-const cueOpts = z.unknown()
+/** Cue options under identifier keys, refusing prototype keys; `value` is the allowed value union. */
+const optsOf = <V extends z.ZodType>(value: V) => z.unknown()
   .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
-  .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean(), z.null()])));
+  .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), value));
+const cueOpts = optsOf(z.union([z.number(), str, z.boolean(), z.null()]));
 
 /** core CUE_OPTIONS' methods, the calls insertCue may write (the test pins this to core). */
 export const CUE_METHODS: readonly string[] = ['anim', 'in', 'out', 'show', 'hide', 'tween', 'count', 'type', 'words', 'draw'];
 /** insertCue's option values: literals only, so no null (there is no key to remove). */
-const newCueOpts = z.unknown()
-  .refine((raw) => typeof raw !== 'object' || raw === null || !FORBIDDEN_KEYS.some((k) => Object.hasOwn(raw, k)), 'forbidden option key')
-  .pipe(z.record(str.regex(/^[A-Za-z_$][\w$]*$/), z.union([z.number(), str, z.boolean()])));
+const newCueOpts = optsOf(z.union([z.number(), str, z.boolean()]));
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
   z.object({ op: z.literal(name), args });

@@ -102,4 +102,10 @@ import Testing
         let bare = try json(NewCue(method: "show", sel: "#p", t: 0))
         #expect(bare["dur"] == nil && bare["opts"] == nil)
     }
+
+    @Test func newCueRefusesMissingSelAndNullOption() {
+        for wire in [##"{"method":"in","t":1}"##, ##"{"method":"in","sel":"#a","t":1,"opts":{"y":null}}"##] {
+            #expect(throws: DecodingError.self) { try JSONDecoder().decode(NewCue.self, from: Data(wire.utf8)) }
+        }
+    }
 }
