@@ -1,8 +1,10 @@
 // canvas.js drawing scope (C1b) on the DIAGRAM page: a scaled drawing with a g wrapper, shapes,
 // text and a Bezier path, a wire layer, an outermost svg and a CSS-rotated box.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
 import { at, hit, msgs, open, sel, tmp, useCanvasHarness } from './canvas-harness.ts';
 
@@ -194,6 +196,55 @@ describe('the drawing scope (C1.3a)', () => {
       return C.scope;
     });
     expect(key).toBe('d1>svg');
+    await p.close();
+  });
+});
+
+describe('wires in full-stage layers (C1.5)', () => {
+  const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  // the ISSTA talk, compiled once for this block (the rest of the file needs only the synthetic pages)
+  beforeAll(() => {
+    execFileSync(process.execPath, [path.join(REPO, 'packages/core/src/cli.ts'), 'build', path.join(REPO, 'fixtures/issta26'), '--out', path.join(tmp, 'issta')]);
+  });
+  /** A stage point `d` px off the midpoint of w1 (300,300 to 800,700), across the line. */
+  const across = (d: number): [number, number] => { const n = Math.hypot(500, 400); return [550 - (400 / n) * d, 500 + (500 / n) * d]; };
+
+  it('a click within a few px of a wire selects it, and 20 px away misses it', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    expect(await hit(p, 550, 500)).toBe('w1');
+    expect(await hit(p, ...across(3))).toBe('w1');
+    expect(await hit(p, ...across(-3))).toBe('w1');
+    expect(await hit(p, ...across(20))).toBeNull();
+    const c = await at(p, ...across(3));
+    await p.mouse.click(c.x, c.y);
+    expect(sel((await msgs(p)).filter((m) => m.type === 'select').pop())).toMatchObject({ id: 'w1', tag: 'path', movable: false, editable: false, scope: null });
+    await p.close();
+  });
+
+  it('an object under the pointer wins over the wire', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => document.getElementById('s1')!.insertAdjacentHTML('beforeend',
+      '<div id="card" style="position:absolute;left:500px;top:450px;width:100px;height:100px;background:#eee"></div>'));
+    expect(await hit(p, 550, 500)).toBe('card');
+    await p.close();
+  });
+
+  it('an undrawn wire is not hit', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    await p.evaluate(() => { (document.getElementById('w1') as unknown as SVGElement).style.cssText = 'stroke-dasharray:641 1282;stroke-dashoffset:641'; });
+    expect(await hit(p, 550, 500)).toBeNull();
+    await p.close();
+  });
+
+  it('issta26: the midpoint of #nl1 selects it once it is drawn', async () => {
+    const p = await open(path.join(tmp, 'issta/index.html'), { diagram: true });
+    await p.evaluate(() => (window as any).T.seek(103)); // dfb.needs: #nl1 is not drawn yet
+    expect(await hit(p, 777.5, 460)).toBeNull();
+    await p.evaluate(() => (window as any).T.seek(108.5)); // the hold: every need line is drawn
+    expect(await hit(p, 777.5, 460)).toBe('nl1');
+    const c = await at(p, 777.5, 460);
+    await p.mouse.click(c.x, c.y);
+    expect((await msgs(p)).filter((m) => m.type === 'select').pop()?.id).toBe('nl1');
     await p.close();
   });
 });

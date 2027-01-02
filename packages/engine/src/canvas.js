@@ -70,6 +70,8 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const WIRE_SLACK = 6; // stage px: a press this close to a wire in a full-stage layer selects it
+  const WIRE_STEP = 2; // stage px between the points sampled along a wire
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
@@ -450,7 +452,50 @@
         if (leaf >= 0) out.length = leaf + 1;
         if (out.length) return out;
       }
-      return [];
+      const wire = scope || !this.opts.diagram ? null : this.wireAt(x, y);
+      return wire ? [wire] : [];
+    },
+
+    /**
+     * True when the element is a full-stage svg layer that takes no pointer events (a scene's
+     * wire layer, the need lines behind cards): its shapes are reached only by geometry.
+     */
+    isLayer(el) {
+      return el instanceof SVGSVGElement && this.stage.contains(el) && !el.closest('#slideno') &&
+        getComputedStyle(el).pointerEvents === 'none' && this.isBackground(el) && this.visible(el);
+    },
+    /**
+     * The topmost drawn wire with an id in a full-stage layer at a stage point, or null: the
+     * point is in its fill, or within max(half its stroke width, WIRE_SLACK) stage px of its line.
+     */
+    wireAt(x, y) {
+      const layers = [...this.stage.querySelectorAll('svg')].filter((s) => this.isLayer(s));
+      const wires = layers.flatMap((s) => [...s.querySelectorAll('[id]')])
+        .filter((el) => el instanceof SVGGeometryElement && this.selectable(el) && this.inks(el));
+      for (let i = wires.length - 1; i >= 0; i--) if (this.wireHit(wires[i], x, y)) return wires[i];
+      return null;
+    },
+    /** True when a stage point lies on the wire's fill or near its stroke. */
+    wireHit(el, x, y) {
+      const m = el.getScreenCTM(), g = this.geom();
+      if (!m) return false;
+      const toUser = (sx, sy) => new DOMPoint(g.x + sx * g.k, g.y + sy * g.k).matrixTransform(m.inverse());
+      const cs = getComputedStyle(el);
+      const filled = cs.fill && cs.fill !== 'none' && parseFloat(cs.fillOpacity) > 0;
+      if (filled && el.isPointInFill(toUser(x, y))) return true;
+      // stage px per user unit, from the element's transform down to the stage
+      const k = Math.hypot(m.a, m.b) / g.k;
+      const tol = Math.max((parseFloat(cs.strokeWidth) || 0) * k / 2, WIRE_SLACK);
+      const b = el.getBBox(), p = toUser(x, y), pad = tol / k;
+      if (p.x < b.x - pad || p.x > b.x + b.width + pad || p.y < b.y - pad || p.y > b.y + b.height + pad) return false;
+      let length = 0;
+      try { length = el.getTotalLength(); } catch (err) { return false; }
+      const steps = Math.max(1, Math.ceil((length * k) / WIRE_STEP));
+      for (let i = 0; i <= steps; i++) {
+        const q = el.getPointAtLength((length * i) / steps);
+        if (Math.hypot(q.x - p.x, q.y - p.y) * k <= tol) return true;
+      }
+      return false;
     },
 
     /**
