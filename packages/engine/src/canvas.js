@@ -64,8 +64,9 @@
 // Space is never taken from the engine unless the caret is in text.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
 // the host to delete the selected object, and preview(key, calls, {loop}) plays LoweredCall
-// anim, draw and type calls on one element without touching the film (fill none: stopPreview, a
-// press or a key ends it, and the element shows its own style and text again).
+// anim, draw and type calls on one element without touching the film (fill backwards, so a delay
+// shows the first keyframe: stopPreview, a press or a key ends it, and the element shows its own
+// style and text again).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -84,9 +85,9 @@
   const GEOMETRY = 'path, line, polyline, polygon, rect, circle, ellipse';
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
   const EASE = { out: 'cubic-bezier(.16,1,.3,1)', inOut: 'cubic-bezier(.65,0,.35,1)', in: 'cubic-bezier(.7,0,.84,0)', spring: 'cubic-bezier(.34,1.56,.64,1)', linear: 'linear' }; // talk.js
-  const ANGLE = /^(?:z\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
+  const ANGLE = /^(?:z\s+|0\s+0\s+1\s+)?(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/;
   const DEG = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
-  /** A z rotation in deg (NaN when it is not a plain angle). */
+  /** A z rotation in deg (NaN for any other axis or form, which then plays absolute). */
   const degrees = (v) => { const m = ANGLE.exec(String(v).trim()); return m ? m[1] * DEG[m[2]] : NaN; };
   /** A scale value as numbers ([] when unset, none, or not plain numbers). */
   const scales = (v) => {
@@ -102,8 +103,9 @@
    */
   const REL = {
     opacity: (v, st) => {
+      if (typeof v !== 'number') return v; // as the runtime's scaleKf
       const o = parseFloat(st.opacity) / (String(st.opacity).trim().endsWith('%') ? 100 : 1);
-      return +v * (Number.isFinite(o) ? o : 1);
+      return v * (Number.isFinite(o) ? o : 1);
     },
     rotate: (v, st) => {
       const a = degrees(st.rotate), b = degrees(v);
@@ -1032,16 +1034,16 @@
 
     /**
      * Plays LoweredCall anim, draw and type calls on the element `key` names (opts.build only,
-     * while paused): el.animate with fill none, so the film's time and the element's style are
+     * while paused): el.animate with fill backwards, so the film's time and the element's style are
      * untouched; draw and type emulate talk.js and are undone on stop. A call's sub picks
      * descendants, staggered. loop replays the whole set. True when started.
      */
     preview(key, calls, { loop = false } = {}) {
-      if (!this.on || !this.opts.build || this.suspended) return false;
+      // never while text is edited (committing it would write the talk files) or mid-drag
+      if (!this.on || !this.opts.build || this.suspended || this.editing || this.drag) return false;
       this.stopPreview();
       const el = this.el(key);
       if (!el || !Array.isArray(calls)) return false;
-      this.leaveText();
       const anims = [], ctx = { restores: [], texts: [] };
       try {
         for (const c of calls) if (PREVIEW_FNS.has(c?.fn) && Array.isArray(c.kf)) anims.push(...this.previewCall(el, c, ctx));
@@ -1053,7 +1055,6 @@
       const p = { el, anims, loop: !!loop, t: window.T?.t, ...ctx };
       this.previewing = p;
       this.typeLoop(p);
-      this.drag = null;
       this.setHover(null);
       this.update();
       this.post({ type: 'preview', state: 'playing' });
@@ -1063,15 +1064,18 @@
 
     /** One call's animations: its targets, with rel applied against each target's inline style. */
     previewCall(el, call, ctx) {
-      const targets = call.sub ? [...el.querySelectorAll(':scope' + call.sub)] : [el];
+      // as sel + sub at runtime: a sub with no leading combinator compounds on el itself
+      const targets = call.sub ? [...el.parentElement.querySelectorAll(':scope > *' + call.sub)].filter((t) => el.contains(t)) : [el];
       const ease = call.ease ?? (call.fn === 'draw' ? 'inOut' : 'out'); // talk.js draw defaults to inOut
       const timing = (i) => ({
         duration: Math.max(1, (+call.dur || 0) * 1000),
         delay: ((+call.at || 0) + i * (+call.stagger || 0)) * 1000,
-        fill: 'none',
+        fill: 'backwards', // a delayed or staggered call shows its first keyframe, as the film does
         easing: Object.hasOwn(EASE, ease) ? EASE[ease] : ease,
       });
-      const rel = new Set(call.rel ?? []);
+      // opacity is relative only for entrances and emphasis, as the runtime's isScaled
+      const scaled = call.kind === 'entrance' || call.kind === 'emphasis';
+      const rel = new Set((call.rel ?? []).filter((p) => p !== 'opacity' || scaled));
       if (call.fn === 'draw') {
         const paths = targets.flatMap((t) => (t instanceof SVGGeometryElement ? [t] : [...t.querySelectorAll(GEOMETRY)]));
         return paths.map((t, i) => this.previewDraw(t, call.kf, rel, timing(i), ctx.restores));
