@@ -190,8 +190,8 @@ viewBox, so its units are stage px).
 
 ```html
 <path id="c3-x-wire-0a1f" d="M 500 200 L 950 200 L 950 500" fill="none" stroke="var(--ink)" stroke-width="2"
-  data-from="c3-need" data-from-anchor="right" data-to="c3-bug" data-to-anchor="top" data-route="elbow" data-made="claude"/>
-<path id="c3-x-wire-0a1f-head-to" d="M950 500 L944 488 L956 488 Z" fill="var(--ink)" data-head-of="c3-x-wire-0a1f" data-head="to" data-made="claude"/>
+  data-from="c3-need" data-from-anchor="right" data-to="c3-bug" data-to-anchor="top" data-route="elbow"/>
+<path id="c3-x-wire-0a1f-head-to" d="M950 500 L944 488 L956 488 Z" fill="var(--ink)" data-head-of="c3-x-wire-0a1f" data-head="to"/>
 ```
 
 - `data-from` and `data-to` name element ids (or a drawing part's id) in the same scene, never
@@ -200,9 +200,10 @@ viewBox, so its units are stage px).
 - Anchors (`data-from-anchor`, `data-to-anchor`): `auto` (the default, the edge facing the
   other end), `center`, `top`, `right`, `bottom`, `left`, `top-left`, `top-right`,
   `bottom-left`, `bottom-right`, or an `x,y` fraction of the box (`0.25,1`). They follow the
-  element's rest transforms (a CSS `rotate` or scale), not an entrance's motion.
-- `data-route`: `straight` (the default), `elbow` (right angles, leaving each anchor along its
-  edge normal) or `curve` (one cubic). `data-gap` pulls each attached end back by that many
+  element's rest transforms (a CSS `rotate` or scale), not an entrance's offsets or scale (a
+  rotation is followed).
+- `data-route`: `straight` (the default), `elbow` (right angles, leaving a named edge anchor along
+  its edge normal, other anchors along the longer of the two axes) or `curve` (one cubic). `data-gap` pulls each attached end back by that many
   layer units (a non-negative decimal; anything else is 0).
 - Write d as the route draws it, absolute `M`, `L` and `C` only, so the checks can compare it.
 - Heads are separate filled paths with their own id, `<wire>-head-to` or `<wire>-head-from`,
@@ -217,7 +218,7 @@ viewBox, so its units are stage px).
   keeps its id, color and width). Without a tool for them, write the markup above with Edit.
 - After moving or resizing an element a connector names, run `talkc reroute talk/` (it
   rewrites each stale d and its heads to the route, one write per file; `--check` only lists
-  them and exits 1).
+  them, and exits 1 when any is stale). Reroute needs a talk without `talkc validate` errors.
 
 ## Playback, keys, URL parameters
 

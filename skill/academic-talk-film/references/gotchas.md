@@ -74,7 +74,7 @@ Use `<root>-x-wire-<name>` and `<wire>-head-to`.
 
 **Routes use rest boxes, not runtime transforms.** Anchors follow an element's layout box and
 its CSS rotate or scale, with motion transforms (`B.in` offsets, `B.anim` moves) cancelled, so
-an entrance never drags a line. An element resized at runtime (a `B.set` style step, a helper
+an entrance never drags a line (a rotation an animation drives is still followed). An element resized at runtime (a `B.set` style step, a helper
 that grows it) has one box at the chapter's first hold and another later: its connector looks
 detached on some frames or is flagged stale, and rerouting only moves the problem. Attach to
 an element whose box stays put, or draw that line in motion code.

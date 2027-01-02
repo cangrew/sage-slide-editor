@@ -112,11 +112,14 @@ describe('skill v2 files', () => {
 
   it('teaches the connector convention: engine-api.md, gotchas.md, the SKILL.md index and rpc.md', () => {
     const api = read('references/engine-api.md'), gotchas = read('references/gotchas.md'), skill = read('SKILL.md');
-    const section = api.slice(api.indexOf('## Connectors'));
-    expect(api).toContain('## Connectors');
-    for (const term of ['data-from', 'data-to', 'data-from-anchor', 'data-route', 'elbow', 'curve', 'data-gap', 'data-head-of', 'data-head', 'x-wires', 'data-made', 'talkc reroute', 'arrowToConnector', "intent: 'connect'"]) {
+    const start = api.indexOf('## Connectors');
+    expect(start).toBeGreaterThan(-1);
+    const section = api.slice(start, api.indexOf('\n## ', start + 1));
+    for (const term of ['`data-from`', '`data-to`', '`data-from-anchor`', '`data-route`', '`elbow`', '`curve`', '`data-gap`', '`data-head-of`', '`data-head`', 'x-wires', '`data-made`', '`talkc reroute talk/`', "intent: 'arrowToConnector'", "intent: 'connect'"]) {
       expect(section, term).toContain(term);
     }
+    for (const fact of ['exits 1 when any is stale', '`talkc validate` errors', 'rotation is followed', 'longer of the two axes']) expect(section, fact).toContain(fact);
+    expect(section.slice(section.indexOf('```html'), section.indexOf('```', section.indexOf('```html') + 3))).not.toContain('data-made');
     const src = fs.readFileSync(path.join(REPO, 'packages/core/src/validate.ts'), 'utf8') + fs.readFileSync(path.join(REPO, 'packages/core/src/talk-render.ts'), 'utf8');
     const codes = new Set([...src.matchAll(/^\/\/\s+(connector-[a-z-]+) \(/gm)].map((m) => m[1]!));
     expect(codes.size).toBeGreaterThanOrEqual(6);
