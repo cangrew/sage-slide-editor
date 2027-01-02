@@ -31,6 +31,8 @@ describe('cueToStep', () => {
     expect(cueToStep({ ...EYE, t: null })).toBeNull();
     expect(cueToStep({ ...EYE, opts: { op: 0.5 } })).toBeNull();
     expect(cueToStep({ ...EYE, opts: { y: null } })).toBeNull();
+    for (const bad of [{ t: 75 }, { opts: { dur: 90 } }, { opts: { ease: 'power2' } }, { opts: { x: '10px' } }]) expect(cueToStep({ ...EYE, ...bad })).toBeNull();
+    expect(cueToStep({ ...EYE, opts: { ease: 'cubic-bezier(0.2, 0, 0, 1)' } })).not.toBeNull();
     expect(cueToStep({ ...EYE, opts: { op: 1 } })).toEqual({ sel: '#c5-eye', effect: 'in', t: 0.4, start: 'beat' });
   });
 
@@ -46,16 +48,24 @@ describe('cueToStep', () => {
 
 describe('conversionBlocker', () => {
   it('passes when only earlier or other-target sites exist', () => {
-    expect(conversionBlocker(EYE, [earlier, EYE, other])).toBeNull();
+    expect(conversionBlocker(EYE, [earlier, EYE, other], [])).toBeNull();
+    const tween = row({ key: { method: 'tween', sel: null, nth: 0, text: 'B.tween(0, 1, f)' }, start: 400 });
+    expect(conversionBlocker(EYE, [EYE, tween], [])).toBeNull();
   });
 
   it('reports a later site on the same target, even inside a selector list', () => {
-    expect(conversionBlocker(EYE, [EYE, later])).toBe("a later out on #c5-eye in this beat would run before the build (B.out('#a,#c5-eye', 3))");
+    expect(conversionBlocker(EYE, [EYE, later], [])).toBe("a later out on #c5-eye in this beat would run before the build (B.out('#a,#c5-eye', 3))");
+  });
+
+  it('reports a later computed target and a first after step', () => {
+    const computed = row({ key: { method: 'in', sel: null, nth: 0, text: 'B.in(sel, 2)' }, start: 400, lock: 'computed' });
+    expect(conversionBlocker(EYE, [EYE, computed], [])).toBe('a later in with a computed target in this beat (B.in(sel, 2))');
+    expect(conversionBlocker(EYE, [EYE], [{ sel: '#b', effect: 'in', start: 'after', t: 0 }])).toMatch(/starts after the beat script/);
   });
 
   it('reports a lock and a cue the mapping refuses', () => {
-    expect(conversionBlocker({ ...EYE, lock: 'helper' }, [])).toBe('this cue is locked (helper)');
-    expect(conversionBlocker({ ...EYE, opts: { op: 0.5 } }, [])).toBe('this in cue has options a build step cannot express');
+    expect(conversionBlocker({ ...EYE, lock: 'helper' }, [], [])).toBe('this cue is locked (helper)');
+    expect(conversionBlocker({ ...EYE, opts: { op: 0.5 } }, [], [])).toBe('this in cue has options a build step cannot express');
   });
 });
 
@@ -85,5 +95,12 @@ describe('conversion ops', () => {
   it('buildToCueOp throws for a missing or unconvertible step', () => {
     expect(() => buildToCueOp('tools.rr', [], 0)).toThrow(/no build step 0/);
     expect(() => buildToCueOp('tools.rr', [{ sel: '#a', preset: 'rise', t: 1 }], 0)).toThrow(/cannot be written as a beat script cue/);
+  });
+
+  it('buildToCueOp refuses when a neighbour would re-anchor', () => {
+    const a = { sel: '#a', effect: 'in', t: 0.4 }, after = { sel: '#b', effect: 'in', start: 'after', t: 0 };
+    expect(() => buildToCueOp('tools.rr', [a, after], 0)).toThrow(/step 1 of tools.rr starts after this step/);
+    expect(() => buildToCueOp('tools.rr', [a, { ...after, start: 'with' }], 0)).toThrow(/starts with/);
+    expect(() => buildToCueOp('tools.rr', [after, a], 1)).toThrow(/starts after the beat script/);
   });
 });

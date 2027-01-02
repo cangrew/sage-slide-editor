@@ -32,6 +32,20 @@ const DEFAULT_ONLY: Readonly<Record<string, CueOptValue>> = { op: 1 };
 /** Step keys stepToCue writes back; any other key (start aside) has no cue form. */
 const STEP_OWN = new Set(['sel', 'effect', 't', 'start', 'dur']);
 
+/** core checkBuildStep's value rules (builds.ts), so a moved step always lowers. */
+const EASE_NAMES = ['out', 'inOut', 'in', 'spring', 'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end'];
+const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+const EASE_FNS = [new RegExp(`^cubic-bezier\\(\\s*${NUM}(?:\\s*,\\s*${NUM}){3}\\s*\\)$`),
+  /^steps\(\s*\d+\s*(?:,\s*(?:jump-start|jump-end|jump-none|jump-both|start|end)\s*)?\)$/];
+const MAX_SECONDS = 60;
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isSeconds = (v: unknown) => isNum(v) && v >= 0 && v <= MAX_SECONDS;
+const VALID: Readonly<Record<string, (v: unknown) => boolean>> = {
+  t: isSeconds, dur: isSeconds, stagger: isSeconds, x: isNum, y: isNum, scale: isNum, blur: isNum,
+  ease: (v) => typeof v === 'string' && (EASE_NAMES.includes(v) || EASE_FNS.some((re) => re.test(v))),
+};
+const isValidStep = (step: BuildStep) => Object.entries(step).every(([k, v]) => VALID[k]?.(v) ?? true);
+
 const isConvertible = (m: string) => Object.hasOwn(EFFECT_KEYS, m);
 const fits = (method: string, k: string, v: CueOptValue) =>
   v !== null && (EFFECT_KEYS[method]!.includes(k) || DEFAULT_ONLY[k] === v);
@@ -43,7 +57,8 @@ export function cueToStep(cue: CueRow): BuildStep | null {
   const entries = Object.entries(cue.opts);
   if (!entries.every(([k, v]) => fits(method, k, v))) return null;
   const kept = entries.filter(([k]) => EFFECT_KEYS[method]!.includes(k));
-  return { sel, effect: method, t: cue.t, start: 'beat', ...Object.fromEntries(kept) };
+  const step = { sel, effect: method, t: cue.t, start: 'beat', ...Object.fromEntries(kept) };
+  return isValidStep(step) ? step : null;
 }
 
 /** The cue for an effect step that starts at the beat, or null (a preset, with or after, repeat, params). */
@@ -63,19 +78,26 @@ export function stepToCue(step: BuildStep): NewCue | null {
 
 const selectors = (sel: string | null) => (sel ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
+const AFTER_JS = 'the first build step starts after the beat script, so moving a cue would shift it';
+
 /** Why the cue cannot move into the builds, or null when it can. rows are the beat's sites. */
-export function conversionBlocker(cue: CueRow, rows: readonly CueRow[]): string | null {
+export function conversionBlocker(cue: CueRow, rows: readonly CueRow[], builds: readonly BuildStep[]): string | null {
   if (cue.lock !== null) return `this cue is locked (${cue.lock})`;
   if (!cueToStep(cue)) return `this ${cue.key.method} cue has options a build step cannot express`;
+  // A first after step anchors to the beat script's end, which this cue may set.
+  if (builds[0]?.start === 'after') return AFTER_JS;
+  const later = rows.filter((r) => r.start > cue.start);
+  const computed = later.find((r) => r.key.sel === null && r.key.method !== 'tween');
+  if (computed) return `a later ${computed.key.method} with a computed target in this beat (${computed.key.text})`;
   const own = selectors(cue.key.sel);
-  const hit = rows.find((r) => r.start > cue.start && selectors(r.key.sel).some((s) => own.includes(s)));
+  const hit = later.find((r) => selectors(r.key.sel).some((s) => own.includes(s)));
   if (!hit) return null;
   return `a later ${hit.key.method} on ${cue.key.sel} in this beat would run before the build (${hit.key.text})`;
 }
 
 /** Moves the cue into the beat's builds: batch[deleteCue, setBuilds(builds + step)]. Throws when blocked. */
 export function cueToBuildOp(ref: string, cue: CueRow, rows: readonly CueRow[], builds: readonly BuildStep[]): EditOp {
-  const blocker = conversionBlocker(cue, rows);
+  const blocker = conversionBlocker(cue, rows, builds);
   if (blocker) throw new Error(blocker);
   return { op: 'batch', args: { title: 'Move to Builds', ops: [
     { op: 'deleteCue', args: { ref, key: cue.key } },
@@ -89,7 +111,10 @@ export function buildToCueOp(ref: string, builds: readonly BuildStep[], index: n
   if (!step) throw new Error(`${ref} has no build step ${index}`);
   const cue = stepToCue(step);
   if (!cue) throw new Error(`build step ${index} of ${ref} cannot be written as a beat script cue`);
+  const next = builds[index + 1]?.start;
+  if (next === 'with' || next === 'after') throw new Error(`build step ${index + 1} of ${ref} starts ${next} this step`);
   const left = builds.filter((_, i) => i !== index);
+  if (left[0]?.start === 'after') throw new Error(AFTER_JS);
   return { op: 'batch', args: { title: 'Move to Beat Script', ops: [
     { op: 'setBuilds', args: { ref, builds: left.length ? left : null } },
     { op: 'insertCue', args: { ref, cue } },
