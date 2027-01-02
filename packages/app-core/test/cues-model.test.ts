@@ -78,10 +78,23 @@ describe('Ask Claude about a locked cue', () => {
       beat: 'tools.rr', method: 'B.lib.tools.tool', sel: '#tc-rr',
       reason: 'the helper B.lib.tools.tool makes it', file: 'lib/tools.js', line: 55,
     });
-    expect(M.cueAskContext({ ...js, lock: 'loop', loc: undefined })).toStrictEqual({
+    expect(M.cueAskContext({ ...js, lock: 'loop', loc: undefined, file: undefined })).toStrictEqual({
       beat: 'tools.rr', method: 'in', sel: '#c5-eye', reason: 'it runs inside a loop',
     });
     expect(M.cueAskContext({ ...helper, targets: [] }).sel).toBe('B.lib.tools.tool');
+  });
+
+  it('names the motion file of a locked cue that never ran', () => {
+    const ctx = M.cueAskContext({ ...js, lock: 'conditional', count: 0, loc: undefined });
+    expect([ctx.file, ctx.line]).toStrictEqual(['beats/tools.js', undefined]);
+  });
+
+  it('falls back past an empty sel and clips long values to the askAbout bounds', () => {
+    expect(M.cueAskContext({ ...js, lock: 'loop', sel: '' }).sel).toBe('c5-eye');
+    const long = M.cueAskContext({ ...helper, method: `((b) => { ${'x'.repeat(600)} })` });
+    expect(long.method).toHaveLength(M.ASK_FIELD_MAX);
+    expect(long.sel).toBe('#tc-rr');
+    expect(long.reason!.length).toBeLessThanOrEqual(M.ASK_REASON_MAX);
   });
 });
 

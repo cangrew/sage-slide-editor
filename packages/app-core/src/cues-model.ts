@@ -71,15 +71,28 @@ export function cueAskText(cue: Cue): string | null {
 /** The cue context of claude.askAbout: beat, method, target, lock reason and file:line. */
 export interface CueAsk { beat: string; method: string; sel: string; reason?: string; file?: string; line?: number }
 
-/** The claude.askAbout cue context for a row; a helper row names its first target. */
+/** The askAbout cue bounds (apps/linux commands/claude.ts): method, sel and beat, then reason. */
+export const ASK_FIELD_MAX = 512;
+export const ASK_REASON_MAX = 1000;
+
+/** Elides text past max chars (an inline helper's callee is its whole source). */
+const clip = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+
+/** Where the cue is: its first call's file:line, else (it never ran) the motion file alone. */
+function askLoc(cue: Cue): Pick<CueAsk, 'file' | 'line'> {
+  if (cue.loc) return { file: cue.loc.file, line: cue.loc.line };
+  return cue.file ? { file: cue.file } : {};
+}
+
+/** The claude.askAbout cue context for a row; a helper row (or an empty sel) names its first target. */
 export function cueAskContext(cue: Cue): CueAsk {
   const reason = cueAskText(cue);
   return {
-    beat: cue.beat,
-    method: cue.method,
-    sel: cue.sel ?? cue.targets[0] ?? cue.method,
-    ...(reason !== null ? { reason } : {}),
-    ...(cue.loc ? { file: cue.loc.file, line: cue.loc.line } : {}),
+    beat: clip(cue.beat, ASK_FIELD_MAX),
+    method: clip(cue.method, ASK_FIELD_MAX),
+    sel: clip(cue.sel || cue.targets[0] || cue.method, ASK_FIELD_MAX),
+    ...(reason !== null ? { reason: clip(reason, ASK_REASON_MAX) } : {}),
+    ...askLoc(cue),
   };
 }
 

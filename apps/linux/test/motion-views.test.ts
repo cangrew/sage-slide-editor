@@ -79,6 +79,17 @@ describe('CueRow', () => {
     expect(commandSchema.safeParse(sent[0]).success).toBe(true);
   });
 
+  it('sends a valid claude.askAbout for an empty sel and a long inline helper', () => {
+    // Arrange
+    const odd = [{ ...eye, lock: 'loop' as const, sel: '' }, { ...helper, method: `((b) => { ${'x'.repeat(600)} })` }];
+    // Act
+    for (const cue of odd) {
+      (elements(CueRow({ cue })).find((e) => e.props.children === 'Ask Claude')!.props.onClick as (e: unknown) => void)({ stopPropagation: () => {} });
+    }
+    // Assert
+    expect(sent.map((c) => commandSchema.safeParse(c).success)).toStrictEqual([true, true]);
+  });
+
   it('commits t, dur, effect and delete as the cue model ops through edit.apply', () => {
     // Act
     (withProp(eye, 'id', eyeT).props.onCommit as (v: number) => void)(1.2);

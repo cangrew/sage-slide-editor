@@ -18,13 +18,13 @@ function targetId(cue: Cue): string | null {
   return m ? m[1]! : null;
 }
 
-/** The written dur, else the method's default dur, else null (the method has no dur). */
 /** Asks Claude about a locked row: the cue topic with its beat, method, target, reason and file:line. */
 function askClaude(cue: Cue): void {
   const id = targetId(cue);
   send({ type: 'claude.askAbout', ...(id !== null ? { id } : {}), topic: 'cue', cue: cueAskContext(cue) });
 }
 
+/** The written dur, else the method's default dur, else null (the method has no dur). */
 function durOf(cue: Cue): number | null {
   if (cue.dur !== null) return cue.dur;
   const d = Object.hasOwn(OPTION_DEFAULTS, cue.method) ? OPTION_DEFAULTS[cue.method]!.dur : undefined;
