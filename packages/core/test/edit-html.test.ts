@@ -129,6 +129,63 @@ describe('setStyle', () => {
     expect(code(() => setStyle(file(text), 'T', { color: '' }))).toBe('bad-style');
     expect(code(() => setStyle(file(text), 'T', { fontSize: Number.NaN }))).toBe('bad-style');
   });
+  it('writes fill, border, radius, opacity and zIndex (opacity and zIndex unitless)', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    const e = setStyle(file(text), 'T', {
+      background: 'var(--a1)', borderColor: '#000', borderWidth: 2, borderStyle: 'dashed', borderRadius: 8, opacity: 0.5, zIndex: 3,
+    });
+    expect(applyPatches(text, e.patches)).toBe(
+      '<div id="T" style="left:1px;background:var(--a1);border-color:#000;border-width:2px;border-style:dashed;border-radius:8px;opacity:0.5;z-index:3">a</div>');
+  });
+  it('refuses out-of-range opacity, zIndex and unknown border styles', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { opacity: 2 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { opacity: '-0.1' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderStyle: 'groove' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 1.5 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: -1 }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { opacity: '0.25', zIndex: '4', borderStyle: null }))).toBeUndefined();
+  });
+  it('refuses character references, which an existing style attribute would decode into new declarations', () => {
+    const text = '<div id="T" style="left:1px">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 'red&#59position:fixed' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 'var(--z)&#59z-index:-5' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderColor: 'red&#x3bopacity:0' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '"a&#34;;position:fixed"' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '"Black & White", serif' }))).toBeUndefined();
+  });
+  it('refuses values that load a resource or run script', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 'url(javascript:alert(1))' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'expression(alert(1))' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'URL(https://x.example/t)' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'image-set("https://x.example/t" 1x)' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { color: 'javascript:x' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { fontFamily: '@import x' }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { background: 'linear-gradient(red, blue)' }))).toBeUndefined();
+  });
+  it('takes only strings for background and borderColor', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    expect(code(() => setStyle(file(text), 'T', { background: 5 as never }))).toBe('bad-style');
+    expect(code(() => setStyle(file(text), 'T', { borderColor: 5 as never }))).toBe('bad-style');
+  });
+  it('takes opacity and zIndex only as plain decimals, in range, or a var(--token)', () => {
+    const text = '<div id="T">a</div>';
+    const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    for (const zIndex of ['0x10', '.5e1', '4.0', 1e21, 2147483648, 'var(--a) 7', 'var(--a', 'auto']) {
+      expect(code(() => setStyle(file(text), 'T', { zIndex }))).toBe('bad-style');
+    }
+    for (const opacity of ['0x1', '5e-1', '50%', 'var(--a) 7', 'var(--a']) {
+      expect(code(() => setStyle(file(text), 'T', { opacity }))).toBe('bad-style');
+    }
+    const e = setStyle(file(text), 'T', { zIndex: 2147483647, opacity: ' .25 ' });
+    expect(applyPatches(text, e.patches)).toBe('<div id="T" style="z-index:2147483647;opacity: .25 ">a</div>');
+    expect(code(() => setStyle(file(text), 'T', { zIndex: 'var(--z-top)', opacity: '1.0' }))).toBeUndefined();
+  });
   it('adds a style attribute when there is none', () => {
     const text = '<div id="T"\n  class="x">a</div>';
     const e = setStyle(file(text), 'T', { left: 10, top: 20 });
