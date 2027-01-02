@@ -286,6 +286,15 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp({ type: 'playing', playing: false })).toBeUndefined();
   });
 
+  it('parses preview messages and drops malformed ones', () => {
+    expect(parseCanvasMessage({ kind: 'canvas', type: 'preview', state: 'playing' })).toStrictEqual({ type: 'preview', state: 'playing' });
+    expect(parseCanvasMessage({ type: 'preview', state: 'stopped', extra: 1 })).toStrictEqual({ type: 'preview', state: 'stopped' });
+    expect(parseCanvasMessage({ type: 'preview', state: 'paused' })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'preview', state: true })).toBeUndefined();
+    expect(parseCanvasMessage({ type: 'preview' })).toBeUndefined();
+    expect(canvasMessageEditOp({ type: 'preview', state: 'stopped' })).toBeUndefined();
+  });
+
   it('names the format commands', () => {
     expect(canvasCommand({ kind: 'fontSize', value: 72 })).toBe('fontSize');
     expect(canvasCommandValue({ kind: 'fontSize', value: 72 })).toBe(72);

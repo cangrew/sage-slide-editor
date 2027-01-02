@@ -108,16 +108,18 @@ export class PresetLibrary {
 
   /** Built-in, then talk (talkRaw is the raw talk.json presets member), then library presets. */
   list(talkRaw: unknown): PresetListing {
-    const talk = presetCatalog(talkRaw, []);
+    // Against the built-ins so shadowing is noted. A shadowing talk entry keeps its built-in's place.
+    const talk = presetCatalog(talkRaw, this.builtins);
     const lib = this.libraryEntries();
+    const talkEntries = [...talk.catalog].filter(([, e]) => e.scope === 'talk');
     return {
       entries: [
         ...this.builtins.map((doc): PresetEntry => ({ id: doc.id, scope: 'builtin', doc })),
-        ...[...talk.catalog].map(([id, e]): PresetEntry => ({ id, scope: 'talk', doc: e.doc })),
+        ...talkEntries.map(([id, e]): PresetEntry => ({ id, scope: 'talk', doc: e.doc })),
         ...lib.entries,
       ],
       problems: talk.problems,
-      notes: lib.notes,
+      notes: [...talk.notes, ...lib.notes],
     };
   }
 

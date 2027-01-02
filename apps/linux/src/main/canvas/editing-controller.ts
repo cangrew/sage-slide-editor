@@ -11,6 +11,7 @@ import { loadSpine } from '@sage/app-core/spine-file';
 import { holdFromWire, type TalkFolder } from '@sage/app-core/talk-folder';
 import type { BuiltParams, ChangedParams } from '@sage/app-core/sidecar-protocol';
 import { emptyEditing, type AppState, type EditingState } from '../../shared/state.ts';
+import type { AnimationPreviewView } from '../../shared/state/animations.ts';
 import type { Store } from '../state/store.ts';
 import type { SidecarHost } from '../sidecar/sidecar-host.ts';
 import type { OpenedFilm, TalkHooks } from '../talk/talk-controller.ts';
@@ -46,6 +47,8 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   /** The element the next reload selects instead of the current selection (an edit's target). */
   private selectionOnReload: string | undefined;
+  /** The preview the canvas's next 'playing' message is for. */
+  private previewRequested: AnimationPreviewView | null = null;
 
   constructor(private readonly opts: EditingOptions) {
     this.edits.subscribe((e) => this.patch({
@@ -123,8 +126,12 @@ export class EditingController implements CanvasListener, TalkHooks {
     return this.canvasEditsInFlight > 0;
   }
 
+  /** Names the preview about to start, for the canvas's 'playing' message. */
+  expectPreview(p: AnimationPreviewView): void { this.previewRequested = p; }
+
   /** (Re-)enables the overlay after a load and restores the selection without reporting it. */
   booted(bridge: CanvasBridge): void {
+    this.opts.store.patch('animations', { previewing: null }); // a reload ends any preview without a 'stopped'
     void this.restore(bridge);
   }
 
@@ -164,6 +171,9 @@ export class EditingController implements CanvasListener, TalkHooks {
         return;
       case 'playing':
         this.opts.store.patch('playback', { playing: msg.playing });
+        return;
+      case 'preview': // one channel carries both, in order, so a replaced preview's 'stopped' comes first
+        this.opts.store.patch('animations', { previewing: msg.state === 'playing' ? this.previewRequested : null });
         return;
       case 'rebind':
         this.opts.canvas.reload();

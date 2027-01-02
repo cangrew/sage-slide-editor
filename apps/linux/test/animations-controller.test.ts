@@ -28,24 +28,37 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
     currentSpine: { locate: (ref: string) => (ref === 'c.b' && builds ? { beat: { builds } } : undefined) },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
     selectOnReload: vi.fn((_id: string | undefined) => {}),
+    expectPreview: vi.fn((_p: unknown) => {}),
   };
 }
 
-function fakeApp(reply: () => Promise<unknown>, builds?: unknown[]) {
+function fakeBridge() {
+  return {
+    preview: vi.fn(async (_key: string, _calls: unknown[], _loop: boolean) => true),
+    stopPreview: vi.fn(async () => true),
+  };
+}
+
+function fakeApp(reply: (method: string, params?: unknown) => Promise<unknown>, builds?: unknown[]) {
   const hooks: TalkHooks[] = [];
   const calls: string[] = [];
   const client = {
-    call: async (method: string, schema: { parse(v: unknown): unknown }) => { calls.push(method); return schema.parse(await reply()); },
+    call: async (method: string, schema: { parse(v: unknown): unknown }, params?: unknown) => {
+      calls.push(method);
+      return schema.parse(await reply(method, params));
+    },
   };
   const store = new Store(initialState);
   const app = {
     store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds),
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
+    canvas: { overlay: fakeBridge() },
   } as unknown as App;
   installAnimations(app);
   const emit = (fn: (h: TalkHooks) => void) => hooks.forEach(fn);
-  return { app, calls, emit, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
+  const bridge = (app.canvas as unknown as { overlay: ReturnType<typeof fakeBridge> }).overlay;
+  return { app, calls, emit, bridge, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -288,6 +301,155 @@ describe('animations controller edits', () => {
   });
 });
 
+describe('animation preview', () => {
+  const lowered = { fn: 'anim', at: 0, dur: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] };
+  const expanded = async (method: string) => (method === 'presets.expand' ? { calls: [lowered], problems: [] } : listed);
+  const preview = { type: 'anim.preview', target: 'box', preset: 'fade-in', scope: 'builtin' } as const;
+
+  it('debounces hovers, then expands the last preset and plays it on the canvas', async () => {
+    vi.useFakeTimers();
+    try {
+      const params: unknown[] = [];
+      const { app, bridge } = fakeApp(async (method, p) => { params.push(p); return expanded(method); });
+      await app.commands.dispatch({ ...preview, preset: 'pop', scope: 'talk' });
+      await vi.advanceTimersByTimeAsync(100);
+      await app.commands.dispatch({ ...preview, params: { from: 'left' }, dur: 1 });
+      await vi.advanceTimersByTimeAsync(149);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(params).toEqual([{ id: 'fade-in', scope: 'builtin', params: { from: 'left' }, dur: 1 }]);
+      expect(bridge.preview).toHaveBeenCalledWith('box', [lowered], false);
+      expect(app.store.state.animations.previewing).toEqual({ target: 'box', presetId: 'fade-in' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts a failed expansion in status and plays nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      const failed = { calls: null, problems: ['calls.0.dur: unknown identifier "missing"'] };
+      const { app, bridge } = fakeApp(async (method) => (method === 'presets.expand' ? failed : listed));
+      await app.commands.dispatch(preview);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(app.store.state.animations.status).toBe('fade-in cannot be previewed: calls.0.dur: unknown identifier "missing"');
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops an expand superseded while in flight: no play, no status', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (v: unknown) => void = () => {};
+      const slow = new Promise((r) => { answer = r; });
+      const { app, bridge } = fakeApp(async (method) => (method === 'presets.expand' ? slow : listed));
+      await app.commands.dispatch({ ...preview, preset: 'pop', scope: 'talk' });
+      await vi.advanceTimersByTimeAsync(150);
+      await app.commands.dispatch({ type: 'anim.previewStop' });
+      answer({ calls: null, problems: ['late'] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(app.store.state.animations.status).toBeNull();
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the running preview when the next one cannot expand, and reports a failed call', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge } = fakeApp(async (method, p) => {
+        if (method !== 'presets.expand') return listed;
+        if ((p as { id: string }).id === 'broken') throw new Error('sidecar gone');
+        return { calls: [lowered], problems: [] };
+      });
+      await app.commands.dispatch({ ...preview, loop: true });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(app.store.state.animations.previewing).toEqual({ target: 'box', presetId: 'fade-in' });
+      await app.commands.dispatch({ ...preview, preset: 'broken' });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.preview).toHaveBeenCalledTimes(1);
+      expect(bridge.stopPreview).toHaveBeenCalled();
+      expect(app.store.state.animations.previewing).toBeNull();
+      expect(app.store.state.animations.status).toMatch(/^broken cannot be previewed: .*sidecar gone/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops: a pending hover never plays and the canvas preview ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge, calls } = fakeApp(expanded);
+      await app.commands.dispatch(preview);
+      await app.commands.dispatch({ type: 'anim.previewStop' });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls).toEqual([]);
+      expect(bridge.preview).not.toHaveBeenCalled();
+      expect(bridge.stopPreview).toHaveBeenCalled();
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows the canvas messages for previewing, whichever channel lands first', () => {
+    const store = new Store(initialState);
+    const ctl = new EditingController({
+      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
+      script: () => 'canvas.js', nativeUndo: () => {},
+    });
+    const pop = { target: 'box', presetId: 'pop' };
+    ctl.expectPreview(pop);
+    store.patch('animations', { previewing: pop }); // the bridge.preview reply lands first
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'bogus' });
+    expect(store.state.animations.previewing).toEqual(pop);
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'stopped' }); // the replaced preview's stop
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'playing' });
+    expect(store.state.animations.previewing).toEqual(pop);
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'stopped' });
+    expect(store.state.animations.previewing).toBeNull();
+    store.patch('animations', { previewing: pop });
+    ctl.booted({ enable: vi.fn(async () => null) } as never);
+    expect(store.state.animations.previewing).toBeNull();
+  });
+
+  it('ends the running preview when there is no sidecar, and reports a preset the canvas cannot play', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge, editing } = fakeApp(expanded);
+      await app.commands.dispatch(preview);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(editing.expectPreview).toHaveBeenCalledWith({ target: 'box', presetId: 'fade-in' });
+      bridge.preview.mockResolvedValueOnce(false);
+      await app.commands.dispatch({ ...preview, preset: 'pop' });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(app.store.state.animations.status).toBe('pop cannot be previewed on this element');
+      expect(app.store.state.animations.previewing).toBeNull();
+      app.store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
+      (app.sidecar as { current: unknown }).current = null;
+      await app.commands.dispatch(preview);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.stopPreview).toHaveBeenCalledTimes(1);
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('validates the preview commands', () => {
+    const ok = (c: unknown) => commandSchema.safeParse(c).success;
+    expect(ok(preview)).toBe(true);
+    expect(ok({ type: 'anim.previewStop' })).toBe(true);
+    expect(ok({ ...preview, scope: 'web' })).toBe(false);
+    expect(ok({ ...preview, target: '' })).toBe(false);
+  });
+});
+
 describe('editing controller reselection', () => {
   function controller(canEdit: boolean) {
     const store = new Store(initialState);
@@ -328,5 +490,148 @@ describe('editing controller reselection', () => {
     expect(ctl.spineStale).toBe(false);
     ctl.changedExternally({ source: 'claude', paths: ['talk.json'] } as never);
     expect(ctl.spineStale).toBe(true);
+  });
+});
+
+describe('anim.playBeat and anim.playFrom', () => {
+  const holds = [
+    { index: 1, at: 4, label: 'One', backup: false, chapter: 'a', beat: 'a.one' },
+    { index: 2, at: 9, label: 'Two', backup: false, chapter: 'a', beat: 'a.two' },
+    { index: 3, at: 15, label: 'Three', backup: false, chapter: 'b', beat: 'b.three' },
+  ];
+  function playApp() {
+    const { app } = fakeApp(async () => listed);
+    const playRange = vi.fn((_from: number, _stopAt: number) => {});
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange, waitUntilReady: async () => ({}) } });
+    app.store.patch('document', { holds });
+    return { app, playRange };
+  }
+
+  it('plays the first beat from 0 to its hold', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
+    expect(playRange).toHaveBeenCalledWith(0, 4);
+  });
+
+  it('plays a middle beat from the previous hold to its own', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.two' });
+    expect(playRange).toHaveBeenCalledWith(4, 9);
+  });
+
+  it('plays from 0.2 s before a row, clamped at 0, to the beat hold', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'a.two', start: 1.5 });
+    const [from, stopAt] = playRange.mock.calls[0]!;
+    expect(from).toBeCloseTo(5.3);
+    expect(stopAt).toBe(9);
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'a.one', start: 0.1 });
+    expect(playRange).toHaveBeenLastCalledWith(0, 4);
+  });
+
+  it('refuses a beat the film has no hold for, and plays nothing while presenting', async () => {
+    const { app, playRange } = playApp();
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.gone' });
+    expect(app.store.state.animations.status).toBe('There is no beat c.gone in the film.');
+    Object.assign(app.canvas, { suspended: true });
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'a.one' });
+    expect(playRange).not.toHaveBeenCalled();
+  });
+});
+
+describe('anim.playBeat ordering and supersession', () => {
+  const holdsOf = (at: number) => [
+    { index: 1, at: 4, label: 'One', backup: false, chapter: 'a', beat: 'a.one' },
+    { index: 2, at, label: 'B', backup: false, chapter: 'c', beat: 'c.b' },
+  ];
+  function setup(reply: (method: string) => Promise<unknown> = async () => listed) {
+    const { app, editing, bridge } = fakeApp(reply, [{ sel: '#box', preset: 'fade-in' }, { sel: '#t', preset: 'pop' }]);
+    const playRange = vi.fn((_from: number, _stopAt: number) => {});
+    const waitUntilReady = vi.fn(async (): Promise<unknown> => ({}));
+    Object.assign(app.canvas, { suspended: false, filmHost: { playRange, waitUntilReady } });
+    app.store.patch('document', { holds: holdsOf(9) });
+    return { app, editing, bridge, playRange, waitUntilReady };
+  }
+
+  it('plays after an edit dispatched before it, with the holds the edit wrote', async () => {
+    const { app, editing, playRange } = setup();
+    editing.apply.mockImplementationOnce(async () => {
+      app.store.patch('document', { holds: holdsOf(11) });
+      return { ok: true };
+    });
+    const move = app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await Promise.all([move, play]);
+    expect(playRange).toHaveBeenCalledWith(4, 11);
+    expect(editing.apply.mock.invocationCallOrder[0]).toBeLessThan(playRange.mock.invocationCallOrder[0]!);
+  });
+
+  it('waits for the reloaded film, and refuses when it never becomes ready', async () => {
+    const { app, playRange, waitUntilReady } = setup();
+    let ready: (v: unknown) => void = () => {};
+    waitUntilReady.mockImplementationOnce(() => new Promise((r) => { ready = r; }));
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await settle();
+    expect(playRange).not.toHaveBeenCalled();
+    ready({});
+    await play;
+    expect(playRange).toHaveBeenCalledWith(4, 9);
+    waitUntilReady.mockResolvedValueOnce(undefined);
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    expect(playRange).toHaveBeenCalledTimes(1);
+    expect(app.store.state.animations.status).toBe('The film is not ready to play.');
+  });
+
+  it('refuses play from a row that starts after the beat hold', async () => {
+    const { app, playRange } = setup();
+    await app.commands.dispatch({ type: 'anim.playFrom', ref: 'c.b', start: 5.5 });
+    expect(playRange).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('This row starts after the hold of c.b, so nothing plays.');
+  });
+
+  it('plays nothing when presenting starts while the film is still booting', async () => {
+    const { app, playRange, waitUntilReady } = setup();
+    let ready: (v: unknown) => void = () => {};
+    waitUntilReady.mockImplementationOnce(() => new Promise((r) => { ready = r; }));
+    const play = app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await settle();
+    Object.assign(app.canvas, { suspended: true });
+    ready({});
+    await play;
+    expect(playRange).not.toHaveBeenCalled();
+  });
+
+  it('applies an edit dispatched after a play whose film never boots', async () => {
+    const { app, editing, waitUntilReady } = setup();
+    waitUntilReady.mockImplementationOnce(() => new Promise(() => {}));
+    void app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    await app.commands.dispatch({ type: 'anim.move', ref: 'c.b', from: 0, to: 1 });
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a beat whose hold equals the previous one with its own message', async () => {
+    const { app, playRange } = setup();
+    app.store.patch('document', { holds: holdsOf(4) });
+    await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+    expect(playRange).not.toHaveBeenCalled();
+    expect(app.store.state.animations.status).toBe('c.b has no time to play before its hold.');
+  });
+
+  it('supersedes a preview whose expand is still in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (v: unknown) => void = () => {};
+      const slow = new Promise((r) => { answer = r; });
+      const { app, bridge, playRange } = setup(async (method) => (method === 'presets.expand' ? slow : listed));
+      await app.commands.dispatch({ type: 'anim.preview', target: 'box', preset: 'fade-in', scope: 'builtin' });
+      await vi.advanceTimersByTimeAsync(150);
+      await app.commands.dispatch({ type: 'anim.playBeat', ref: 'c.b' });
+      expect(playRange).toHaveBeenCalledWith(4, 9);
+      answer({ calls: [{ fn: 'anim', at: 0, dur: 0.5, kf: [{ opacity: 0 }, { opacity: 1 }], kind: 'entrance', rel: ['opacity'] }], problems: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.preview).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

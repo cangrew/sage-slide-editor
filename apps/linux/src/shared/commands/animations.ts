@@ -1,6 +1,7 @@
 // The Animation pane and the preset catalog (Direct Building B6).
 // This feature's commands (validated by the main process before they run).
 import { z } from 'zod';
+import { presetScopeSchema } from '@sage/app-core/preset-protocol';
 import { cmd, id } from './common.ts';
 
 /** A build step's index in its beat's builds array. */
@@ -37,4 +38,13 @@ export const animationsCommands = [
     ref: id, index, start: start.optional(), t: seconds.optional(), dur: seconds.nullable().optional(),
     params: params.optional(), preset: id.optional(),
   }),
+  // Previews a preset on element target (a canvas key); the gallery sends one per hover.
+  cmd('anim.preview', {
+    target: id, preset: id, scope: presetScopeSchema.optional(),
+    params: newParams.optional(), dur: seconds.optional(), loop: z.boolean().optional(),
+  }),
+  cmd('anim.previewStop'),
+  // Plays beat ref from the previous hold to its own; playFrom starts just before a row's beat-relative start.
+  cmd('anim.playBeat', { ref: id }),
+  cmd('anim.playFrom', { ref: id, start: seconds }),
 ] as const;
