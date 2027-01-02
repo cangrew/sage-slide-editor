@@ -726,4 +726,22 @@ describe('node mode and vertex drag (C2.12)', () => {
     expect(await mode(p)).toMatchObject({ key: 'dia>svg>path', sel: 0 });
     await p.close();
   });
+
+  it('a host rewrite drops a stale vertex, and adding to the selection leaves node mode', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true, build: true });
+    const errors: string[] = [];
+    p.on('pageerror', (err) => errors.push(err.message));
+    await p.evaluate(() => document.querySelector('#dia svg')!.insertAdjacentHTML('beforeend', '<polygon points="60,25 70,35 80,25" fill="#0c0"/>'));
+    await click2(p, 380, 215);
+    await p.keyboard.press('Enter');
+    const v = await node(p, 2);
+    await p.mouse.click(v.x, v.y);
+    await p.evaluate(() => { document.querySelector('#dia svg > polygon')!.setAttribute('points', '60,25 70,35'); (window as any).SageCanvas.update(); });
+    await p.keyboard.press('ArrowRight');
+    expect(await mode(p)).toMatchObject({ key: 'dia>svg>polygon', sel: null });
+    await p.evaluate(() => (window as any).SageCanvas.toggle('rot'));
+    expect([errors, await mode(p), await nodes(p)]).toEqual([[], null, []]);
+    expect((await msgs(p)).at(-1)).toMatchObject({ type: 'selection', id: 'rot', ids: ['dia', 'rot'] });
+    await p.close();
+  });
 });

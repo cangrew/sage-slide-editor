@@ -1053,6 +1053,7 @@
     selectSet(ids, primary, { silent = false } = {}) {
       if (ids.length < 2) return this.select(ids[0] ?? null, { silent });
       if (primary !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      this.nodes = null; // node mode edits one part
       this.sel = primary;
       this.set = ids;
       this.redraw();
@@ -1782,6 +1783,10 @@
     nudgeNode(dx, dy) {
       const el = this.el(this.sel), a = this.nodes.attr, i = this.nodes.sel;
       const n = this.nudge?.el === el && this.nudge.node === i ? this.nudge : { el, node: i, svg: { [a]: el.getAttribute(a) }, dx: 0, dy: 0 };
+      try { if (!PATHD.nodes(n.svg[a], a)[i]) throw new RangeError('no vertex'); } catch (err) { // the host rewrote the value
+        this.nodes = { ...this.nodes, sel: null };
+        return this.update();
+      }
       n.dx += dx; n.dy += dy;
       const text = this.nodeText(el, n.svg[a], i, n.dx, n.dy, a);
       n.attrs = text === n.svg[a] ? {} : { [a]: text };
