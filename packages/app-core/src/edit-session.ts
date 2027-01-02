@@ -5,6 +5,8 @@
 // drops only the entries it invalidates, transitively (pruneStacks); one with no paths clears
 // both stacks. The sidecar refuses an inverse whose files changed anyway (EditConflict), which
 // prunes the files in its data.files (or clears both stacks when the data is missing).
+// Claude's own writes reach the stacks only through that pruning; reverting a turn
+// (performRevert) is the person's edit, so its re-apply inverse is one undo entry.
 //
 // State is an immutable snapshot replaced on every change; stacks are never mutated in place.
 
@@ -47,6 +49,7 @@ type Stacks = Pick<EditSessionState, 'undoStack' | 'redoStack'>;
 
 const INITIAL: EditSessionState = { undoStack: [], redoStack: [], busy: false, lastError: undefined, applied: 0, lastPruned: 0 };
 const NO_TALK_MESSAGE = 'No talk is open for editing.';
+const REVERT_TITLE = 'Revert Claude\'s changes';
 
 export class EditSession {
   private snapshot: EditSessionState = INITIAL;
@@ -119,6 +122,36 @@ export class EditSession {
     return outcome.value;
   }
 
+  /**
+   * Reverts Claude's last turn (or one file of it) in line with the other edits: `inverse` is
+   * what inverseForFiles built from the turn. Its own inverse, which re-applies Claude's work,
+   * goes on the undo stack as one entry, and the redo entries on the reverted files are pruned.
+   * Rejects with what the sidecar threw; an EditConflict leaves both stacks and lastError alone
+   * so the caller can report it on the turn.
+   */
+  performRevert(inverse: Inverse): Promise<EditResult> {
+    return this.serially(async () => {
+      const service = this.service;
+      if (!service) throw new Error(NO_TALK_MESSAGE);
+      try {
+        const r = await service.revert(inverse);
+        this.succeeded(r, this.revertPushed(inverse, r));
+        return r;
+      } catch (error) {
+        if (!EditSession.isConflict(error)) this.update({ lastError: EditSession.describe(error) });
+        throw error;
+      }
+    });
+  }
+
+  /** The stacks after a turn revert: its re-apply entry on undo, redo pruned by the files. */
+  private revertPushed(inverse: Inverse, r: EditResult): Stacks & { lastPruned: number } {
+    const files = [...Object.keys(inverse.digests), ...Object.keys(r.inverse.digests), ...r.changed];
+    const { redo, dropped } = pruneStacks([], this.snapshot.redoStack, files);
+    const undoStack = isEmptyInverse(r.inverse) ? this.snapshot.undoStack : [...this.snapshot.undoStack, { title: REVERT_TITLE, inverse: r.inverse }];
+    return { undoStack, redoStack: redo, lastPruned: dropped };
+  }
+
   undo(): Promise<EditResult | undefined> { return this.step(true); }
   redo(): Promise<EditResult | undefined> { return this.step(false); }
 
@@ -186,7 +219,7 @@ export class EditSession {
     this.prune(seed, (total) => ({ lastError: conflictMessage(undo, files ? total : undefined) }));
   }
 
-  private succeeded(r: EditResult, stacks: Stacks): void {
+  private succeeded(r: EditResult, stacks: Stacks & Partial<EditSessionState>): void {
     this.update({ ...stacks, lastError: undefined, applied: this.snapshot.applied + 1 });
     this.onApplied(r);
   }

@@ -375,4 +375,66 @@ describe('EditSession', () => {
     await svc.revert({ patches: [], digests: {} });
     expect(seen).toStrictEqual(['talk.edit', 'talk.revert']);
   });
+
+  describe('performRevert', () => {
+    /** The inverse of Claude's write to `file`, as inverseForFiles hands it over. */
+    const claudeInverse = (file: string, tag = 'c'): Inverse => ({ patches: [{ file, range: [0, 1], newText: tag }], digests: { [file]: 'b'.repeat(64) } });
+
+    it('the pushed entry re-applies Claude\'s work', async () => {
+      const fake = new FakeEditService();
+      const s = new EditSession(fake);
+      await s.perform(setHold(1));
+      const r = await s.performRevert(claudeInverse('scenes/c5.html'));
+      expect(r.changed).toStrictEqual(['scenes/c5.html']);
+      expect(titles(s.undoStack)).toStrictEqual(['Set Hold', 'Revert Claude\'s changes']);
+      expect(s.undoStack[1]!.inverse).toStrictEqual(r.inverse);
+      expect(s.state.applied).toBe(2);
+      await s.undo();
+      expect(fake.calls.at(-1)).toBe(`revert ${r.inverse.patches[0]!.newText}`);
+      expect(titles(s.redoStack)).toStrictEqual(['Revert Claude\'s changes']);
+    });
+
+    it('a conflict leaves the stacks and is rethrown', async () => {
+      const fake = new FakeEditService();
+      fake.textFiles = { eye: 'scenes/c5.html' };
+      const s = new EditSession(fake);
+      await s.perform(setText('eye', 'x'));
+      await s.perform(setHold(1));
+      await s.undo();
+      const before = s.state;
+      fake.conflicting = new Set(['c']);
+      const error = await s.performRevert(claudeInverse('scenes/c5.html')).catch((e: unknown) => e);
+      expect(EditSession.isConflict(error)).toBe(true);
+      expect(s.undoStack).toBe(before.undoStack);
+      expect(s.redoStack).toBe(before.redoStack);
+      expect(s.state.lastPruned).toBe(before.lastPruned);
+      expect(s.state.busy).toBe(false);
+    });
+
+    it('prunes redo by the reverted files and keeps unrelated redo', async () => {
+      const fake = new FakeEditService();
+      fake.textFiles = { eye: 'scenes/c5.html', ear: 'scenes/c6.html' };
+      const s = new EditSession(fake);
+      await s.perform(setText('eye', 'x'));
+      await s.perform(setText('ear', 'y'));
+      await s.undo();
+      await s.undo();
+      expect(s.redoStack).toHaveLength(2);
+      await s.performRevert(claudeInverse('scenes/c6.html'));
+      expect(s.redoStack).toHaveLength(1);
+      expect(s.redoStack[0]!.inverse.patches[0]!.file).toBe('scenes/c5.html');
+      expect(s.state.lastPruned).toBe(1);
+    });
+
+    it('runs after queued edits and fails plainly without a talk', async () => {
+      const fake = new FakeEditService();
+      const s = new EditSession(fake);
+      const a = s.perform(setHold(1));
+      const b = s.performRevert(claudeInverse('talk.json'));
+      await Promise.all([a, b]);
+      expect(fake.calls).toStrictEqual(['edit setHold', 'revert c']);
+      s.service = undefined;
+      await expect(s.performRevert(claudeInverse('talk.json'))).rejects.toThrow('No talk is open for editing.');
+    });
+  });
 });
