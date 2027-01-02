@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadTalk, validateTalk, type LoadedTalk } from '@sage/core';
 import { compose } from '../src/build/compose.ts';
 import { applyEdit, applyInverse } from '../src/edit.ts';
-import { buildParamCheckers, buildResultCheckers, paramCheckers, type EditParams } from '../src/protocol.ts';
+import { buildParamCheckers, buildResultCheckers, paramCheckers, type ComposeDeleteResult, type EditParams } from '../src/protocol.ts';
 import { tempTalk } from './helpers.ts';
 
 let t: ReturnType<typeof tempTalk>;
@@ -182,6 +182,52 @@ describe('compose delete', () => {
     expect(check({ op: { op: 'batch', args: { title: 'Delete', ops: [{ op: 'setText', args: { id: 'a', html: 'x' } }] } }, jsRefs: [] })).not.toEqual([]);
     const ref = { beat: 'a.b', file: 'f.js', range: [5, 1], method: 'in', sel: null };
     expect(check({ op: { op: 'deleteElement', args: { id: 'a>div' } }, jsRefs: [ref] })).toEqual(['result.jsRefs[0].range: expected [start, end]']);
+  });
+
+  describe('SVG parts', () => {
+    const dfb = () => read('scenes/dfb.html');
+    /** A wire layer on dfb.needs: connector #w1 from #need1 to #need2, and its two id-less heads. */
+    const wires = () => {
+      const layer = '<svg class="x-wires" id="dfb-x-wires"><path id="w1" data-from="need1" data-to="need2" d="M 0 0 L 9 9"/>'
+        + '<path data-head-of="w1" d="M 9 9 l -2 0"/><path data-head-of="w1" d="M 9 9 l 0 -2"/><path id="w2" d="M 1 1"/></svg>';
+      fs.writeFileSync(path.join(t.root, 'scenes/dfb.html'), dfb().replace('<div class="needg" id="need1"', `${layer}\n    <div class="needg" id="need1"`));
+      return loadTalk(t.root);
+    };
+    /** Applies the composed op, checks it, reverts it and expects every byte back; returns dfb.html as the op left it. */
+    const applyAndRevert = (r: ComposeDeleteResult) => {
+      expect(buildResultCheckers['talk.compose'](r)).toEqual([]);
+      const files = ['talk.json', 'scenes/dfb.html'], original = files.map(read);
+      const applied = applyEdit(t.root, null, r.op as EditParams);
+      const after = dfb();
+      applyInverse(t.root, null, applied.inverse);
+      expect(files.map(read)).toEqual(original);
+      return after;
+    };
+
+    it('an addressed rect gives a plain deleteSvgParts that reverts identically', () => {
+      const r = compose(talk, { intent: 'delete', ids: ['need1>svg>rect:2'] });
+      expect(r.op).toEqual({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:2'] } });
+      expect(applyAndRevert(r)).not.toContain('<rect x="14" y="6"');
+    });
+
+    it('a connector takes its id-less heads in the same op, one undo step', () => {
+      const r = compose(wires(), { intent: 'delete', ids: ['w1'] });
+      expect(r.op).toEqual({ op: 'deleteSvgParts', args: { keys: ['w1', 'dfb-x-wires>path:1', 'dfb-x-wires>path:2'] } });
+      const after = applyAndRevert(r);
+      expect(after).not.toContain('data-head-of');
+      expect(after).toContain('<svg class="x-wires" id="dfb-x-wires"><path id="w2" d="M 1 1"/></svg>');
+    });
+
+    it('a connector with lifetime steps gives one batch that reverts', () => {
+      applyEdit(t.root, null, { op: 'setBuilds', args: { ref: 'dfb.needs', builds: [{ sel: '#w1', preset: 'fade', t: 0 }] } });
+      const r = compose(wires(), { intent: 'delete', ids: ['w1', 'need2>svg>rect:0'] });
+      expect(r.op).toEqual({ op: 'batch', args: { title: 'Delete', ops: [
+        { op: 'deleteSvgParts', args: { keys: ['w1', 'dfb-x-wires>path:1', 'dfb-x-wires>path:2', 'need2>svg>rect:0'] } },
+        { op: 'setBuilds', args: { ref: 'dfb.needs', builds: null } },
+      ] } });
+      const after = applyAndRevert(r);
+      expect(after).not.toContain('id="w1"');
+    });
   });
 
   it('refuses a set that mixes an address with other keys', () => {

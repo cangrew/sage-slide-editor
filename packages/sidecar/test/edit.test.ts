@@ -118,13 +118,13 @@ describe('talk.edit on a temp copy', () => {
     expect(built.slice(nBuilt).every((b) => b.trigger === 'edit')).toBe(true);
   }, 30_000);
 
-  /** Runs an edit, reverts it, expects every source byte back, and returns tools.html as the edit left it. */
-  const editAndRevert = async (p: EditParams) => {
+  /** Runs an edit, reverts it, expects every source byte back, and returns `file` as the edit left it. */
+  const editAndRevert = async (p: EditParams, file = 'scenes/tools.html') => {
     await quiet([changed, built]);
     const before = SOURCES(t.root);
     const r = await s.edit(p);
     expect(editResultCheckers['talk.edit'](r)).toEqual([]);
-    const after = SOURCES(t.root)['scenes/tools.html']!;
+    const after = SOURCES(t.root)[file]!;
     await s.revert(r.inverse);
     expect(SOURCES(t.root)).toEqual(before);
     await quiet([changed, built]);
@@ -153,6 +153,12 @@ describe('talk.edit on a temp copy', () => {
     const addressed = await editAndRevert({ op: 'reorderElement', args: { id: 'tin>div.issue', to: 'back' } });
     expect(addressed.r.assigned).toMatch(/^tin-/);
     expect(addressed.at('class="issue"')).toBeLessThan(addressed.at('<h4>'));
+  });
+
+  it('Bring Forward on an id-less SVG part restacks it by address, and reverting restores every byte', async () => {
+    const { r, at } = await editAndRevert({ op: 'reorderElement', args: { id: 'need1>svg>rect:0', to: 'forward' } }, 'scenes/dfb.html');
+    expect(r.assigned).toMatch(/^need1-/);
+    expect(at('x="24" y="14"')).toBeLessThan(at('x="34" y="22"'));
   });
 
   it('a reorder by address that moves nothing writes no id and no patch', () => {
@@ -298,6 +304,13 @@ describe('foldEdits (batch over an overlay host)', () => {
     const tin: EditParams = { op: 'setStyle', args: { id: 'tin', style: { top: 40 } } };
     expect(code(() => fold([tin, { op: 'deleteElement', args: { id: 'tin>h4' } }]))?.code).toBe('batch-address');
     expect(code(() => fold([tin, { op: 'reorderElement', args: { id: 'tin>h4', to: 'front' } }]))?.code).toBe('batch-address');
+  });
+
+  it('refuses an addressed deleteSvgParts key after a write to the same scene, not before it', () => {
+    const bug: EditParams = { op: 'setStyle', args: { id: 'bugchip', style: { left: 900 } } };
+    const del: EditParams = { op: 'deleteSvgParts', args: { keys: ['nl1', 'need1>svg>rect:2'] } };
+    expect(code(() => fold([bug, del]))).toMatchObject({ code: 'batch-address', message: expect.stringContaining('need1>svg>rect:2') });
+    expect(roundTrip(fold([del, bug]))['scenes/dfb.html']).not.toContain('id="nl1"');
   });
 
   it('passes a plain id and a non-element id', () => {

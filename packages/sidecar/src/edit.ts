@@ -232,11 +232,12 @@ function refuseStep(p: EditParams) {
 
 /**
  * Refuses an element op on an address once an earlier step wrote a file it patches: the
- * address is only safe while it resolves against the text as loaded.
+ * address is only safe while it resolves against the text as loaded. A deleteSvgParts key counts too.
  */
 function refuseAddress(p: EditParams, e: Edit, written: ReadonlyMap<string, string>) {
-  const id = elementOp(p)?.args.id;
-  if (id === undefined || !isAddress(id) || !e.patches.some((x) => written.has(x.file))) return;
+  const keys = p.op === 'deleteSvgParts' ? p.args.keys : [elementOp(p)?.args.id];
+  const id = keys.find((k) => k !== undefined && isAddress(k));
+  if (id === undefined || !e.patches.some((x) => written.has(x.file))) return;
   throw new EditError('batch-address', `"${id}" is an element address in a file an earlier step changed; give the element an id first`);
 }
 

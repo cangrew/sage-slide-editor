@@ -1524,7 +1524,7 @@ export interface JsRef { beat: string; file: string; range: [number, number]; me
 /** A build step an address delete leaves: it targets an id inside the element, or names a class in it. */
 export interface StepRef { beat: string; index: number; sel: string }
 export interface ComposeDeleteResult {
-  op: { op: 'batch'; args: EditOps['batch'] } | { op: 'deleteElement'; args: EditOps['deleteElement'] };
+  op: { op: 'batch'; args: EditOps['batch'] } | { op: 'deleteElement'; args: EditOps['deleteElement'] } | { op: 'deleteSvgParts'; args: EditOps['deleteSvgParts'] };
   jsRefs: JsRef[];
   /** An address only. */
   stepRefs?: StepRef[];
@@ -1585,9 +1585,10 @@ const checkStepRef = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 
 ]);
 const checkComposeDeleteResult = (r: unknown): Problems => shape(r, 'result', ['op', 'jsRefs'], ['stepRefs'], (v) => [
   ...checkEditOp(v.op, 'result.op'),
-  ...want(isObj(v.op) && (v.op.op === 'batch' || v.op.op === 'deleteElement'), 'result.op: expected a batch or a deleteElement'),
+  ...want(isObj(v.op) && ['batch', 'deleteElement', 'deleteSvgParts'].includes(v.op.op as string), 'result.op: expected a batch, a deleteElement or a deleteSvgParts'),
   ...(isObj(v.op) && v.op.op === 'batch' && isObj(v.op.args) && Array.isArray(v.op.args.ops) ? checkList(v.op.args.ops, 'result.op.args.ops', (o, at) => want(
-    isObj(o) && (o.op === 'setBuilds' || (o.op === 'deleteElement' && isObj(o.args) && elementId(o.args.id))), `${at}: expected a deleteElement by id or a setBuilds`)) : []),
+    isObj(o) && (o.op === 'setBuilds' || o.op === 'deleteSvgParts' || (o.op === 'deleteElement' && isObj(o.args) && elementId(o.args.id))),
+    `${at}: expected a deleteSvgParts, a deleteElement by id or a setBuilds`)) : []),
   ...checkList(v.jsRefs, 'result.jsRefs', checkJsRef),
   ...(v.stepRefs === undefined ? [] : checkList(v.stepRefs, 'result.stepRefs', checkStepRef)),
 ]);

@@ -2,8 +2,8 @@
 // so the GUI (over RPC, made 'app') and Claude's tools (in process, made 'claude') emit the same bytes.
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
-  EditError, assignId, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
-  recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
+  EditError, assignId, defaultArrow, defaultBox, deleteElement, deleteSvgParts, findSteps, fitImage, insertElement, insertLifetimeOps, isAddress, loadTalk, newElementId, parseAddress,
+  recordTalk, removeStepsOps, resolveAddress, sceneElements, stepClass, talkCues, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
 import {
@@ -120,11 +120,17 @@ function addressStepRefs(talk: LoadedTalk, scene: SourceFile, els: readonly Scen
     byId.has(`${ref}:${index}`) || (inScene.has(chapter) && names?.test(step.sel)) ? [{ beat: ref, index, sel: step.sel }] : [])));
 }
 
+/** The scene file that holds a delete key: an id, or the base id of an address. */
+function keyScene(talk: LoadedTalk, key: string): SourceFile {
+  if (!isAddress(key)) return sceneOf(talk, key);
+  const parsed = parseAddress(key);
+  if (!parsed) throw new EditError('bad-address', `"${key}" is not an element address`);
+  return sceneOf(talk, parsed.base);
+}
+
 /** One id-less element by address: a plain deleteElement (a batch cannot hold an address). */
 function deleteAddress(talk: LoadedTalk, address: string): ComposeDeleteResult {
-  const parsed = parseAddress(address);
-  if (!parsed) throw new EditError('bad-address', `"${address}" is not an element address`);
-  const scene = sceneOf(talk, parsed.base);
+  const scene = keyScene(talk, address);
   const { el, key } = resolveAddress(scene, address);
   const named = assignId(scene, address, takenIds(talk));
   deleteElement(named.scene, named.id); // refuses here what talk.edit would (the scene root)
@@ -133,25 +139,85 @@ function deleteAddress(talk: LoadedTalk, address: string): ComposeDeleteResult {
   return { op, jsRefs: jsRefs(talk, [key], new Set(idsOf(els))), stepRefs: addressStepRefs(talk, scene, els) };
 }
 
-/** Elements by id: one batch deleting each (an id inside another one's subtree goes with it) and removing their steps. */
-function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResult {
+/** deleteElement ops for elements by id (an id inside another one's subtree goes with it), and every id they take. */
+function htmlDeletes(talk: LoadedTalk, keys: readonly string[]): { ops: LeafEditParams[]; gone: string[] } {
   const trees = keys.map((id) => {
     const scene = sceneOf(talk, id);
     deleteElement(scene, id);
     return { id, inside: idsOf(subtree(scene, sceneElements(scene.text).find((e) => e.id === id)!)) };
   });
   const roots = trees.filter((t) => !trees.some((o) => o !== t && o.inside.includes(t.id)));
-  const gone = new Set(roots.flatMap((t) => t.inside));
-  const ops = [
-    ...roots.map((t) => ({ op: 'deleteElement' as const, args: { id: t.id } })),
-    ...removeStepsOps(talk.raw, [...gone]) as LeafEditParams[],
-  ];
-  return { op: { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: jsRefs(talk, [], gone) };
+  return { ops: roots.map((t) => ({ op: 'deleteElement' as const, args: { id: t.id } })), gone: roots.flatMap((t) => t.inside) };
+}
+
+/** Elements by id: one batch deleting each and removing their steps. */
+function deleteIds(talk: LoadedTalk, keys: readonly string[]): ComposeDeleteResult {
+  const { ops, gone } = htmlDeletes(talk, keys);
+  const steps = removeStepsOps(talk.raw, gone) as LeafEditParams[];
+  return { op: { op: 'batch', args: { title: 'Delete', ops: [...ops, ...steps] } }, jsRefs: jsRefs(talk, [], new Set(gone)) };
+}
+
+/** True when deleteSvgParts takes the key (an SVG part or an x-wires layer), false for an HTML element. */
+function isSvgKey(talk: LoadedTalk, key: string): boolean {
+  try { deleteSvgParts(keyScene(talk, key), [key]); return true; } catch (e) {
+    if (e instanceof EditError && e.code === 'not-svg') return false;
+    throw e;
+  }
+}
+
+/** The address of element i: steps down from its nearest ancestor with an id (`dfb-x-wires>path:1`). */
+function addressOf(els: readonly SceneElement[], i: number): string {
+  const el = els[i]!;
+  if (el.id || el.parent < 0) return el.id ?? '';
+  const tag = el.tag.toLowerCase(), cls = stepClass(el.attrs.get('class'));
+  const n = els.filter((x) => x.parent === el.parent && x.tag.toLowerCase() === tag && stepClass(x.attrs.get('class')) === cls).indexOf(el);
+  return `${addressOf(els, el.parent)}>${tag}${cls ? `.${cls}` : ''}${n ? `:${n}` : ''}`;
+}
+
+/** The key and the head paths that name it (data-head-of, by id or by address), and what they take. */
+function svgPart(scene: SourceFile, key: string): { keys: string[]; recKeys: string[]; gone: string[] } {
+  const els = sceneElements(scene.text);
+  const own = isAddress(key) ? undefined : els.find((e) => e.id === key);
+  const { el, key: recKey } = own ? { el: own, key: undefined } : resolveAddress(scene, key);
+  const heads = own ? els.flatMap((e, i) => (e.attrs.get('data-head-of') === key ? [{ e, key: e.id || addressOf(els, i) }] : [])) : [];
+  const gone = [el, ...heads.map((h) => h.e)].flatMap((x) => idsOf(subtree(scene, x)));
+  return { keys: [key, ...heads.map((h) => h.key)], recKeys: recKey ? [recKey] : [], gone };
+}
+
+/**
+ * SVG parts, connectors (with their heads) and HTML elements by id: one deleteSvgParts per scene,
+ * written first so its addresses resolve against the text as loaded, then the deleteElement ops and
+ * the steps they leave. Only a single deleteSvgParts with no steps is returned without a batch.
+ */
+function deleteSvg(talk: LoadedTalk, svg: readonly string[], html: readonly string[]): ComposeDeleteResult {
+  const scenes = new Map<string, { scene: SourceFile; keys: string[] }>();
+  const recKeys: string[] = [], gone: string[] = [];
+  for (const k of svg) {
+    const scene = keyScene(talk, k);
+    const part = svgPart(scene, k);
+    const group = scenes.get(scene.path) ?? { scene, keys: [] };
+    scenes.set(scene.path, { scene, keys: [...new Set([...group.keys, ...part.keys])] });
+    recKeys.push(...part.recKeys);
+    gone.push(...part.gone);
+  }
+  const svgOps = [...scenes.values()].map(({ scene, keys }) => {
+    deleteSvgParts(scene, keys); // refuses here what talk.edit would (too many keys, a scene root)
+    return { op: 'deleteSvgParts' as const, args: { keys } };
+  });
+  const rest = htmlDeletes(talk, html);
+  const steps = removeStepsOps(talk.raw, [...gone, ...rest.gone]) as LeafEditParams[];
+  const refs = jsRefs(talk, recKeys, new Set([...gone, ...rest.gone]));
+  const ops = [...svgOps, ...rest.ops, ...steps];
+  return { op: ops.length === 1 ? svgOps[0]! : { op: 'batch', args: { title: 'Delete', ops } }, jsRefs: refs };
 }
 
 function remove(talk: LoadedTalk, intent: ComposeDeleteIntent): ComposeDeleteResult {
   const ids = [...new Set(intent.ids)];
   if (!ids.length) throw new EditError('bad-intent', 'delete needs at least one id');
+  const svg = ids.filter((k) => isSvgKey(talk, k));
+  const html = ids.filter((k) => !svg.includes(k));
+  if (svg.length && html.some(isAddress)) throw new EditError('compose-address-multi', 'an element address is deleted alone; give the elements ids to delete them together');
+  if (svg.length) return deleteSvg(talk, svg, html);
   if (!ids.some(isAddress)) return deleteIds(talk, ids);
   if (ids.length > 1) throw new EditError('compose-address-multi', 'an element address is deleted alone; give the elements ids to delete them together');
   return deleteAddress(talk, ids[0]!);

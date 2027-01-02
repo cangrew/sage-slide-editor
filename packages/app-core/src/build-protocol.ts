@@ -3,7 +3,7 @@
 // talk.compose turning an insert or id intent into exact EditParams. Failures are EditFailed with a data.code. Fixtures: tests/rpc/build/*.json.
 
 import { z } from 'zod';
-import { leafEditOpSchema } from './edit-protocol.ts';
+import { MAX_DELETE_KEYS, leafEditOpSchema } from './edit-protocol.ts';
 import type * as W from '../../sidecar/src/protocol.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 
@@ -88,9 +88,12 @@ const jsRef = z.object({ beat: str, file: str, range: z.tuple([index, index]).re
 const stepRef = z.object({ beat: str, index, sel: str });
 /** The composed talk.edit batch, its steps as talk.edit's own schema reads them. */
 export const composeResultSchema = z.object({ op: composedBatch.exactOptional(), ids: z.array(elementId) }) satisfies z.ZodType<ComposeResult>;
-/** A delete's op (a batch, or one deleteElement on an address) and the references it leaves. */
+/** A delete's op (a batch, one deleteElement on an address, or one deleteSvgParts) and the references it leaves. */
 export const composeDeleteResultSchema = z.object({
-  op: z.union([composedBatch, z.object({ op: z.literal('deleteElement'), args: z.object({ id: str }) })]),
+  op: z.union([
+    composedBatch, z.object({ op: z.literal('deleteElement'), args: z.object({ id: str }) }),
+    z.object({ op: z.literal('deleteSvgParts'), args: z.object({ keys: z.array(str).min(1).max(MAX_DELETE_KEYS) }) }),
+  ]),
   jsRefs: z.array(jsRef), stepRefs: z.array(stepRef).exactOptional(),
 }) satisfies z.ZodType<ComposeDeleteResult>;
 
