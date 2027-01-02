@@ -3,7 +3,7 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyPatches, applyToTexts, loadTalk, parseSpine, readArrow, recordTalk, sceneElements, template, type Edit } from '@sage/core';
+import { applyPatches, applyToTexts, loadTalk, loadTalkFrom, memoryHost, parseSpine, readArrow, recordTalk, sceneElements, template, type Edit } from '@sage/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
 import { ErrorCode, RpcError, editParamCheckers, editResultCheckers, paramCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
@@ -28,6 +28,15 @@ const SOURCES = (root: string) => {
   walk(root);
   return out;
 };
+
+const EYE = { method: 'in', sel: '#c5-eye', nth: 0, text: "B.in('#c5-eye', 0.4, { dur: 0.8, y: 14 })" };
+const TIN = { method: 'in', sel: '#tin', nth: 0, text: "B.in('#tin', 0.6, { dur: 1, x: -30, y: 0 })" };
+/** A cue inside a forEach in tools.pipeline: locked 'loop', so deleteCue refuses it. */
+const MINIS = { method: 'in', sel: null, nth: 0, text: 'B.in(d, p + 0.8 + k * 0.1, { dur: 0.7, y: 16 })' };
+
+/** A selector and option string that would end the string, the inlined <script> block or a line if written raw. */
+const HOSTILE = `#x'"</script>\u2028`;
+const INERT = String.raw`"#x'\"\u003c/script>\u2028"`;
 
 describe('talk.edit on a temp copy', () => {
   let t: ReturnType<typeof tempTalk>;
@@ -69,6 +78,12 @@ describe('talk.edit on a temp copy', () => {
       check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0].beats[0].notes).toBe('Shorter notes.') },
     { name: 'stretchBeat', p: { op: 'stretchBeat', args: { ref: 'line.title', factor: 2 } },
       check: (r) => { expect(r.holds?.[0]?.at).toBe(10); if (r.inverse.patches.length && r.stretch) { expect(r.stretch.stretched).toBeGreaterThan(3); expect(r.stretch.skipped.length).toBeGreaterThan(0); } } },
+    { name: 'setCue', p: { op: 'setCue', args: { ref: 'tools.rr', key: EYE, set: { t: 0.6, opts: { ease: 'inOut', y: null } } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain(`B.in('#c5-eye', 0.6, { dur: 0.8, ease: "inOut" });`) },
+    { name: 'deleteCue', p: { op: 'deleteCue', args: { ref: 'tools.rr', key: TIN } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain("y: 14 });\n  B.lib.tools.tool(B, 0, 1.2);") },
+    { name: 'insertCue (hostile strings)', p: { op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: HOSTILE, t: 1.5, dur: 0.5, opts: { ease: HOSTILE } } } },
+      check: (_r, root) => expect(fs.readFileSync(path.join(root, 'beats/tools.js'), 'utf8')).toContain(`  B.lib.tools.tool(B, 0, 1.2);\n  B.in(${INERT}, 1.5, { dur: 0.5, ease: ${INERT} });\n});`) },
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
     { name: 'setBuilds', p: { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', effect: 'in', t: 0.5 }] } },
@@ -176,6 +191,14 @@ describe('talk.edit on a temp copy', () => {
     await expect(s.edit({ op: 'setText', args: { id: 'c1-dots', html: 'x' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-element' } });
     await expect(s.edit({ op: 'setHold', args: { ref: 'line.nope', hold: 1 } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-beat' } });
     await expect(s.edit({ op: 'setText', args: { id: 'c1-eye', html: 'x', scene: 'scenes/nope.html' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'no-scene' } });
+    await expect(s.edit({ op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'anim', sel: '#a', t: 1 } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-bad-method' } });
+    await expect(s.edit({ op: 'insertCue', args: { ref: 'tools.rr', cue: { method: 'in', sel: '#a', t: 1, opts: { ease: 3 } } } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-unsafe-value' } });
+    for (const cue of [{ method: 'show', sel: null, t: 0 }, { method: 'type', sel: '#a', t: 1 }]) {
+      await expect(s.edit({ op: 'insertCue', args: { ref: 'tools.rr', cue } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-unsafe-value' } });
+    }
+    await expect(s.edit({ op: 'deleteCue', args: { ref: 'tools.pipeline', key: MINIS } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'cue-locked' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'onclick', value: 'x()' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
+    await expect(s.edit({ op: 'setAttr', args: { id: 'c1-eye', name: 'href', value: ' JaVaScript:alert(1)' } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'unsafe-attr' } });
   });
 
   it('refuses inverses that reach outside the talk or lack digests', () => {
@@ -292,6 +315,53 @@ describe('foldEdits (batch over an overlay host)', () => {
       { op: 'setText', args: { id: 'zi', html: 'typed by hand' } },
     ]));
     expect(r).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 3') });
+  });
+
+  it('accepts a batch of setCue and setHold, and the inverse restores every byte', () => {
+    const ops: LeafEditParams[] = [
+      { op: 'setCue', args: { ref: 'tools.rr', key: EYE, set: { dur: 1.2 } } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 4 } },
+    ];
+    expect(paramCheckers['talk.edit']({ op: 'batch', args: { title: 'Retime', ops } })).toEqual([]);
+    const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Retime', ops } });
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['beats/tools.js', 'talk.json']);
+    expect(roundTrip(e)['beats/tools.js']).toContain("B.in('#c5-eye', 0.4, { dur: 1.2, y: 14 });");
+  });
+
+  it('insertCue creates a registration for a beat with none, and the inverse restores every byte', () => {
+    const OH = "Talk.beat('tools.oh', (B) => B.lib.tools.tool(B, 4, 0.4));    // @158.1\n\n";
+    expect(before['beats/tools.js']).toContain(OH);
+    const texts = { ...before, 'beats/tools.js': before['beats/tools.js']!.replace(OH, '') };
+    const e = computeEdit(loadTalkFrom(memoryHost(texts)), { op: 'insertCue', args: { ref: 'tools.oh', cue: { method: 'show', sel: HOSTILE, t: 0.5 } } });
+    const after = applyToTexts(texts, e.patches);
+    expect(applyToTexts(after, e.inverse)).toEqual(texts);
+    expect(after['beats/tools.js']).toContain(`Talk.beat('tools.oh', (B) => {\n  B.show(${INERT}, 0.5);\n});\n`);
+    expect(JSON.parse(INERT)).toBe(HOSTILE); // the literal reads back as the value, and holds no raw '<' or U+2028
+    expect(INERT).not.toMatch(/[<\u2028]/);
+  });
+
+  it('moves #c5-eye into the builds and back; its recording is identical and both inverses restore every byte', () => {
+    const eyeCalls = (texts: Record<string, string>) => {
+      const rec = recordTalk(loadTalkFrom(memoryHost(texts)));
+      // Element indices follow first use, so compare element keys.
+      const keyOf = (i: number) => rec.elements[i]!.key;
+      return [...rec.beats.values()].flatMap((b) => b.calls).filter((c) => c.targets.some((i) => keyOf(i) === '#c5-eye'))
+        .map(({ beat, method, kind, start, end, n, targets, keyframes, opacity }) => ({ beat, method, kind, start, end, n, targets: targets.map(keyOf), keyframes, opacity }))
+        .sort((a, b) => a.start - b.start || a.method.localeCompare(b.method));
+    };
+    // The batches app-core's cueToBuildOp and buildToCueOp send (asserted in cues-model.test.ts).
+    const step = { sel: '#c5-eye', effect: 'in', t: 0.4, start: 'beat', dur: 0.8, y: 14 }, ref = 'tools.rr';
+    const toBuild = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Move to Builds', ops: [
+      { op: 'deleteCue', args: { ref, key: EYE } }, { op: 'setBuilds', args: { ref, builds: [step] } }] } });
+    const built = roundTrip(toBuild);
+    expect(built['beats/tools.js']).not.toContain("B.in('#c5-eye'");
+    expect(eyeCalls(built)).toEqual(eyeCalls(before));
+    const toCue = computeEdit(loadTalkFrom(memoryHost(built)), { op: 'batch', args: { title: 'Move to Beat Script', ops: [
+      { op: 'setBuilds', args: { ref, builds: null } }, { op: 'insertCue', args: { ref, cue: { method: 'in', sel: '#c5-eye', t: 0.4, dur: 0.8, opts: { y: 14 } } } }] } });
+    const back = applyToTexts(built, toCue.patches);
+    expect(back['beats/tools.js']).toContain('  B.lib.tools.tool(B, 0, 1.2);\n  B.in("#c5-eye", 0.4, { dur: 0.8, y: 14 });\n');
+    expect(eyeCalls(back)).toEqual(eyeCalls(before));
+    expect(applyToTexts(applyToTexts(back, toCue.inverse), toBuild.inverse)).toEqual(before);
   });
 
   it('computeEdit runs a batch op as one fold', () => {

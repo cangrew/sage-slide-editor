@@ -1,10 +1,11 @@
 // PresetLibrary reads: built-in, talk and library presets merged with scope and path, and the
 // library folder read defensively (symlinks, over-size, over-deep and invalid files skipped).
+// PresetLibrary writes: atomic saves inside the folder, capped imports with id-2 on a clash, exports.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parsePreset, type Preset } from '@sage/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_PRESET_BYTES, PresetLibrary, defaultPresetLibrary } from '../src/presets/library.ts';
+import { MAX_PRESET_BYTES, PresetLibrary, PresetWriteError, defaultPresetLibrary } from '../src/presets/library.ts';
 import { tempDir } from './theme-helpers.ts';
 
 const doc = (id: string, patch: Record<string, unknown> = {}) => ({
@@ -117,5 +118,124 @@ describe('PresetLibrary reads', () => {
     write(root, 'secret.sagepreset', JSON.stringify(doc('secret')));
     const l = library();
     for (const id of ['../secret', '..', '/etc/passwd', 'a/b', '..%2fsecret', '']) expect(l.get(id, 'library')).toBeNull();
+  });
+});
+
+describe('PresetLibrary writes', () => {
+  let root: string;
+  let lib: string;
+  beforeEach(() => {
+    root = tempDir('sage-presets-');
+    lib = path.join(root, 'presets');
+  });
+  const library = () => new PresetLibrary({ library: lib, builtins: [builtin('fade')] });
+  const files = () => fs.readdirSync(lib).sort();
+
+  it('save creates the folder and writes <id>.sagepreset as canonical JSON', () => {
+    const e = library().save(doc('zoom'), false);
+    expect(e.path).toBe(path.join(fs.realpathSync(lib), 'zoom.sagepreset'));
+    expect(files()).toEqual(['zoom.sagepreset']);
+    expect(fs.readFileSync(e.path!, 'utf8')).toBe(library().exportText('zoom', 'library'));
+    expect(library().get('zoom', 'library')?.doc).toEqual(builtin('zoom'));
+  });
+
+  it('replace false refuses an existing id, replace true overwrites it', () => {
+    const l = library();
+    l.save(doc('zoom'), false);
+    expect(() => l.save(doc('zoom', { name: 'Other' }), false)).toThrow(/already exists/);
+    expect(l.get('zoom', 'library')?.doc.name).toBe('Fade');
+    l.save(doc('zoom', { name: 'Other' }), true);
+    expect(l.get('zoom', 'library')?.doc.name).toBe('Other');
+  });
+
+  it('save refuses an invalid doc and a symlinked folder', () => {
+    expect(() => library().save(doc('bad', { code: 'x' }), true)).toThrow(PresetWriteError);
+    fs.mkdirSync(path.join(root, 'real'));
+    fs.symlinkSync(path.join(root, 'real'), lib);
+    expect(() => library().save(doc('zoom'), true)).toThrow(/symlink/);
+    expect(fs.readdirSync(path.join(root, 'real'))).toEqual([]);
+  });
+
+  it('a write never leaves a partial file', () => {
+    const l = library();
+    l.save(doc('zoom'), false);
+    const before = fs.readFileSync(path.join(lib, 'zoom.sagepreset'), 'utf8');
+    for (const fn of ['writeSync', 'renameSync'] as const) {
+      const spy = vi.spyOn(fs, fn).mockImplementation(() => { throw new Error('disk full'); });
+      try { expect(() => l.save(doc('zoom', { name: 'New' }), true)).toThrow(/disk full/); } finally { spy.mockRestore(); }
+      expect(files()).toEqual(['zoom.sagepreset']);
+      expect(fs.readFileSync(path.join(lib, 'zoom.sagepreset'), 'utf8')).toBe(before);
+    }
+  });
+
+  it('importText renames a clash to id-2, then id-3, and also clashes with built-ins', () => {
+    const l = library();
+    const text = JSON.stringify(doc('zoom'));
+    expect(l.importText(text).id).toBe('zoom');
+    expect(l.importText(text).id).toBe('zoom-2');
+    expect(l.importText(text).id).toBe('zoom-3');
+    expect(l.importText(JSON.stringify(doc('fade'))).id).toBe('fade-2');
+    expect(files()).toEqual(['fade-2.sagepreset', 'zoom-2.sagepreset', 'zoom-3.sagepreset', 'zoom.sagepreset']);
+    expect(l.get('zoom-2', 'library')?.doc.id).toBe('zoom-2');
+  });
+
+  it('importText applies the size and depth caps and parsePreset', () => {
+    const l = library();
+    expect(() => l.importText(JSON.stringify(doc('big', { description: 'x'.repeat(70 * 1024) })))).toThrow(/larger than 64 KB/);
+    expect(() => l.importText('\u00e9'.repeat(MAX_PRESET_BYTES / 2 + 1))).toThrow(/larger than 64 KB/);
+    expect(() => l.importText(`${'['.repeat(17)}${']'.repeat(17)}`)).toThrow(/deeper than 16/);
+    expect(() => l.importText('{ nope')).toThrow(PresetWriteError);
+    expect(() => l.importText(JSON.stringify(doc('bad', { code: 'x' })))).toThrow(/code/);
+    expect(fs.existsSync(lib)).toBe(false);
+  });
+
+  it('refuses a preset whose canonical file would be over 64 KB, though its text is under', () => {
+    const kf = Array.from({ length: 32 }, () => ({ filter: `blur(${'1'.repeat(210)}px)` }));
+    const text = JSON.stringify(doc('big', { calls: Array.from({ length: 8 }, () => ({ fn: 'anim', dur: 'dur', kf })) }));
+    expect(Buffer.byteLength(text)).toBeLessThan(MAX_PRESET_BYTES);
+    expect(() => library().importText(text)).toThrow(/larger than 64 KB/);
+    expect(() => library().save(JSON.parse(text), true)).toThrow(PresetWriteError);
+    expect(fs.existsSync(lib) ? files() : []).toEqual([]);
+  });
+
+  it('a dangling symlink folder is refused as a symlink', () => {
+    fs.mkdirSync(root, { recursive: true });
+    fs.symlinkSync(path.join(root, 'nowhere'), lib);
+    expect(() => library().save(doc('zoom'), true)).toThrow(PresetWriteError);
+    expect(() => library().save(doc('zoom'), true)).toThrow(/symlink/);
+  });
+
+  it('save with replace false refuses a built-in id', () => {
+    expect(() => library().save(doc('fade'), false)).toThrow(/already exists/);
+  });
+
+  it('a long id writes when its file name fits and is refused cleanly when not', () => {
+    expect(library().importText(JSON.stringify(doc('a'.repeat(240)))).id).toBe('a'.repeat(240));
+    expect(() => library().save(doc('b'.repeat(250)), true)).toThrow(PresetWriteError);
+    expect(files()).toEqual([`${'a'.repeat(240)}.sagepreset`]);
+  });
+
+  it('replace false never overwrites a file that appears after the check', () => {
+    const l = library();
+    l.save(doc('zoom'), false);
+    const spy = vi.spyOn(l as unknown as { takenIds: () => Set<string> }, 'takenIds').mockReturnValue(new Set());
+    try {
+      expect(() => l.save(doc('zoom', { name: 'Other' }), false)).toThrow(/already exists/);
+      expect(l.importText(JSON.stringify(doc('zoom', { name: 'Other' }))).id).toBe('zoom-2');
+    } finally { spy.mockRestore(); }
+    expect(l.get('zoom', 'library')?.doc.name).toBe('Fade');
+    expect(files()).toEqual(['zoom-2.sagepreset', 'zoom.sagepreset']);
+  });
+
+  it('exportText returns canonical JSON that imports back to the same preset', () => {
+    const l = library();
+    const text = l.exportText('fade', 'builtin')!;
+    expect(text).toBe(`${JSON.stringify(builtin('fade'), null, 2)}\n`);
+    const e = l.importText(text);
+    expect(e.id).toBe('fade-2');
+    expect(e.doc).toEqual({ ...builtin('fade'), id: 'fade-2' });
+    expect(l.exportText('fade-2', 'library')).toBe(`${JSON.stringify({ ...builtin('fade'), id: 'fade-2' }, null, 2)}\n`);
+    expect(l.exportText('pop', 'talk', { pop: doc('pop') })).toBe(`${JSON.stringify(builtin('pop'), null, 2)}\n`);
+    expect(l.exportText('nope', 'library')).toBeNull();
   });
 });
