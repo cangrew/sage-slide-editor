@@ -3,12 +3,18 @@
 // restores the files byte for byte; a stale inverse is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyInverse, sha256 } from '../src/edit.ts';
-import { ErrorCode, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult } from '../src/protocol.ts';
+import { applyPatches, applyToTexts, loadTalk, parseSpine, recordTalk, sceneElements, type Edit } from '@sage/core';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyInverse, computeEdit, foldEdits, sha256, takenIds } from '../src/edit.ts';
+import { ErrorCode, RpcError, editParamCheckers, editResultCheckers, type BuiltParams, type ChangedParams, type EditParams, type EditResult, type LeafEditParams } from '../src/protocol.ts';
 import { sageCore } from '../src/sage-core.ts';
 import { Session } from '../src/session.ts';
-import { eventually, quiet, tempTalk } from './helpers.ts';
+import { FIXTURE, eventually, quiet, tempTalk } from './helpers.ts';
+
+vi.mock('@sage/core', async (orig) => {
+  const m = await orig<typeof import('@sage/core')>();
+  return { ...m, recordTalk: vi.fn(m.recordTalk) };
+});
 
 const SOURCES = (root: string) => {
   const out: Record<string, string> = {};
@@ -47,6 +53,8 @@ describe('talk.edit on a temp copy', () => {
       check: (_r, root) => { expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('<p id="c1-bench-sub" class="sub" style="margin-top:10px;font-size:34px">Unit tests set the bar.</p>'); } },
     { name: 'setAttr', p: { op: 'setAttr', args: { id: 'c1-eye', name: 'title', value: 'APR' } },
       check: (_r, root) => expect(fs.readFileSync(path.join(root, 'scenes/line.html'), 'utf8')).toContain('id="c1-eye" data-a style="position:absolute;left:120px;top:110px" title="APR"') },
+    { name: 'insertElement', p: { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-note', box: { x: 100, y: 200, w: 300, h: 80 }, made: 'claude' } },
+      check: (r, root) => { expect(r.changed).toEqual(['scenes/tools.html']); expect(fs.readFileSync(path.join(root, 'scenes/tools.html'), 'utf8')).toContain('<div class="x-box" id="c5-note" data-a data-made="claude" style="position:absolute;left:100px;top:200px;width:300px;height:80px;'); } },
     { name: 'insertBeat', p: { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat', hold: 2 } } },
       check: (r) => { expect(r.changed).toEqual(['beats/line.js', 'talk.json']); expect(r.holds?.[1]).toMatchObject({ beat: 'line.beat-1', at: 7 }); } },
     { name: 'duplicateBeat', p: { op: 'duplicateBeat', args: { ref: 'line.title', newId: 'title-2' } },
@@ -63,6 +71,8 @@ describe('talk.edit on a temp copy', () => {
       check: (r) => { expect(r.holds?.[0]?.at).toBe(10); if (r.inverse.patches.length && r.stretch) { expect(r.stretch.stretched).toBeGreaterThan(3); expect(r.stretch.skipped.length).toBeGreaterThan(0); } } },
     { name: 'setBeat', p: { op: 'setBeat', args: { ref: 'line.title', props: { label: 'Opening', backup: true } } },
       check: (r) => expect(r.holds?.[0]).toMatchObject({ label: 'Opening', backup: true }) },
+    { name: 'setBuilds', p: { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', effect: 'in', t: 0.5 }] } },
+      check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[4].beats[2].builds).toEqual([{ sel: '#c5', effect: 'in', t: 0.5 }]) },
     { name: 'setChapter', p: { op: 'setChapter', args: { chapter: 'line', props: { label: 'The line (renamed)', dark: true } } },
       check: (_r, root) => expect(JSON.parse(fs.readFileSync(path.join(root, 'talk.json'), 'utf8')).chapters[0]).toMatchObject({ label: 'The line (renamed)', dark: true }) },
   ];
@@ -125,5 +135,292 @@ describe('talk.edit on a temp copy', () => {
     expect(() => applyInverse(t.root, null, { patches: [{ file: '../x.html', range: [0, 0], newText: 'x' }], digests: { '../x.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'build/index.html', range: [0, 0], newText: 'x' }], digests: { 'build/index.html': 'a'.repeat(64) } })).toThrow(/not a source file/);
     expect(() => applyInverse(t.root, null, { patches: [{ file: 'talk.json', range: [0, 0], newText: 'x' }], digests: {} })).toThrow(/no digest/);
+  });
+});
+
+describe('foldEdits (batch over an overlay host)', () => {
+  let t: ReturnType<typeof tempTalk>;
+  let before: Record<string, string>;
+  beforeAll(() => { t = tempTalk(); before = SOURCES(t.root); });
+  afterAll(() => t.cleanup());
+  beforeEach(() => { vi.mocked(recordTalk).mockClear(); });
+
+  const fold = (ops: EditParams[], compute = computeEdit) => foldEdits(loadTalk(t.root), ops, compute);
+  const code = (fn: () => unknown) => {
+    try { fn(); } catch (e) { return e instanceof RpcError ? { code: (e.data as { code?: string } | undefined)?.code, message: e.message } : { code: 'other', message: String(e) }; }
+    return undefined;
+  };
+  /** Applies the edit in memory, then its inverse, and expects every byte back. */
+  const roundTrip = (e: Edit) => {
+    const after = applyToTexts(before, e.patches);
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
+    return after;
+  };
+
+  it('folds steps across scenes and talk.json, and the inverse restores every byte', () => {
+    const e = fold([
+      { op: 'setStyle', args: { id: 'bugchip', style: { left: 900 } } },
+      { op: 'setStyle', args: { id: 'tin', style: { top: 40 } } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 5.5 } },
+    ]);
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['scenes/dfb.html', 'scenes/tools.html', 'talk.json']);
+    const after = roundTrip(e);
+    expect(after['scenes/dfb.html']).toContain('left:900px');
+    expect(SOURCES(t.root)).toEqual(before); // inert: nothing is written
+  });
+
+  it('runs each step against the result of the earlier ones', () => {
+    const after = roundTrip(fold([
+      { op: 'setText', args: { id: 't-g', html: 'One' } },
+      { op: 'setText', args: { id: 't-g', html: 'One <b>two</b>' } },
+      { op: 'setStyle', args: { id: 't-g', style: { fontSize: 90 } } },
+    ]));
+    expect(after['scenes/line.html']).toContain('font-size:90px">One <b>two</b></h1>');
+  });
+
+  it('insertBeat then setNotes on the new beat carries the motion stub', () => {
+    const e = fold([
+      { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: 'beat-1', label: 'New beat' } } },
+      { op: 'setNotes', args: { ref: 'line.beat-1', notes: 'Fresh notes.' } },
+    ]);
+    expect(e.inverse.map((p) => p.file).sort()).toEqual(['beats/line.js', 'talk.json']);
+    const after = roundTrip(e);
+    expect(after['beats/line.js']).toContain("Talk.beat('line.beat-1'");
+    expect(JSON.parse(after['talk.json']!).chapters[0].beats[1]).toMatchObject({ id: 'beat-1', notes: 'Fresh notes.' });
+  });
+
+  it('names the failing step and changes nothing', () => {
+    const r = code(() => fold([
+      { op: 'setHold', args: { ref: 'line.title', hold: 3 } },
+      { op: 'setHold', args: { ref: 'line.nope', hold: 1 } },
+    ]));
+    expect(r).toMatchObject({ code: 'no-beat', message: expect.stringContaining('step 2') });
+    expect(SOURCES(t.root)).toEqual(before);
+    const thrown = code(() => fold([{ op: 'setHold', args: { ref: 'line.title', hold: 3 } }], () => { throw new (class extends Error {})('x'); }));
+    expect(thrown?.code).toBe('other'); // only RpcError and EditError are wrapped
+  });
+
+  it('refuses nested batches, stretchBeat, addresses and bad sizes', () => {
+    const hold: EditParams = { op: 'setHold', args: { ref: 'line.title', hold: 3 } };
+    expect(code(() => fold([hold, { op: 'batch', args: { ops: [] } } as unknown as EditParams]))).toMatchObject({ code: 'batch-nested', message: expect.stringContaining('step 2') });
+    expect(code(() => fold([{ op: 'stretchBeat', args: { ref: 'line.title', factor: 2 } }]))?.code).toBe('batch-op');
+    expect(code(() => fold([]))?.code).toBe('batch-size');
+    expect(code(() => fold(Array.from({ length: 201 }, () => hold)))?.code).toBe('batch-size');
+    expect(code(() => fold(Array.from({ length: 200 }, () => hold)))).toBeUndefined();
+  });
+
+  it('refuses an element op on an address, not a plain id or a non-element id', () => {
+    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-bench>p.sub:1', style: { top: 1 } } }]))?.code).toBe('batch-address');
+    expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-eye', style: { top: 100 } } }]))).toBeUndefined();
+    const cue = { op: 'setCue', args: { id: 'line>title' } } as unknown as EditParams;
+    const noop = (): Edit => ({ patches: [], inverse: [] });
+    expect(code(() => fold([cue], noop))).toBeUndefined();
+  });
+
+  it('records the talk once for 50 setText steps, and still refuses runtime text', () => {
+    const steps: EditParams[] = Array.from({ length: 50 }, (_, i) => ({ op: 'setText', args: { id: 't-g', html: `Take ${i}` } }));
+    const after = roundTrip(fold(steps));
+    expect(after['scenes/line.html']).toContain('>Take 49</h1>');
+    expect(vi.mocked(recordTalk)).toHaveBeenCalledTimes(1);
+    expect(code(() => fold([steps[0]!, { op: 'setText', args: { id: 'n50', html: '12' } }]))).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 2') });
+  });
+
+  it('records once even when steps patch motion files between text edits', () => {
+    const steps = Array.from({ length: 5 }, (_, i): EditParams[] => [
+      { op: 'insertBeat', args: { chapter: 'line', index: 1, beat: { id: `beat-${i}`, label: 'New beat' } } },
+      { op: 'setText', args: { id: 't-g', html: `Take ${i}` } },
+    ]).flat();
+    roundTrip(fold(steps));
+    expect(vi.mocked(recordTalk)).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks text against the talk the batch leaves, so a later scene step cannot slip it past', () => {
+    const r = code(() => fold([
+      { op: 'setText', args: { id: 't-g', html: 'A' } },
+      { op: 'setAttr', args: { id: 'verd', name: 'id', value: 'verd0' } },
+      { op: 'setText', args: { id: 'c3-none', html: '<span class="verdict"><i id="zi">·</i>X</span>' } },
+      { op: 'setAttr', args: { id: 'c3-none', name: 'id', value: 'verd' } },
+      { op: 'setText', args: { id: 'zi', html: 'typed by hand' } },
+    ]));
+    expect(r).toMatchObject({ code: 'runtime-text', message: expect.stringContaining('step 3') });
+  });
+
+  it('computeEdit runs a batch op as one fold', () => {
+    const ops: EditParams[] = [{ op: 'setStyle', args: { id: 'tin', style: { top: 40 } } }, { op: 'setHold', args: { ref: 'line.title', hold: 2 } }];
+    const e = computeEdit(loadTalk(t.root), { op: 'batch', args: { title: 'Group', ops: ops as LeafEditParams[] } });
+    expect(e).toEqual(fold(ops));
+  });
+});
+
+describe('foldEdits on a scene named __proto__', () => {
+  let t: ReturnType<typeof tempTalk>;
+  beforeAll(() => {
+    t = tempTalk();
+    fs.renameSync(path.join(t.root, 'scenes/line.html'), path.join(t.root, '__proto__'));
+    const talk = path.join(t.root, 'talk.json');
+    fs.writeFileSync(talk, fs.readFileSync(talk, 'utf8').replace('"scene": "scenes/line.html"', '"scene": "__proto__"'));
+  });
+  afterAll(() => t.cleanup());
+
+  it('keeps the change to that file', () => {
+    const e = foldEdits(loadTalk(t.root), [
+      { op: 'setText', args: { id: 't-g', html: 'One' } },
+      { op: 'setHold', args: { ref: 'line.title', hold: 4 } },
+    ]);
+    expect([...new Set(e.patches.map((p) => p.file))].sort()).toEqual(['__proto__', 'talk.json']);
+    expect(applyPatches(fs.readFileSync(path.join(t.root, '__proto__'), 'utf8'), e.patches, '__proto__')).toContain('>One</h1>');
+  });
+});
+
+describe('takenIds', () => {
+  it('collects the ids of every scene file of issta26', () => {
+    const talk = loadTalk(FIXTURE);
+    const taken = takenIds(talk);
+    const scenes = [talk.layers, ...talk.chapters.map((c) => c.scene), talk.publicChapter?.scene].filter((f) => f !== undefined && f !== null);
+    expect(scenes.length).toBeGreaterThan(1);
+    for (const f of scenes) {
+      const ids = sceneElements(f.text).flatMap((e) => (e.id ? [e.id] : []));
+      expect(ids.length, f.path).toBeGreaterThan(0);
+      for (const id of ids) expect(taken.has(id), `${f.path} #${id}`).toBe(true);
+    }
+  });
+});
+
+describe('insertElement', () => {
+  const talk = loadTalk(FIXTURE);
+  const box = { x: 10, y: 20, w: 30, h: 40 };
+  const fail = (p: EditParams) => {
+    try { computeEdit(talk, p); } catch (e) { return (e as RpcError).data; }
+    return undefined;
+  };
+
+  it('refuses an id another scene already has, and a root in the layers file', () => {
+    expect(fail({ op: 'insertElement', args: { kind: 'text', root: 'c5', id: 'bugchip', box, text: 'x' } })).toEqual({ code: 'duplicate-id' });
+    expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'whtml', id: 'w-new', box } })).toEqual({ code: 'layers-root' });
+    expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'nope', id: 'w-new', box } })).toEqual({ code: 'no-element' });
+  });
+
+  it('refuses a script, data, network, absolute or parent path as an image src, and an image without src', () => {
+    const image = (src?: string) => fail({ op: 'insertElement', args: { kind: 'image', root: 'c5', id: 'c5-img', box, ...(src === undefined ? {} : { src }), made: 'claude' } });
+    for (const src of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'vbscript:msgbox(1)', 'data:text/html,<script>1</script>', '\\\\evil.test/x.png', '/\\evil.test/x.png', '/etc/passwd', '../x.png']) {
+      expect(image(src), src).toEqual({ code: 'unsafe-attr' });
+    }
+    expect(image()).toEqual({ code: 'bad-element' });
+    expect(fail({ op: 'insertElement', args: { kind: 'box', root: 'c5-eye', id: 'c5-new', box } })).toEqual({ code: 'no-root' });
+  });
+
+  it('checks kind, made and box at the params checker', () => {
+    const check = (args: Record<string, unknown>) => editParamCheckers['talk.edit']({ op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'n1', box, ...args } });
+    expect(check({ alt: 'A box', made: 'app' })).toEqual([]);
+    expect(check({ made: 'robot' })).toEqual(['params.args.made: expected app or claude']);
+    expect(check({ kind: 'arrow' })).toHaveLength(1);
+    expect(check({ box: { x: 1, y: 2, w: 3 } })).toHaveLength(1);
+    expect(check({ id: 'c5>div' })).toHaveLength(1);
+  });
+
+  it('a batch inserts then styles the new id, and reverts byte for byte', () => {
+    const e = foldEdits(talk, [
+      { op: 'insertElement', args: { kind: 'text', root: 'c5', id: 'c5-new', box, text: 'Hi' } },
+      { op: 'setStyle', args: { id: 'c5-new', style: { left: 500 } } },
+    ]);
+    const before = { 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
+    const after = applyToTexts(before, e.patches);
+    expect(after['scenes/tools.html']).toContain('id="c5-new" data-a data-made="app" style="position:absolute;left:500px;top:20px');
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
+  });
+});
+
+describe('setBuilds', () => {
+  const talk = loadTalk(FIXTURE);
+  const check = (builds: unknown) => editParamCheckers['talk.edit']({ op: 'setBuilds', args: { ref: 'tools.d4c', builds } });
+
+  it('checks each step at the params checker, and null passes', () => {
+    expect(check(null)).toEqual([]);
+    expect(check([{ sel: '#a', preset: 'rise', t: 0, extra: 1 }])).toEqual([]);
+    expect(check([{ sel: '#a', effect: 'in', t: -1 }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', preset: 'rise', t: 0 }])).toHaveLength(1);
+    expect(check([{ sel: 3, effect: 'in', t: 0 }])).toHaveLength(1);
+    expect(check({ sel: '#a', effect: 'in', t: 0 })).toHaveLength(1);
+  });
+
+  it('accepts a with or after step without t, but a beat step still needs it', () => {
+    expect(check([{ sel: '#a', effect: 'in', t: 0 }, { sel: '#b', effect: 'in', start: 'with' }, { sel: '#c', preset: 'fly-in', start: 'after' }])).toEqual([]);
+    expect(check([{ sel: '#a', effect: 'in' }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', start: 'beat' }])).toHaveLength(1);
+    expect(check([{ sel: '#a', effect: 'in', start: 'with', t: '1' }])).toHaveLength(1);
+  });
+
+  it('refuses a non-finite number anywhere in a step, which emit would write as null', () => {
+    const parsed = (json: string) => check(JSON.parse(json));
+    expect(parsed('[{"sel":"#a","effect":"in","t":0,"x":1e999}]')).toHaveLength(1);
+    expect(parsed('[{"sel":"#a","preset":"rise","t":0,"params":{"d":[1,-1e999]}}]')).toHaveLength(1);
+    expect(parsed('[{"sel":"#a","preset":"rise","t":0,"params":{"d":[1,2]}}]')).toEqual([]);
+  });
+
+  it('a batch inserts an element and builds it with a preset step; the talk reloads and one revert restores it', () => {
+    const before = { 'talk.json': talk.spineFile!.text, 'scenes/tools.html': talk.chapters.find((c) => c.scene?.path === 'scenes/tools.html')!.scene!.text };
+    const e = foldEdits(talk, [
+      { op: 'insertElement', args: { kind: 'box', root: 'c5', id: 'c5-built', box: { x: 10, y: 20, w: 30, h: 40 } } },
+      { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5-built', preset: 'rise', t: 1 }] } },
+    ]);
+    const after = applyToTexts(before, e.patches);
+    expect(after['scenes/tools.html']).toContain('id="c5-built"');
+    const { spine } = parseSpine(JSON.parse(after['talk.json']!));
+    expect(spine?.chapters.find((c) => c.id === 'tools')?.beats.find((b) => b.id === 'd4c')?.builds).toEqual([{ sel: '#c5-built', preset: 'rise', t: 1 }]);
+    expect(applyToTexts(after, e.inverse)).toEqual(before);
+  });
+});
+
+describe('setPreset', () => {
+  const talk = loadTalk(FIXTURE);
+  const check = (args: unknown) => editParamCheckers['talk.edit']({ op: 'setPreset', args });
+  const preset = (id: string, to = 1) =>
+    ({ format: 'sage-preset/1', id, name: id, category: 'entrance', dur: 0.5, calls: [{ fn: 'anim', dur: 0.5, kf: [{ opacity: 0 }, { opacity: to }] }] });
+  const before = () => ({ 'talk.json': talk.spineFile!.text });
+  const presetsOf = (t: Record<string, string>) => JSON.parse(t['talk.json']!).presets as Record<string, unknown> | undefined;
+  const withSpine = (t: Record<string, string>) => ({ ...talk, spineFile: { ...talk.spineFile!, text: t['talk.json']! } });
+
+  it('checks id and preset at the params checker; null removes', () => {
+    expect(check({ id: 'fly', preset: null })).toEqual([]);
+    expect(check({ id: 'fly', preset: preset('fly') })).toEqual([]);
+    expect(check({ id: 3, preset: null })).toHaveLength(1);
+    expect(check({ id: 'fly', preset: [1] })).toHaveLength(1);
+    expect(check({ id: 'fly' })).toHaveLength(1);
+  });
+
+  it('refuses an over-deep preset as a params problem instead of overflowing the stack', () => {
+    const deep = JSON.parse(`{"params":${'['.repeat(200_000)}0${']'.repeat(200_000)}}`);
+    expect(check({ id: 'fly', preset: deep })).toHaveLength(1);
+    expect(editParamCheckers['talk.edit']({ op: 'batch', args: { ops: [{ op: 'setPreset', args: { id: 'fly', preset: deep } }] } })).not.toEqual([]);
+  });
+
+  it('add, replace and remove each revert byte for byte', () => {
+    const add = computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } });
+    const added = applyToTexts(before(), add.patches);
+    expect(presetsOf(added)).toEqual({ fly: preset('fly') });
+    expect(applyToTexts(added, add.inverse)).toEqual(before());
+    const next = withSpine(added);
+    for (const doc of [preset('fly', 0.5), null]) {
+      const e = computeEdit(next, { op: 'setPreset', args: { id: 'fly', preset: doc } });
+      const out = applyToTexts(added, e.patches);
+      expect(presetsOf(out)).toEqual(doc ? { fly: doc } : undefined);
+      expect(applyToTexts(out, e.inverse)).toEqual(added);
+    }
+  });
+
+  it('refuses an invalid preset as an edit failure', () => {
+    expect(() => computeEdit(talk, { op: 'setPreset', args: { id: 'fly', preset: { ...preset('fly'), code: 'x()' } } })).toThrow(RpcError);
+  });
+
+  it('a batch adds a preset and builds a step with it; one revert restores talk.json', () => {
+    const e = foldEdits(talk, [
+      { op: 'setPreset', args: { id: 'fly', preset: preset('fly') } },
+      { op: 'setBuilds', args: { ref: 'tools.d4c', builds: [{ sel: '#c5', preset: 'fly', t: 1 }] } },
+    ]);
+    const after = applyToTexts(before(), e.patches);
+    expect(presetsOf(after)).toEqual({ fly: preset('fly') });
+    const { spine } = parseSpine(JSON.parse(after['talk.json']!));
+    expect(spine?.chapters.find((c) => c.id === 'tools')?.beats.find((b) => b.id === 'd4c')?.builds).toEqual([{ sel: '#c5', preset: 'fly', t: 1 }]);
+    expect(applyToTexts(after, e.inverse)).toEqual(before());
   });
 });
