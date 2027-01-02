@@ -4,7 +4,7 @@
 import {
   EditError, PASTE_OFFSET, PRIMITIVE_KINDS, applyPatches, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps,
   insertSvgElement, isAddress, isPaint, parseDecls, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, retargetStepsOps, sceneElements, talkCues,
-  type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
+  type ArrowSpec, type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
 import {
@@ -200,11 +200,17 @@ function arrowStroke(id: string, style: string): string {
   return color;
 }
 
+/** #id's source and its arrow, refused unless it is a free arrow as insert placed it. */
+function freeArrow(talk: LoadedTalk, id: string): Source & { arrow: ArrowSpec } {
+  const src = sourceOf(talk, id), arrow = readArrow(src.html);
+  if (!arrow) throw new EditError('bad-intent', `#${id} is not a free arrow as the app places it (an x-arrow not edited by hand)`);
+  return { ...src, arrow };
+}
+
 /** A free arrow as a connector: delete it, then its wire-layer steps with the path under its id; its steps then take the heads too. */
 function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, made: MadeBy): ComposeResult {
   checkConnect(i);
-  const scene = sceneOf(talk, i.id), { html, root } = sourceOf(talk, i.id), arrow = readArrow(html);
-  if (!arrow) throw new EditError('bad-intent', `#${i.id} is not a free arrow as the app places it (an x-arrow not edited by hand)`);
+  const scene = sceneOf(talk, i.id), { html, root, arrow } = freeArrow(talk, i.id);
   const ids = [i.id, ...i.heads.map((e) => headId(i.id, e))], taken = takenIds(talk);
   const clash = ids.slice(1).find((h) => taken.has(h) || !elementId(h));
   if (clash !== undefined) throw new EditError('bad-id', `#${clash} is taken or longer than an element id may be`);
@@ -368,7 +374,16 @@ export function compose(talk: LoadedTalk, intent: ComposeIntent, { made = 'app',
 export function composeAt(root: string, intent: ComposeIntent, o: ComposeOptions = {}): ComposeResult | ComposeDeleteResult {
   const talk = loadTalk(root);
   if (!talk.spine) throw new RpcError(ErrorCode.EditFailed, 'talk.json cannot be loaded', { code: 'invalid-spine' });
-  try { return intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o); } catch (e) {
+  return asRpc(() => (intent.intent === 'delete' ? compose(talk, intent, o) : compose(talk, intent, o)));
+}
+
+/** #id's free arrow in the talk at `root` (for Claude's convert, which gives only the ends), refused as compose refuses. */
+export function freeArrowAt(root: string, id: string): ArrowSpec {
+  return asRpc(() => freeArrow(loadTalk(root), id).arrow);
+}
+
+function asRpc<T>(run: () => T): T {
+  try { return run(); } catch (e) {
     if (e instanceof EditError) throw new RpcError(ErrorCode.EditFailed, e.message, { code: e.code });
     throw e;
   }

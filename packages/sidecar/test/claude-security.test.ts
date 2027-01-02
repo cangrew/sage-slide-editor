@@ -86,6 +86,17 @@ describe('Claude surface: refused without writing', () => {
     expect(sent).toEqual([]);
   });
 
+  it('talk_compose arrowToConnector refuses an id that is not a free arrow', async () => {
+    const { root } = talk();
+    const { call, sent } = tools(root);
+    await refusesAll(root, sent, [
+      () => call('talk_compose', { intent: 'arrowToConnector', id: 'c4-eye', to: 'bugchip' }),
+      () => call('talk_compose', { intent: 'arrowToConnector', id: 'nope', to: 'bugchip' }),
+      () => call('talk_compose', { intent: 'arrowToConnector', to: 'bugchip' }),
+    ]);
+    expect(sent).toEqual([]);
+  });
+
   it('forces made claude on insertElement, pasteElement, groupElements and insertSvgElement, and refuses data-made', async () => {
     const { root } = talk();
     const { call, sent } = tools(root);

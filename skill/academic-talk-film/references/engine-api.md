@@ -213,6 +213,9 @@ first child (full-stage, no pointer events, z-index 5), which the first connecto
 - Draw one with `talk_compose` `connect` (beat, root, from/to ids, points, head, route), never by
   hand: it writes exactly what the app's Connector tool writes. `straight` and `elbow` join the
   points with `L`; `curve` takes exactly four points (a, c1, c2, b) and writes `M a C c1 c2 b`.
+- Convert a free arrow (`x-arrow`) with `talk_compose` `arrowToConnector` (id, from/to ids),
+  never by deleting and redrawing it: like the app's Convert to Connector it keeps the arrow's id,
+  ends, head, stroke and build steps, and attaches the ends you name.
 
 ## Playback, keys, URL parameters
 

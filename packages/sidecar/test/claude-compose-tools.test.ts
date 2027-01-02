@@ -1,4 +1,4 @@
-// talk_compose (F5.11, F5.13): Claude's insert, delete, duplicate and connect intents run the GUI's compose
+// talk_compose (F5.11, F5.13, F5.14): Claude's insert, delete, duplicate, connect and arrowToConnector intents run the GUI's compose
 // in process with made 'claude', then talk.edit as Claude; an image comes from assets/ or is copied in.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -125,7 +125,7 @@ describe('talk_compose', () => {
     const root = talk(), before = read(root, 'scenes/tools.html');
     for (const intent of ['id', 'move', undefined]) {
       const r = await composeTool(root)({ intent, root: 'c5', kind: 'box' });
-      expect(r).toEqual({ isError: true, text: expect.stringMatching(/^intent: expected insert, delete, duplicate or connect/) });
+      expect(r).toEqual({ isError: true, text: expect.stringMatching(/^intent: expected insert, delete, duplicate, connect or arrowToConnector/) });
     }
     expect(read(root, 'scenes/tools.html')).toBe(before);
   });
@@ -188,5 +188,38 @@ describe('talk_compose connect', () => {
     const proto = await composeTool(root)({ intent: 'connect', ...ends, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], head: 'constructor' });
     expect(proto).toEqual({ isError: true, text: 'head: expected end, start, both or none, not constructor' });
     expect(read(root, 'scenes/dfb.html')).toBe(before);
+  });
+});
+
+describe('talk_compose arrowToConnector', () => {
+  const id = 'c4-x-arrow-0000', arrow = { from: { x: 100, y: 100 }, to: { x: 400, y: 100 } };
+  const place = (root: string) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    applyEdit(root, null, composeAt(root, { intent: 'insert', kind: 'arrow', beat: 'dfb.needs', root: 'c4', ...arrow }).op as EditParams);
+    return read(root, 'talk.json');
+  };
+  const chapters = (json: string) => JSON.stringify(JSON.parse(json).chapters);
+
+  it('convert bytes equal the GUI composite apart from data-made', async () => {
+    const mine = talk(), gui = talk();
+    place(mine); place(gui);
+    const r = await composeTool(mine)({ intent: 'arrowToConnector', id, to: 'bugchip' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n')[0]).toBe(`Converted #${id} into a connector from a free end to #bugchip.`);
+    applyEdit(gui, null, composeAt(gui, { intent: 'arrowToConnector', id, to: 'bugchip', anchors: { to: 'auto' }, d: 'M 100 100 L 400 100', heads: ['to'] }).op as EditParams);
+    for (const f of ['scenes/dfb.html', 'talk.json']) {
+      expect(read(mine, f).replaceAll('data-made="claude"', 'data-made="app"'), f).toBe(read(gui, f));
+    }
+    expect(read(mine, 'scenes/dfb.html').match(/data-made="claude"/g)).toHaveLength(2);
+  });
+
+  it('the arrow\'s id and lifetime steps survive', async () => {
+    const root = talk(), spine = place(root);
+    expect(spine).toContain(`"#${id}"`);
+    const r = await composeTool(root)({ intent: 'arrowToConnector', id, to: 'bugchip' });
+    expect(r.isError, r.text).toBe(false);
+    expect(read(root, 'scenes/dfb.html')).toMatch(new RegExp(`<path id="${id}" d="M 100 100 L 400 100"[^>]*data-to="bugchip"`));
+    expect(read(root, 'scenes/dfb.html')).not.toContain('class="x-arrow"');
+    expect(chapters(read(root, 'talk.json'))).toBe(chapters(spine).replaceAll(`"#${id}"`, `"#${id}, #${id}-head-to"`));
   });
 });
