@@ -10,12 +10,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, deleteElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
+  EditError, applyPatches, assignId, deleteElement, deleteSvgParts, insertSvgElement, insertElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, groupElements, insertBeat, loadTalk, loadTalkFrom, makeEdit, moveBeat, pasteElement, pasteIds, reorderElement, sceneElements, setArrow, setAttr,
   setBeatProps, setBuilds, setChapterProps, setCue, deleteCue, insertCue, setHold, setNotes, setPreset, setStyle, setSvgAttrs, setText, spineSources, stretchBeat, ungroupElement,
   type Edit, type FileHost, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
 import { guardMotionTargets } from './edit-guards.ts';
-import { ErrorCode, MAX_BATCH_OPS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
+import { ErrorCode, MAX_BATCH_OPS, MAX_DELETE_KEYS, RpcError, type EditOps, type EditParams, type Inverse, type StretchSkip } from './protocol.ts';
 import type { TalkWatcher, WriteAuthor } from './watcher.ts';
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -49,19 +49,30 @@ export function takenIds(talk: LoadedTalk): Set<string> {
   return taken;
 }
 
-/** The scene file that holds #id. */
-export function sceneFor(talk: LoadedTalk, id: string, scene?: string): SourceFile {
+/** A lookup of the scene file that holds #id; it parses each scene file once, on the first lookup that needs it. */
+function sceneFinder(talk: LoadedTalk): (id: string, scene?: string) => SourceFile {
   const files = sceneFiles(talk);
-  if (scene !== undefined) {
-    const f = files.get(scene);
-    if (!f) throw new RpcError(ErrorCode.EditFailed, `${scene} is not a scene of this talk`, { code: 'no-scene' });
-    return f;
-  }
-  const hits = [...files.values()].filter((f) => sceneElements(f.text).some((e) => e.id === id));
-  if (!hits.length) throw new RpcError(ErrorCode.EditFailed, `no element #${id} in any scene file (generated elements cannot be edited here)`, { code: 'no-element' });
-  if (hits.length > 1) throw new RpcError(ErrorCode.EditFailed, `#${id} is in ${hits.map((f) => f.path).join(' and ')}; name the scene`, { code: 'duplicate-element' });
-  return hits[0]!;
+  let holders: Map<string, SourceFile[]> | undefined;
+  const index = () => {
+    const m = new Map<string, SourceFile[]>();
+    for (const f of files.values()) for (const id of new Set(sceneElements(f.text).map((e) => e.id))) if (id) m.set(id, [...(m.get(id) ?? []), f]);
+    return m;
+  };
+  return (id, scene) => {
+    if (scene !== undefined) {
+      const f = files.get(scene);
+      if (!f) throw new RpcError(ErrorCode.EditFailed, `${scene} is not a scene of this talk`, { code: 'no-scene' });
+      return f;
+    }
+    const hits = (holders ??= index()).get(id) ?? [];
+    if (!hits.length) throw new RpcError(ErrorCode.EditFailed, `no element #${id} in any scene file (generated elements cannot be edited here)`, { code: 'no-element' });
+    if (hits.length > 1) throw new RpcError(ErrorCode.EditFailed, `#${id} is in ${hits.map((f) => f.path).join(' and ')}; name the scene`, { code: 'duplicate-element' });
+    return hits[0]!;
+  };
 }
+
+/** The scene file that holds #id. */
+export const sceneFor = (talk: LoadedTalk, id: string, scene?: string): SourceFile => sceneFinder(talk)(id, scene);
 
 /**
  * Element ids whose text the film rewrites while it plays: targets of count, type, or a
@@ -162,6 +173,25 @@ function guarded(talk: LoadedTalk, e: Edit, wrapper: string): Edit {
   return e;
 }
 
+/** insertSvgElement into the scene holding the parent; a new id must be free in every scene, not just that one. */
+function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
+  const scene = sceneFor(talk, parseAddress(a.parent)?.base ?? a.parent, a.scene);
+  const id = a.attrs?.id;
+  if (typeof id === 'string' && takenIds(talk).has(id)) throw new EditError('duplicate-id', `#${id} already exists in a scene of this talk`);
+  return insertSvgElement(scene, a);
+}
+
+/** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
+function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
+  // fail fast on an oversized request, before any scene file is parsed
+  if (a.keys.length > MAX_DELETE_KEYS) throw new EditError('too-many-keys', `deleteSvgParts takes at most ${MAX_DELETE_KEYS} keys, got ${a.keys.length}`);
+  const bases = new Set(a.keys.map((k) => parseAddress(k)?.base ?? k));
+  const find = sceneFinder(talk);
+  const scenes = new Map([...bases].map((id) => find(id, a.scene)).map((f) => [f.path, f]));
+  if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);
+  return deleteSvgParts([...scenes.values()][0]!, a.keys);
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(
   talk: LoadedTalk, p: EditParams, guard: RuntimeGuard = guardNow(talk),
@@ -186,6 +216,8 @@ export function computeEdit(
         return setArrow(sceneFor(talk, id, scene), id, props);
       }
       case 'setSvgAttrs': return setSvgAttrs(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.attrs);
+      case 'insertSvgElement': return insertSvgEdit(talk, p.args);
+      case 'deleteSvgParts': return deleteSvgEdit(talk, p.args);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);

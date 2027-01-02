@@ -157,7 +157,7 @@ public enum StackTo: Codable, Equatable, Sendable {
     }
 }
 
-/// setSvgAttrs' value: a number, a string, or removal (null).
+/// An SVG attribute value for setSvgAttrs and insertSvgElement: a number, a string, or removal (null; refused by core on insert).
 public enum SvgAttrValue: Codable, Equatable, Sendable {
     case number(Double)
     case string(String)
@@ -421,6 +421,10 @@ public enum EditOp: Codable, Equatable, Sendable {
     /// Moves the endpoints of the x-arrow #id; `head` ("end", "both" or "none") and `width` (1 to 24) change only when given.
     case setArrow(id: String, from: ArrowPoint, to: ArrowPoint, head: String? = nil, width: Double? = nil, scene: String? = nil)
     case setSvgAttrs(id: String, attrs: [String: SvgAttrValue], scene: String? = nil)
+    /// One SVG part inside the svg or g `parent` (an id or an address).
+    case insertSvgElement(parent: String, tag: String, attrs: [String: SvgAttrValue]? = nil, text: String? = nil, index: Int? = nil, scene: String? = nil)
+    /// Removes SVG parts or x-wires layers (ids or addresses) of one scene in one edit.
+    case deleteSvgParts(keys: [String], scene: String? = nil)
     case insertBeat(chapter: String, index: Int, beat: NewBeat)
     case deleteBeat(ref: String)
     case duplicateBeat(ref: String, newId: String, label: String? = nil)
@@ -467,6 +471,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .reorderElement: "reorderElement"
         case .setArrow: "setArrow"
         case .setSvgAttrs: "setSvgAttrs"
+        case .insertSvgElement: "insertSvgElement"
+        case .deleteSvgParts: "deleteSvgParts"
         case .insertBeat: "insertBeat"
         case .deleteBeat: "deleteBeat"
         case .duplicateBeat: "duplicateBeat"
@@ -489,7 +495,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         }
     }
 
-    public static let allNames = ["setText", "setStyle", "setAttr", "setSvgAttrs", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
+    public static let allNames = ["setText", "setStyle", "setAttr", "setSvgAttrs", "insertSvgElement", "deleteSvgParts", "setArrow", "deleteElement", "reorderElement", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
                                   "setHold", "setNotes", "setBuilds", "setPreset", "stretchBeat", "setBeat", "setChapter", "setCue", "deleteCue",
                                   "insertCue", "pasteElement", "insertElement", "groupElements", "ungroupElement", "batch"]
 
@@ -506,6 +512,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case from, to, head, width
         case kind, root, box, arrow, text, src, alt, made, dx, dy
         case ids, children
+        case parent, tag, keys
     }
 
     public init(from decoder: Decoder) throws {
@@ -526,6 +533,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             let attrs = try a.decode([String: SvgAttrValue].self, forKey: .attrs)
             if attrs.isEmpty { throw DecodingError.dataCorruptedError(forKey: .attrs, in: a, debugDescription: "setSvgAttrs attrs is empty") }
             self = .setSvgAttrs(id: try a.decode(String.self, forKey: .id), attrs: attrs, scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "insertSvgElement": self = .insertSvgElement(parent: try a.decode(String.self, forKey: .parent), tag: try a.decode(String.self, forKey: .tag), attrs: try a.decodeIfPresent([String: SvgAttrValue].self, forKey: .attrs), text: try a.decodeIfPresent(String.self, forKey: .text), index: try a.decodeIfPresent(Int.self, forKey: .index), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "deleteSvgParts": self = .deleteSvgParts(keys: try a.decode([String].self, forKey: .keys), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "insertBeat": self = .insertBeat(chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index), beat: try a.decode(NewBeat.self, forKey: .beat))
         case "deleteBeat": self = .deleteBeat(ref: try a.decode(String.self, forKey: .ref))
         case "duplicateBeat": self = .duplicateBeat(ref: try a.decode(String.self, forKey: .ref), newId: try a.decode(String.self, forKey: .newId), label: try a.decodeIfPresent(String.self, forKey: .label))
@@ -594,6 +603,11 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encodeIfPresent(head, forKey: .head); try a.encodeIfPresent(width, forKey: .width); try a.encodeIfPresent(scene, forKey: .scene)
         case .setSvgAttrs(let id, let attrs, let scene):
             try a.encode(id, forKey: .id); try a.encode(attrs, forKey: .attrs); try a.encodeIfPresent(scene, forKey: .scene)
+        case .insertSvgElement(let parent, let tag, let attrs, let text, let index, let scene):
+            try a.encode(parent, forKey: .parent); try a.encode(tag, forKey: .tag); try a.encodeIfPresent(attrs, forKey: .attrs)
+            try a.encodeIfPresent(text, forKey: .text); try a.encodeIfPresent(index, forKey: .index); try a.encodeIfPresent(scene, forKey: .scene)
+        case .deleteSvgParts(let keys, let scene):
+            try a.encode(keys, forKey: .keys); try a.encodeIfPresent(scene, forKey: .scene)
         case .insertBeat(let chapter, let index, let beat):
             try a.encode(chapter, forKey: .chapter); try a.encode(index, forKey: .index); try a.encode(beat, forKey: .beat)
         case .deleteBeat(let ref):
@@ -650,6 +664,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .reorderElement: "Arrange"
         case .setArrow: "Edit Arrow"
         case .setSvgAttrs(_, let attrs, _): svgAttrsTitle(attrs)
+        case .insertSvgElement: "Insert Shape"
+        case .deleteSvgParts: "Delete Shapes"
         case .insertBeat: "Insert Beat"
         case .deleteBeat: "Delete Beat"
         case .duplicateBeat: "Duplicate Beat"

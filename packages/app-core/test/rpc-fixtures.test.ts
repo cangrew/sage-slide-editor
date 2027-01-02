@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { decodeMessage, encodeLine, isResponse } from '../src/rpc.ts';
 import { ErrorCode, Method, Notification, schemas as P } from '../src/sidecar-protocol.ts';
-import { EDIT_OP_NAMES, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
+import { MAX_DELETE_KEYS as CORE_MAX_DELETE_KEYS } from '../../core/src/edit-svg.ts';
+import { EDIT_OP_NAMES, MAX_DELETE_KEYS, editOpElementId, editOpSchema, editOpTitle, inverseSchema, editResultSchema, isTextFormat, styleArgsPx } from '../src/edit-protocol.ts';
 import { stableStringify, type JSONValue } from '../src/json.ts';
 import { fixtureJSON, fixtureNames, fixtureText, parseFixtureName, rpcDir } from './support/fixtures.ts';
 
@@ -127,6 +128,11 @@ describe('RPC fixtures', () => {
     expect(() => editOpSchema.parse(proto)).toThrow();
     const kept = { op: 'setPreset', args: { id: 'a', preset: { id: 'a', calls: [{ fn: 'anim' }] } } };
     expect(editOpSchema.parse(kept)).toStrictEqual(kept);
+    // app-core cannot import core at runtime, so tie its bound to core's here
+    expect(MAX_DELETE_KEYS).toBe(CORE_MAX_DELETE_KEYS);
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } }).success).toBe(true);
+    expect(editOpSchema.safeParse({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } }).success).toBe(false);
   });
 
   it('groupElements refuses what the sidecar checker refuses', () => {
@@ -154,6 +160,8 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { color: 'red' } } })).toBe('Text Color');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
+    expect(editOpTitle({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect' } })).toBe('Insert Shape');
+    expect(editOpTitle({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'nl1'] } })).toBe('Delete Shapes');
   });
 
   it('batch ops carry their title and refuse nesting', () => {

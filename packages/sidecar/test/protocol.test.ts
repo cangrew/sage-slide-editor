@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  EDIT_OPS, ErrorCode, METHOD_NAMES, NOTIFICATION_NAMES, classify, checkErrorObject, notificationCheckers, paramCheckers, resultCheckers,
+  EDIT_OPS, ErrorCode, MAX_DELETE_KEYS, METHOD_NAMES, NOTIFICATION_NAMES, classify, checkErrorObject, notificationCheckers, paramCheckers, resultCheckers,
   type MethodName, type NotificationName,
 } from '../src/protocol.ts';
 import { RPC_FIXTURES } from './helpers.ts';
@@ -106,6 +106,10 @@ describe('editing fixtures', () => {
       expect(check({ op: 'groupElements', args: { ...group, children } })).toHaveLength(1);
       expect(check({ op: 'ungroupElement', args: { id: 'g', children } })).toHaveLength(1);
     }
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    expect(check({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS) } })).toEqual([]);
+    expect(check({ op: 'deleteSvgParts', args: { keys: keys(MAX_DELETE_KEYS + 1) } })).toEqual([`params.args.keys: expected an array of 1 to ${MAX_DELETE_KEYS} strings`]);
+    expect(check({ op: 'deleteSvgParts', args: { keys: [] } })).toHaveLength(1);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
   });

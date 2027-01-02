@@ -7,7 +7,7 @@ import { arrowParts, readArrow, template, type ArrowHead, type ArrowParts, type 
 import { checkFragment, styleDanger, unsafeCssUrl } from './safe-html.ts';
 
 /** Index of the one element of `els` with this id; throws 'no-element' or 'duplicate-element'. */
-function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
+export function indexById(scene: SourceFile, els: readonly SceneElement[], id: string): number {
   const found = els.flatMap((e, i) => (e.id === id ? [i] : []));
   if (!found.length) throw new EditError('no-element', `no element #${id} in ${scene.path}`);
   if (found.length > 1) throw new EditError('duplicate-element', `#${id} occurs ${found.length} times in ${scene.path}`);
@@ -37,8 +37,11 @@ export const isSceneRoot = (el: SceneElement) => (el.attrs.get('class') ?? '').s
  * The source range that removes `el` (void and self-closing tags included): its own range,
  * widened to its whole line (and that line's break) when nothing else is on the line.
  */
-export function elementRemovalRange(text: string, el: SceneElement): [number, number] {
-  const start = el.loc.startOffset, end = el.loc.endOffset;
+export const elementRemovalRange = (text: string, el: SceneElement): [number, number] =>
+  widenToLine(text, [el.loc.startOffset, el.loc.endOffset]);
+
+/** `[start, end]` widened to its whole line (and that line's break) when only spaces or tabs are beside it. */
+export function widenToLine(text: string, [start, end]: readonly [number, number]): [number, number] {
   let ls = start, le = end;
   while (ls > 0 && (text[ls - 1] === ' ' || text[ls - 1] === '\t')) ls--;
   while (le < text.length && (text[le] === ' ' || text[le] === '\t')) le++;
@@ -68,18 +71,23 @@ function nestsCleanly(els: readonly SceneElement[], i: number, target: number): 
 }
 
 /**
- * Remove #id and everything inside it. Refuses a scene root or an element that contains one
- * ('scene-root'), and an element whose source range is misnested with its neighbours ('misnested').
+ * Throws unless element `at` of `els` may be removed: refuses a scene root or an element that
+ * contains one ('scene-root'), and one whose source range is misnested with its neighbours ('misnested').
  */
+export function removalGuard(scene: SourceFile, els: readonly SceneElement[], at: number, label: string): void {
+  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
+  if (rootAt === at) throw new EditError('scene-root', `${label} is the scene root of ${scene.path}; it cannot be deleted`);
+  if (rootAt >= 0) throw new EditError('scene-root', `${label} contains a scene root of ${scene.path}; it cannot be deleted`);
+  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
+    throw new EditError('misnested', `${label} is misnested with its neighbours in ${scene.path}; fix the source first`);
+  }
+}
+
+/** Remove #id and everything inside it, guarded by removalGuard. */
 export function deleteElement(scene: SourceFile, id: string): Edit {
   const els = sceneElements(scene.text);
   const at = indexById(scene, els, id);
-  const rootAt = els.findIndex((e, i) => isSceneRoot(e) && (i === at || isDescendant(els, i, at)));
-  if (rootAt === at) throw new EditError('scene-root', `#${id} is the scene root of ${scene.path}; it cannot be deleted`);
-  if (rootAt >= 0) throw new EditError('scene-root', `#${id} contains a scene root of ${scene.path}; it cannot be deleted`);
-  if (!els.every((_, i) => i === at || nestsCleanly(els, i, at))) {
-    throw new EditError('misnested', `#${id} is misnested with its neighbours in ${scene.path}; fix the source first`);
-  }
+  removalGuard(scene, els, at, `#${id}`);
   return edit(scene, elementRemovalRange(scene.text, els[at]!), '');
 }
 
@@ -107,7 +115,7 @@ const indentUnit = (indent: string) => (indent.includes('\t') ? '\t' : '  ');
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 
 /** True when the element is still open where its source range ends (an implied end tag, as in `<p>a</div>`). */
-function isImplicitlyClosed(text: string, el: SceneElement): boolean {
+export function isImplicitlyClosed(text: string, el: SceneElement): boolean {
   if (el.loc.endTag || VOID_TAGS.has(el.tag)) return false;
   const st = el.loc.startTag;
   return !st || !text.slice(st.startOffset, st.endOffset).endsWith('/>');
@@ -608,9 +616,15 @@ export function parseAddress(address: string): { base: string; steps: AddressSte
  * has no such element (it was generated at runtime, or the source changed).
  */
 export function resolveAddress(scene: SourceFile, address: string): { el: SceneElement; key: string } {
+  const els = sceneElements(scene.text);
+  const { at, key } = addressIndex(scene, els, address);
+  return { el: els[at]!, key };
+}
+
+/** resolveAddress over elements already parsed from `scene`: the index in `els` and the key. */
+export function addressIndex(scene: SourceFile, els: readonly SceneElement[], address: string): { at: number; key: string } {
   const a = parseAddress(address);
   if (!a) throw new EditError('bad-address', `"${address}" is not an element address`);
-  const els = sceneElements(scene.text);
   const bases = els.flatMap((e, i) => (e.id === a.base ? [i] : []));
   if (!bases.length) throw new EditError('no-element', `no element #${a.base} in ${scene.path}`);
   if (bases.length > 1) throw new EditError('duplicate-element', `#${a.base} occurs ${bases.length} times in ${scene.path}`);
@@ -626,9 +640,9 @@ export function resolveAddress(scene: SourceFile, address: string): { el: SceneE
     key.push(String(kids.indexOf(next)));
     cur = next;
   }
-  const el = els[cur]!;
-  if (el.id) throw new EditError('stale-path', `${address} has the id #${el.id} in ${scene.path}; edit it by its id`);
-  return { el, key: key.join('/') };
+  const id = els[cur]!.id;
+  if (id) throw new EditError('stale-path', `${address} has the id #${id} in ${scene.path}; edit it by its id`);
+  return { at: cur, key: key.join('/') };
 }
 
 /** A readable id for an addressed element, unique among `taken`: `g1-t`, `c4-sub-2`. */
