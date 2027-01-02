@@ -295,11 +295,16 @@ describe('animations controller edits', () => {
 
 describe('Animation Painter', () => {
   const builds = [{ sel: '#need1', effect: 'in', t: 0, dur: 1 }, { sel: '#other', effect: 'in', start: 'after', t: 0 }];
-  const spine = new SpineSnapshot([{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds }] }]);
-  const jsCue = (lock: string | null) => ({
+  const spine = new SpineSnapshot([{ id: 'c', label: 'C', beats: [{ id: 'b', label: 'B', builds }, { id: 'd', label: 'D' }] }]);
+  const jsCue = (lock: string | null, over: Record<string, unknown> = {}) => ({
     beat: 'c.b', origin: 'js', method: 'in', sel: '#need1', key: { method: 'in', sel: '#need1', nth: 0, text: "B.in('#need1')" },
     file: 'beats/c.js', range: [0, 10], count: 1, calls: 1, start: 0, end: 1, targets: ['#need1'],
-    lock, editable: ['t'], opts: {}, t: 0, dur: 1, opacity: true,
+    lock, editable: ['t'], opts: {}, t: 0, dur: 1, opacity: true, ...over,
+  });
+  /** A literal `B.in('#need1', 0.5, { dur: 0.8, y: 14 })` in beat c.d, which has no builds. */
+  const flyIn = jsCue(null, {
+    beat: 'c.d', key: { method: 'in', sel: '#need1', nth: 0, text: "B.in('#need1', 0.5, { dur: 0.8, y: 14 })" },
+    range: [20, 60], start: 0.5, end: 1.3, t: 0.5, dur: 0.8, opts: { dur: 0.8, y: 14 },
   });
   const item = (id: string) => ({ id }) as never;
 
@@ -357,14 +362,47 @@ describe('Animation Painter', () => {
   });
 
   it('reports the JS rows it did not copy, with their lock reason', async () => {
-    const { app, editing, select } = painter([jsCue('loop'), jsCue(null)]);
+    const words = jsCue(null, { method: 'words', key: { method: 'words', sel: '#need1', nth: 0, text: "B.words('#need1')" } });
+    const { app, editing, select } = painter([jsCue('loop'), words]);
     await select('need1');
     await app.commands.dispatch({ type: 'anim.paintArm' });
     await select('need2');
     expect(editing.apply).toHaveBeenCalledTimes(1);
     const status = app.store.state.animations.status ?? '';
     expect(status).toMatch(/2 JS animations not copied/);
-    expect(status).toMatch(/in a loop/);
+    expect(status).toMatch(/in on c\.b \(in a loop\)/);
+    expect(status).toMatch(/words on c\.b \(JS source\)/);
+  });
+
+  it('copies a literal JS entrance to every target as a build step, in the one batch', async () => {
+    const { app, editing, select } = painter([flyIn, jsCue('loop')]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2', 'need3');
+    // One apply is one undo step: it reverts every file the batch wrote.
+    expect(editing.apply).toHaveBeenCalledTimes(1);
+    const batch = batchOf(editing.apply.mock.calls[0]);
+    expect(batch.title).toBe('Animation Painter');
+    const step = { effect: 'in', t: 0.5, start: 'beat', dur: 0.8, y: 14 };
+    expect(batch.ops).toEqual([
+      { op: 'setBuilds', args: { ref: 'c.b', builds: [builds[0], { ...builds[0], sel: '#need2' }, { ...builds[0], sel: '#need3' }, builds[1]] } },
+      { op: 'setBuilds', args: { ref: 'c.d', builds: [{ sel: '#need2', ...step }, { sel: '#need3', ...step }] } },
+    ]);
+    // The source keeps its cue: nothing edits the beat script.
+    expect(JSON.stringify(batch.ops)).not.toMatch(/Cue/);
+    const status = app.store.state.animations.status ?? '';
+    expect(status).toBe('1 JS animation not copied: in on c.b (in a loop).');
+  });
+
+  it('adds a converted JS exit after the copied steps of the same beat', async () => {
+    const exit = jsCue(null, { method: 'out', key: { method: 'out', sel: '#need1', nth: 0, text: "B.out('#need1', 2)" }, t: 2, opts: {} });
+    const { app, editing, select } = painter([exit]);
+    await select('need1');
+    await app.commands.dispatch({ type: 'anim.paintArm' });
+    await select('need2');
+    const painted = batchOf(editing.apply.mock.calls[0]).ops[0]?.args.builds;
+    expect(painted).toEqual([builds[0], { ...builds[0], sel: '#need2' }, builds[1], { sel: '#need2', effect: 'out', t: 2, start: 'beat' }]);
+    expect(app.store.state.animations.status).toBeNull();
   });
 
   it('does nothing when the selection is only the source', async () => {

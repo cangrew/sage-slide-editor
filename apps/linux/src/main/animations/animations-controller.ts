@@ -3,9 +3,12 @@
 // through app.editing, so each is one undo step. Refused while the film plays, presenting or
 // while another edit is still queued (its result is not in the spine yet).
 import {
-  addStep, copyAnimations, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds, type JsRow,
+  addStep, copyAnimations, moveStep, removeStep, replacePreset, setParams, setStart, setTiming, type Builds,
+  type CopyAnimationsResult, type JsRow,
 } from '@sage/app-core/animation-model';
+import { cueToStep, type BuildStep } from '@sage/app-core/cues-model';
 import { cues } from '@sage/app-core/cues-protocol';
+import { jsonEqual } from '@sage/app-core/json';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { describeEditError } from '@sage/app-core/fonts';
 import type { CommandOf } from '../../shared/commands.ts';
@@ -81,12 +84,12 @@ async function paint(app: App, status: RefusalStatus, source: string, targets: s
     if (!spine || !client) throw new RefusedError('The talk is not ready to paint animations.');
     const named = targets.filter((id) => PLAIN_ID.test(id));
     if (named.length === 0) throw new RefusedError(unnamedStatus(unnamed));
-    const copied = copyAnimations(spine, await cues(client), source, named);
+    const painted = withJsSteps(app, copyAnimations(spine, await cues(client), source, named), [...new Set(named)]);
     // The sidecar rejects a setBuilds with an invalid step in it, and with it the whole batch.
-    copied.edits.forEach((e) => requireValidSteps(e.builds));
-    const ops = copied.edits.map((e) => ({ op: 'setBuilds', args: { ref: e.beat, builds: e.builds.length > 0 ? e.builds : null } }));
+    painted.edits.forEach((e) => requireValidSteps(e.builds));
+    const ops = painted.edits.map((e) => ({ op: 'setBuilds', args: { ref: e.beat, builds: e.builds.length > 0 ? e.builds : null } }));
     op = ops.length > 0 ? { op: 'batch', args: { title: 'Animation Painter', ops } } as EditOp : null;
-    skipped = copied.jsRows;
+    skipped = painted.skipped;
   } catch (e) {
     status.refuse(e instanceof RefusedError || e instanceof RangeError ? e.message : describeEditError(e));
     return;
@@ -98,6 +101,35 @@ async function paint(app: App, status: RefusalStatus, source: string, targets: s
   if (op) await app.editing.apply(op);
 }
 
+type BeatEdit = CopyAnimationsResult['edits'][number];
+
+/**
+ * Adds each literal JS entrance or exit of the source to every target's builds as a build step
+ * (B6.12, through E6.1's cueToStep). The source's cue stays: the Painter copies, it never moves.
+ * The rows with no step form (locked, or options a build cannot carry) come back as skipped.
+ */
+function withJsSteps(app: App, copied: CopyAnimationsResult, targets: readonly string[]): { edits: BeatEdit[]; skipped: JsRow[] } {
+  const converted = copied.jsRows.map((row) => ({ row, step: row.editable ? jsStep(row) : null }));
+  const edits = converted.reduce((acc, { row, step }) =>
+    (step ? addSteps(acc, row.beat, beatBuilds(app, row.beat), targets.map((id) => ({ ...step, sel: `#${id}` }))) : acc), copied.edits);
+  return { edits, skipped: converted.flatMap(({ row, step }) => (step ? [] : [row])) };
+}
+
+function jsStep(row: JsRow): BuildStep | null {
+  const { key, range, lock, t, dur, opts } = row.cue;
+  return key && range ? cueToStep({ key, start: range[0], lock, t, dur, opts }) : null;
+}
+
+/** Appends steps to the beat's builds (the painted ones when an edit has them), skipping any it already has. */
+function addSteps(edits: readonly BeatEdit[], beat: string, current: Builds, steps: readonly BuildStep[]): BeatEdit[] {
+  const prior = edits.find((e) => e.beat === beat);
+  const builds = prior?.builds ?? [...current];
+  const fresh = steps.filter((s) => !builds.some((b) => jsonEqual(b, s)));
+  if (fresh.length === 0) return [...edits];
+  const edit = { beat, builds: [...builds, ...fresh] };
+  return prior ? edits.map((e) => (e === prior ? edit : e)) : [...edits, edit];
+}
+
 const unnamedStatus = (ids: readonly string[]) => `Give ${ids.map((id) => `"${id}"`).join(', ')} a plain id to paint ${ids.length === 1 ? 'it' : 'them'}.`;
 
 const LOCK_REASONS: Readonly<Record<string, string>> = {
@@ -105,7 +137,7 @@ const LOCK_REASONS: Readonly<Record<string, string>> = {
   computed: 'computed values', unparsed: 'not parsed',
 };
 
-/** The JS rows the Painter left on the source, each with why (B6.12 converts the literal ones). */
+/** The JS rows the Painter could not copy as build steps, each with why. */
 function skippedStatus(rows: readonly JsRow[]): string {
   const why = (r: JsRow) => `${r.label} on ${r.beat} (${r.lock ? LOCK_REASONS[r.lock] ?? r.lock : 'JS source'})`;
   return `${rows.length} JS animation${rows.length === 1 ? '' : 's'} not copied: ${rows.map(why).join('; ')}.`;
