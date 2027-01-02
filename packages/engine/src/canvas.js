@@ -39,6 +39,11 @@
 //                                                               selected; id is the primary, items
 //                                                               [{id, left, top, width, height, movable}]
 //   Under opts.build a select message with an id also carries ids: [id].
+//   {type: 'place', kind, root, box}                            a draw with the armed tool ended; root
+//                                                               is the visible .scene under the press,
+//                                                               box {left, top, width, height} in stage
+//                                                               px (a click: width and height 0)
+//   {type: 'tool', kind: null}                                  Escape disarmed the tool
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -70,6 +75,10 @@
 // selected objects (C.set, the primary kept in C.sel); selectMany(ids) sets one. Set members are
 // always ids (an address stands for its nearest ancestor with an id) and never nest: an added
 // object replaces the members inside it, and one inside a member is refused.
+// Tool mode: setTool(kind) (text, box, ellipse or image; null disarms) shows a crosshair, and a
+// press on the stage draws a box instead of selecting: both corners snap like a move, a HUD shows
+// W x H, Shift squares it and Alt draws it from the press outward. The release posts place and
+// disarms, so one arming places one element.
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -80,6 +89,7 @@
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
+  const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image']);
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -107,6 +117,8 @@
     overlay: null,
     drag: null,
     nudge: null,
+    /** The armed draw-to-place kind, else null. */
+    toolKind: null,
     prev: null,
     lastRect: '',
 
@@ -159,6 +171,7 @@
       this.set = [];
       this.hover = null;
       this.drag = null;
+      this.toolKind = null;
       this.lastRect = '';
     },
 
@@ -196,6 +209,7 @@
         this.drag = null;
         this.guides(null, null);
         this.hud(null);
+        this.drawBox(null);
         this.hover = null;
       }
       this.film.classList.toggle('sage-canvas-on', !playing);
@@ -594,12 +608,13 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
-        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
+        '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
       css.textContent = `
         .sage-canvas-overlay { --sc-accent: #0a84ff; }
-        .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover { position:absolute; display:none; box-sizing:border-box; }
+        .sage-canvas-overlay .sc-box, .sage-canvas-overlay .sc-hover, .sage-canvas-overlay .sc-draw { position:absolute; display:none; box-sizing:border-box; }
+        .sage-canvas-overlay .sc-draw { outline:var(--sc-px) solid var(--sc-accent); background:rgba(10,132,255,0.08); }
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
@@ -614,7 +629,8 @@
         .sage-canvas-overlay .sc-gy { left:0; width:${W}px; height:var(--sc-px); margin-top:calc(var(--sc-px) / -2); }
         .sage-canvas-overlay .sc-hud { position:absolute; display:none; white-space:pre; font:500 calc(var(--sc-px) * 11)/1.2 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric:tabular-nums; color:#fff; background:rgba(28,28,30,0.86); padding:calc(var(--sc-px) * 3) calc(var(--sc-px) * 6); border-radius:calc(var(--sc-px) * 4); }
         .film.sage-canvas-on .stage [contenteditable] { outline: none; cursor: text; user-select: text; -webkit-user-select: text; caret-color: #0a84ff; }
-        .film.sage-canvas-on .stage { cursor: default; }`;
+        .film.sage-canvas-on .stage { cursor: default; }
+        .film.sage-canvas-on.sc-tool .stage, .film.sage-canvas-on.sc-tool .stage * { cursor: crosshair; }`;
       o.appendChild(css);
       this.film.appendChild(o);
       this.overlay = o;
@@ -664,7 +680,7 @@
     hoverAt(cx, cy) {
       cancelAnimationFrame(this._hv);
       this._hv = requestAnimationFrame(() => {
-        if (!this.on || this.suspended || this.drag || this.editing) return this.setHover(null);
+        if (!this.on || this.suspended || this.drag || this.editing || this.toolKind) return this.setHover(null);
         const p = this.toStage(cx, cy);
         if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return this.setHover(null);
         this.setHover(this.keyOf(this.pick(this.chainAt(p.x, p.y)).el));
@@ -707,7 +723,7 @@
     targets(exclude) {
       const xs = [0, W / 2, W], ys = [0, H / 2, H];
       for (const o of this.objects()) {
-        if (o === exclude || o.contains(exclude) || exclude.contains(o)) continue;
+        if (exclude && (o === exclude || o.contains(exclude) || exclude.contains(o))) continue;
         const r = this.rectOf(o);
         xs.push(r.x, r.x + r.w / 2, r.x + r.w);
         ys.push(r.y, r.y + r.h / 2, r.y + r.h);
@@ -746,6 +762,7 @@
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
+      if (this.toolKind) return this.startDraw(e);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
@@ -808,6 +825,7 @@
       if (!d) { if (!this.suspended) this.hoverAt(e.clientX, e.clientY); return; }
       e.preventDefault();
       e.stopPropagation();
+      if (d.draw) return this.moveDraw(d, e);
       if (!d.canMove) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
       d.moved = true;
@@ -894,6 +912,7 @@
       this.drag = null;
       this.guides(null, null);
       this.hud(null);
+      if (d.draw) return this.endDraw(d);
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
@@ -972,6 +991,79 @@
       return out;
     },
 
+    // --- draw-to-place tool -------------------------------------------------------------
+
+    /** Arms a draw-to-place kind (text, box, ellipse, image), or disarms with null. */
+    setTool(kind) {
+      if (kind != null && !TOOL_KINDS.has(kind)) throw new Error(`setTool: unknown kind ${kind}`);
+      if (!this.on) return;
+      if (kind) this.leaveText();
+      if (this.drag?.draw) { this.drag = null; this.guides(null, null); this.hud(null); this.drawBox(null); }
+      this.toolKind = kind ?? null;
+      this.film.classList.toggle('sc-tool', !!kind);
+      this.setHover(null);
+    },
+    tool() { return this.toolKind; },
+
+    /** The id of the topmost visible scene containing a stage point, else null. */
+    rootAt(p) {
+      const scenes = [...this.stage.querySelectorAll('.scene[id]')].reverse();
+      const inside = (s) => { const r = this.rectOf(s); return p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h; };
+      return scenes.find((s) => this.visible(s) && inside(s))?.id ?? null;
+    },
+
+    /** A stage point with each axis snapped to the nearest smart guide (unless `snap` is off). */
+    snapPoint(p, snap) {
+      const t = snap ? this.targets(null) : null;
+      const sx = t && this.nearest([p.x], t.xs), sy = t && this.nearest([p.y], t.ys);
+      return { x: sx ? sx.line : p.x, y: sy ? sy.line : p.y, gx: sx ? sx.line : null, gy: sy ? sy.line : null };
+    },
+
+    startDraw(e) {
+      const p = this.toStage(e.clientX, e.clientY), a = this.snapPoint(p, !e[this.opts.noSnapKey]);
+      this.drag = { draw: true, kind: this.toolKind, root: this.rootAt(p), a, x0: e.clientX, y0: e.clientY, moved: false,
+        result: { left: round(a.x), top: round(a.y), width: 0, height: 0 } };
+      try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
+    },
+
+    /** The drawn box (stage px) from press corner a to pointer b: Shift squares it, Alt centres it on a. */
+    drawRect(a, b, { shift = false, alt = false } = {}) {
+      let dx = b.x - a.x, dy = b.y - a.y, gx = b.gx, gy = b.gy;
+      if (shift) {
+        const s = Math.max(Math.abs(dx), Math.abs(dy));
+        if (Math.abs(dx) !== s) gx = null; else if (Math.abs(dy) !== s) gy = null;
+        dx = Math.sign(dx || 1) * s; dy = Math.sign(dy || 1) * s;
+      }
+      const f = alt ? 2 : 1, w = Math.abs(dx) * f, h = Math.abs(dy) * f;
+      const left = round(alt ? a.x - w / 2 : Math.min(a.x, a.x + dx)), top = round(alt ? a.y - h / 2 : Math.min(a.y, a.y + dy));
+      return { box: { left, top, width: round(left + w) - left, height: round(top + h) - top }, gx, gy };
+    },
+
+    moveDraw(d, e) {
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_START) return;
+      d.moved = true;
+      const b = this.snapPoint(this.toStage(e.clientX, e.clientY), !e[this.opts.noSnapKey]);
+      const r = this.drawRect(d.a, b, { shift: e.shiftKey, alt: e.altKey });
+      d.result = r.box;
+      this.guides(r.gx, r.gy);
+      this.drawBox(r.box);
+      this.hud(`W ${r.box.width}   H ${r.box.height}`, e.clientX, e.clientY);
+    },
+
+    /** Shows the box being drawn (stage px), or hides it. */
+    drawBox(b) {
+      const n = this.overlay?.querySelector('.sc-draw');
+      if (!n) return;
+      if (!b) { n.style.display = 'none'; return; }
+      Object.assign(n.style, { display: 'block', left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
+    },
+
+    endDraw(d) {
+      this.drawBox(null);
+      this.setTool(null);
+      this.post({ type: 'place', kind: d.kind, root: d.root, box: d.result });
+    },
+
     // --- keyboard -------------------------------------------------------------------------
 
     onKey(e) {
@@ -1000,6 +1092,7 @@
     /** Handles a key (from the page, or forwarded by the host). Returns true when handled. */
     key(name, { shift = false } = {}) {
       if (!this.on || this.suspended) return false;
+      if (this.toolKind && name === 'Escape') { this.setTool(null); this.post({ type: 'tool', kind: null }); return true; }
       if (this.editing) {
         if (name === 'Escape') { this.commitText(); return true; }
         if (name === 'Enter' && !shift) { this.commitText(); return true; }
