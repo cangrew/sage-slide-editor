@@ -354,6 +354,20 @@ export interface LeafEditOps {
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
   /**
+   * Wraps sibling elements in `<div id class="x-group" data-made style>`: `box` is the wrapper's
+   * box in the parent's coordinates, `children` each member's left and top inside it. `made`
+   * records who made it (default app). The scene is the one holding the first member.
+   */
+  groupElements: {
+    ids: string[]; id: string; box: { left: number; top: number; width: number; height: number };
+    children: Record<string, { left: number; top: number }>; made?: 'app' | 'claude'; scene?: string;
+  };
+  /**
+   * Removes the wrapper div `id`, keeping its children in its place: `children` gives each
+   * child's left and top in the wrapper's parent, one entry per child.
+   */
+  ungroupElement: { id: string; children: Record<string, { left: number; top: number }>; scene?: string };
+  /**
    * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
    * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
    */
@@ -369,7 +383,7 @@ export interface LeafEditOps {
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'groupElements', 'ungroupElement', 'insertElement', 'pasteElement'];
 export const MAX_BATCH_OPS = 200;
 export const MAX_PASTE_HTML = 256 * 1024;
 
@@ -449,6 +463,14 @@ const STYLE_PROPS = {
   opacity: styleRange('opacity'), zIndex: styleRange('zIndex'),
 };
 
+const isPlace = (v: unknown) => isObj(v) && keys(v, 'point', ['left', 'top']).length === 0 && isNum(v.left) && isNum(v.top);
+/** Keys a children map refuses, as app-core's zod record would drop them silently. */
+const PROTO_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+const isChildMap = (v: unknown) =>
+  isObj(v) && !PROTO_KEYS.some((k) => Object.hasOwn(v, k)) && Object.values(v).every(isPlace);
+const isGroupBox = (v: unknown) => isObj(v) && keys(v, 'box', ['left', 'top', 'width', 'height']).length === 0
+  && isNum(v.left) && isNum(v.top) && isNum(v.width) && isNum(v.height) && v.width >= 0 && v.height >= 0;
+
 /** True when no number at any depth is non-finite (JSON.parse('1e999') gives Infinity, which emit would write as null). */
 const isFiniteJson = (v: unknown): boolean =>
   typeof v === 'number' ? Number.isFinite(v)
@@ -485,6 +507,16 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   stretchBeat: { ref: [true, isStr, 'a string'], factor: [true, (v) => isNum(v) && v > 0, 'a positive number'] },
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
+  groupElements: {
+    ids: [true, (v) => Array.isArray(v) && v.length > 0 && v.every(isStr), 'a non-empty array of ids'], id: [true, isStr, 'a string'],
+    box: [true, isGroupBox, '{left, top, width, height} as finite numbers, width and height non-negative'],
+    children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    made: [false, (v) => v === 'app' || v === 'claude', 'app or claude'], scene: [false, isStr, 'a string'],
+  },
+  ungroupElement: {
+    id: [true, isStr, 'a string'], children: [true, isChildMap, '{id: {left, top}}, no prototype keys'],
+    scene: [false, isStr, 'a string'],
+  },
   insertElement: {
     kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
     arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
@@ -720,6 +752,21 @@ export interface ClaudeSendParams {
    * `claude-fable-5-1`. A running conversation switches with Query.setModel. Absent: unchanged.
    */
   model?: string;
+  /**
+   * What the message is about (the pane's context chip): the canvas selection and the hold it
+   * sits in. The sidecar puts it in front of the text as a [Context] block. Absent: no context.
+   */
+  context?: ClaudeSendContext;
+}
+export interface ClaudeSendContext {
+  /** Selected element ids, possibly none. */
+  selection: string[];
+  /** The hold's beat, 1-based number and label. */
+  beat?: string;
+  hold?: number;
+  label?: string;
+  /** What Ask Claude was opened on (element, beat, cue, turn, preset, ...). */
+  topic?: string;
 }
 /** The models the pane offers, most capable first (any `claude-` id is accepted). */
 export const CLAUDE_MODELS = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
@@ -889,12 +936,26 @@ function shape(v: unknown, at: string, required: string[], optional: string[], b
   return [...keys(v, at, required, optional), ...body(v)];
 }
 
+/** Most element ids one claude.send context may carry. */
+export const MAX_CONTEXT_SELECTION = 64;
+const ELEMENT_ID_RE = /^[^\s>]+$/;
+
+/** Checks shape and ids only; contextPreamble (F2.2) escapes and caps the free text fields. */
+const checkSendContext = (c: unknown, at: string) => shape(c, at, ['selection'], ['beat', 'hold', 'label', 'topic'], (v) => [
+  ...checkList(v.selection, `${at}.selection`, (x, i) => want(typeof x === 'string' && ELEMENT_ID_RE.test(x), `${i}: expected an element id`)),
+  ...want(!Array.isArray(v.selection) || v.selection.length <= MAX_CONTEXT_SELECTION, `${at}.selection: at most ${MAX_CONTEXT_SELECTION} ids`),
+  ...optStrAt(v, 'beat', at), ...optStrAt(v, 'label', at),
+  ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), `${at}.hold: expected a positive integer`),
+  ...want(v.topic === undefined || (typeof v.topic === 'string' && v.topic.length > 0), `${at}.topic: expected a non-empty string`),
+]);
+
 export const claudeParamCheckers: { [M in ClaudeMethodName]: (p: unknown) => Problems } = {
-  'claude.send': (p) => shape(p, 'params', ['text'], ['attachments', 'effort', 'model'], (v) => [
+  'claude.send': (p) => shape(p, 'params', ['text'], ['attachments', 'effort', 'model', 'context'], (v) => [
     ...want(typeof v.text === 'string' && v.text.trim().length > 0, 'params.text: expected a non-empty string'),
     ...(v.model === undefined ? [] : want(typeof v.model === 'string' && /^claude-[a-z0-9.-]+(\[1m\])?$/.test(v.model), 'params.model: expected a Claude model id (claude-...)')),
     ...(v.effort === undefined ? [] : oneOf(v.effort, CLAUDE_EFFORTS, 'params.effort')),
     ...(v.attachments === undefined ? [] : checkList(v.attachments, 'params.attachments', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a path`))),
+    ...(v.context === undefined ? [] : checkSendContext(v.context, 'params.context')),
   ]),
   'claude.interrupt': (p) => checkEmpty(p),
   'claude.reset': (p) => checkEmpty(p),
@@ -1684,7 +1745,7 @@ export interface ComposeInsertIntent {
   text?: string; src?: string; alt?: string;
 }
 /** A fresh id for a new element of `kind` under `root`, unused in every scene. */
-export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' | 'group' }
 /** Elements to delete: ids (one batch with their steps removed), or one address alone (a plain deleteElement). */
 export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
 /**
@@ -1746,7 +1807,8 @@ const COMPOSE_INSERT: ArgSpec = {
   from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
   text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
 };
-const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+const ID_KINDS: readonly string[] = [...INSERT_KINDS, 'group'];
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'], kind: [true, isOneOf(ID_KINDS), ID_KINDS.join(', ')] };
 const isDeleteKey = (v: unknown) => elementId(v) || (isStr(v) && parseAddress(v) !== null);
 const COMPOSE_DELETE: ArgSpec = { intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, ids: [true, Array.isArray, 'an array'] };
 const checkComposeDelete = (v: Record<string, unknown>): Problems => [

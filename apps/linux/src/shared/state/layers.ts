@@ -32,9 +32,11 @@ export interface LayersState {
   readonly rows: readonly LayerRowView[];
   /** Ids hidden on the canvas from the panel (view only, never written to the talk). */
   readonly hidden: readonly string[];
+  /** The last Rename… from a row's menu: the pane opens #id's name field when n changes. */
+  readonly renameRequest: { readonly id: string; readonly n: number } | null;
 }
 
-export const initialLayers: LayersState = { chapter: null, rows: [], hidden: [] };
+export const initialLayers: LayersState = { chapter: null, rows: [], hidden: [], renameRequest: null };
 
 /**
  * The index among a chapter's holds (`own`, in order) of the one the canvas shows: the selected
@@ -50,4 +52,12 @@ export function chapterHoldIndex(own: readonly Hold[], selectedHold: number | nu
 /** chapterHoldIndex over the holds of `chapter` among all the talk's holds. */
 export function currentLayerHold(holds: readonly Hold[], chapter: string | null, selectedHold: number | null, t: number): number {
   return chapterHoldIndex(holds.filter((h) => h.chapter === chapter), selectedHold, t);
+}
+
+/**
+ * Whether `id` carries data-locked itself (its Layers row), else `fallback` when it has no row.
+ * A selection's `locked` also counts a locked ancestor, which Unlock on the id cannot clear.
+ */
+export function isOwnLocked(layers: LayersState, id: string, fallback: boolean): boolean {
+  return layers.rows.find((r) => r.id === id)?.locked ?? fallback;
 }

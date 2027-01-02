@@ -1,7 +1,9 @@
 // The Layers panel's main side (D6.3b): probes the canvas for the current chapter's objects on
 // boot, rebuild and chapter change, validates the page's snapshot and fills AppState['layers'];
 // layers.select seeks to a hold that shows a hidden row before selecting it; layers.restack plans
-// a row drop with stackPlan over the siblings the canvas reports, so a z-index is kept in step.
+// a row drop with stackPlan over the siblings the canvas reports, so a z-index is kept in step;
+// layers.toggleHidden and layers.showAll hide rows on the canvas for this session only (D6.8),
+// never in the talk.
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
 import type { EditOp, EditResult } from '@sage/app-core/edit-protocol';
 import type { CanvasStackEntry } from '@sage/app-core/inspector-canvas';
@@ -57,6 +59,8 @@ export interface LayersControllerOptions {
   select: (id: string) => Promise<void>;
   selectMany: (ids: readonly string[]) => Promise<void>;
   selectedIds: () => string[];
+  /** Hides exactly these ids on the canvas (view only); false when the page refused. */
+  setHidden: (ids: readonly string[]) => Promise<boolean | undefined>;
   log: (text: string) => void;
   /** Whether the canvas takes edits now (a paused, editable talk). */
   editable: () => boolean;
@@ -180,6 +184,26 @@ export class LayersController {
     return false;
   }
 
+  /** Hides a row on the canvas, or shows it again; nothing is written to the talk. */
+  async toggleHidden(id: string): Promise<void> {
+    if (!this.rows.has(id)) throw new Error(`refused: ${id} is not in the Layers panel`);
+    const hidden = this.opts.store.state.layers.hidden;
+    await this.setHidden(hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id]);
+  }
+
+  /** Shows every row hidden from the panel. */
+  showAll(): Promise<void> { return this.setHidden([]); }
+
+  private async setHidden(hidden: readonly string[]): Promise<void> {
+    this.opts.store.update((s) => ({ ...s, layers: { ...s.layers, hidden } }));
+    await this.pushHidden(hidden);
+  }
+
+  /** Sends the hidden ids to the canvas and logs when the page refuses them. */
+  private async pushHidden(hidden: readonly string[]): Promise<void> {
+    if ((await this.opts.setHidden(hidden)) === false) this.opts.log(`layers: the canvas did not hide ${hidden.join(', ')}`);
+  }
+
   private show(chapter: string | null, holds: readonly Hold[], tree: readonly LayerRow[]): void {
     const numbers = holds.map((h) => h.index);
     const views: LayerRowView[] = [];
@@ -195,8 +219,10 @@ export class LayersController {
     walk(tree, null);
     this.rows = rows;
     this.holds = holds;
-    this.opts.store.update((s) => ({
-      ...s, layers: { chapter, rows: views, hidden: s.layers.chapter === chapter ? s.layers.hidden : [] },
-    }));
+    const { hidden, chapter: was } = this.opts.store.state.layers;
+    // Another chapter shows all again; within one, an id that left the rows is forgotten.
+    const kept = was === chapter ? hidden.filter((h) => rows.has(h)) : [];
+    this.opts.store.update((s) => ({ ...s, layers: { ...s.layers, chapter, rows: views, hidden: kept } }));
+    if (kept.length !== hidden.length) void this.pushHidden(kept);
   }
 }

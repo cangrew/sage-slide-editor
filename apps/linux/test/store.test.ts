@@ -82,7 +82,7 @@ describe('canvas.selectMany', () => {
 
 describe('the layers slice', () => {
   it('starts empty: no chapter, no rows, nothing hidden', () => {
-    expect(initialLayers).toEqual({ chapter: null, rows: [], hidden: [] });
+    expect(initialLayers).toEqual({ chapter: null, rows: [], hidden: [], renameRequest: null });
     expect(initialState.layers).toBe(initialLayers);
   });
 });
@@ -109,6 +109,13 @@ describe('layers commands', () => {
     { type: 'layers.toggleHidden', id: '1a' },
   ])('rejects %j', (cmd) => {
     expect(commandSchema.safeParse(cmd).success).toBe(false);
+  });
+
+  it('layers.rename carries an id and a name, and no attribute name', () => {
+    const r = commandSchema.safeParse({ type: 'layers.rename', id: 'fifty-n', name: 'Fifty', attr: 'onclick' });
+    expect(r.success && r.data).toStrictEqual({ type: 'layers.rename', id: 'fifty-n', name: 'Fifty' });
+    expect(commandSchema.safeParse({ type: 'layers.rename', id: 'fifty-n' }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'layers.rename', id: 'fifty-n', name: 'x'.repeat(1001) }).success).toBe(false);
   });
 
   it.each(['a', 'x'.repeat(128), 'x'.repeat(129), '_a-1', '1a', 'g1>div.t'])(

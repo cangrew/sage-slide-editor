@@ -83,7 +83,10 @@ export function App() {
           </div>
           <TransportBar />
           {s.document.offerPackage && <PackageOffer />}
-          <footer className="status-line" aria-live="polite">{s.status ?? ''}</footer>
+          <footer className="status-line" aria-live="polite">
+            {s.status ?? ''}
+            {s.statusAsk && s.statusAsk.status === s.status && <button type="button" onClick={() => send({ type: 'claude.askAbout', ...s.statusAsk!.ask })}>Ask Claude</button>}
+          </footer>
         </main>
       </SplitPane>
       {overlays}

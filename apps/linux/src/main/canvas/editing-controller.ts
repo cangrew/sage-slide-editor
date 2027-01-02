@@ -49,7 +49,7 @@ export class EditingController implements CanvasListener, TalkHooks {
   private spineListener: ((spine: SpineSnapshot | undefined) => void) | undefined;
   private deleteListener: ((ids: readonly string[]) => void) | undefined;
   /** The object an insert made, selected (with the caret for text) once the reload shows it. */
-  private pendingSelection: { id: string; text: boolean } | undefined;
+  private pendingSelection: { id: string; text: boolean; ids?: readonly string[] } | undefined;
   /** The element the next reload selects instead of the current selection (an edit's target). */
   private selectionOnReload: string | undefined;
 
@@ -140,9 +140,9 @@ export class EditingController implements CanvasListener, TalkHooks {
     void this.restore(bridge);
   }
 
-  /** Selects `id` when the next load boots (an inserted object is on the page only then); returns its cancel. */
-  selectAfterReload(id: string, text: boolean): () => void {
-    const pending = { id, text };
+  /** Selects `id` (or the set `ids`, `id` first) when the next load boots (an inserted object is on the page only then); returns its cancel. */
+  selectAfterReload(id: string, text: boolean, ids?: readonly string[]): () => void {
+    const pending = { id, text, ids };
     this.pendingSelection = pending;
     return () => { if (this.pendingSelection === pending) this.pendingSelection = undefined; };
   }
@@ -157,10 +157,17 @@ export class EditingController implements CanvasListener, TalkHooks {
     const src = this.opts.script();
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const id = pending?.id ?? onReload ?? this.state.selection?.id ?? null;
+    // A set survives a reload of its own (a lock, say) with fresh members, so their flags are current.
+    const set = pending || onReload || id === null ? [] : [id, ...selectedIds(this.state).filter((m) => m !== id)];
     this.patch({ textEditing: null, textState: null }); // a reload ends text editing
     const obj = await bridge.enable(src, id);
+    const hidden = this.opts.store.state.layers.hidden; // a reload forgets what Layers hid
+    if (hidden.length) await bridge.setHidden(hidden);
     if (id === null || this.suspended) return;
-    this.patch({ selection: obj });
+    const many = pending?.ids && pending.ids.length > 1 ? pending.ids : set;
+    const r = many.length > 1 ? await bridge.selectMany(many, true) : null;
+    if (r) { this.patch({ selection: r.object, multi: multiOf(r.items) }); return; }
+    this.patch(pending ? { selection: obj, multi: [] } : { selection: obj }); // a pending selection replaces the set
     if (pending?.text && obj?.id === pending.id) await bridge.beginText(pending.id);
   }
 

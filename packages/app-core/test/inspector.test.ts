@@ -2,11 +2,12 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { editOpTitle, MAX_BATCH_OPS, styleArgsPx } from '../src/edit-protocol.ts';
+import { editOpTitle, layerName, MAX_BATCH_OPS, MAX_LAYER_NAME, renameOp, styleArgsPx } from '../src/edit-protocol.ts';
 import {
   BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
   InspectorFormat, MAX_CANVAS_ITEMS, parseCanvasMessage, parseCanvasStack, pluralTitle, SpineSnapshot,
 } from '../src/inspector.ts';
+import type { CanvasObject } from '../src/inspector-canvas.ts';
 import { loadSpine } from '../src/spine-file.ts';
 import type { Hold } from '../src/talk-folder.ts';
 
@@ -185,6 +186,14 @@ describe('canvas messages', () => {
     const select = { kind: 'canvas', type: 'select', id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null };
     expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100 }) });
     expect(parseCanvasMessage({ type: 'select', id: null })).toStrictEqual({ type: 'select' });
+    expect(parseCanvasMessage({ ...select, movable: false, locked: true })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, movable: false, locked: true }),
+    });
+    expect(parseCanvasMessage({ ...select, locked: 'yes' })).toBeUndefined();
+    // A literal without `locked` still types as a CanvasObject (older fixtures leave it out), and the parser defaults it.
+    const unlocked: CanvasObject = { id: 'a', tag: 'div', left: 100, top: 100.5, width: 200, height: 100, fontSize: 16, movable: true, editable: false };
+    expect(unlocked.locked ?? false).toBe(false);
+    expect(parseCanvasMessage(select)).toMatchObject({ object: { locked: false } });
     expect(parseCanvasMessage({ ...select, tag: undefined })).toBeUndefined();
     const withSrc = parseCanvasMessage({ ...select, html: 'Hi', src: 'a.png' });
     expect(withSrc).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 100, top: 100.5, width: 200, height: 100, html: 'Hi', src: 'a.png' }) });
@@ -368,5 +377,40 @@ describe('canvas messages', () => {
     expect(canvasCommand({ kind: 'italic' })).toBe('italic');
     expect(canvasCommand({ kind: 'underline' })).toBe('underline');
     expect(canvasCommand({ kind: 'color', value: '#fff' })).toBe('color');
+  });
+});
+
+describe('rename (data-name)', () => {
+  const base = { type: 'select', id: 'a', tag: 'div', left: 1, top: 2, width: 3, height: 4, fontSize: 16, movable: true, editable: false };
+
+  it('parses the name and titles the edit Rename', () => {
+    expect(parseCanvasMessage({ ...base, name: 'Headline' })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, name: 'Headline' }),
+    });
+    expect(parseCanvasMessage({ ...base, name: null })).toStrictEqual({ type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4 }) });
+    expect(parseCanvasMessage({ ...base, name: 3 })).toBeUndefined();
+    expect(editOpTitle(renameOp('fifty-n', 'Fifty'))).toBe('Rename');
+    expect(editOpTitle({ op: 'setAttr', args: { id: 'a', name: 'title', value: 'x' } })).toBe('Set Attribute');
+  });
+
+  it('trims the name, removes control characters and caps it', () => {
+    expect(layerName('  Big\u0000 stat\u0007\n ')).toBe('Big stat');
+    expect(Array.from(layerName('\u{1F600}'.repeat(200)))).toHaveLength(MAX_LAYER_NAME);
+    expect(renameOp('fifty-n', ' Say "hi" ')).toStrictEqual({ op: 'setAttr', args: { id: 'fifty-n', name: 'data-name', value: 'Say "hi"' } });
+    expect(renameOp('fifty-n', ' \t ')).toStrictEqual({ op: 'setAttr', args: { id: 'fifty-n', name: 'data-name', value: null } });
+  });
+
+  it('removes invisible format characters but keeps emoji joiners', () => {
+    expect(renameOp('a', '\u200b').args).toHaveProperty('value', null);
+    expect(renameOp('a', '\u200d\u200d').args).toHaveProperty('value', null);
+    expect(layerName('\u200fevil\u200e\u00ad\u2060\u061c\u180e\ufeff')).toBe('evil');
+    expect(layerName('a\u2028b\u2029c')).toBe('abc');
+    expect(layerName('\u{1F469}\u200d\u{1F4BB} dev')).toBe('\u{1F469}\u200d\u{1F4BB} dev');
+  });
+
+  it('cannot set another attribute', () => {
+    for (const text of ['onclick', 'id', 'src']) {
+      expect(renameOp('a', text)).toStrictEqual({ op: 'setAttr', args: { id: 'a', name: 'data-name', value: text } });
+    }
   });
 });

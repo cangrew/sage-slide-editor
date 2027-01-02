@@ -3,6 +3,7 @@
 import { describeCanvasObject, type CanvasObject } from '@sage/app-core/inspector-canvas';
 import { styleArgsPx, type PxStyle } from '@sage/app-core/edit-protocol';
 import type { CommandOf } from '../../../shared/commands.ts';
+import { isOwnLocked } from '../../../shared/state/layers.ts';
 import { send, useAppState } from '../store.ts';
 import { applyEdit, EmptyHint, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { primaryFamily } from './inspector-model.ts';
@@ -32,6 +33,7 @@ export function ObjectInspector() {
   return (
     <div className="insp-stack">
       <div className="insp-object">
+        {o.name && <span className="insp-object-name" title={o.name}>{o.name}</span>}
         <span className="insp-object-id" title={o.id}>{describeCanvasObject(o.id)}</span>
         <span className="insp-tag">{o.tag}</span>
       </div>
@@ -52,7 +54,10 @@ export function ObjectInspector() {
             ))}
           </span>
         </Row>
-        {!o.movable && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
+        {o.locked && <Hint>{isOwnLocked(s.layers, o.id, true)
+          ? 'Locked: the canvas does not move it or take its clicks. Unlock it with Format > Unlock (Ctrl+L).'
+          : 'Locked by the object that contains it: unlock that one in Layers.'}</Hint>}
+        {!o.movable && !o.locked && <Hint>Not positioned (no position:absolute), so it moves with its container.</Hint>}
       </Section>
       <TextSection o={o} />
       {o.tag === 'img' && (
