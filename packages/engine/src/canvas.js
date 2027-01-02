@@ -767,12 +767,13 @@
     /**
      * Equal-spacing spots on axis 'x' or 'y' for a box of size len spanning lo..hi across it:
      * [{at, marks: [[from, to], ...]}] from each pair of neighbours in that row (or column),
-     * after the second or before the first at their gap, or centred between them.
+     * after the second or before the first at their gap, or centred between them. A spot counts
+     * only when its box and every marked gap are free of other objects in the row.
      */
     gapSpots(rects, a, lo, hi, len) {
       const [p, s, q, t] = a === 'x' ? ['x', 'w', 'y', 'h'] : ['y', 'h', 'x', 'w'];
       const row = rects.filter((r) => r[q] < hi && r[q] + r[t] > lo).sort((u, v) => u[p] - v[p]);
-      const clear = (at) => !row.some((r) => r[p] < at + len && r[p] + r[s] > at);
+      const empty = ([from, to]) => !row.some((r) => r[p] < to && r[p] + r[s] > from);
       const spots = [];
       for (let i = 1; i < row.length; i++) {
         const l = row[i - 1], r = row[i], a0 = l[p] + l[s], b0 = r[p], g = b0 - a0, end = r[p] + r[s];
@@ -782,7 +783,7 @@
         const m = (g - len) / 2;
         if (m > 0) spots.push({ at: a0 + m, marks: [[a0, a0 + m], [b0 - m, b0]] });
       }
-      return spots.filter((sp) => clear(sp.at));
+      return spots.filter((sp) => empty([sp.at, sp.at + len]) && sp.marks.every(empty));
     },
     /** The snap for a box at pos (size len) on one axis: a guide line or an equal gap, the nearer. */
     snapAxis(pos, len, lines, spots) {

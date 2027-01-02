@@ -1234,6 +1234,16 @@ describe('equal-spacing smart guides', () => {
     await p.close();
   });
 
+  it('ignores a gap that another object sits inside', async () => {
+    const p = await open(path.join(tmp, 'gaps.html'));
+    await p.evaluate(() => document.getElementById('g2')!.insertAdjacentHTML('afterend', '<div id="g5" style="left:550px;width:50px"></div>'));
+    await press(p, 950, 150, -203, 0); // left 697: the 500..700 gap would hold #g5, so no snap to 700
+    expect(await gaps(p)).toEqual([]);
+    await p.mouse.up();
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'move', id: 'g3', left: 697, top: 100 });
+    await p.close();
+  });
+
   it('noSnapKey drops the gap snap and its markers', async () => {
     const p = await open(path.join(tmp, 'gaps.html'));
     await p.keyboard.down('Meta');
