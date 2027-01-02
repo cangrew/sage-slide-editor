@@ -35,6 +35,7 @@ function fakeEditing(store: Store<typeof initialState>, builds: unknown[] | unde
     },
     apply: vi.fn(async (_op: unknown) => ({ ok: true })),
     selectOnReload: vi.fn((_id: string | undefined) => {}),
+    expectPreview: vi.fn((_p: unknown) => {}),
   };
 }
 
@@ -539,28 +540,48 @@ describe('animation preview', () => {
     }
   });
 
-  it('clears previewing when the canvas reports the preview stopped', () => {
+  it('follows the canvas messages for previewing, whichever channel lands first', () => {
     const store = new Store(initialState);
-    store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
     const ctl = new EditingController({
       store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
       script: () => 'canvas.js', nativeUndo: () => {},
     });
+    const pop = { target: 'box', presetId: 'pop' };
+    ctl.expectPreview(pop);
+    store.patch('animations', { previewing: pop }); // the bridge.preview reply lands first
     ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'bogus' });
-    expect(store.state.animations.previewing).not.toBeNull();
+    expect(store.state.animations.previewing).toEqual(pop);
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'stopped' }); // the replaced preview's stop
+    ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'playing' });
+    expect(store.state.animations.previewing).toEqual(pop);
     ctl.canvasMessage({ kind: 'canvas', type: 'preview', state: 'stopped' });
+    expect(store.state.animations.previewing).toBeNull();
+    store.patch('animations', { previewing: pop });
+    ctl.booted({ enable: vi.fn(async () => null) } as never);
     expect(store.state.animations.previewing).toBeNull();
   });
 
-  it('clears previewing when a reloaded canvas boots', () => {
-    const store = new Store(initialState);
-    store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
-    const ctl = new EditingController({
-      store, sidecar: { current: null } as never, canvas: { overlay: undefined } as never,
-      script: () => 'canvas.js', nativeUndo: () => {},
-    });
-    ctl.booted({ enable: vi.fn(async () => null) } as never);
-    expect(store.state.animations.previewing).toBeNull();
+  it('ends the running preview when there is no sidecar, and reports a preset the canvas cannot play', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, bridge, editing } = fakeApp(expanded);
+      await app.commands.dispatch(preview);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(editing.expectPreview).toHaveBeenCalledWith({ target: 'box', presetId: 'fade-in' });
+      bridge.preview.mockResolvedValueOnce(false);
+      await app.commands.dispatch({ ...preview, preset: 'pop' });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(app.store.state.animations.status).toBe('pop cannot be previewed on this element');
+      expect(app.store.state.animations.previewing).toBeNull();
+      app.store.patch('animations', { previewing: { target: 'box', presetId: 'fade-in' } });
+      (app.sidecar as { current: unknown }).current = null;
+      await app.commands.dispatch(preview);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(bridge.stopPreview).toHaveBeenCalledTimes(1);
+      expect(app.store.state.animations.previewing).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('validates the preview commands', () => {
