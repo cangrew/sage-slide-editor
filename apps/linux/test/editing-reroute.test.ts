@@ -16,6 +16,12 @@ function rerouting(wired: Record<string, RerouteWire[]>, items = [item('need1'),
   return { ...h, asked };
 }
 
+/** Selects `ids` as a set first: a moveMany or rotateMany of members not selected here is dropped. */
+function selectSet(h: ReturnType<typeof rerouting>, ids: readonly string[]) {
+  const members = ids.map((id) => item(id));
+  h.store.patch('editing', { selection: members[0]!, multi: members });
+}
+
 const wire = (id: string, d: string) => ({ op: 'setSvgAttrs', args: { id, attrs: { d } } });
 
 describe('rerouting a geometry edit', () => {
@@ -46,6 +52,7 @@ describe('rerouting a geometry edit', () => {
   it('extends a moveMany batch with the connectors of every member', async () => {
     // Arrange
     const h = rerouting({ need1: [{ id: 'nl1', d: 'M 1 1 L 2 2' }], need2: [{ id: 'nl2', d: 'M 3 3 L 4 4' }] });
+    selectSet(h, ['need1', 'need2']);
     // Act
     h.ctl.canvasMessage(canvas({ type: 'moveMany', items: [{ id: 'need1', left: 10, top: 20 }, { id: 'need2', left: 30, top: 40 }] }));
     await settle();
@@ -74,6 +81,7 @@ describe('rerouting a geometry edit', () => {
   it('extends a rotateMany batch, and leaves a batch that already reroutes alone', async () => {
     // Arrange
     const h = rerouting({ need2: [{ id: 'nl2', d: 'M 7 7 L 8 8' }] });
+    selectSet(h, ['need1', 'need2']);
     // Act
     h.ctl.canvasMessage(canvas({ type: 'rotateMany', items: [{ id: 'need1', left: 600, top: 0, rotate: 90 }, { id: 'need2', left: 200, top: 500, rotate: 90 }] }));
     await settle();
@@ -111,6 +119,7 @@ describe('rerouting a geometry edit', () => {
     // Arrange
     const ids = Array.from({ length: 101 }, (_, i) => `n${i}`);
     const h = rerouting(Object.fromEntries(ids.map((id) => [id, [{ id: `w${id}`, d: 'M 0 0 L 1 1' }]])), ids.map((id) => item(id)));
+    selectSet(h, ids);
     const moveMany = canvas({ type: 'moveMany', items: ids.map((id) => ({ id, left: 1, top: 2 })) });
     // Act
     h.ctl.canvasMessage(moveMany);
