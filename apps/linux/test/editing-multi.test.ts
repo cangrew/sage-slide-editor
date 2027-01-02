@@ -74,6 +74,23 @@ describe('the restore after a reload', () => {
     expect(h.store.state.editing.multi).toEqual([]);
     expect(h.ctl.selectedIds()).toEqual(['need1']);
   });
+  it.each(['restore', 'selectMany'])('%s loses to a select posted while the set was asked for', async (path) => {
+    // Arrange
+    const h = editingHarness({ items: [item('need1'), item('need2')], primary: 'need2' });
+    h.store.patch('editing', { selection: item('need2'), multi: [item('need1'), item('need2')] });
+    const answer = h.bridge.selectMany.bind(h.bridge);
+    let release = (): void => {};
+    h.bridge.selectMany = (ids, silent) => new Promise((r) => { release = () => r(answer(ids, silent)); });
+    // Act
+    if (path === 'restore') h.ctl.booted(h.bridge); else void h.ctl.selectMany(['need2', 'need1']);
+    await settle();
+    h.ctl.canvasMessage(canvas({ type: 'select', id: 'need3', tag: 'div', left: 0, top: 0, width: 1, height: 1, fontSize: 16, movable: true, editable: false }));
+    release();
+    await settle();
+    // Assert
+    expect(h.store.state.editing.multi).toEqual([]);
+    expect(h.ctl.selectedIds()).toEqual(['need3']);
+  });
 });
 
 describe('moveMany and resizeMany', () => {

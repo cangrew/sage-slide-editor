@@ -166,8 +166,9 @@ export class EditingController implements CanvasListener, TalkHooks {
 
   /** Reselects the set silently; members gone from the page drop out (one left is a plain selection). */
   private async restoreSet(bridge: CanvasBridge, ids: readonly string[]): Promise<void> {
+    const generation = ++this.selectionGeneration;
     const r = await bridge.selectMany(ids, true);
-    if (this.suspended) return;
+    if (this.suspended || generation !== this.selectionGeneration) return; // a newer selection won
     this.patch({ selection: r?.object ?? null, multi: multiOf(r?.items ?? []) });
   }
 
@@ -367,9 +368,9 @@ export class EditingController implements CanvasListener, TalkHooks {
   /** Selects the objects as one set (the first is the primary); fewer than two is a plain selection. */
   async selectMany(ids: readonly string[]): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
-    this.selectionGeneration += 1;
+    const generation = ++this.selectionGeneration;
     const r = await this.bridge.selectMany(ids, true);
-    if (r) this.patch({ selection: r.object, multi: multiOf(r.items) });
+    if (r && generation === this.selectionGeneration) this.patch({ selection: r.object, multi: multiOf(r.items) });
   }
 
   /** The ids an action on the selection acts on: the set's members, else the one selected object. */
