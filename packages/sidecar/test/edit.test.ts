@@ -107,6 +107,53 @@ describe('talk.edit on a temp copy', () => {
     expect(built.slice(nBuilt).every((b) => b.trigger === 'edit')).toBe(true);
   }, 30_000);
 
+  /** Runs an edit, reverts it, expects every source byte back, and returns tools.html as the edit left it. */
+  const editAndRevert = async (p: EditParams) => {
+    await quiet([changed, built]);
+    const before = SOURCES(t.root);
+    const r = await s.edit(p);
+    expect(editResultCheckers['talk.edit'](r)).toEqual([]);
+    const after = SOURCES(t.root)['scenes/tools.html']!;
+    await s.revert(r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+    await quiet([changed, built]);
+    return { r, after, at: (needle: string) => after.indexOf(needle) };
+  };
+
+  it('deleteElement removes #c5-eye in one patch, and reverting restores every byte', async () => {
+    const { r, after } = await editAndRevert({ op: 'deleteElement', args: { id: 'c5-eye' } });
+    expect(r.inverse.patches).toHaveLength(1);
+    expect(after).not.toContain('id="c5-eye"');
+  });
+
+  it('deleteElement on an id-less element by address is one patch and one undo', async () => {
+    const { r, after } = await editAndRevert({ op: 'deleteElement', args: { id: 'tin>h4' } });
+    expect(r.inverse.patches).toHaveLength(1);
+    expect(r.assigned).toBeUndefined();
+    expect(after).not.toContain('Each bug, five tools');
+  });
+
+  it('reorderElement restacks on tools.html, to a direction, to an index and by address', async () => {
+    const front = await editAndRevert({ op: 'reorderElement', args: { id: 'c5-eye', to: 'front' } });
+    expect(front.at('id="c5-eye"')).toBeGreaterThan(front.at('id="lb1"'));
+    const second = await editAndRevert({ op: 'reorderElement', args: { id: 'c5-eye', to: { index: 1 } } });
+    expect(second.at('id="tin"')).toBeLessThan(second.at('id="c5-eye"'));
+    expect(second.at('id="c5-eye"')).toBeLessThan(second.at('id="tc-rr"'));
+    const addressed = await editAndRevert({ op: 'reorderElement', args: { id: 'tin>div.issue', to: 'back' } });
+    expect(addressed.r.assigned).toMatch(/^tin-/);
+    expect(addressed.at('class="issue"')).toBeLessThan(addressed.at('<h4>'));
+  });
+
+  it('a reorder by address that moves nothing writes no id and no patch', () => {
+    const e = computeEdit(loadTalk(t.root), { op: 'reorderElement', args: { id: 'fg>svg', to: 'back' } });
+    expect(e.patches).toEqual([]);
+    expect(e.assigned).toBeUndefined();
+  });
+
+  it('refuses a reorder to an unknown direction', async () => {
+    await expect(s.edit({ op: 'reorderElement', args: { id: 'c5-eye', to: 'top' as never } })).rejects.toMatchObject({ code: ErrorCode.EditFailed, data: { code: 'bad-order' } });
+  });
+
   it('an edit that changes nothing writes nothing and does not build', async () => {
     const nBuilt = built.length;
     const r = await s.edit({ op: 'setStyle', args: { id: 'c1-eye', style: { left: 120 } } });
@@ -213,6 +260,8 @@ describe('foldEdits (batch over an overlay host)', () => {
 
   it('refuses an element op on an address, not a plain id or a non-element id', () => {
     expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-bench>p.sub:1', style: { top: 1 } } }]))?.code).toBe('batch-address');
+    expect(code(() => fold([{ op: 'deleteElement', args: { id: 'tin>h4' } }]))?.code).toBe('batch-address');
+    expect(code(() => fold([{ op: 'reorderElement', args: { id: 'tin>h4', to: 'front' } }]))?.code).toBe('batch-address');
     expect(code(() => fold([{ op: 'setStyle', args: { id: 'c1-eye', style: { top: 100 } } }]))).toBeUndefined();
     const cue = { op: 'setCue', args: { id: 'line>title' } } as unknown as EditParams;
     const noop = (): Edit => ({ patches: [], inverse: [] });
@@ -444,5 +493,49 @@ describe('setBuilds', () => {
     const { spine } = parseSpine(JSON.parse(after['talk.json']!));
     expect(spine?.chapters.find((c) => c.id === 'tools')?.beats.find((b) => b.id === 'd4c')?.builds).toEqual([{ sel: '#c5-built', preset: 'rise', t: 1 }]);
     expect(applyToTexts(after, e.inverse)).toEqual(before);
+  });
+});
+
+describe('pasteElement', () => {
+  let t: ReturnType<typeof tempTalk>;
+  beforeAll(() => { t = tempTalk(); });
+  afterAll(() => t.cleanup());
+  const paste = (id: string, html: string): EditParams => ({ op: 'pasteElement', args: { id, root: 'c5', html, dx: 20, dy: 20, made: 'claude' } });
+
+  it('pastes into the scene holding the root, and the inverse restores every byte', () => {
+    const before = SOURCES(t.root);
+    const r = applyEdit(t.root, null, paste('pz', '<div id="card" style="position:absolute;left:100px;top:50px"><p id="t">Hi</p></div>'));
+    expect(r.changed).toEqual(['scenes/tools.html']);
+    const text = fs.readFileSync(path.join(t.root, 'scenes/tools.html'), 'utf8');
+    expect(text).toContain('<p id="pz-t">Hi</p>');
+    expect(text).toMatch(/id="pz"[^>]*data-made="claude"/);
+    applyInverse(t.root, null, r.inverse);
+    expect(SOURCES(t.root)).toEqual(before);
+  });
+
+  const fails = (p: EditParams, code: string) => expect(() => computeEdit(loadTalk(t.root), p)).toThrow(
+    expect.objectContaining({ code: ErrorCode.EditFailed, data: { code } }),
+  );
+
+  it('refuses a new or remapped descendant id taken in another scene as duplicate-id, as insertElement does', () => {
+    fails(paste('c1', '<div><span id="eye">x</span></div>'), 'duplicate-id');
+    fails(paste('c5-eye', '<div></div>'), 'duplicate-id');
+  });
+
+  it('refuses a root in the layers file as layers-root, as insertElement does', () => {
+    fails({ op: 'pasteElement', args: { id: 'w-new', root: 'whtml', html: '<div></div>', dx: 0, dy: 0 } }, 'layers-root');
+  });
+
+  it('reports unsafe-html, not duplicate-id, for a fragment that is unsafe or many-rooted and also collides', () => {
+    const fails = (html: string) => () => computeEdit(loadTalk(t.root), paste('c1', html));
+    const unsafe = expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } });
+    expect(fails('<div><iframe id="eye" srcdoc="x"></iframe></div>')).toThrow(unsafe);
+    expect(fails('<div></div><span id="eye">x</span>')).toThrow(unsafe);
+  });
+
+  it('reports unsafe html as EditFailed with data.code unsafe-html', () => {
+    expect(() => applyEdit(t.root, null, paste('pz', '<iframe srcdoc="x"></iframe>'))).toThrow(
+      expect.objectContaining({ code: ErrorCode.EditFailed, data: { code: 'unsafe-html' } }),
+    );
   });
 });

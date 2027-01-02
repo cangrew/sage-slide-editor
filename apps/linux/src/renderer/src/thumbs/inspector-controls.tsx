@@ -68,17 +68,18 @@ export function NumberField({ label, value, id, onCommit }: { label: string; val
 }
 
 /** A text field that commits on Enter or blur (multi-line with `multiline`, where Shift+Enter adds a line). */
-export function TextCommitField({ title, value, id, multiline, onCommit }: { title: string; value: string; id: string; multiline?: boolean; onCommit: (v: string) => void }) {
+/** `unset` marks a value that is missing rather than empty: committing it unchanged still commits. */
+export function TextCommitField({ title, value, id, multiline, unset, placeholder, onCommit }: { title: string; value: string; id: string; multiline?: boolean; unset?: boolean; placeholder?: string; onCommit: (v: string) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
-  const commit = () => { if (text !== value) onCommit(text); };
+  const commit = () => { if (unset || text !== value) onCommit(text); };
   return (
     <label className="insp-field">
       <span className="insp-label">{title}</span>
       {multiline
         ? <textarea rows={3} value={text} data-id={`inspector.${id}`} onChange={(e) => setText(e.target.value)} onBlur={commit}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } }} />
-        : <input type="text" value={text} data-id={`inspector.${id}`} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onEnter(commit)} />}
+        : <input type="text" value={text} placeholder={placeholder} data-id={`inspector.${id}`} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onEnter(commit)} />}
     </label>
   );
 }

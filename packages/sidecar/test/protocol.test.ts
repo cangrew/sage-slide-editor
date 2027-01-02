@@ -75,10 +75,28 @@ describe('editing fixtures', () => {
     expect(check({ op: 'setStyle', args: { id: 'x', style: { position: 'fixed' } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: 5 } } })).toHaveLength(1);
     expect(check({ op: 'setStyle', args: { id: 'x', style: { color: '#fff', textAlign: 'center', fontWeight: 700, fontStyle: null } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { background: 'var(--a1)', borderWidth: '2px', borderStyle: 'solid', borderRadius: 4, opacity: 0.5, zIndex: 3 } } })).toEqual([]);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: 2 } } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { borderStyle: 'groove' } } })).toHaveLength(1);
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { zIndex: -1 } } })).toHaveLength(1);
+    for (const style of [{ opacity: '2' }, { opacity: 'auto' }, { zIndex: '-5' }, { zIndex: 'auto' }, { zIndex: '0x10' }, { zIndex: 1e21 }, { background: 'url(javascript:alert(1))' }, { background: 'expression(alert(1))' }, { left: 'url(x)' }]) {
+      expect(check({ op: 'setStyle', args: { id: 'x', style } })).toHaveLength(1);
+    }
+    expect(check({ op: 'setStyle', args: { id: 'x', style: { opacity: '0.25', zIndex: 'var(--z)' } } })).toEqual([]);
     expect(check({ op: 'setText', args: { id: 'x', html: 'y', extra: 1 } })).toEqual(["params.args: unexpected 'extra'"]);
     expect(check({ op: 'insertBeat', args: { chapter: 'c', index: 0, beat: { id: 'b' } } })).toHaveLength(1);
+    expect(check({ op: 'reorderElement', args: { id: 'x', to: 'top' } })).toEqual(['params.args.to: expected front, back, forward, backward or {index}']);
+    expect(check({ op: 'reorderElement', args: { id: 'x', to: { index: 2 } } })).toEqual([]);
+    expect(check({ op: 'deleteElement', args: { id: 'x', scene: 'scenes/a.html' } })).toEqual([]);
     expect(paramCheckers['talk.revert']({ patches: [{ file: '/etc/passwd', range: [0, 1], newText: '' }], digests: {} })).toEqual(['params.patches[0].file: expected a relative path']);
     expect(paramCheckers['talk.revert']({ patches: [], digests: { 'a.html': 'xyz' } })).toEqual(['params.digests: expected {file: sha256 hex}']);
+  });
+  it('cap pasteElement html at 256 KB', () => {
+    const check = paramCheckers['talk.edit'];
+    const paste = (html: string) => ({ op: 'pasteElement', args: { id: 'p', root: 'c5', html, dx: 0, dy: 0 } });
+    expect(check(paste('<div></div>'))).toEqual([]);
+    expect(check(paste('x'.repeat(256 * 1024 + 1)))).toEqual(['params.args.html: expected a string of at most 256 KB']);
+    expect(check({ ...paste('<b></b>'), args: { ...paste('<b></b>').args, made: 'robot' } })).toEqual(["params.args.made: expected 'app' or 'claude'"]);
   });
   it('check each batch step and refuse nesting and empty ops', () => {
     const check = paramCheckers['talk.edit'];

@@ -83,16 +83,16 @@ afterAll(async () => {
 });
 
 /** Opens a page with canvas.js enabled; messages are collected in window.__msgs. */
-async function open(file: string, { width = 1920, height = 1080 } = {}): Promise<Page> {
+async function open(file: string, { width = 1920, height = 1080, ...flags }: { width?: number; height?: number; build?: boolean; menu?: boolean; drop?: boolean } = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto('file://' + file);
   await page.waitForFunction(() => !!document.querySelector('.stage'));
   if (file.includes('/build/')) await page.waitForFunction(() => !!(window as any).T?.cps?.length);
   await page.addScriptTag({ path: CANVAS_JS });
-  await page.evaluate(() => {
+  await page.evaluate((flags) => {
     (window as any).__msgs = [];
-    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50 });
-  });
+    (window as any).SageCanvas.enable({ post: (m: unknown) => (window as any).__msgs.push(m), nudgeDelay: 50, ...flags });
+  }, flags);
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
@@ -260,7 +260,7 @@ describe('selection, move and resize', () => {
     await p.mouse.click(pt.x, pt.y);
     const [m, ...rest] = await msgs(p);
     expect(rest).toEqual([]);
-    expect(sel(m)).toEqual({ type: 'select', id: 'a', tag: 'div', left: 100, top: 100, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null });
+    expect(sel(m)).toEqual({ type: 'select', id: 'a', tag: 'div', left: 100, top: 100, width: 200, height: 100, fontSize: 16, movable: true, editable: false, html: null, src: null, alt: null });
     expect(m!.rect).toEqual({ x: pt.x - 50, y: pt.y - 50, w: 200, h: 100 }); // client px (scale 1)
     expect(await p.evaluate(() => (window as any).__clicks)).toBe(0);
     const empty = await at(p, 50, 1000);
@@ -425,7 +425,7 @@ describe('selection, move and resize', () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await drag(p, await at(p, 1410, 305), 50, 50);
     const m = await msgs(p);
-    expect(m.map(sel)).toEqual([{ type: 'select', id: 'inner', tag: 'span', left: 0, top: 0, width: expect.any(Number), height: expect.any(Number), fontSize: 16, movable: false, editable: true, html: 'static child', src: null }]);
+    expect(m.map(sel)).toEqual([{ type: 'select', id: 'inner', tag: 'span', left: 0, top: 0, width: expect.any(Number), height: expect.any(Number), fontSize: 16, movable: false, editable: true, html: 'static child', src: null, alt: null }]);
     expect(m[0]!.text).toEqual({ bold: false, italic: false, underline: false, color: expect.stringMatching(/^#[0-9a-f]{6}$/), align: expect.any(String), family: expect.any(String) });
     const pt = await at(p, 150, 150);
     await p.mouse.click(pt.x, pt.y);
@@ -809,6 +809,316 @@ describe('keyboard-only operation', () => {
     expect(await msgs(p)).toEqual([]);
     await p.evaluate(() => (window as any).SageCanvas.disable());
     expect(await p.evaluate(() => !!document.querySelector('.sage-canvas-overlay'))).toBe(false);
+    await p.close();
+  });
+});
+
+describe('building (opts.build)', () => {
+  const H = [1050, 730] as const; // a point on #h's "Hello"
+  it('posts delete for the selection on Delete and Backspace', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Backspace'); // the selection went with the delete
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([{ type: 'delete', id: 'b' }, { type: 'select', id: null }]);
+    await p.keyboard.press('Control+Backspace'); // Ctrl keys stay the app's
+    expect(await msgs(p)).toEqual([]);
+    await p.evaluate(() => (window as any).SageCanvas.select(null));
+    await msgs(p);
+    await p.keyboard.press('Delete'); // nothing selected
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('posts a pending nudge before the delete, never after it', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Delete');
+    await p.waitForTimeout(120); // past nudgeDelay
+    const m = await msgs(p);
+    expect(m.map((x) => x.type)).toEqual(['move', 'delete', 'select']);
+    expect(m[1]).toEqual({ type: 'delete', id: 'b' });
+    await p.close();
+  });
+
+  it('ignores Delete while dragging and on key repeat', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    const r = await p.evaluate(() => { const b = document.getElementById('b')!.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    await p.mouse.move(r.x + 40, r.y, { steps: 3 });
+    await p.keyboard.press('Delete');
+    await p.mouse.up();
+    expect((await msgs(p)).map((x) => x.type)).not.toContain('delete');
+    await p.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, cancelable: true })));
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('deletes a character while editing', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await p.mouse.click(...Object.values(await at(p, ...H)) as [number, number]);
+    await p.keyboard.type('X');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    expect((await msgs(p)).at(-1)).toEqual({ type: 'text', id: 'h', html: 'Hello <b>bold</b> worl' });
+    await p.close();
+  });
+
+  it('posts nothing without opts.build', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'));
+    await p.evaluate(() => (window as any).SageCanvas.select('b'));
+    await msgs(p);
+    await p.keyboard.press('Delete');
+    await p.keyboard.press('Backspace');
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+});
+
+describe('build info (activeRoot, stack, paint)', () => {
+  const C = (p: Page, js: string) => p.evaluate(js);
+  it('reports the visible scene as the active root on a 2-scene page', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('s1').insertAdjacentHTML('afterend', '<div class="scene" id="s2" style="opacity:0"><div id="z" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000"></div></div>')`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s1');
+    await C(p, `document.getElementById('s2').style.opacity = '1'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2'); // both show: the one on top
+    await C(p, `document.getElementById('s1').style.opacity = '0'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBe('s2');
+    await C(p, `document.getElementById('s2').style.display = 'none'`);
+    expect(await C(p, 'SageCanvas.activeRoot()')).toBeNull();
+    await p.close();
+  });
+
+  it('stack reports the siblings with their inline z or auto', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `document.getElementById('b').style.zIndex = '2'`);
+    const s = await C(p, `SageCanvas.stack('b')`) as { id: string; z: number | string; position: string }[];
+    expect(s.map((x) => x.id)).toEqual(['a', 'b', 'ghost', 'h', 'p', 'blk', 'card', 's1>div:5', 'wrap']);
+    expect(s[0]).toEqual({ id: 'a', z: 'auto', position: 'absolute' });
+    expect(s[1]).toEqual({ id: 'b', z: 2, position: 'absolute' });
+    expect(await C(p, `SageCanvas.stack('card>div.ttl')`)).toEqual([
+      { id: 'card>div.cap', z: 'auto', position: 'static' }, { id: 'card>div.ttl', z: 'auto', position: 'static' }, { id: 'card>div.dsc', z: 'auto', position: 'static' },
+    ]);
+    expect(await C(p, `SageCanvas.stack('nope')`)).toBeNull();
+    await p.close();
+  });
+
+  it('info reports cls, made, paint and root under opts.build only', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `Object.assign(document.getElementById('a'), { className: 'x-box hot' }).dataset.made = 'app';
+      Object.assign(document.getElementById('a').style, { border: '3px dashed #00ff00', borderRadius: '12px', opacity: '0.5' })`);
+    const a = await C(p, `SageCanvas.info('a')`) as Msg;
+    expect(a).toMatchObject({ cls: 'x-box hot', made: 'app', root: 's1',
+      paint: { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 } });
+    expect(await C(p, `SageCanvas.info('b')`)).toMatchObject({ cls: '', made: null, root: 's1' });
+    expect(await C(p, `SageCanvas.info('card>div.ttl')`)).toMatchObject({ root: 's1', paint: { fill: 'rgba(0, 0, 0, 0)', borderWidth: 0 } });
+    expect(await C(p, `SageCanvas.info('black')`)).toMatchObject({ root: null });
+    await p.close();
+    const q = await open(path.join(tmp, 'synthetic.html'));
+    const plain = await C(q, `SageCanvas.info('a')`) as Msg;
+    for (const k of ['cls', 'made', 'paint', 'root']) expect(plain).not.toHaveProperty(k);
+    await q.close();
+  });
+
+  it('paint radius resolves percentages to px and is null for an elliptical corner', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    const radius = async (css: string) => {
+      await C(p, `Object.assign(document.getElementById('b').style, ${css})`);
+      return ((await C(p, `SageCanvas.info('b')`)) as { paint: { radius: number | null } }).paint.radius;
+    };
+    expect(await radius(`{ width: '96px', height: '96px', borderRadius: '50%' }`)).toBe(48);
+    expect(await radius(`{ width: '200px', height: '100px', borderRadius: '50%' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '10px / 30px' }`)).toBeNull();
+    expect(await radius(`{ borderRadius: '7px' }`)).toBe(7);
+    await p.close();
+  });
+});
+
+describe('context menu and file drop (opts.menu, opts.drop)', () => {
+  /** Dispatches a contextmenu at a stage point; true when the page's default was prevented. */
+  const rightClick = (p: Page, x: number, y: number) => p.evaluate(([x, y]) => {
+    const r = document.querySelector('.stage')!.getBoundingClientRect(), k = r.width / 1920;
+    const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + x * k, clientY: r.top + y * k });
+    document.elementFromPoint(e.clientX, e.clientY)!.dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [x, y] as const);
+  /** Drags a file of `size` bytes over a stage point and drops it; which defaults were prevented. */
+  const dropFile = (p: Page, x: number, y: number, size: number, type = 'image/png') => p.evaluate(([x, y, size, type]) => {
+    const r = document.querySelector('.stage')!.getBoundingClientRect(), k = r.width / 1920;
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(size).fill(65)], 'pic.png', { type }));
+    const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + x * k, clientY: r.top + y * k };
+    const over = new DragEvent('dragover', at), drop = new DragEvent('drop', at);
+    const target = document.elementFromPoint(at.clientX, at.clientY)!;
+    target.dispatchEvent(over);
+    target.dispatchEvent(drop);
+    return [over.defaultPrevented, drop.defaultPrevented];
+  }, [x, y, size, type] as const);
+  const settle = (p: Page) => p.waitForTimeout(100); // FileReader is asynchronous
+
+  it('with opts.menu a right-click selects what is under the pointer, then posts menu', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, menu: true });
+    expect(await rightClick(p, 750, 500)).toBe(true);
+    const m = await msgs(p);
+    expect(m.map((x) => x.type)).toEqual(['select', 'menu']);
+    expect(m[0]!.id).toBe('b');
+    expect(m[1]).toEqual({ type: 'menu', id: 'b', x: 750, y: 500 });
+    expect(await rightClick(p, 750, 500)).toBe(true); // already selected: no new select
+    expect(await msgs(p)).toEqual([{ type: 'menu', id: 'b', x: 750, y: 500 }]);
+    expect(await rightClick(p, 50, 1000)).toBe(true); // empty stage
+    expect(await msgs(p)).toEqual([{ type: 'select', id: null }, { type: 'menu', id: null, x: 50, y: 1000 }]);
+    await p.close();
+  });
+
+  it('without opts.menu, or without opts.build, the browser default is untouched', async () => {
+    for (const flags of [{ build: true }, { menu: true }]) {
+      const p = await open(path.join(tmp, 'synthetic.html'), flags);
+      expect(await rightClick(p, 750, 500)).toBe(false);
+      expect(await msgs(p)).toEqual([]);
+      await p.close();
+    }
+  });
+
+  it('with opts.drop a dropped image posts drop in stage px, as base64', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, drop: true });
+    expect(await dropFile(p, 960, 540, 3)).toEqual([true, true]);
+    await settle(p);
+    expect(await msgs(p)).toEqual([{ type: 'drop', name: 'pic.png', mime: 'image/png', data: 'QUFB', x: 960, y: 540 }]);
+    expect(await dropFile(p, 960, 540, 3, 'text/html')).toEqual([true, true]); // not an image
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('ignores an image over 20 MB', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, drop: true });
+    expect(await dropFile(p, 960, 540, 20 * 1024 * 1024 + 1)).toEqual([true, true]);
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+  });
+
+  it('keeps the text menu while editing, and leaves the letterbox and playback alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true, menu: true, drop: true, height: 1200 });
+    const c = await at(p, 1545, 575);
+    await p.mouse.dblclick(c.x, c.y); // editing the card's description
+    await msgs(p);
+    expect(await rightClick(p, 1545, 575)).toBe(false); // the browser's text menu
+    expect(await rightClick(p, 960, 1100)).toBe(false); // the letterbox below the stage
+    expect(await dropFile(p, 960, 1100, 3)).toEqual([true, true]); // taken so the page stays, not posted
+    await settle(p);
+    expect(await msgs(p)).toEqual([]);
+    await p.close();
+    const b = await open(path.join(tmp, 'build/index.html'), { build: true, menu: true, drop: true });
+    await b.evaluate(() => (window as any).T.play());
+    await msgs(b);
+    expect(await rightClick(b, 960, 540)).toBe(false);
+    expect(await dropFile(b, 960, 540, 3)).toEqual([false, false]);
+    await settle(b);
+    expect(await msgs(b)).toEqual([]);
+    await b.close();
+  });
+
+  it('without opts.drop, or without opts.build, the browser default is untouched', async () => {
+    for (const flags of [{ build: true }, { drop: true }]) {
+      const p = await open(path.join(tmp, 'synthetic.html'), flags);
+      expect(await dropFile(p, 960, 540, 3)).toEqual([false, false]);
+      await settle(p);
+      expect(await msgs(p)).toEqual([]);
+      await p.close();
+    }
+  });
+});
+
+describe('arrow endpoint handles (opts.build)', () => {
+  // core template('arrow', {id: 'arr', from: {x: 200, y: 300}, to: {x: 600, y: 300}})
+  const ARROW = '<svg class="x-arrow" id="arr" data-made="app" data-head="end" viewBox="0 0 424 24" style="position:absolute;left:188px;top:288px;width:424px;height:24px;overflow:visible;color:#333"><line class="shaft" x1="12" y1="12" x2="402" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="head" d="M412 12 L402 17 L402 7 Z" fill="currentColor"/></svg>';
+  const openArrow = async (build: boolean, html = ARROW) => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build });
+    await p.evaluate((h) => { document.getElementById('s1')!.insertAdjacentHTML('beforeend', h); (window as any).SageCanvas.select('arr'); }, html);
+    await msgs(p);
+    return p;
+  };
+  const ends = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-end'))
+    .filter((n) => n.style.display !== 'none').map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.end, r.left + r.width / 2, r.top + r.height / 2]; }));
+  const shown = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.sage-canvas-overlay .sc-h')).filter((n) => n.style.display !== 'none').length);
+
+  it('shows two endpoint handles at the tips and no box handles', async () => {
+    const p = await openArrow(true);
+    expect(await shown(p)).toBe(0);
+    expect(await ends(p)).toEqual([['from', 200, 300], ['to', 600, 300]]);
+    await p.close();
+  });
+
+  it('an endpoint drag previews and posts arrow; smart guides snap unless the noSnapKey is held', async () => {
+    const p = await openArrow(true);
+    await p.mouse.move(600, 300);
+    await p.mouse.down();
+    await p.mouse.move(720, 380, { steps: 4 });
+    expect(await p.evaluate(() => { const l = document.querySelector('.sage-canvas-overlay .sc-prev line')!; return ['x1', 'y1', 'x2', 'y2'].map((k) => +l.getAttribute(k)!); })).toEqual([200, 300, 720, 380]);
+    await p.mouse.up();
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 720, y: 380 } }]);
+    await drag(p, { x: 200, y: 300 }, 547, 82); // x 747 snaps to #b's centre line 750
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 750, y: 382 }, to: { x: 600, y: 300 } }]);
+    await drag(p, { x: 200, y: 300 }, 547, 82, true);
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 747, y: 382 }, to: { x: 600, y: 300 } }]);
+    await p.close();
+  });
+
+  it('Shift snaps the angle to 45 degree steps', async () => {
+    const p = await openArrow(true);
+    await p.keyboard.down('Shift');
+    await drag(p, { x: 600, y: 300 }, 120, 30);
+    await drag(p, { x: 600, y: 300 }, 100, 330);
+    await p.keyboard.up('Shift');
+    const [flat, diag] = (await msgs(p)) as unknown as { to: { x: number; y: number } }[];
+    expect(flat!.to.y).toBe(300);
+    expect(flat!.to.x).toBeCloseTo(200 + Math.hypot(520, 30), 1);
+    expect(diag!.to.x - 200).toBeCloseTo(diag!.to.y - 300, 1);
+    expect(diag!.to.x - 200).toBeCloseTo(Math.hypot(500, 330) / Math.SQRT2, 1);
+    await p.close();
+  });
+
+  it('maps the ends through a scaled parent and a stretched viewBox', async () => {
+    const half = `<div id="cam" style="position:absolute;left:0;top:0;width:1920px;height:1080px;transform:scale(0.5);transform-origin:0 0">${ARROW}</div>`;
+    let p = await openArrow(true, half);
+    expect(await ends(p)).toEqual([['from', 100, 150], ['to', 300, 150]]);
+    await drag(p, { x: 300, y: 150 }, 50, 20, true); // 50, 20 stage px are 100, 40 CSS px in the camera
+    expect(await msgs(p)).toEqual([{ type: 'arrow', id: 'arr', from: { x: 200, y: 300 }, to: { x: 700, y: 340 } }]);
+    await drag(p, { x: 200, y: 150 }, 20, 10, true); // a body drag moves by CSS px too
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'arr', left: 228, top: 308 }]);
+    await p.close();
+    p = await openArrow(true, ARROW.replace('width:424px;height:24px', 'width:848px;height:48px'));
+    expect(await ends(p)).toEqual([['from', 212, 312], ['to', 1012, 312]]);
+    await p.close();
+  });
+
+  it('a body drag moves the arrow as a box', async () => {
+    const p = await openArrow(true);
+    await drag(p, { x: 400, y: 300 }, 40, 27, true); // Meta: no smart guides
+    expect(await msgs(p)).toEqual([{ type: 'move', id: 'arr', left: 228, top: 315 }]);
+    await p.close();
+  });
+
+  it('without opts.build nothing changes: no endpoint handles and no move', async () => {
+    const p = await openArrow(false);
+    expect(await ends(p)).toEqual([]);
+    expect(await shown(p)).toBe(0);
+    await drag(p, { x: 400, y: 300 }, 40, 27);
+    expect((await msgs(p)).filter((m) => m.type !== 'select')).toEqual([]);
     await p.close();
   });
 });

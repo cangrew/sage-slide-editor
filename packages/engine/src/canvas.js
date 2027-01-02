@@ -14,7 +14,7 @@
 // the stage's), rounded to whole px. `rect` is the element's box in the page's client px (where
 // the host floats its format bar):
 //   {type: 'select', id: null}                                  selection cleared
-//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src,
+//   {type: 'select', id, tag, left, top, width, height, fontSize, movable, editable, html, src, alt,
 //    rect, text}                  text: {bold, italic, underline, color, align, family} (computed)
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
@@ -32,6 +32,15 @@
 //                                                               film animates and then was cancelled
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused
+//   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
+//                                                               #id selected and no text being edited
+//                                                               (once per press; then selects nothing)
+//   {type: 'menu', id, x, y}                                    (opts.build and opts.menu) a right-click at
+//                                                               stage point (x, y) selected #id (null: nothing)
+//   {type: 'drop', name, mime, data, x, y}                      (opts.build and opts.drop) an image file
+//                                                               (data: base64, at most 20 MB) dropped at (x, y)
+//   {type: 'arrow', id, from, to}                               (opts.build) an x-arrow endpoint drag ended;
+//                                                               from and to are {x, y} in the CSS px of its left and top
 //
 // Selection (Keynote): a click selects the OUTERMOST object under the pointer (a card, not its
 // title); a click on the selected object goes one level deeper toward the pointer, and once
@@ -58,6 +67,16 @@
 // double-click takes the word, a triple-click all of it); the canvas does this itself, since a
 // transparent full-stage layer above the text would otherwise take the press and move the box.
 // Space is never taken from the engine unless the caret is in text.
+// opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
+// the host to delete the selected object, and select messages also carry cls, made (data-made or
+// null), paint ({fill, borderWidth, borderStyle, borderColor, radius, opacity}, computed) and root
+// (the id of the enclosing .scene, or null). activeRoot() and stack(id) answer the host's queries.
+// opts.menu and opts.drop (with opts.build) take the right-click and image drops for the host;
+// without them the browser's defaults are untouched.
+//
+// A selected free arrow (svg.x-arrow) moves as a box and shows two round endpoint handles in
+// place of the box handles; dragging one previews the new shaft (Shift: 45 degree steps about
+// the other end; the noSnapKey: no smart guides).
 (function () {
   'use strict';
   if (window.SageCanvas) return;
@@ -67,10 +86,17 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   const DRAG_START = 3; // screen px before a press becomes a drag
+  const MAX_DROP_BYTES = 20 * 1024 * 1024;
+  const ANGLE_STEP = Math.PI / 4; // Shift on an arrow endpoint: 45 degree steps, as D5.4
   const INLINE_CMDS = { bold: 'bold', italic: 'italic', underline: 'underline', color: 'foreColor' };
 
   const round = (v) => Math.round(v);
   const r2 = (v) => Math.round(v * 100) / 100;
+  /** p turned about o to the nearest ANGLE_STEP, keeping its distance. */
+  const snapAngle = (o, p) => {
+    const len = Math.hypot(p.x - o.x, p.y - o.y), a = Math.round(Math.atan2(p.y - o.y, p.x - o.x) / ANGLE_STEP) * ANGLE_STEP;
+    return { x: o.x + len * Math.cos(a), y: o.y + len * Math.sin(a) };
+  };
   const hex2 = (n) => Math.max(0, Math.min(255, Math.round(+n))).toString(16).padStart(2, '0');
   /** rgb()/rgba() with full alpha to #rrggbb; anything else unchanged. */
   const toHex = (c) => {
@@ -104,8 +130,8 @@
       this.film = document.querySelector('.film');
       if (!this.stage || !this.film) return;
       // snap: the smart-guide distance in screen px. noSnapKey: the modifier held to drag without
-      // snapping (Command on the Mac; the Linux app passes 'ctrlKey').
-      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey' }, opts);
+      // snapping (Command on the Mac; the Linux app passes 'ctrlKey'). build: building is on.
+      this.opts = Object.assign({ snap: 5, nudgeDelay: 300, post: null, noSnapKey: 'metaKey', build: false, menu: false, drop: false }, opts);
       this.on = true;
       this.buildOverlay();
       for (const [target, type, fn] of this.listeners()) target.addEventListener(type, fn, true);
@@ -153,7 +179,8 @@
           [window, 'pointerdown', (e) => this.onDown(e)], [window, 'pointermove', (e) => this.onMove(e)], [window, 'pointerup', (e) => this.onUp(e)],
           [window, 'click', (e) => this.onClick(e)], [window, 'dblclick', (e) => this.onDblClick(e)], [window, 'keydown', (e) => this.onKey(e)],
           [window, 'resize', () => this.update()], [document, 'selectionchange', () => this.onSelectionChange()],
-          [document, 'mouseleave', () => this.setHover(null)],
+          [document, 'mouseleave', () => this.setHover(null)], [window, 'contextmenu', (e) => this.onMenu(e)],
+          [window, 'dragover', (e) => this.onDragOver(e)], [window, 'drop', (e) => this.onDrop(e)],
         ];
       }
       return this._ls;
@@ -235,6 +262,7 @@
     },
     /** Stage px per CSS px of the element's own coordinates (a scaled ancestor, e.g. a camera). */
     unit(el) {
+      if (el instanceof SVGSVGElement) { const w = parseFloat(getComputedStyle(el).width); return (w && this.rectOf(el).w / w) || 1; }
       const p = el.offsetParent;
       if (!p || p === this.stage || !this.stage.contains(p) || !p.offsetWidth) return 1;
       return this.rectOf(p).w / p.offsetWidth || 1;
@@ -309,9 +337,32 @@
      * in the page flow moves by a relative offset.
      */
     movable(el) {
-      if (el instanceof SVGElement) return false;
+      if (el instanceof SVGElement) return this.isArrow(el);
       const cs = getComputedStyle(el);
       return cs.position !== 'static' || cs.display !== 'inline';
+    },
+    /** (opts.build) True for a free arrow: its endpoints are edited, not its box. */
+    isArrow(el) { return !!(this.opts.build && el instanceof SVGSVGElement && el.classList.contains('x-arrow')); },
+    /**
+     * An arrow's endpoints in stage px, read as core readArrow reads them (a head's tip, else the
+     * shaft's end), mapped through the shaft's screen transform (a scaled parent, the viewBox), with
+     * `origin`, what maps stage px back to its CSS px: left/top plus the stage delta over `u`.
+     */
+    arrowEnds(el) {
+      const line = el.querySelector(':scope > line.shaft'), head = el.dataset.head;
+      if (!line) return null;
+      const tips = [...el.querySelectorAll(':scope > path.head')].map((n) => {
+        const m = /^M\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/.exec(n.getAttribute('d') || '');
+        return m && { x: +m[1], y: +m[2] };
+      });
+      const n = (k) => +line.getAttribute(k);
+      const a = head === 'both' ? tips[1] : { x: n('x1'), y: n('y1') };
+      const b = head === 'none' ? { x: n('x2'), y: n('y2') } : tips[0];
+      if (!a || !b) return null;
+      const m = line.getScreenCTM(), r = this.rectOf(el), bx = this.box(el);
+      if (!m) return null;
+      const stage = (q) => this.toStage(m.a * q.x + m.c * q.y + m.e, m.b * q.x + m.d * q.y + m.f);
+      return { from: stage(a), to: stage(b), origin: { x: bx.left, y: bx.top, sx: r.x, sy: r.y, u: this.unit(el) } };
     },
     /** True when the element sits in the page flow: a move makes it position:relative. */
     inFlow(el) { return getComputedStyle(el).position === 'static'; },
@@ -456,8 +507,53 @@
         left: r2(b.left), top: r2(b.top), width: r2(b.width), height: r2(b.height),
         fontSize: r2(parseFloat(cs.fontSize) || 0), movable: this.movable(el), editable,
         html: editable ? el.innerHTML : null, src: el.tagName === 'IMG' ? el.getAttribute('src') : null,
+        alt: el.tagName === 'IMG' ? el.getAttribute('alt') : null,
         rect: this.clientRect(el), text: this.textInfo(el),
+        ...(this.opts.build ? this.buildInfo(el) : {}),
       };
+    },
+
+    /** What building needs to know about an element: its class, who made it, its paint and scene. */
+    buildInfo(el) {
+      const cs = getComputedStyle(el);
+      return {
+        cls: el.getAttribute('class') ?? '', made: el.getAttribute('data-made'),
+        paint: {
+          fill: toHex(cs.backgroundColor), borderWidth: r2(parseFloat(cs.borderTopWidth) || 0), borderStyle: cs.borderTopStyle,
+          borderColor: toHex(cs.borderTopColor), radius: this.cornerRadius(el, cs), opacity: r2(parseFloat(cs.opacity)),
+        },
+        root: el.closest('.scene')?.id || null,
+      };
+    },
+
+    /**
+     * The top-left corner radius in px, percentages resolved against the border box; null when
+     * the corner is elliptical (its two radii differ), as no single px length describes it.
+     */
+    cornerRadius(el, cs) {
+      const toPx = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : v.endsWith('px') ? parseFloat(v) : NaN);
+      const [h, v = h] = cs.borderTopLeftRadius.trim().split(/\s+/);
+      const rh = toPx(h, el.offsetWidth), rv = toPx(v, el.offsetHeight);
+      return Number.isFinite(rh) && Math.abs(rh - rv) < 0.01 ? r2(rh) : null;
+    },
+
+    /** Id of the scene the stage shows (the topmost visible one), or null when none shows. */
+    activeRoot() {
+      const shown = [...this.stage.querySelectorAll('.scene')].filter((s) => s.id && this.visible(s));
+      return shown.length ? shown[shown.length - 1].id : null;
+    },
+
+    /**
+     * The element siblings of #id (it included), in document order, each with its key, its
+     * z-index (a number, or 'auto') and its position; null when #id is not there.
+     */
+    stack(id) {
+      const el = this.el(id);
+      if (!el || !el.parentElement) return null;
+      return [...el.parentElement.children].map((c) => {
+        const cs = getComputedStyle(c), z = parseInt(cs.zIndex, 10);
+        return { id: this.keyOf(c), z: Number.isFinite(z) ? z : 'auto', position: cs.position };
+      });
     },
 
     /** Selects #id (null clears). `silent` restores a selection without telling the host. */
@@ -500,6 +596,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
+        `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg><div class="sc-end" data-end="from"></div><div class="sc-end" data-end="to"></div>` +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-hud"></div>';
       const css = document.createElement('style');
       // Sizes are screen px divided by the stage scale (--sc-px: one screen px in stage px).
@@ -509,8 +606,11 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
-        .sage-canvas-overlay .sc-h { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
-        .sage-canvas-overlay .sc-h::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
+        .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
+        .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
+        .sage-canvas-overlay .sc-end { cursor:crosshair; } .sage-canvas-overlay .sc-end::after { border-radius:50%; }
+        .sage-canvas-overlay .sc-prev { position:absolute; left:0; top:0; display:none; overflow:visible; }
+        .sage-canvas-overlay .sc-prev line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 1.5); stroke-dasharray:calc(var(--sc-px) * 6) calc(var(--sc-px) * 4); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
         .sage-canvas-overlay .sc-h[data-h=ne], .sage-canvas-overlay .sc-h[data-h=sw] { cursor:nesw-resize; }
         .sage-canvas-overlay .sc-h[data-h=n], .sage-canvas-overlay .sc-h[data-h=s] { cursor:ns-resize; }
@@ -546,19 +646,31 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
-      if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
+      if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !this.editing;
+      const show = this.movable(el) && !this.editing, arrow = show && this.isArrow(el);
+      this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
       hs.forEach((h) => {
         const k2 = h.dataset.h;
         const x = k2.includes('w') ? r.x : k2.includes('e') ? r.x + r.w : r.x + r.w / 2;
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
-        Object.assign(h.style, { display: show && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
+        Object.assign(h.style, { display: show && !arrow && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
+    },
+
+    /** Draws an arrow's endpoint handles (null hides them), and the shaft preview while one is dragged. */
+    drawEnds(ends) {
+      const o = this.overlay, prev = o.querySelector('.sc-prev'), live = !!(ends && this.drag?.end && this.drag.result);
+      o.querySelectorAll('.sc-end').forEach((n) => {
+        const p = ends?.[n.dataset.end];
+        Object.assign(n.style, p ? { display: 'block', left: `${p.x}px`, top: `${p.y}px` } : { display: 'none' });
+      });
+      prev.style.display = live ? 'block' : 'none';
+      if (live) Object.entries({ x1: ends.from.x, y1: ends.from.y, x2: ends.to.x, y2: ends.to.y }).forEach(([k, v]) => prev.firstChild.setAttribute(k, v));
     },
 
     /** The object a click at the pointer would select gets a light outline (paused only). */
@@ -642,22 +754,68 @@
 
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
-      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h');
+      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h'), end = e.target?.closest?.('.sage-canvas-overlay .sc-end');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
       }
-      if (!handle && !this.inStage(e)) return;
+      if (!handle && !end && !this.inStage(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.flushNudge();
       this.setHover(null);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
+      if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
       const p = this.toStage(e.clientX, e.clientY);
       const hit = this.pick(this.chainAt(p.x, p.y));
       const key = this.keyOf(hit.el);
       if (key !== this.sel) this.select(key);
       if (hit.el) this.startDrag(e, hit.el, null, hit);
+    },
+
+    /** opts.menu: a right-click on the stage selects what is under it, then asks the host for a menu. */
+    onMenu(e) {
+      if (!this.opts.build || !this.opts.menu || this.suspended || !this.inStage(e)) return;
+      if (this.editing && this.overText(this.editing.el, e.clientX, e.clientY)) return; // the text's own menu
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.editing) this.commitText();
+      this.flushNudge();
+      const p = this.toStage(e.clientX, e.clientY);
+      const key = this.keyOf(this.pick(this.chainAt(p.x, p.y)).el);
+      if (key !== this.sel) this.select(key);
+      this.post({ type: 'menu', id: key, x: round(p.x), y: round(p.y) });
+    },
+
+    /** True when building takes file drops and the drag carries files. */
+    takesDrop(e) {
+      return !!(this.opts.build && this.opts.drop && !this.suspended && [...(e.dataTransfer?.types || [])].includes('Files'));
+    },
+
+    onDragOver(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    },
+
+    /** opts.drop: the first image dropped (at most 20 MB) goes to the host as base64 at the drop point. */
+    onDrop(e) {
+      if (!this.takesDrop(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // A drop off the stage (the letterbox) is still taken, so the browser never opens the file, but not posted.
+      if (!this.inStage(e)) return;
+      const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
+      if (!file || file.size > MAX_DROP_BYTES) return;
+      const p = this.toStage(e.clientX, e.clientY);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!this.on) return;
+        const data = String(reader.result).replace(/^data:[^,]*,/, '');
+        this.post({ type: 'drop', name: file.name, mime: file.type, data, x: round(p.x), y: round(p.y) });
+      };
+      reader.onerror = reader.onabort = () => console.warn('SageCanvas: could not read the dropped file', file.name, reader.error);
+      reader.readAsDataURL(file);
     },
 
     /** True when a client point lies on the edited element's box (a few px of slack). */
@@ -700,6 +858,14 @@
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
 
+    /** A press on an arrow's endpoint handle: `end` is 'from' or 'to'. */
+    startEndDrag(e, el, end) {
+      const ends = this.arrowEnds(el);
+      if (!ends) return;
+      this.startDrag(e, el, null, { was: true });
+      this.drag = { ...this.drag, end, ends };
+    },
+
     onMove(e) {
       if (this.textDrag) {
         e.preventDefault();
@@ -718,6 +884,7 @@
       const k = this.geom().k;
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
+      if (d.end) return this.dragEnd(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -726,6 +893,38 @@
       if (d.handle) { s.width = `${r.width}px`; s.height = `${r.height}px`; }
       this.hud(d.handle ? `W ${r.width}   H ${r.height}` : `X ${r.left}   Y ${r.top}`, e.clientX, e.clientY);
       this.update();
+    },
+
+    /** An endpoint drag step: the new ends, shown as a preview over the arrow (it changes on reload). */
+    dragEnd(d, dx, dy, mods, e) {
+      d.result = this.endTo(d, dx, dy, mods);
+      const p = d.result[d.end];
+      this.hud(`X ${round(p.x)}   Y ${round(p.y)}`, e.clientX, e.clientY);
+      this.update();
+    },
+    /** The ends with d.end moved by (dx, dy) stage px: Shift turns it to 45 degree steps about the other end, else smart guides snap it. */
+    endTo(d, dx, dy, { snap = true, shift = false } = {}) {
+      const p0 = d.ends[d.end];
+      let p = { x: p0.x + dx, y: p0.y + dy }, gx = null, gy = null;
+      if (shift) p = snapAngle(d.ends[d.end === 'from' ? 'to' : 'from'], p);
+      else if (snap) {
+        const t = this.targets(d.el), sx = this.nearest([p.x], t.xs), sy = this.nearest([p.y], t.ys);
+        if (sx) { p = { ...p, x: p.x + sx.d }; gx = sx.line; }
+        if (sy) { p = { ...p, y: p.y + sy.d }; gy = sy.line; }
+      }
+      this.guides(gx, gy);
+      return { ...d.ends, [d.end]: p };
+    },
+    /**
+     * An endpoint drag ended: posts the arrow's new ends in the CSS px of its left and top (stage px
+     * when nothing above it is scaled).
+     * One function, so connectors (C5.17a) can make a release over an element a convert instead.
+     */
+    releaseEnd(d) {
+      const { from, to, origin } = d.result;
+      const at = (p) => ({ x: r2(origin.x + (p.x - origin.sx) / origin.u), y: r2(origin.y + (p.y - origin.sy) / origin.u) });
+      if (r2(from.x) === r2(to.x) && r2(from.y) === r2(to.y)) return; // a zero-length arrow is refused
+      this.post({ type: 'arrow', id: this.keyOf(d.el), from: at(from), to: at(to) });
     },
 
     /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
@@ -800,7 +999,7 @@
       if (!d.moved || !d.result) {
         // A click on the selected object goes one level deeper toward the pointer; on the
         // deepest, a text object takes the caret there (Keynote).
-        if (!d.handle && d.wasSelected && !d.moved) {
+        if (!d.handle && !d.end && d.wasSelected && !d.moved) {
           if (d.deeper) this.select(this.keyOf(d.deeper));
           else if (this.editable(d.el)) this.beginText(this.keyOf(d.el), { x: e.clientX, y: e.clientY });
         }
@@ -808,7 +1007,8 @@
         return;
       }
       const r = d.result, id = this.keyOf(d.el), pos = d.flow ? { position: 'relative' } : {};
-      if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
+      if (d.end) this.releaseEnd(d);
+      else if (d.handle) this.post({ type: 'resize', id, left: r.left, top: r.top, width: r.width, height: r.height, ...pos });
       else if (r.left !== round(d.box.left) || r.top !== round(d.box.top)) this.post({ type: 'move', id, left: r.left, top: r.top, ...pos });
       this.update();
     },
@@ -884,6 +1084,7 @@
         if (cmd && this.sel && this.editable(this.el(this.sel))) { e.preventDefault(); e.stopImmediatePropagation(); this.format(cmd); }
         return; // other app shortcuts
       }
+      if (e.repeat && this.opts.build && !this.editing && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return; } // one delete per press
       if (this.key(e.key, { shift: e.shiftKey, alt: e.altKey })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (this.editing || e.key.length !== 1) return;
       // Typing with a text object selected starts editing it with that character (not Space: play).
@@ -921,12 +1122,23 @@
         return true;
       }
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
+      return true;
+    },
+
+    /** Posts delete for the selection (after any pending move) and clears it; ignored mid-drag. */
+    deleteSelection() {
+      if (this.drag) return true;
+      const id = this.sel;
+      this.flushNudge();
+      this.post({ type: 'delete', id });
+      this.select(null); // a second Delete needs a new selection, not a stale address
       return true;
     },
 

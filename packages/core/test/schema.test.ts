@@ -151,9 +151,9 @@ describe('schema', () => {
       const parsed = parses(builds);
       expect(parsed).toEqual(builds);
       expect(checkBuildStep(parsed[0]!).errors).toEqual([
-        't must be a number of 0 or more',
-        'dur must be a number of 0 or more',
-        'stagger must be a number of 0 or more',
+        't must be a number from 0 to 60',
+        'dur must be a number from 0 to 60',
+        'stagger must be a number from 0 to 60',
         'repeat must be a whole number of 1 or more',
       ]);
     });

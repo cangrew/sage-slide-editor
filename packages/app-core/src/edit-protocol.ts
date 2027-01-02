@@ -25,16 +25,21 @@ export type BeatProps = W.EditOps['setBeat']['props'];
 export type ChapterProps = W.EditOps['setChapter']['props'];
 /** setAttr's value: a string, a bare attribute (true), or removal (null). */
 export type AttrValue = W.EditOps['setAttr']['value'];
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = W.StackTo;
 /** A CSS value for setStyle: a px number or a raw CSS string. */
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'setArrow', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
-  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'batch',
+  'setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement', 'batch',
 ];
 
 /** The sidecar's MAX_BATCH_OPS: a batch holds 1 to 200 steps. */
 export const MAX_BATCH_OPS = 200;
+/** The sidecar's MAX_PASTE_HTML: a pasted element's html is at most 256 KB (UTF-8). */
+export const MAX_PASTE_HTML = 256 * 1024;
+export const pasteHtml = z.string().refine((s) => new TextEncoder().encode(s).length <= MAX_PASTE_HTML, 'at most 256 KB');
 const str = z.string();
 const opt = <T extends z.ZodType>(t: T) => t.exactOptional();
 const settable = <T extends z.ZodType>(t: T) => t.nullable().exactOptional();
@@ -42,11 +47,14 @@ const styleValue = z.union([z.number(), z.string()]);
 const arrowPoint = z.object({ x: z.number(), y: z.number() });
 const arrowHead = z.enum(['end', 'both', 'none']);
 const arrowWidth = z.number().min(1).max(24);
+const stackTo = z.union([z.enum(['front', 'back', 'forward', 'backward']), z.object({ index: z.number().int().min(0) })]) satisfies z.ZodType<StackTo>;
 
 export const styleArgsSchema = z.object({
   left: settable(styleValue), top: settable(styleValue), width: settable(styleValue), height: settable(styleValue),
   fontSize: settable(styleValue), color: settable(str), textAlign: settable(str), fontWeight: settable(styleValue),
   fontStyle: settable(str), fontFamily: settable(str), textDecoration: settable(str), position: settable(str),
+  background: settable(str), borderColor: settable(str), borderWidth: settable(styleValue), borderStyle: settable(str),
+  borderRadius: settable(styleValue), opacity: settable(styleValue), zIndex: settable(styleValue),
 }) satisfies z.ZodType<StyleArgs>;
 
 const op = <K extends EditOpName, A extends z.ZodType<EditArgs<K>>>(name: K, args: A) =>
@@ -60,6 +68,8 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
   op('setArrow', z.object({
     id: str, from: arrowPoint, to: arrowPoint, head: opt(arrowHead), width: opt(arrowWidth), scene: opt(str),
   })),
+  op('deleteElement', z.object({ id: str, scene: opt(str) })),
+  op('reorderElement', z.object({ id: str, to: stackTo, scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -84,6 +94,7 @@ export const leafEditOpSchema = z.discriminatedUnion('op', [
     text: opt(str), src: opt(str), alt: opt(str), made: opt(z.enum(['app', 'claude'])),
   }).refine((a) => (a.kind === 'arrow' ? a.arrow !== undefined && a.box === undefined : a.box !== undefined && a.arrow === undefined),
     'an arrow takes arrow {from, to} and no box; every other kind a box and no arrow')),
+  op('pasteElement', z.object({ id: str, root: str, html: pasteHtml, dx: z.number(), dy: z.number(), made: opt(z.enum(['app', 'claude'])) })),
 ]) satisfies z.ZodType<LeafEditOp>;
 
 /** A batch title: not empty or whitespace only, the rule the sidecar checker applies. */
@@ -137,7 +148,9 @@ export function styleTitle(s: StyleArgs): string {
   if (has(s, 'left') || has(s, 'top')) return 'Move';
   const names: [keyof StyleArgs, string][] = [
     ['fontFamily', 'Font'], ['color', 'Text Color'], ['textAlign', 'Alignment'], ['fontWeight', 'Bold'],
-    ['fontStyle', 'Italic'], ['textDecoration', 'Underline'],
+    ['fontStyle', 'Italic'], ['textDecoration', 'Underline'], ['background', 'Fill'], ['borderColor', 'Border'],
+    ['borderWidth', 'Border'], ['borderStyle', 'Border'], ['borderRadius', 'Corner Radius'], ['opacity', 'Opacity'],
+    ['zIndex', 'Arrange'],
   ];
   return names.find(([k]) => has(s, k))?.[1] ?? 'Style';
 }
@@ -153,15 +166,15 @@ export function styleArgsPx(px: PxStyle): StyleArgs {
   return Object.fromEntries(Object.entries(px).filter(([, v]) => v !== undefined)) as StyleArgs;
 }
 
-/** The element an element op (setText, setStyle, setAttr, setArrow, insertElement) edits or creates: an id or an address. */
+/** The element an element op (setText, setStyle, setAttr, setArrow, deleteElement, reorderElement, insertElement) edits or creates: an id or an address; pasteElement's new id. */
 export function editOpElementId(e: EditOp): string | undefined {
-  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'insertElement' ? e.args.id : undefined;
+  return e.op === 'setText' || e.op === 'setStyle' || e.op === 'setAttr' || e.op === 'setArrow' || e.op === 'deleteElement' || e.op === 'reorderElement' || e.op === 'insertElement' || e.op === 'pasteElement' ? e.args.id : undefined;
 }
 
 const TITLES: Record<LeafOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', setArrow: 'Edit Arrow', deleteElement: 'Delete', reorderElement: 'Arrange', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes', setBuilds: 'Timing',
-  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert',
+  stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings', insertElement: 'Insert', pasteElement: 'Paste',
 };
 
 /** The undo menu's name for this edit ("Undo Move", "Undo Set Hold"). */

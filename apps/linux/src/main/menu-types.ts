@@ -12,6 +12,8 @@ export interface MenuHost {
 export interface MenuExtras {
   file?: MenuItemConstructorOptions[];
   edit?: MenuItemConstructorOptions[];
+  /** The Insert menu, shown only when a feature adds to it. */
+  insert?: MenuItemConstructorOptions[];
   format?: MenuItemConstructorOptions[];
   play?: MenuItemConstructorOptions[];
   view?: MenuItemConstructorOptions[];
