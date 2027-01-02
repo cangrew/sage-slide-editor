@@ -90,6 +90,24 @@ describe('claude fixtures', () => {
     }
     for (const n of Object.values(ClaudeNotification)) expect(has(n, 'notification'), `${n} fixture`).toBe(true);
   });
+
+  it('keeps selected and selectedHold through decode', () => {
+    const message = decodeMessage(fixtureText('app.state.response.selection.json', dir));
+    const state = C.stateResult.parse(message.result);
+    expect(state.selection).toStrictEqual(['c5-eye']);
+    expect(state.selectedHold).toBe(6);
+    expect(state.selected?.[0]).toMatchObject({ id: 'c5-eye', tag: 'img', box: { x: 120, y: 64.5, w: 320, h: 180 }, made: 'app' });
+    expect(state.selected?.[0]?.builds).toStrictEqual([{ beat: 'tools.rr', index: 0 }]);
+    expect(() => C.stateResult.parse({ ...(message.result as object), selected: [{ id: 'x' }] })).toThrow();
+  });
+
+  it('keeps an unknown made, rejects made null and over-long text', () => {
+    const result = decodeMessage(fixtureText('app.state.response.selection.json', dir)).result as { selected: object[] };
+    const withFirst = (patch: object) => ({ ...result, selected: [{ ...result.selected[0], ...patch }] });
+    expect(C.stateResult.parse(withFirst({ made: 'human' })).selected?.[0]?.made).toBe('human');
+    expect(() => C.stateResult.parse(withFirst({ made: null }))).toThrow();
+    expect(() => C.stateResult.parse(withFirst({ text: 'x'.repeat(201) }))).toThrow();
+  });
 });
 
 describe('models and efforts', () => {
@@ -108,6 +126,14 @@ describe('models and efforts', () => {
     expect(C.sendParams.parse({ text: 'x', effort: 'xhigh' })).toStrictEqual({ text: 'x', effort: 'xhigh' });
     expect(() => C.sendParams.parse({ text: 'x', effort: 'huge' })).toThrow();
     expect(() => C.statusParams.parse({ state: 'busy' })).toThrow();
+  });
+
+  it('send params refuse the context selections the sidecar refuses', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `#e${i}`);
+    expect(C.sendParams.parse({ text: 'x', context: { selection: ids(64) } }).context?.selection).toHaveLength(64);
+    expect(() => C.sendParams.parse({ text: 'x', context: { selection: ids(65) } })).toThrow();
+    expect(() => C.sendParams.parse({ text: 'x', context: { selection: [''] } })).toThrow();
+    expect(() => C.sendParams.parse({ text: 'x', context: { selection: ['a>b'] } })).toThrow();
   });
 });
 

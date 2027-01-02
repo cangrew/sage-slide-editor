@@ -13,6 +13,18 @@ export * from './inspector-canvas.ts';
 
 // The spine (talk.json) as the inspector reads it
 
+/**
+ * A build step as talk.json holds it (PLAN 3.4: sel, effect, t, dur, and more). Kept loose: a step
+ * core's BuildStepSchema would reject is kept verbatim so the inspector can still show it.
+ */
+export type SpineBuildStep = Readonly<Record<string, unknown>>;
+
+/**
+ * The top-level presets member, by name, with a null prototype so only the file's own names are
+ * presets; each preset is unchecked here (core's parsePreset checks).
+ */
+export type SpinePresets = Readonly<Record<string, unknown>>;
+
 export interface SpineBeat {
   id: string;
   label: string;
@@ -20,6 +32,10 @@ export interface SpineBeat {
   hold?: number;
   backup?: boolean;
   dark?: boolean;
+  /** The builds array verbatim, index for index with talk.json; entries that are not objects stay. */
+  builds?: readonly unknown[];
+  /** A builds member that is not an array, verbatim, so a writer knows not to replace it. */
+  malformedBuilds?: unknown;
 }
 
 export interface SpineChapter {
@@ -34,16 +50,23 @@ export interface SpineChapter {
 }
 
 const optional = <T extends z.ZodType>(t: T) => t.nullish();
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A copy that inherits nothing, so `in` and lookups see only the file's own names. */
+const ownOnly = (v: Record<string, unknown>): SpinePresets => Object.assign(Object.create(null) as Record<string, unknown>, v);
+/** An object presets member as written; anything else reads as no presets. */
+const presetsSchema = z.unknown().optional().transform((v) => ownOnly(isPlainObject(v) ? v : {}));
+/** An array builds member stays `builds`; any other value moves to `malformedBuilds`. */
 const beatSchema = z.object({
   id: z.string(), label: z.string(),
   notes: optional(z.string()), hold: optional(z.number()), backup: optional(z.boolean()), dark: optional(z.boolean()),
-});
+  builds: z.unknown().optional(),
+}).transform(({ builds, ...rest }) => (Array.isArray(builds) ? { ...rest, builds } : { ...rest, malformedBuilds: builds }));
 const chapterSchema = z.object({
   id: z.string(), label: optional(z.string()), scene: optional(z.string()), motion: optional(z.string()),
   dark: optional(z.boolean()), private: optional(z.boolean()), backup: optional(z.boolean()),
   beats: optional(z.array(beatSchema)),
 });
-const spineSchema = z.object({ chapters: z.array(chapterSchema) });
+const spineSchema = z.object({ chapters: z.array(chapterSchema), presets: presetsSchema });
 
 /** Drops null and undefined members: absent and null both mean "not set". */
 function compact<T extends Record<string, unknown>>(o: T): T {
@@ -58,8 +81,12 @@ export interface LocatedBeat {
 
 export class SpineSnapshot {
   readonly chapters: readonly SpineChapter[];
+  readonly presets: SpinePresets;
 
-  constructor(chapters: readonly SpineChapter[]) { this.chapters = chapters; }
+  constructor(chapters: readonly SpineChapter[], presets: SpinePresets = {}) {
+    this.chapters = chapters;
+    this.presets = ownOnly(presets);
+  }
 
   /** Parses talk.json text; throws on malformed JSON or a chapter without an id. */
   static parse(text: string): SpineSnapshot {
@@ -67,7 +94,7 @@ export class SpineSnapshot {
     return new SpineSnapshot(raw.chapters.map((c) => {
       const { beats, label, ...rest } = c;
       return compact({ ...rest, label: label ?? c.id, beats: (beats ?? []).map((b) => compact(b)) }) as SpineChapter;
-    }));
+    }), raw.presets);
   }
 
   static tryParse(text: string): SpineSnapshot | undefined {
