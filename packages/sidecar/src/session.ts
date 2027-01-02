@@ -7,10 +7,10 @@ import { sageCore as defaultCore } from './sage-core.ts';
 import {
   ErrorCode, RpcError,
   type BuildResult, type BuildTrigger, type BuiltParams, type ChangedParams, type LayoutResult, type OpenParams,
-  type OpenResult, type TalkKind, type EditParams, type EditResult, type Inverse,
+  type OpenResult, type TalkKind, type EditParams, type EditResult, type Inverse, type CuesParams, type CuesResult,
 } from './protocol.ts';
-import { applyComputed, applyEdit, applyInverse, type Applied } from './edit.ts';
-import type { Patch } from '@sage/core';
+import { applyComputed, applyEdit, applyInverse, isSourcePath, sha256, type Applied } from './edit.ts';
+import { loadTalk, recordTalk, talkCues, type LoadedTalk as CoreTalk, type Patch } from '@sage/core';
 import type { Log } from './rpc.ts';
 import { TalkWatcher, atomicAppWrite, type WatchBatch, type WriteAuthor } from './watcher.ts';
 
@@ -129,6 +129,20 @@ export class Session {
     return this.afterWrite(t, applyInverse(t.root, t.watcher, inv));
   }
 
+  /**
+   * talk.cues: the JS and build motion rows (core's talkCues), read fresh from disk, with the
+   * sha256 of every motion file the talk registers. Paths come from talk.json, never from params.
+   */
+  async cues(p: CuesParams | undefined): Promise<CuesResult> {
+    this.requireBeatFormat('talk.cues');
+    const root = this.requireTalk().root;
+    const loaded = loadTalk(root);
+    if (!loaded.spine) throw new RpcError(ErrorCode.NotATalk, `talk.json cannot be loaded: ${loaded.diagnostics.find((d) => d.severity === 'error')?.message ?? 'invalid'}`);
+    const talk = containedMotion(root, loaded);
+    const cues = talkCues(talk, recordTalk(talk), { ref: p?.ref, target: p?.target });
+    return { cues, digests: motionDigests(talk) };
+  }
+
   private async afterWrite(t: OpenTalk, a: Applied, author: WriteAuthor = 'app'): Promise<EditResult> {
     const result: EditResult = { inverse: a.inverse, changed: a.changed, ok: true, diagnostics: [] };
     if (a.stretch) result.stretch = a.stretch;
@@ -219,4 +233,19 @@ export class Session {
     this.buildChain = p.catch(() => {});
     return p;
   }
+}
+
+/**
+ * The talk with every motion file the edit path would refuse (outside the talk, not normalized,
+ * in build/ or .sage/) dropped, so no row or digest names a file the host cannot edit.
+ */
+function containedMotion(root: string, talk: CoreTalk): CoreTalk {
+  const keep = (c: CoreTalk['chapters'][number]) => (c.motion && !isSourcePath(root, c.motion.path) ? { ...c, motion: null } : c);
+  return { ...talk, chapters: talk.chapters.map(keep), publicChapter: talk.publicChapter && keep(talk.publicChapter) };
+}
+
+/** sha256 of each motion file of a loaded talk, by talk-relative path. */
+function motionDigests(talk: CoreTalk): Record<string, string> {
+  const files = [...talk.chapters, ...(talk.publicChapter ? [talk.publicChapter] : [])].flatMap((c) => (c.motion ? [c.motion] : []));
+  return Object.fromEntries(files.map((f) => [f.path, sha256(f.text)]));
 }

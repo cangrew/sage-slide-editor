@@ -137,6 +137,11 @@ enum RPCFixtures {
         #expect(try JSONDecoder().decode(EditOp.self, from: Data(json.utf8)) == op)
         let hold = String(decoding: try JSONEncoder().encode(EditOp.setHold(ref: "a.b", hold: nil)), as: UTF8.self)
         #expect(hold.contains(#""hold":null"#))
+        let clear = EditOp.setBuilds(ref: "a.b", builds: nil)
+        let builds = String(decoding: try JSONEncoder().encode(clear), as: UTF8.self)
+        #expect(builds.contains(#""builds":null"#))
+        #expect(try JSONDecoder().decode(EditOp.self, from: Data(builds.utf8)) == clear)
+        #expect(clear.title == "Timing")
     }
 
     @Test func textStyleKeysRoundTripTheFixture() throws {
@@ -152,6 +157,21 @@ enum RPCFixtures {
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(color: .set(.css("red")))).title == "Text Color")
         #expect(EditOp.setStyle(id: "a", style: StyleArgs(textAlign: .set(.css("left")))).title == "Alignment")
         #expect(EditOp.setStyle(id: "a", style: .px(left: 1, top: 2)).title == "Move")
+    }
+
+    @Test func fillBorderStyleKeysRoundTripTheFixture() throws {
+        let msg = try JSONDecoder().decode(RPCMessage.self, from: RPCFixtures.data("talk.edit.request.setStyle-fill.json"))
+        let op = try #require(msg.params).decode(as: EditOp.self)
+        let style = StyleArgs(background: .set(.css("var(--a1)")), borderColor: .set(.css("#000")), borderWidth: .set(.px(2)),
+                              borderStyle: .set(.css("solid")), borderRadius: .set(.px(8)), opacity: .set(.px(0.5)), zIndex: .set(.px(3)))
+        #expect(op == .setStyle(id: "c5-eye", style: style))
+        let json = String(decoding: try JSONEncoder().encode(op), as: UTF8.self)
+        #expect(json.contains(#""zIndex":3"#) && json.contains(#""opacity":0.5"#))
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(background: .set(.css("red")))).title == "Fill")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderWidth: .set(.px(1)))).title == "Border")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(borderRadius: .set(.px(1)))).title == "Corner Radius")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(opacity: .set(.px(1)))).title == "Opacity")
+        #expect(EditOp.setStyle(id: "a", style: StyleArgs(zIndex: .set(.px(1)))).title == "Arrange")
     }
 
     @Test func parseErrorKeepsNullId() throws {

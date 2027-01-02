@@ -5,6 +5,7 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { InspectorFormat } from '@sage/app-core/inspector';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import { send } from '../store.ts';
+import { numberToCommit } from './inspector-model.ts';
 
 export const applyEdit = (op: EditOp): void => send({ type: 'edit.apply', op });
 
@@ -58,14 +59,16 @@ export function readNumberEdit(text: string, value: number): number | 'unchanged
   return Math.abs(v - value) > 1e-9 ? v : 'unchanged';
 }
 
-/** A number field that commits on Enter or blur; text that is not a number reverts. */
-export function NumberField({ label, value, id, onCommit }: { label: string; value: number; id: string; onCommit: (v: number) => void }) {
-  const [text, setText] = useState(InspectorFormat.number(value));
-  useEffect(() => setText(InspectorFormat.number(value)), [value]);
+/** A number field that commits on Enter or blur; a null value shows empty, and text below `min`
+ *  or not a number reverts. The untouched text is no change even when the formatting rounded. */
+export function NumberField({ label, value, id, min, onCommit }: { label: string; value: number | null; id: string; min?: number; onCommit: (v: number) => void }) {
+  const shown = value === null ? '' : InspectorFormat.number(value);
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
   const commit = () => {
-    const edit = readNumberEdit(text, value);
-    if (edit === 'invalid') setText(InspectorFormat.number(value));
-    else if (edit !== 'unchanged') onCommit(edit);
+    if (text === shown) return;
+    const v = numberToCommit(text, value, min);
+    if (v === undefined) setText(shown); else onCommit(v);
   };
   return (
     <span className="insp-number">
