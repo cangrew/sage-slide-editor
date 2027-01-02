@@ -11,8 +11,9 @@ import type { Store } from '../state/store.ts';
 export const MAX_LAYER_ROWS = 2000;
 const MAX_LAYER_TEXT = 120; // code points of a name or snippet
 const MAX_LAYER_WORD = 40; // chars of a tag or kind
+const MAX_LAYER_ID = 256; // chars of a raw id; ELEMENT_ID is checked per row below
 
-const id = z.string().regex(ELEMENT_ID);
+const id = z.string().max(MAX_LAYER_ID);
 const text = z.string().refine((s) => Array.from(s).length <= MAX_LAYER_TEXT);
 const word = z.string().max(MAX_LAYER_WORD);
 const layerObject = z.object({
@@ -25,13 +26,21 @@ const snapshotSchema = z.object({
   rows: z.array(layerObject).max(MAX_LAYER_ROWS),
 });
 
-/** The page's layers snapshot as LayerObjects, or null when it is malformed or not for `count` times. */
+const isElementId = (s: string): boolean => ELEMENT_ID.test(s);
+
+/**
+ * The page's layers snapshot as LayerObjects, or null when it is malformed or not for `count` times.
+ * A row whose id or root is not an element id is left out, and a bad parent id makes it top level.
+ */
 export function parseLayersSnapshot(raw: unknown, count: number): LayerObject[] | null {
   const r = snapshotSchema.safeParse(raw);
   if (!r.success || r.data.rows.some((o) => o.bits.length !== count)) return null;
-  return r.data.rows.map(({ name, made, z: zIndex, ...o }) => ({
-    ...o, name: name ?? '', z: zIndex ?? 0, ...(made === null ? {} : { made }),
-  }));
+  return r.data.rows
+    .filter((o) => isElementId(o.id) && isElementId(o.root))
+    .map(({ name, made, z: zIndex, parent, ...o }) => ({
+      ...o, parent: parent !== null && isElementId(parent) ? parent : null,
+      name: name ?? '', z: zIndex ?? 0, ...(made === null ? {} : { made }),
+    }));
 }
 
 export interface LayersControllerOptions {

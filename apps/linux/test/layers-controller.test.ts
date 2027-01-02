@@ -77,7 +77,7 @@ describe('LayersController refresh', () => {
     const before = store.state.layers;
     const cases: unknown[] = [
       { times: [10, 20, 30], rows: Array.from({ length: 2001 }, (_, i) => row(`o${i}`, null, `o${i}`, '111')) },
-      { times: [10, 20, 30], rows: [row('bad id', null, 'c4', '111')] },
+      { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { parent: 'x'.repeat(257) })] },
       { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { name: 'n'.repeat(121) })] },
       { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { made: 'someone' })] },
       { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { z: Number.NaN })] },
@@ -90,6 +90,15 @@ describe('LayersController refresh', () => {
       expect(store.state.layers).toBe(before);
     }
     expect(calls.filter((c) => c.startsWith('log')).length).toBe(cases.length);
+  });
+
+  it('leaves out rows with a bad id or root and lifts a child of a bad parent to the top', () => {
+    const s = parseLayersSnapshot({
+      times: [1],
+      rows: [row('bad id', null, 'bad id', '1'), row('1a', null, 'c4', '1'), row('c4', null, 'c4', '1'),
+        row('ok', 'a.b', 'c4', '1'), row('kid', 'bad id', 'c4', '1'), row('x', null, 'a:b', '1')],
+    }, 1);
+    expect(s?.map((o) => [o.id, o.parent])).toEqual([['c4', null], ['ok', null], ['kid', null]]);
   });
 
   it('parses a snippet of 120 code points and fills the probe defaults', () => {
