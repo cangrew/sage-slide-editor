@@ -126,7 +126,7 @@ export async function open(file: string, { width = 1920, height = 1080, diagram 
   return page;
 }
 /** The edit messages since the last call (rect/editing/format updates for the host's format bar left out). */
-export const msgs = async (p: Page): Promise<Msg[]> => (await allMsgs(p)).filter((m) => !['rect', 'editing', 'format'].includes(m.type));
+export const msgs = async (p: Page): Promise<Msg[]> => (await allMsgs(p)).filter((m) => !['rect', 'editing', 'format', 'connectors'].includes(m.type));
 export const allMsgs = (p: Page): Promise<Msg[]> => p.evaluate(() => (window as any).__msgs.splice(0));
 /** A select message's fields other than rect and text, which depend on layout and fonts. */
 export const sel = (m: Msg | undefined) => { if (!m) return m; const { rect, text, ...rest } = m; return rest; };

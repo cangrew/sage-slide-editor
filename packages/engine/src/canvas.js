@@ -495,7 +495,7 @@
       if (!this.on) return;
       const found = wires.stale(this.stage).map((s) => ({ el: s.el, id: this.keyOf(s.el), d: s.d })).filter((s) => s.id);
       this.staleEls = found.map((s) => s.el);
-      // within the host's caps (app-core staleSchema), so one oversized entry cannot hide the rest
+      // within the host's caps (app-core staleConnectorsSchema), so one oversized entry cannot hide the rest
       const stale = found.filter(({ id, d }) => id.length <= STALE_MAX_VALUE && d.length <= STALE_MAX_VALUE)
         .slice(0, MAX_STALE).map(({ id, d }) => ({ id, d })), key = JSON.stringify(stale);
       this.update();

@@ -170,7 +170,7 @@ const objectSchema = z.object({
 });
 /** The most stale connectors one message may list. */
 const MAX_STALE = 1000;
-const staleSchema = z.array(z.object({ id: z.string().min(1).max(SVG_MAX_VALUE), d: z.string().min(1).max(SVG_MAX_VALUE) })).max(MAX_STALE);
+const staleConnectorsSchema = z.array(z.object({ id: z.string().min(1).max(SVG_MAX_VALUE), d: z.string().min(1).max(SVG_MAX_VALUE) })).max(MAX_STALE);
 const textStateSchema = z.object({
   id: z.string(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: z.string(), range: z.boolean(),
 });
@@ -238,7 +238,7 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'refused': return id === undefined ? undefined : { type: 'refused', id, reason: text(body.reason) ?? '' };
     case 'playing': return typeof body.playing === 'boolean' ? { type: 'playing', playing: body.playing } : undefined;
     case 'connectors': {
-      const stale = staleSchema.safeParse(body.stale);
+      const stale = staleConnectorsSchema.safeParse(body.stale);
       return stale.success ? { type: 'connectors', stale: stale.data } : undefined;
     }
     default: return undefined;
