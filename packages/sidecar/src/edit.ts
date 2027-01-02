@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EditError, applyPatches, assignId, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
+  EditError, applyPatches, assignId, deleteSvgParts, insertSvgElement, isAddress, parseAddress, recordTalk, deleteBeat, duplicateBeat, insertBeat, loadTalk, makeEdit, moveBeat, sceneElements, setAttr,
   setBeatProps, setChapterProps, setHold, setNotes, setStyle, setText, spineSources, stretchBeat,
   type Edit, type LoadedTalk, type Patch, type SourceFile,
 } from '@sage/core';
@@ -125,6 +125,14 @@ function insertSvgEdit(talk: LoadedTalk, a: EditOps['insertSvgElement']): Edit {
   return insertSvgElement(scene, a);
 }
 
+/** deleteSvgParts in the one scene that holds every key's id (or base id); keys across scenes are refused. */
+function deleteSvgEdit(talk: LoadedTalk, a: EditOps['deleteSvgParts']): Edit {
+  const bases = new Set(a.keys.map((k) => parseAddress(k)?.base ?? k));
+  const scenes = new Map([...bases].map((id) => sceneFor(talk, id, a.scene)).map((f) => [f.path, f]));
+  if (scenes.size > 1) throw new EditError('cross-scene', `the keys are in ${[...scenes.keys()].join(' and ')}; delete the parts of one scene at a time`);
+  return deleteSvgParts([...scenes.values()][0]!, a.keys);
+}
+
 /** Computes the core Edit for an op against the talk as loaded from disk. */
 export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?: Applied['stretch']; assigned?: string } {
   try {
@@ -139,6 +147,7 @@ export function computeEdit(talk: LoadedTalk, p: EditParams): Edit & { stretch?:
       case 'setStyle': return setStyle(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.style);
       case 'setAttr': return setAttr(sceneFor(talk, p.args.id, p.args.scene), p.args.id, p.args.name, p.args.value);
       case 'insertSvgElement': return insertSvgEdit(talk, p.args);
+      case 'deleteSvgParts': return deleteSvgEdit(talk, p.args);
       case 'insertBeat': return insertBeat(spine(), p.args.chapter, p.args.index, p.args.beat);
       case 'deleteBeat': return deleteBeat(spine(), p.args.ref);
       case 'duplicateBeat': return duplicateBeat(spine(), p.args.ref, p.args.newId, p.args.label);

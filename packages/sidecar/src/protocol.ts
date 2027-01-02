@@ -324,6 +324,8 @@ export interface EditOps {
    * an id must be unused in every scene of the talk. index: among the parent's element children.
    */
   insertSvgElement: { parent: string; tag: string; attrs?: Record<string, number | string | null>; text?: string; index?: number; scene?: string };
+  /** Removes SVG parts or x-wires layers (ids or addresses, 1 to 200) of one scene in one edit. */
+  deleteSvgParts: { keys: string[]; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -335,7 +337,7 @@ export interface EditOps {
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
 }
 export type EditOpName = keyof EditOps;
-export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertSvgElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
+export const EDIT_OPS: readonly EditOpName[] = ['setText', 'setStyle', 'setAttr', 'insertSvgElement', 'deleteSvgParts', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter'];
 
 export type EditParams = { [K in EditOpName]: { op: K; args: EditOps[K] } }[EditOpName];
 
@@ -399,6 +401,7 @@ const EDIT_ARGS: Record<EditOpName, Record<string, [boolean, (v: unknown) => boo
     attrs: [false, (v) => isObj(v) && Object.values(v).every((x) => x === null || isNum(x) || isStr(x)), 'an object of numbers, strings or null'],
     index: [false, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
   },
+  deleteSvgParts: { keys: [true, (v) => Array.isArray(v) && v.length > 0 && v.every(isStr), 'a non-empty array of strings'], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],

@@ -123,6 +123,7 @@ describe('RPC fixtures', () => {
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: { textAlign: 'left' } } })).toBe('Alignment');
     expect(editOpTitle({ op: 'setStyle', args: { id: 'a', style: styleArgsPx({ left: 1, top: 2 }) } })).toBe('Move');
     expect(editOpTitle({ op: 'insertSvgElement', args: { parent: 'need1>svg', tag: 'rect' } })).toBe('Insert Shape');
+    expect(editOpTitle({ op: 'deleteSvgParts', args: { keys: ['need1>svg>rect:0', 'nl1'] } })).toBe('Delete Shapes');
   });
 
   it('parse error keeps a null id', () => {

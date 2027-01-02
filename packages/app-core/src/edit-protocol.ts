@@ -27,7 +27,7 @@ export type AttrValue = W.EditOps['setAttr']['value'];
 export type StyleValue = number | string;
 
 export const EDIT_OP_NAMES: readonly EditOpName[] = [
-  'setText', 'setStyle', 'setAttr', 'insertSvgElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
+  'setText', 'setStyle', 'setAttr', 'insertSvgElement', 'deleteSvgParts', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat',
   'setHold', 'setNotes', 'stretchBeat', 'setBeat', 'setChapter',
 ];
 
@@ -53,6 +53,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
     parent: str, tag: str, attrs: opt(z.record(str, z.union([z.number(), str, z.null()]))), text: opt(str),
     index: opt(z.number().int()), scene: opt(str),
   })),
+  op('deleteSvgParts', z.object({ keys: z.array(str).min(1), scene: opt(str) })),
   op('insertBeat', z.object({
     chapter: str, index: z.number().int(),
     beat: z.object({ id: str, label: str, notes: opt(str), hold: opt(z.number()) }),
@@ -135,7 +136,8 @@ export function editOpElementId(e: EditOp): string | undefined {
 }
 
 const TITLES: Record<EditOpName, string> = {
-  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertSvgElement: 'Insert Shape', insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
+  setText: 'Edit Text', setStyle: 'Style', setAttr: 'Set Attribute', insertSvgElement: 'Insert Shape', deleteSvgParts: 'Delete Shapes',
+  insertBeat: 'Insert Beat', deleteBeat: 'Delete Beat',
   duplicateBeat: 'Duplicate Beat', moveBeat: 'Move Beat', setHold: 'Set Hold', setNotes: 'Edit Notes',
   stretchBeat: 'Stretch Beat', setBeat: 'Beat Settings', setChapter: 'Chapter Settings',
 };
