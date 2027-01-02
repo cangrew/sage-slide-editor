@@ -79,11 +79,11 @@ function asConnect(args: Args): Args {
   return { ...rest, anchors: { ...auto, ...(anchors as object | undefined) }, d, heads };
 }
 
-/** Claude's arrowToConnector (id, from?, to?) as the GUI's convert: d through the arrow's own ends, its head, auto anchors. */
+/** Claude's arrowToConnector (id, from?, to?, points?) as the GUI's convert: d through the points (the arrow's own ends by default), its head, auto anchors. */
 function asConvert(ctx: ToolContext, args: Args): Args {
-  const { points: _points, head: _head, ...rest } = args;
+  const { head: _head, points, ...rest } = args;
   const arrow = freeArrowAt(ctx.talkRoot, String(args.id));
-  return asConnect({ ...rest, points: [arrow.from, arrow.to], head: arrow.head });
+  return asConnect({ ...rest, points: points ?? [arrow.from, arrow.to], head: arrow.head });
 }
 
 /** The params checked and composed, refused before anything is written. */
@@ -131,7 +131,7 @@ export function composeTools(ctx: ToolContext): TalkTool[] {
   return [{
     name: 'talk_compose',
     writes: true,
-    description: 'Adds, deletes, duplicates or connects scene elements, or converts a free arrow into a connector, exactly as the GUI does, marked as made by Claude, as one undoable edit (copying an image in is its own undo step). insert: kind (text, box, ellipse, image, arrow...), beat (it enters there and leaves at the next chapter), optional root, box {x, y, w, h} or at {x, y}, text; an image takes src (an existing assets/ path) or from (a file in the talk or a materials folder, copied into assets/); an arrow takes from/to points and head. delete: ids (element ids, or one address); their build steps go too. duplicate: ids, or html with root, moved by dx, dy; steps: false skips copying their build steps. connect: a connector that stays attached, in the <root>-x-wires layer: beat, root, from and/or to element ids, points (stage px, at least two, ends on the elements as talk_layout gives them, or validate --render reports connector-stale), head (end, start, both or none; default end), optional anchors {from, to} (auto, a side or corner, or an x,y fraction) and route (straight, elbow, or curve with exactly four points a, c1, c2, b). An auto anchor sits where the outline meets the line to the other end, so connect, run validate --render, and if it reports connector-stale connect again with the points of the route its message quotes. arrowToConnector: id (a free x-arrow), from and/or to element ids, optional anchors and route; it keeps the arrow\'s id, ends, head, stroke and build steps, so convert an arrow this way instead of deleting and redrawing it.',
+    description: 'Adds, deletes, duplicates or connects scene elements, or converts a free arrow into a connector, exactly as the GUI does, marked as made by Claude, as one undoable edit (copying an image in is its own undo step). insert: kind (text, box, ellipse, image, arrow...), beat (it enters there and leaves at the next chapter), optional root, box {x, y, w, h} or at {x, y}, text; an image takes src (an existing assets/ path) or from (a file in the talk or a materials folder, copied into assets/); an arrow takes from/to points and head. delete: ids (element ids, or one address); their build steps go too. duplicate: ids, or html with root, moved by dx, dy; steps: false skips copying their build steps. connect: a connector that stays attached, in the <root>-x-wires layer: beat, root, from and/or to element ids, points (stage px, at least two, ends on the elements as talk_layout gives them, or validate --render reports connector-stale), head (end, start, both or none; default end), optional anchors {from, to} (auto, a side or corner, or an x,y fraction) and route (straight, elbow, or curve with exactly four points a, c1, c2, b). An auto anchor sits where the outline meets the line to the other end, so connect, run validate --render, and if it reports connector-stale connect again with the points of the route its message quotes. arrowToConnector: id (a free x-arrow), from and/or to element ids, optional anchors, route and points (default the arrow\'s two ends; a curve takes four); a converted arrow cannot be converted again, so give points on the route from talk_layout, run validate --render, and if it reports connector-stale ask the user to undo the convert in the app, then convert again with the points of the route its message quotes. It keeps the arrow\'s id, ends, head, stroke and build steps, so convert an arrow this way instead of deleting and redrawing it.',
     shape: {
       intent: z.string().describe('insert, delete, duplicate, connect or arrowToConnector'),
       kind: z.string().optional(), beat: z.string().optional(), root: z.string().optional(),

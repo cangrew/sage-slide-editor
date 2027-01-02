@@ -222,4 +222,13 @@ describe('talk_compose arrowToConnector', () => {
     expect(read(root, 'scenes/dfb.html')).not.toContain('class="x-arrow"');
     expect(chapters(read(root, 'talk.json'))).toBe(chapters(spine).replaceAll(`"#${id}"`, `"#${id}, #${id}-head-to"`));
   });
+
+  it('a curve convert through four points writes M a C c1 c2 b', async () => {
+    const root = talk();
+    place(root);
+    const points = [{ x: 100, y: 100 }, { x: 200, y: 50 }, { x: 300, y: 150 }, { x: 400, y: 100 }];
+    const r = await composeTool(root)({ intent: 'arrowToConnector', id, to: 'bugchip', route: 'curve', points });
+    expect(r.isError, r.text).toBe(false);
+    expect(read(root, 'scenes/dfb.html')).toMatch(new RegExp(`<path id="${id}" d="M 100 100 C 200 50 300 150 400 100"`));
+  });
 });

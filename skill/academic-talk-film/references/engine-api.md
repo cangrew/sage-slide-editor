@@ -215,7 +215,10 @@ first child (full-stage, no pointer events, z-index 5), which the first connecto
   points with `L`; `curve` takes exactly four points (a, c1, c2, b) and writes `M a C c1 c2 b`.
 - Convert a free arrow (`x-arrow`) with `talk_compose` `arrowToConnector` (id, from/to ids),
   never by deleting and redrawing it: like the app's Convert to Connector it keeps the arrow's id,
-  ends, head, stroke and build steps, and attaches the ends you name.
+  ends, head, stroke and build steps, and attaches the ends you name. Its d runs through the arrow's
+  two ends unless you pass `points` (a curve takes four), so give points on the route from
+  `talk_layout`. Run `validate --render` after it; on `connector-stale`, ask the user to undo the
+  convert in the app, then convert again with the points of the route the message quotes.
 
 ## Playback, keys, URL parameters
 
