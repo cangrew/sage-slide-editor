@@ -1,6 +1,9 @@
 // The overlay's API, called in the canvas film (CanvasEditing.swift). Every call is guarded:
 // before canvas.js is injected, or while the film plays, they do nothing and report so.
-import { canvasCommand, canvasCommandValue, parseCanvasMessage, type CanvasFormat, type CanvasMessage, type CanvasObject } from '@sage/app-core/inspector-canvas';
+import {
+  canvasCommand, canvasCommandValue, parseCanvasMessage, parseCanvasStack,
+  type CanvasFormat, type CanvasMessage, type CanvasObject, type CanvasStackEntry,
+} from '@sage/app-core/inspector-canvas';
 import type { FilmHost } from '../films/film-host.ts';
 import { CANVAS_OPTIONS } from './canvas-script.ts';
 
@@ -58,6 +61,24 @@ export class CanvasBridge {
     const r = await this.safe('if (!window.SageCanvas || !SageCanvas.on) return null; const m = SageCanvas.takeText(); return m ? JSON.stringify(m) : null;');
     if (typeof r !== 'string') return undefined;
     try { return parseCanvasMessage({ kind: 'canvas', ...(JSON.parse(r) as object) }); } catch { return undefined; }
+  }
+
+  /** The id of the scene the canvas shows (where an insert goes), or null. */
+  async activeRoot(): Promise<string | null> {
+    const r = await this.safe('return window.SageCanvas && SageCanvas.on ? SageCanvas.activeRoot() : null;');
+    return typeof r === 'string' ? r : null;
+  }
+
+  /** The element siblings of `id` with their z-index and position (for restacking), or null. */
+  async stack(id: string): Promise<CanvasStackEntry[] | null> {
+    const r = await this.safe('return window.SageCanvas && SageCanvas.on ? JSON.stringify(SageCanvas.stack(id)) : null;', { id });
+    if (typeof r !== 'string') return null;
+    try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
+  }
+
+  /** Puts the caret into `id`'s text ('all' of it selected, or at the 'end'); false when refused. */
+  async beginText(id: string, at: 'all' | 'end' = 'all'): Promise<boolean> {
+    return (await this.safe('return !!(window.SageCanvas && SageCanvas.on && SageCanvas.beginText(id, at));', { id, at })) === true;
   }
 
   private async safe(body: string, args: Record<string, unknown> = {}): Promise<unknown> {

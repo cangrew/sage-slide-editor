@@ -18,6 +18,7 @@ import { publishParamCheckers, type PublishMethodName } from './protocol.ts';
 import { RpcPeer, type Log } from './rpc.ts';
 import { Session } from './session.ts';
 import { checkSetup, installBrowser } from './setup.ts';
+import { motionParamCheckers, type CuesParams, type MotionMethodName } from './protocol.ts';
 import { THEME_CONCURRENT, themeParamCheckers, type ThemeMethodName } from './protocol.ts';
 import { FontCatalog, Themer, builtinThemesDir } from './themes/index.ts';
 import { DEFAULT_PLUGIN_DIR } from './claude/bridge.ts';
@@ -105,6 +106,17 @@ buildMethod('talk.compose', ({ made: _made, ...intent }: ComposeParams) => {
 });
 // Queued like edits: assets.add writes through session.computedEdit.
 buildMethod('assets.add', (p) => addAsset(session, p));
+
+// --- Motion (Direct Building E2): reads the talk's motion rows; queued like builds and edits ----
+function motionMethod<M extends MotionMethodName>(name: M, fn: (params: never) => unknown) {
+  peer.handle(name, (params) => {
+    if (shuttingDown) throw new RpcError(ErrorCode.ShuttingDown, 'sidecar is shutting down');
+    const problems = motionParamCheckers[name](params);
+    if (problems.length) throw new RpcError(ErrorCode.InvalidParams, problems.join('; '), { problems });
+    return fn(params as never);
+  });
+}
+motionMethod('talk.cues', (p: CuesParams | undefined) => session.cues(p));
 
 // --- Themes and fonts ------------------------------------------------------------------------
 // theme.apply, theme.extract, fonts.add and fonts.list are queued like edits; the others need no
