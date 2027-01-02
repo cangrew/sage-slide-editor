@@ -1,0 +1,162 @@
+// Self-test: the animation library on a temp copy of the talk (Direct Building B10.1). talkc
+// validates the copy; Fly In on #d4c-out at tools.d4c, set to start after the beat's motion, grows
+// the beat's lastEnd by its 0.6 s and leaves the element at opacity 1 by the hold; a Pulse
+// preview ends with the element's own style back; Spin on #tc-d4c, rotated 15deg inline, starts
+// at 15deg in the film (A3.9); a built-in saved to the (user's) library is applied, which copies it
+// into talk.json; the copy still validates; undoing every edit restores the sources' hash.
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { relative } from 'node:path';
+import type { EditOp } from '@sage/app-core/edit-protocol';
+import { presetService } from '@sage/app-core/preset-protocol';
+import { setupCheck } from '@sage/app-core/setup-protocol';
+import type { App } from '../app.ts';
+import { OVERLAY_ON_JS } from './page-scripts.ts';
+import { sleep, waitFor, type FeatureSteps, type SelfTestContext } from './runner.ts';
+import { booted, canvasCall, goToHold, shot, sources, tempCopy } from './steps-canvas.ts';
+
+const REF = 'tools.d4c';
+const FLY_DUR = 0.6;
+const SPIN_DUR = 1;
+const INLINE_ROTATE = 15;
+const EPS = 0.02;
+/** Fly In, its start, the inline rotate, Spin, the library preset. */
+const EDITS = 5;
+const LAYOUT_JS = 'return Talk.layout.beats.find((b) => b.id === ref)';
+const STYLE_AT_JS = 'T.seek(t); const s = getComputedStyle(document.getElementById(id)); return { opacity: +s.opacity, rotate: s.rotate };';
+const STYLE_JS = 'const s = getComputedStyle(document.getElementById(id)); return [s.opacity, s.scale, s.rotate, s.translate, s.transform].join(" ");';
+
+interface BeatLayout { start: number; lastEnd: number; at: number }
+
+export const animationsSteps: FeatureSteps = {
+  afterEdit: [['animations', async (app, ctx, source) => {
+    if (!source || app.store.state.document.talk?.kind !== 'beatFormat') return;
+    const { copy, remove } = tempCopy(source, 'animations');
+    const log: string[] = [];
+    let saved: string | undefined;
+    try {
+      saved = await run(app, ctx, copy, log);
+    } finally {
+      if (saved && relative(app.dirs.presetLibrary, saved).split('/')[0] !== '..') rmSync(saved, { force: true });
+      ctx.write('animations.txt', log.join('\n') + '\n');
+      remove();
+    }
+  }]],
+};
+
+/** The steps; returns the library file it saved, for removal. */
+async function run(app: App, ctx: SelfTestContext, copy: string, log: string[]): Promise<string | undefined> {
+  await app.openPath(copy);
+  const opened = await waitFor(60, () => booted(app) && app.store.state.document.talk?.root.endsWith('/talk') === true && !!app.editing.currentSpine);
+  if (!ctx.check(opened, 'animations: temp copy opened')) return undefined;
+  const start = hash(copy);
+  ctx.check(await validates(app, copy, log), 'animations: talkc validate passes on the copy before the edits');
+  const before = await layout(app);
+  if (!ctx.check(!!before, `animations: the film lays out ${REF}`)) return undefined;
+
+  // Fly In on #d4c-out, after the beat's own motion.
+  const added = await edit(app, { type: 'anim.add', ref: REF, sel: '#d4c-out', preset: 'fly-in' })
+    && await edit(app, { type: 'anim.set', ref: REF, index: 0, start: 'after' });
+  const grown = await layout(app);
+  log.push(`lastEnd ${before!.lastEnd} -> ${grown?.lastEnd ?? '-'}`);
+  ctx.check(added && !!grown && Math.abs(grown.lastEnd - (before!.lastEnd + FLY_DUR)) < EPS,
+    `animations: Fly In after the motion grew ${REF}'s lastEnd by ${FLY_DUR} s (${before!.lastEnd} -> ${grown?.lastEnd ?? '-'}; ${status(app)})`);
+  const early = await styleAt(app, 'd4c-out', before!.start + before!.lastEnd + EPS);
+  const held = await styleAt(app, 'd4c-out', before!.at);
+  ctx.check(early.opacity < 0.2 && Math.abs(held.opacity - 1) < 1e-3,
+    `animations: #d4c-out fades in with Fly In (opacity ${early.opacity} at its start, ${held.opacity} at the hold)`);
+
+  await pulsePreview(app, ctx);
+
+  // Spin on #tc-d4c with an inline rotate, played by the film.
+  const rotated = await edit(app, { op: 'setStyle', args: { id: 'tc-d4c', style: { rotate: INLINE_ROTATE } } } as EditOp)
+    && await edit(app, { type: 'anim.add', ref: REF, sel: '#tc-d4c', preset: 'spin' });
+  const spinAt = before!.start + before!.lastEnd + FLY_DUR;
+  const first = await styleAt(app, 'tc-d4c', spinAt + 0.001);
+  const mid = await styleAt(app, 'tc-d4c', spinAt + SPIN_DUR / 2);
+  log.push(`spin: ${first.rotate} at its start, ${mid.rotate} halfway`);
+  ctx.check(rotated && Math.abs(parseFloat(first.rotate) - INLINE_ROTATE) < 0.5 && Math.abs(parseFloat(mid.rotate) - (INLINE_ROTATE + 180)) < 0.5,
+    `animations: Spin on #tc-d4c at rotate:${INLINE_ROTATE}deg starts from it (${first.rotate}, halfway ${mid.rotate})`);
+  await goToHold(app, holdIndex(app));
+  await shot(app, ctx, 'animations-canvas.png');
+
+  const saved = await libraryStep(app, ctx, log);
+  ctx.check(await validates(app, copy, log), 'animations: talkc validate passes on the copy after the edits');
+
+  const total = app.editing.edits.undoStack.length;
+  for (let i = 0; i < total; i++) {
+    const ready = app.canvas.filmHost!.readyCount;
+    if (!(await app.editing.edits.undo())) break;
+    await waitFor(30, () => app.canvas.filmHost!.readyCount > ready && !app.editing.edits.state.busy);
+  }
+  const end = hash(copy);
+  log.push(`hash ${start} -> ${end}, ${total} undos`);
+  ctx.check(total === EDITS && end === start, `animations: undoing all ${total} edits restored the sources' hash (${end === start ? 'equal' : 'differs'})`);
+  return saved;
+}
+
+/** A Pulse preview at the hold plays and then leaves #d4c-out with its own style. */
+async function pulsePreview(app: App, ctx: SelfTestContext): Promise<void> {
+  await goToHold(app, holdIndex(app));
+  await waitFor(10, async () => (await canvasCall(app, OVERLAY_ON_JS)) === true);
+  const style = () => canvasCall(app, STYLE_JS, { id: 'd4c-out' });
+  const own = await style();
+  await app.dispatch({ type: 'anim.preview', target: 'd4c-out', preset: 'pulse', scope: 'builtin' });
+  const played = await waitFor(5, () => app.store.state.animations.previewing?.presetId === 'pulse');
+  const ended = await waitFor(5, () => app.store.state.animations.previewing === null);
+  await sleep(100);
+  const after = await style();
+  ctx.check(played && ended && after === own, `animations: a Pulse preview played and restored #d4c-out's style (${String(own)} -> ${String(after)}; ${status(app)})`);
+}
+
+/** Saves the built-in Pulse to the library, then applies the library copy, which talk.json gains. */
+async function libraryStep(app: App, ctx: SelfTestContext, log: string[]): Promise<string | undefined> {
+  const client = app.sidecar.current?.client;
+  if (!ctx.check(!!client, 'animations: the sidecar runs')) return undefined;
+  const library = async () => (await presetService(client!).listPresets()).presets.filter((p) => p.scope === 'library');
+  const known = new Set((await library()).map((p) => p.id));
+  await app.dispatch({ type: 'preset.saveToLibrary', id: 'pulse', scope: 'builtin' });
+  const entry = (await library()).find((p) => !known.has(p.id));
+  log.push(`library: ${entry?.id ?? '-'} at ${entry?.path ?? '-'} (${status(app)})`);
+  if (!ctx.check(!!entry?.path, `animations: Pulse saved to the library (${status(app)})`)) return undefined;
+  const applied = await edit(app, { type: 'anim.add', ref: REF, sel: '#tc-d4c', preset: entry!.id, scope: 'library' });
+  const spine = app.editing.currentSpine;
+  const step = spine?.locate(REF)?.beat.builds?.at(-1) as { preset?: unknown } | undefined;
+  ctx.check(applied && step?.preset !== undefined && Object.hasOwn(spine!.presets, String(step.preset)),
+    `animations: applying library ${entry!.id} copied it into talk.json as ${String(step?.preset)} (${status(app)})`);
+  return entry!.path;
+}
+
+/** Dispatches a command (or applies an op) and waits for its edit and the canvas reload. */
+async function edit(app: App, what: Parameters<App['dispatch']>[0] | EditOp): Promise<boolean> {
+  const film = app.canvas.filmHost!, ready = film.readyCount, applied = app.editing.edits.state.applied;
+  if ('type' in what) await app.dispatch(what);
+  else await app.editing.apply(what);
+  const ok = await waitFor(30, () => app.editing.edits.state.applied > applied && film.readyCount > ready && !app.editing.edits.state.busy && !app.editing.spineStale);
+  await waitFor(10, async () => (await canvasCall(app, OVERLAY_ON_JS)) === true);
+  return ok && app.editing.edits.lastError === undefined;
+}
+
+const layout = async (app: App) => (await canvasCall(app, LAYOUT_JS, { ref: REF })) as BeatLayout | undefined;
+const styleAt = async (app: App, id: string, t: number) => (await canvasCall(app, STYLE_AT_JS, { id, t })) as { opacity: number; rotate: string };
+const holdIndex = (app: App) => app.store.state.document.holds.find((h) => h.beat === REF)?.index ?? 1;
+const status = (app: App) => app.store.state.animations.status ?? 'no status';
+
+function hash(root: string): string {
+  const h = createHash('sha256');
+  for (const [name, bytes] of [...sources(root)].sort(([a], [b]) => (a < b ? -1 : 1))) h.update(`${name}\0`).update(bytes);
+  return h.digest('hex').slice(0, 16);
+}
+
+/** `talkc validate` on dir exits 0 (no errors), with the talkc the sidecar reports. */
+async function validates(app: App, dir: string, log: string[]): Promise<boolean> {
+  const client = app.sidecar.current?.client;
+  if (!client) return false;
+  const r = await setupCheck(client, false);
+  const [cmd, args] = r.mode === 'development' ? [r.nodePath, [r.talkc, 'validate', dir]] : [r.talkc, ['validate', dir]];
+  return new Promise((done) => execFile(cmd, args, (e, out, err) => {
+    log.push(`validate: ${e ? `exit ${e.code ?? '?'}` : 'ok'} ${out.trim().split('\n').at(-1) ?? ''}${err ? ` ${err.trim()}` : ''}`);
+    done(!e);
+  }));
+}
