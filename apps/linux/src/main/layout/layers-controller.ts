@@ -2,6 +2,7 @@
 // boot, rebuild and chapter change, validates the page's snapshot and fills AppState['layers'];
 // layers.select seeks to a hold that shows a hidden row before selecting it.
 import { ELEMENT_ID } from '@sage/app-core/build-protocol';
+import { HoldTimeline } from '@sage/app-core/transport';
 import { chapterRows, rangeText, revealHold, visibleAt, type LayerObject, type LayerRow } from '@sage/app-core/layers';
 import { z } from 'zod';
 import type { AppState, Hold } from '../../shared/state.ts';
@@ -54,24 +55,35 @@ export interface LayersControllerOptions {
   log: (text: string) => void;
 }
 
-const chapterOf = (s: AppState): string | null =>
-  s.document.holds.find((h) => h.index === s.playback.selectedHold)?.chapter ?? null;
+/** The selected hold's chapter; before the first hold, the chapter of the hold ahead. */
+function chapterOf(s: AppState): string | null {
+  const { holds, duration } = s.document;
+  const held = holds.find((h) => h.index === s.playback.selectedHold);
+  return (held ?? new HoldTimeline(holds, duration).next(s.playback.t) ?? holds[0])?.chapter ?? null;
+}
+
+/** The page can answer a probe: not playing, presenting or editing text. */
+const canProbe = (s: AppState): boolean => !s.playback.playing && !s.present.running && s.editing.textEditing === null;
 
 export class LayersController {
   private rows = new Map<string, LayerRow>();
   private holds: readonly Hold[] = [];
-  private seen: { holds: readonly Hold[]; chapter: string | null; playing: boolean } | undefined;
+  private seen: { holds: readonly Hold[]; chapter: string | null; ready: boolean } | undefined;
   private generation = 0;
+  private pending = false; // the last probe got no answer; retried when the page can probe again
 
   constructor(private readonly opts: LayersControllerOptions) {}
 
-  /** Refreshes on boot (new holds), on a chapter change and when playback stops on a new chapter. */
+  /**
+   * Refreshes on boot (new holds), on a chapter change, and after a probe the page did not answer
+   * once it can probe again. A read-only talk has no editing overlay, so its Layers stay empty.
+   */
   start(): () => void {
     return this.opts.store.subscribe((s) => {
-      const chapter = chapterOf(s), prev = this.seen, playing = s.playback.playing;
-      this.seen = { holds: s.document.holds, chapter, playing };
-      const stopped = prev?.playing === true && !playing && s.layers.chapter !== chapter;
-      if (prev && prev.holds === s.document.holds && prev.chapter === chapter && !stopped) return;
+      const chapter = chapterOf(s), prev = this.seen, ready = canProbe(s);
+      this.seen = { holds: s.document.holds, chapter, ready };
+      const retry = this.pending && ready && prev?.ready === false;
+      if (prev && prev.holds === s.document.holds && prev.chapter === chapter && !retry) return;
       void this.refresh();
     });
   }
@@ -83,7 +95,9 @@ export class LayersController {
     if (chapter === null) return this.show(null, [], []);
     const holds = this.opts.store.state.document.holds.filter((h) => h.chapter === chapter);
     const raw = await this.opts.probe(holds.map((h) => h.at));
-    if (raw === null || gen !== this.generation) return;
+    if (gen !== this.generation) return;
+    this.pending = raw === null;
+    if (raw === null) return;
     const objects = parseLayersSnapshot(raw, holds.length);
     if (!objects) { this.opts.log('layers: dropped a malformed snapshot from the page'); return; }
     const roots = objects.filter((o) => o.id === o.root && o.bits.includes('1')).map((o) => o.root);
@@ -101,7 +115,9 @@ export class LayersController {
       if (to) this.opts.seekHold(to.index);
     }
     if (!additive) return this.opts.select(id);
-    await this.opts.selectMany([...this.opts.selectedIds().filter((m) => m !== id), id]);
+    // Like a shift-click: an added row becomes the primary, a selected one is taken out.
+    const current = this.opts.selectedIds();
+    await this.opts.selectMany(current.includes(id) ? current.filter((m) => m !== id) : [id, ...current]);
   }
 
   private show(chapter: string | null, holds: readonly Hold[], tree: readonly LayerRow[]): void {

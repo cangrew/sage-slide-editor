@@ -12,18 +12,14 @@ const HOLDS = [hold(1, 0, 'intro'), hold(2, 10, 'dfb'), hold(3, 20, 'dfb'), hold
 
 const row = (id: string, parent: string | null, root: string, bits: string, extra: Record<string, unknown> = {}) =>
   ({ id, parent, tag: 'div', kind: 'box', name: null, snippet: '', made: null, locked: false, z: null, root, bits, ...extra });
-const snapshot = (times: number[]) => ({
+const snapshot = (times: readonly number[]) => ({
   times,
-  rows: [
-    row('c4', null, 'c4', '111'),
-    row('stations', 'c4', 'c4', '111'),
-    row('src1', 'stations', 'c4', '111', { made: 'claude' }),
-    row('fifty-n', 'c4', 'c4', '001', { snippet: 'fifty' }),
-    row('other', null, 'other', '000'),
-  ],
+  rows: [row('c4', null, 'c4', '111'), row('stations', 'c4', 'c4', '111'), row('src1', 'stations', 'c4', '111', { made: 'claude' }),
+    row('fifty-n', 'c4', 'c4', '001', { snippet: 'fifty' }), row('other', null, 'other', '000')],
 });
+const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(answer: (times: readonly number[]) => unknown = snapshot as never) {
+function setup(answer: (times: readonly number[]) => unknown = snapshot, selected = ['stations']) {
   const store = new Store<AppState>(initialState);
   const calls: string[] = [];
   const probes: (readonly number[])[] = [];
@@ -33,16 +29,17 @@ function setup(answer: (times: readonly number[]) => unknown = snapshot as never
     seekHold: (index) => { calls.push(`seek ${index}`); },
     select: async (id) => { calls.push(`select ${id}`); },
     selectMany: async (ids) => { calls.push(`selectMany ${ids.join(',')}`); },
-    selectedIds: () => ['stations'],
+    selectedIds: () => selected,
     log: (t) => { calls.push(`log ${t}`); },
   });
   ctl.start();
-  const boot = async (selectedHold = 2) => {
-    store.update((s) => ({ ...s, document: { ...s.document, holds: [...HOLDS] }, playback: { ...s.playback, selectedHold } }));
+  const set = async (playback: Partial<AppState['playback']>, holds?: Hold[]) => {
+    store.update((s) => ({ ...s, document: holds ? { ...s.document, holds } : s.document, playback: { ...s.playback, ...playback } }));
     store.flush();
-    await new Promise((r) => setTimeout(r, 0));
+    await tick();
   };
-  return { store, ctl, calls, probes, boot };
+  const boot = (selectedHold: number | null = 2, holds = HOLDS) => set({ selectedHold }, [...holds]);
+  return { store, ctl, calls, probes, set, boot };
 }
 
 describe('LayersController refresh', () => {
@@ -57,33 +54,57 @@ describe('LayersController refresh', () => {
     expect(l.rows.find((r) => r.id === 'fifty-n')).toMatchObject({ label: 'fifty', range: 'Hold 4', visible: [false, false, true] });
   });
 
-  it('probes again on a chapter change and on a rebuild, not on a move inside the chapter', async () => {
-    const { store, ctl, probes, boot } = setup();
+  it('probes the chapter ahead on boot before the first hold', async () => {
+    const { store, probes, boot } = setup();
+    await boot(null, HOLDS.slice(1).map((h) => ({ ...h, at: h.at - 5 })));
+    expect(probes).toEqual([[5, 15, 25]]);
+    expect(store.state.layers.chapter).toBe('dfb');
+  });
+
+  it('probes again on a chapter change, not on a move inside the chapter', async () => {
+    const { probes, set, boot } = setup();
     await boot();
-    store.patch('playback', { selectedHold: 3, t: 20 });
-    store.flush();
+    await set({ selectedHold: 3, t: 20 });
     expect(probes).toHaveLength(1);
-    store.patch('playback', { selectedHold: 1 });
-    store.flush();
+    await set({ selectedHold: 1, t: 0 });
     expect(probes.at(-1)).toEqual([0]);
-    await ctl.refresh(); // what the rebuilt hook calls
+  });
+
+  it('retries a probe the page did not answer once playback stops', async () => {
+    let playing = false;
+    const { store, probes, set, boot } = setup((t) =>
+      (playing ? null : t.length === 1 ? { times: t, rows: [row('i1', null, 'i1', '1')] } : snapshot(t)));
+    await boot();
+    playing = true;
+    await set({ playing, selectedHold: 1, t: 0 });
+    expect(store.state.layers.chapter).toBe('dfb');
+    playing = false;
+    await set({ playing });
     expect(probes).toHaveLength(3);
+    expect(store.state.layers.chapter).toBe('intro');
+  });
+
+  it('keeps the later snapshot when an earlier probe answers last', async () => {
+    const waits: ((v: unknown) => void)[] = [];
+    const { store, ctl, boot } = setup(() => new Promise((r) => waits.push(r)));
+    void boot();
+    const later = ctl.refresh();
+    waits[1]!(snapshot([10, 20, 30]));
+    await later;
+    waits[0]!({ times: [10, 20, 30], rows: [row('c4', null, 'c4', '111')] });
+    await tick();
+    expect(store.state.layers.rows).toHaveLength(4);
+    expect(waits).toHaveLength(2);
   });
 
   it('drops an oversized or malformed snapshot and keeps the rows it had', async () => {
     let bad: unknown = null;
-    const { store, ctl, calls, boot } = setup((t) => bad ?? snapshot(t as number[]));
+    const { store, ctl, calls, boot } = setup((t) => bad ?? snapshot(t));
     await boot();
     const before = store.state.layers;
-    const cases: unknown[] = [
-      { times: [10, 20, 30], rows: Array.from({ length: 2001 }, (_, i) => row(`o${i}`, null, `o${i}`, '111')) },
-      { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { parent: 'x'.repeat(257) })] },
-      { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { name: 'n'.repeat(121) })] },
-      { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { made: 'someone' })] },
-      { times: [10, 20, 30], rows: [row('c4', null, 'c4', '111', { z: Number.NaN })] },
-      { times: [10, 20, 30], rows: [row('c4', null, 'c4', '11')] },
-      'not a snapshot',
-    ];
+    const one = (extra: Record<string, unknown>, bits = '111') => ({ times: [10, 20, 30], rows: [row('c4', null, 'c4', bits, extra)] });
+    const cases = [{ times: [10, 20, 30], rows: Array.from({ length: 2001 }, (_, i) => row(`o${i}`, null, `o${i}`, '111')) },
+      one({ parent: 'x'.repeat(257) }), one({ name: 'n'.repeat(121) }), one({ made: 'someone' }), one({ z: Number.NaN }), one({}, '11'), 'junk'];
     for (const c of cases) {
       bad = c;
       await ctl.refresh();
@@ -109,25 +130,20 @@ describe('LayersController refresh', () => {
 });
 
 describe('LayersController select', () => {
-  it('seeks to the hold that shows a hidden row, then selects it', async () => {
+  it('seeks to the hold that shows a hidden row before selecting it, and not for a visible row', async () => {
     const { ctl, calls, boot } = setup();
     await boot(2);
     await ctl.select('fifty-n');
-    expect(calls).toEqual(['seek 4', 'select fifty-n']);
-  });
-
-  it('selects a visible row without seeking', async () => {
-    const { ctl, calls, boot } = setup();
-    await boot(3);
     await ctl.select('src1');
-    expect(calls).toEqual(['select src1']);
+    expect(calls).toEqual(['seek 4', 'select fifty-n', 'select src1']);
   });
 
-  it('adds the row to the selection with selectMany when additive', async () => {
-    const { ctl, calls, boot } = setup();
+  it('adds a row first with selectMany when additive, and takes a selected row out', async () => {
+    const { ctl, calls, boot } = setup(snapshot, ['stations', 'src1']);
     await boot(4);
+    await ctl.select('c4', true);
     await ctl.select('src1', true);
-    expect(calls).toEqual(['selectMany stations,src1']);
+    expect(calls).toEqual(['selectMany c4,stations,src1', 'selectMany stations']);
   });
 
   it('refuses a row that is not in the panel', async () => {

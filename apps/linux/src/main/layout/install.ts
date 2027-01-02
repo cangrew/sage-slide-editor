@@ -14,7 +14,9 @@ export function installLayout(app: App): void {
     log: app.debug,
   });
   layers.start();
-  app.talk.addHooks({ rebuilt: () => { void layers.refresh(); } });
+  // A rebuild with new holds refreshes through the holds trigger, and one that reloads the film
+  // through the boot that follows, so only a rebuild that keeps the holds refreshes here.
+  app.talk.addHooks({ rebuilt: (b) => { if (!b.holds) void layers.refresh(); } });
   app.commands
     .on('layers.refresh', () => layers.refresh())
     .on('layers.select', (m) => layers.select(m.id, m.additive ?? false));
