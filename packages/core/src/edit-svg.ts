@@ -1,7 +1,7 @@
 // edit-svg.ts: setSvgAttrs, the gate for every SVG attribute write, and deleteSvgParts. Only allowlisted names
 // with checked values are written (never on*, href or url(...)); paint follows precedence:
 // a hex (or none, currentColor) is an attribute, a var() theme token goes to inline style.
-import { attrEdit, byId, elementRemovalRange, isAddress, patchStyle, removalGuard, resolveAddress, styleEdit } from './edit-html.ts';
+import { addressIndex, attrEdit, byId, elementRemovalRange, indexById, isAddress, patchStyle, removalGuard, resolveAddress, styleEdit, widenToLine } from './edit-html.ts';
 import { attrValueRange, sceneElements, type SceneElement } from './html.ts';
 import type { SourceFile } from './load.ts';
 import { EditError, makeEdit, type Edit, type Patch } from './patch.ts';
@@ -137,28 +137,29 @@ function joinTouching(patches: readonly Patch[]): Patch[] {
   }, []);
 }
 
-/** Index in `els` of the element a key (an id or an element address) names. */
-function keyIndex(scene: SourceFile, els: readonly SceneElement[], key: string): number {
-  const el = isAddress(key) ? resolveAddress(scene, key).el : byId(scene, key);
-  return els.findIndex((e) => e.loc.startOffset === el.loc.startOffset);
-}
+/** Index in `els` (parsed once from `scene`) of the element a key (an id or an element address) names. */
+const keyIndex = (scene: SourceFile, els: readonly SceneElement[], key: string): number =>
+  isAddress(key) ? addressIndex(scene, els, key).at : indexById(scene, els, key);
+
+/** HTML integration points inside an svg: their content parses as HTML. */
+const HTML_POINTS = new Set(['foreignobject', 'title', 'desc']);
 
 const ancestors = (els: readonly SceneElement[], i: number): number[] =>
   els[i]!.parent < 0 ? [] : [els[i]!.parent, ...ancestors(els, els[i]!.parent)];
 
-/** True when element `i` sits inside an svg (not through foreignObject), or is an x-wires layer. */
+/** True when element `i` sits inside an svg (not through foreignObject, title or desc), or is an x-wires layer. */
 function isDeletablePart(els: readonly SceneElement[], i: number): boolean {
   const tags = ancestors(els, i).map((p) => els[p]!.tag.toLowerCase());
-  const svgAt = tags.indexOf('svg'), foAt = tags.indexOf('foreignobject');
-  if (svgAt >= 0 && (foAt < 0 || foAt > svgAt)) return true;
+  const svgAt = tags.indexOf('svg'), htmlAt = tags.findIndex((t) => HTML_POINTS.has(t));
+  if (svgAt >= 0 && (htmlAt < 0 || htmlAt > svgAt)) return true;
   const el = els[i]!;
   return el.tag.toLowerCase() === 'svg' && (el.attrs.get('class') ?? '').split(/\s+/).includes('x-wires');
 }
 
 /**
  * Removes several SVG parts (ids or element addresses, all resolved against the same source)
- * in one Edit. A key inside another key, or a repeat, is dropped; each range takes its line
- * when nothing else is on it. Refuses an empty list, over 200 keys, what removalGuard refuses
+ * in one Edit. A key inside another key, or a repeat, is dropped; each range (or run of touching
+ * ranges) takes its line when nothing else is on it. Refuses an empty list, over 200 keys, what removalGuard refuses
  * (a scene root, a part containing one, a misnested part), and a key
  * that is neither inside an svg nor an x-wires layer (deleteElement covers HTML).
  */
@@ -174,5 +175,7 @@ export function deleteSvgParts(scene: SourceFile, keys: readonly string[]): Edit
   }));
   const outer = [...picked].filter((i) => !ancestors(els, i).some((p) => picked.has(p)));
   const patches = outer.map((i): Patch => ({ file: scene.path, range: elementRemovalRange(scene.text, els[i]!), newText: '' }));
-  return makeEdit({ [scene.path]: scene.text }, joinTouching(patches));
+  // Parts that share a line only fill it together: widen the joined ranges, then join again.
+  const widened = joinTouching(patches).map((p): Patch => ({ ...p, range: widenToLine(scene.text, p.range) }));
+  return makeEdit({ [scene.path]: scene.text }, joinTouching(widened));
 }
