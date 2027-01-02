@@ -131,7 +131,7 @@
   // --- path data (C2.11): pure, so SageCanvas.pathd works without enable() --------------
   /** The numbers each path command takes; a points list reads as one M and its implicit Ls. */
   const PD_ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
-  const PD_TOKEN = /([MLHVCSQTAZ])|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|([\s,]+)/iy;
+  const PD_TOKEN = /([MLHVCSQTAZ])|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|([ \t\n\r\f]*,[ \t\n\r\f]*|[ \t\n\r\f]+)/iy;
   const PD_FLAG = /[01]/y; // an arc flag is one digit, so "0110" is two flags and a 10
   /** The point a vertex's in and out handles are, by command: the index into its points. */
   const PD_IN = { C: 1, S: 0, Q: 0 }, PD_OUT = { C: 0, Q: 0 };
@@ -146,9 +146,10 @@
   const pdGap = (a, b) => !(/^[-+]/.test(b) || (b[0] === '.' && a.includes('.') && !/e/i.test(a)));
   /** v as path text in old's style (no leading zero if old had none), apart from its neighbours. */
   const pdNum = (v, old, prev, next) => {
+    if (!Number.isFinite(v)) throw new Error(`pathd: the edit gives a number out of range for "${old}"`);
     let s = String(svgRound(v));
     if (/^[-+]?\./.test(old)) s = s.replace(/^(-?)0\./, '$1.');
-    return (prev && pdGap(prev, s) ? ' ' : '') + s + (next && pdGap(s, next) ? ' ' : '');
+    return (prev && !/\s$/.test(prev) && pdGap(prev, s) ? ' ' : '') + s + (next && pdGap(s, next) ? ' ' : '');
   };
   /** Each segment's command (U upper, rel) and its points in absolute user units. */
   const pdGeom = (p) => {
@@ -235,10 +236,14 @@
         i += tokens[tokens.length - 1].text.length;
       }
       if (!full()) throw new Error('pathd: the last command is missing numbers');
+      const bad = tokens.findIndex((t, k) => t.text.includes(',') && (tokens[k - 1]?.t !== 'num' || tokens[k + 1]?.t !== 'num'));
+      if (bad >= 0) throw new Error(`pathd: a comma must sit between two numbers (token ${bad})`);
       return { kind, tokens, segs };
     },
     serialize(p) { return p.tokens.map((t) => t.text).join(''); },
-    /** The vertices ({seg, x, y, in, out}, handles null where there are none) in user units. */
+    /** The vertices ({seg, x, y, in, out}, handles null where there are none) in user units.
+     *  The first control of an S or T reflects the one before it and has no handle, so moving
+     *  a vertex before an S or T reshapes it while its bytes stay the same. */
     nodes(text, kind) { return this.nodesOf(pdGeom(this.parse(text, kind))); },
     nodesOf(g) {
       return g.flatMap((s, i) => {
@@ -250,6 +255,7 @@
     /** Applies edit(g, node) to the geometry of text and writes the result. */
     edit(text, kind, n, x, y, edit) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('pathd: a point needs finite x and y');
+      if (!Number.isInteger(n) || n < 0) throw new Error(`pathd: no vertex ${n}`);
       const p = this.parse(text, kind), g = pdGeom(p), node = this.nodesOf(g)[n];
       if (!node) throw new Error(`pathd: no vertex ${n}`);
       return pdWrite(p, edit(g, node));
