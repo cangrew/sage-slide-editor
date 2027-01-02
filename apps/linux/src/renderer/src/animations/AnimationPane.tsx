@@ -6,7 +6,7 @@ import { send, useAppState } from '../store.ts';
 import { Tabs } from '../shell/Tabs.tsx';
 import { currentBeat } from '../thumbs/inspector-model.ts';
 import { AnimationRow } from './AnimationRow.tsx';
-import { animTarget, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
+import { animTarget, isCatalogReady, paneBars, paneRows, rowActions, rowView, type PaneMode } from './animations-view.ts';
 import './animations.css';
 
 const MODES: [PaneMode, string][] = [['beat', 'Beat'], ['element', 'Element']];
@@ -19,7 +19,8 @@ export function AnimationPane({ renderJsCue }: { renderJsCue?: (row: JsRow) => R
   const hasUnnamed = !!s.editing.selection && !elementId;
   const chapters = s.thumbs.spine;
   const cues = s.motion.cues;
-  const input = { mode, chapters, ref, elementId, catalog: s.animations.catalog, cues };
+  const catalogReady = isCatalogReady(s.animations, s.editing.canEdit);
+  const input = { mode, chapters, ref, elementId, catalog: s.animations.catalog, catalogReady, cues };
   const rows = paneRows(input);
   const bars = paneBars(rows, input);
   // Until the gallery (B6.6) lands, Add Animation adds an Appear step for the element on this beat.
