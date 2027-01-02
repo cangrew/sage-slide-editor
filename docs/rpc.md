@@ -615,10 +615,10 @@ Direct building: reading one element of the open talk, adding image bytes to its
   a self loop, bad heads or anchors, or an end on the root, the layer or a wire is `bad-intent`;
   a missing end is `no-target`. The Linux app applies the batch and selects the path. An arrowToConnector turns the free arrow `id` (an `x-arrow` that
   core `readArrow` still reads; anything else, a hand-edited arrow included, is `bad-intent`) into
-  `batch[deleteElement, insertSvgElement...]`, titled `Convert to Connector`: the arrow goes, then
-  the layer when absent, a path under the same `id` with the arrow's color as `stroke` and its width,
-  and its heads. It checks like a connect, writes no steps, and the builds and cues naming `id` still
-  target it. Over RPC `made` can only be `'app'`; Claude's tools
+  `batch[deleteElement, insertSvgElement..., setBuilds...]`, titled `Convert to Connector`: the arrow
+  goes, then the layer when absent, a path under the same `id` with the arrow's color as `stroke` and
+  its width, and its heads. It checks like a connect. Each step whose `sel` is exactly `#id` becomes
+  `#id, #id-head-...` so a head never shows outside its path; cues naming `id` still target it. Over RPC `made` can only be `'app'`; Claude's tools
   call the same compose in process with `'claude'`.
 
 ## Setup (Phase 6)

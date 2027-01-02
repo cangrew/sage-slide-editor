@@ -3,7 +3,7 @@
 // An insert's setBuilds steps carry the beat's builds as composed: apply the op before the next compose.
 import {
   EditError, PASTE_OFFSET, PRIMITIVE_KINDS, applyPatches, assignId, copyStepsOps, defaultArrow, defaultBox, deleteElement, findSteps, fitImage, insertElement, insertLifetimeOps,
-  insertSvgElement, isAddress, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, sceneElements, talkCues,
+  insertSvgElement, isAddress, loadTalk, readArrow, newElementId, parseAddress, pasteElement, pasteIdMap, recordTalk, removeStepsOps, resolveAddress, retargetStepsOps, sceneElements, talkCues,
   type InsertSvgArgs, type LoadedTalk, type MadeBy, type PrimitiveBox, type SceneElement, type SourceFile,
 } from '@sage/core';
 import { sceneFor, takenIds } from '../edit.ts';
@@ -190,7 +190,7 @@ function connect(talk: LoadedTalk, i: ComposeConnectIntent, made: MadeBy, rand?:
 
 const COLOR = /(?:^|;)\s*color\s*:\s*([^;]+)/;
 
-/** A free arrow as a connector: delete it, then its wire-layer steps with the path under its id; steps naming it stay. */
+/** A free arrow as a connector: delete it, then its wire-layer steps with the path under its id; its steps then take the heads too. */
 function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, made: MadeBy): ComposeResult {
   checkConnect(i);
   const scene = sceneOf(talk, i.id), { html, root } = sourceOf(talk, i.id), arrow = readArrow(html);
@@ -201,7 +201,8 @@ function arrowToConnector(talk: LoadedTalk, i: ComposeArrowToConnectorIntent, ma
   const stroke = COLOR.exec(sceneElements(html)[0]!.attrs.get('style') ?? '')?.[1]!.trim() ?? INK.stroke;
   const gone = { ...scene, text: applyPatches(scene.text, deleteElement(scene, i.id).patches, scene.path) };
   const steps = wireSteps(talk, gone, root, i, i.id, made, { stroke, width: arrow.width });
-  const ops = [{ op: 'deleteElement' as const, args: { id: i.id } }, ...svgOps(steps)];
+  const lifetime = ids.length > 1 ? retargetStepsOps(talk.raw, i.id, ids.map((x) => `#${x}`).join(', ')) as LeafEditParams[] : [];
+  const ops = [{ op: 'deleteElement' as const, args: { id: i.id } }, ...svgOps(steps), ...lifetime];
   return { op: { op: 'batch', args: { title: 'Convert to Connector', ops } }, ids };
 }
 

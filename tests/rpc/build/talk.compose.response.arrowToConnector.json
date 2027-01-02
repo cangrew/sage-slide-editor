@@ -58,6 +58,34 @@
                 "data-made": "app"
               }
             }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "dfb.needs",
+              "builds": [
+                {
+                  "sel": "#c4-x-arrow-0000, #c4-x-arrow-0000-head-to",
+                  "t": 0,
+                  "preset": "fade",
+                  "dur": 0.6
+                }
+              ]
+            }
+          },
+          {
+            "op": "setBuilds",
+            "args": {
+              "ref": "tools.rr",
+              "builds": [
+                {
+                  "sel": "#c4-x-arrow-0000, #c4-x-arrow-0000-head-to",
+                  "t": 0,
+                  "preset": "fade-out",
+                  "dur": 0.6
+                }
+              ]
+            }
           }
         ]
       }

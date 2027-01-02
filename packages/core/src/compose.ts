@@ -202,3 +202,8 @@ export function copyStepsOps(spine: unknown, idMap: Readonly<Record<string, stri
     return copied.length ? [step, { ...step, sel: copied.join(', ') }] : null;
   });
 }
+
+/** Point every step whose selector is exactly #id at sel instead, as a connector's heads join its path's steps. */
+export function retargetStepsOps(spine: unknown, id: string, sel: string): BuildsEdit[] {
+  return rewriteBuilds(spine, (step) => (step.sel === `#${id}` ? [{ ...step, sel }] : null));
+}

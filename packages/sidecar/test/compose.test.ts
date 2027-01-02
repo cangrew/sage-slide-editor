@@ -212,12 +212,12 @@ describe('compose arrowToConnector', () => {
   const toChip = { intent: 'arrowToConnector', id, to: 'bugchip', anchors: { to: 'auto' }, d: 'M 100 100 L 400 100', heads: ['to'] } as const;
   const builds = (f: string) => JSON.stringify(JSON.parse(f).chapters);
 
-  it('deletes the arrow and inserts the layer, a path keeping its id, stroke and width, and its head; steps are untouched', () => {
+  it('deletes the arrow and inserts the layer, a path keeping its id, stroke and width, and its head; its steps take the head', () => {
     const next = place();
     const r = compose(next, toChip);
     expect(r.ids).toEqual([id, `${id}-head-to`]);
-    const [del, layer, wire, head, ...rest] = opsOf(r);
-    expect(rest).toEqual([]);
+    const [del, layer, wire, head, ...steps] = opsOf(r);
+    expect(steps.map((o) => o.op)).toEqual(['setBuilds', 'setBuilds']);
     expect(del).toEqual({ op: 'deleteElement', args: { id } });
     expect(layer).toMatchObject({ op: 'insertSvgElement', args: { parent: 'c4', attrs: { id: 'c4-x-wires', class: 'x-wires' }, index: 0 } });
     expect(wire).toEqual({ op: 'insertSvgElement', args: { parent: 'c4-x-wires', tag: 'path', attrs: {
@@ -229,7 +229,7 @@ describe('compose arrowToConnector', () => {
     const spine = read('talk.json');
     expect(spine).toContain(`"#${id}"`);
     applyEdit(t.root, null, r.op as EditParams);
-    expect(builds(read('talk.json'))).toEqual(builds(spine));
+    expect(builds(read('talk.json'))).toEqual(builds(spine).replaceAll(`"#${id}"`, `"#${id}, #${id}-head-to"`));
     expect(read('scenes/dfb.html')).toMatch(new RegExp(`<path id="${id}" d="M 100 100 L 400 100"`));
     expect(read('scenes/dfb.html')).not.toContain('class="x-arrow"');
   });
@@ -237,7 +237,7 @@ describe('compose arrowToConnector', () => {
   it('reuses the wire layer when the scene has one', () => {
     applyEdit(t.root, null, compose(talk, { intent: 'connect', beat: 'dfb.needs', root: 'c4', from: 'c4-eye', to: 'bugchip', anchors: {}, d: 'M 0 0 L 9 9', heads: [] }, { rand: zero }).op as EditParams);
     const ops = opsOf(compose(place(), toChip));
-    expect(ops.map((o) => o.op)).toEqual(['deleteElement', 'insertSvgElement', 'insertSvgElement']);
+    expect(ops.map((o) => o.op)).toEqual(['deleteElement', 'insertSvgElement', 'insertSvgElement', 'setBuilds', 'setBuilds']);
     expect(ops[1]!.args).toMatchObject({ parent: 'c4-x-wires', attrs: { id } });
   });
 
