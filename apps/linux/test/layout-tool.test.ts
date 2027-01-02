@@ -92,7 +92,11 @@ function buildSetup() {
   const applied: EditOp[] = [];
   const selected: [string, boolean][] = [];
   const unused = async (): Promise<never> => { throw new Error('not used by placeAt'); };
+  // Options that later sprints make required (Arrange, Insert Image); placeAt never calls them.
+  // Spread from a separate object so the base option set does not reject them as excess.
+  const laterOptions = { stack: unused, chooseImage: unused };
   const ctl = new BuildController({
+    ...laterOptions,
     store, editable: () => true, compose: unused, composeDuplicate: unused, element: unused,
     composeInsert: async (p) => { composed.push(p); return { op: INSERT_OP, ids: [`${p.root}-${p.kind}`] }; },
     clipboard: { get: () => undefined, set: () => {} } as never, activeRoot: async () => 'other', saveText: async () => {},
