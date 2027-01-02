@@ -118,6 +118,35 @@ public enum AttrValue: Codable, Equatable, Sendable {
     }
 }
 
+/// setSvgAttrs' value: a number, a string, or removal (null).
+public enum SvgAttrValue: Codable, Equatable, Sendable {
+    case number(Double)
+    case string(String)
+    case remove
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .remove }
+        else if let d = try? c.decode(Double.self) { self = .number(d) }
+        else { self = .string(try c.decode(String.self)) }
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .number(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .remove: try c.encodeNil()
+        }
+    }
+}
+
+/// The undo menu's name for an SVG attribute change. It looks only at key names (TS: svgAttrsTitle), so a
+/// merged `transform` reads Move and a `d` or `points` rewrite reads Edit Shape.
+func svgAttrsTitle(_ attrs: [String: SvgAttrValue]) -> String {
+    if ["width", "height", "r", "rx", "ry"].contains(where: { attrs[$0] != nil }) { return "Resize" }
+    if ["x", "y", "cx", "cy", "x1", "y1", "x2", "y2", "transform"].contains(where: { attrs[$0] != nil }) { return "Move" }
+    return "Edit Shape"
+}
+
 public struct StyleArgs: Codable, Equatable, Sendable {
     public var left: Settable<StyleValue>?
     public var top: Settable<StyleValue>?
@@ -234,6 +263,7 @@ public enum EditOp: Codable, Equatable, Sendable {
     case setText(id: String, html: String, scene: String? = nil)
     case setStyle(id: String, style: StyleArgs, scene: String? = nil)
     case setAttr(id: String, name: String, value: AttrValue, scene: String? = nil)
+    case setSvgAttrs(id: String, attrs: [String: SvgAttrValue], scene: String? = nil)
     case insertBeat(chapter: String, index: Int, beat: NewBeat)
     case deleteBeat(ref: String)
     case duplicateBeat(ref: String, newId: String, label: String? = nil)
@@ -243,11 +273,13 @@ public enum EditOp: Codable, Equatable, Sendable {
     case stretchBeat(ref: String, factor: Double)
     case setBeat(ref: String, props: BeatProps)
     case setChapter(chapter: String, props: ChapterProps)
+    /// Leaf ops applied in order across files as one edit: one undo, titled `title`. Steps cannot be batches.
+    indirect case batch(title: String, ops: [EditOp])
 
-    /// The element an element op (setText, setStyle, setAttr) edits: an id or an address.
+    /// The element an element op (setText, setStyle, setAttr, setSvgAttrs) edits: an id or an address.
     public var elementId: String? {
         switch self {
-        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _): id
+        case .setText(let id, _, _), .setStyle(let id, _, _), .setAttr(let id, _, _, _), .setSvgAttrs(let id, _, _): id
         default: nil
         }
     }
@@ -257,6 +289,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setText: "setText"
         case .setStyle: "setStyle"
         case .setAttr: "setAttr"
+        case .setSvgAttrs: "setSvgAttrs"
         case .insertBeat: "insertBeat"
         case .deleteBeat: "deleteBeat"
         case .duplicateBeat: "duplicateBeat"
@@ -266,15 +299,23 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "stretchBeat"
         case .setBeat: "setBeat"
         case .setChapter: "setChapter"
+        case .batch: "batch"
         }
     }
 
-    public static let allNames = ["setText", "setStyle", "setAttr", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
-                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter"]
+    public static let allNames = ["setText", "setStyle", "setAttr", "setSvgAttrs", "insertBeat", "deleteBeat", "duplicateBeat", "moveBeat",
+                                  "setHold", "setNotes", "stretchBeat", "setBeat", "setChapter", "batch"]
+
+    /// The most steps one batch may hold; the sidecar's `MAX_BATCH_OPS`.
+    public static let maxBatchOps = 200
+    /// The characters JS `String.prototype.trim` strips, so a blank title means the same on every side.
+    private static let jsTrimmed = CharacterSet.whitespacesAndNewlines
+        .subtracting(CharacterSet(charactersIn: "\u{0085}"))
+        .union(CharacterSet(charactersIn: "\u{FEFF}"))
 
     private enum K: String, CodingKey { case op, args }
     private enum A: String, CodingKey {
-        case id, html, scene, style, name, value, chapter, index, beat, ref, newId, label, hold, notes, factor, props
+        case id, html, scene, style, name, value, attrs, chapter, index, beat, ref, newId, label, hold, notes, factor, props, title, ops
     }
 
     public init(from decoder: Decoder) throws {
@@ -285,6 +326,10 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "setText": self = .setText(id: try a.decode(String.self, forKey: .id), html: try a.decode(String.self, forKey: .html), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setStyle": self = .setStyle(id: try a.decode(String.self, forKey: .id), style: try a.decode(StyleArgs.self, forKey: .style), scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "setAttr": self = .setAttr(id: try a.decode(String.self, forKey: .id), name: try a.decode(String.self, forKey: .name), value: try a.decode(AttrValue.self, forKey: .value), scene: try a.decodeIfPresent(String.self, forKey: .scene))
+        case "setSvgAttrs":
+            let attrs = try a.decode([String: SvgAttrValue].self, forKey: .attrs)
+            if attrs.isEmpty { throw DecodingError.dataCorruptedError(forKey: .attrs, in: a, debugDescription: "setSvgAttrs attrs is empty") }
+            self = .setSvgAttrs(id: try a.decode(String.self, forKey: .id), attrs: attrs, scene: try a.decodeIfPresent(String.self, forKey: .scene))
         case "insertBeat": self = .insertBeat(chapter: try a.decode(String.self, forKey: .chapter), index: try a.decode(Int.self, forKey: .index), beat: try a.decode(NewBeat.self, forKey: .beat))
         case "deleteBeat": self = .deleteBeat(ref: try a.decode(String.self, forKey: .ref))
         case "duplicateBeat": self = .duplicateBeat(ref: try a.decode(String.self, forKey: .ref), newId: try a.decode(String.self, forKey: .newId), label: try a.decodeIfPresent(String.self, forKey: .label))
@@ -294,6 +339,19 @@ public enum EditOp: Codable, Equatable, Sendable {
         case "stretchBeat": self = .stretchBeat(ref: try a.decode(String.self, forKey: .ref), factor: try a.decode(Double.self, forKey: .factor))
         case "setBeat": self = .setBeat(ref: try a.decode(String.self, forKey: .ref), props: try a.decode(BeatProps.self, forKey: .props))
         case "setChapter": self = .setChapter(chapter: try a.decode(String.self, forKey: .chapter), props: try a.decode(ChapterProps.self, forKey: .props))
+        case "batch":
+            let ops = try a.decode([EditOp].self, forKey: .ops)
+            if ops.contains(where: { $0.name == "batch" }) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch cannot contain a batch")
+            }
+            if !(1...EditOp.maxBatchOps).contains(ops.count) {
+                throw DecodingError.dataCorruptedError(forKey: .ops, in: a, debugDescription: "a batch holds 1 to \(EditOp.maxBatchOps) ops")
+            }
+            let title = try a.decode(String.self, forKey: .title)
+            if title.trimmingCharacters(in: EditOp.jsTrimmed).isEmpty {
+                throw DecodingError.dataCorruptedError(forKey: .title, in: a, debugDescription: "a batch needs a non-empty title")
+            }
+            self = .batch(title: title, ops: ops)
         default: throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown edit op \(op)")
         }
     }
@@ -310,6 +368,8 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setAttr(let id, let name, let value, let scene):
             try a.encode(id, forKey: .id); try a.encode(name, forKey: .name); try a.encode(value, forKey: .value)
             try a.encodeIfPresent(scene, forKey: .scene)
+        case .setSvgAttrs(let id, let attrs, let scene):
+            try a.encode(id, forKey: .id); try a.encode(attrs, forKey: .attrs); try a.encodeIfPresent(scene, forKey: .scene)
         case .insertBeat(let chapter, let index, let beat):
             try a.encode(chapter, forKey: .chapter); try a.encode(index, forKey: .index); try a.encode(beat, forKey: .beat)
         case .deleteBeat(let ref):
@@ -328,6 +388,8 @@ public enum EditOp: Codable, Equatable, Sendable {
             try a.encode(ref, forKey: .ref); try a.encode(props, forKey: .props)
         case .setChapter(let chapter, let props):
             try a.encode(chapter, forKey: .chapter); try a.encode(props, forKey: .props)
+        case .batch(let title, let ops):
+            try a.encode(title, forKey: .title); try a.encode(ops, forKey: .ops)
         }
     }
 
@@ -337,6 +399,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .setText: "Edit Text"
         case .setStyle(_, let s, _): s.title
         case .setAttr(_, let name, _, _): name == "src" ? "Replace Image" : "Set Attribute"
+        case .setSvgAttrs(_, let attrs, _): svgAttrsTitle(attrs)
         case .insertBeat: "Insert Beat"
         case .deleteBeat: "Delete Beat"
         case .duplicateBeat: "Duplicate Beat"
@@ -346,6 +409,7 @@ public enum EditOp: Codable, Equatable, Sendable {
         case .stretchBeat: "Stretch Beat"
         case .setBeat: "Beat Settings"
         case .setChapter: "Chapter Settings"
+        case .batch(let title, _): title
         }
     }
 }

@@ -76,8 +76,8 @@ extension TalkWindowModel {
             playing = p
         case .rebind:
             reloadCanvas()
-        case .refused(let id, _):
-            status = "\(CanvasObject.describe(id)) holds other blocks: click it again to select the text inside, or double-click the text."
+        case .refused(let id, let reason):
+            status = CanvasObject.refusalStatus(id, reason: reason)
         default:
             // An edit that replaced animated parts reloads the film when its rebuild arrives.
             if let op = msg.editOp { Task { await applyNow(op, fromCanvas: !msg.needsReload) } }

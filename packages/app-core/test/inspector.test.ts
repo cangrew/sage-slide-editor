@@ -2,9 +2,9 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { styleArgsPx } from '../src/edit-protocol.ts';
+import { editOpTitle, styleArgsPx } from '../src/edit-protocol.ts';
 import {
-  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, describeCanvasObject,
+  BeatOps, canvasCommand, canvasCommandValue, canvasMessageEditOp, canvasMessageNeedsReload, canvasObject, canvasRefusalStatus, describeCanvasObject,
   InspectorFormat, parseCanvasMessage, SpineSnapshot,
 } from '../src/inspector.ts';
 import { loadSpine } from '../src/spine-file.ts';
@@ -178,6 +178,13 @@ describe('canvas messages', () => {
     expect(canvasMessageEditOp(arrow)).toBeUndefined(); // hosts ignore it until A8.10
     expect(parseCanvasMessage({ type: 'arrow', id: 'arr', from: { x: 200 }, to: { x: 1, y: 2 } })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'arrow', from: { x: 1, y: 2 }, to: { x: 3, y: 4 } })).toBeUndefined();
+    const convert = parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' })!;
+    expect(convert).toStrictEqual({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left' });
+    expect(canvasMessageEditOp(convert)).toBeUndefined(); // the host's convertArrow wiring is another sub-issue
+    expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'tail', target: 'need1', anchor: '0.25,0.5' })).toMatchObject({ end: 'tail' });
+    for (const bad of [{ end: 'to' }, { target: '' }, { target: 'x'.repeat(1025) }, { anchor: 'a'.repeat(65) }, { anchor: 3 }, { id: undefined }]) {
+      expect(parseCanvasMessage({ type: 'convert', id: 'arr', end: 'head', target: 'bugchip', anchor: 'left', ...bad })).toBeUndefined();
+    }
     expect(parseCanvasMessage({ type: 'move', id: 'a' })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'resize', id: 'a', left: 1 })).toBeUndefined();
     expect(parseCanvasMessage({ type: 'text', id: 'a' })).toBeUndefined();
@@ -186,6 +193,83 @@ describe('canvas messages', () => {
     expect(parseCanvasMessage(null)).toBeUndefined();
     expect(parseCanvasMessage([1])).toBeUndefined();
     expect(canvasMessageNeedsReload(move)).toBe(false);
+  });
+
+  it('parses a select with and without svg info, and drops an oversized or malformed svg block', () => {
+    const select = { type: 'select', id: 'dia>svg>g>rect', tag: 'rect', left: 0, top: 0, width: 160, height: 80, fontSize: 16, movable: false, editable: false, html: null, src: null, scope: 'dia>svg' };
+    const svg = {
+      kind: 'rect', attrs: { x: '0', y: '0', width: '40', height: '20', fill: '#c33' },
+      paint: { fill: '#cc3333', stroke: 'none', strokeWidth: 1, dash: 'none', cap: 'butt' },
+      truncated: false, axisAligned: true, textEditable: false, connector: null,
+    };
+    const base = canvasObject({ id: 'dia>svg>g>rect', tag: 'rect', width: 160, height: 80, movable: false });
+    expect(parseCanvasMessage(select)).toStrictEqual({ type: 'select', object: base });
+    expect(parseCanvasMessage({ ...select, svg })).toStrictEqual({ type: 'select', object: { ...base, svg } });
+    expect(parseCanvasMessage({ ...select, svg: null })).toStrictEqual({ type: 'select', object: base });
+    const connector = { ...svg, kind: 'path', connector: { from: 'dia', to: null, fromAnchor: 'auto', toAnchor: '0.5,0', route: 'straight' } };
+    expect(parseCanvasMessage({ ...select, svg: connector })).toStrictEqual({ type: 'select', object: { ...base, svg: connector } });
+    const manyAttrs = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`data-a${i}`, 'x']));
+    for (const bad of [
+      { ...svg, attrs: manyAttrs },
+      { ...svg, attrs: { d: 'M 0 0 '.repeat(1000) } },
+      { ...svg, attrs: { ['x'.repeat(65)]: '1' } },
+      { ...svg, kind: 'k'.repeat(33) },
+      { ...svg, paint: { ...svg.paint, fill: 'f'.repeat(257) } },
+      { ...svg, axisAligned: 'yes' },
+      { ...svg, truncated: 'no' },
+      { ...svg, connector: { from: 1, to: null, fromAnchor: 'auto', toAnchor: 'auto', route: 'straight' } },
+      { ...svg, paint: { ...svg.paint, strokeWidth: true } },
+      { ...svg, attrs: Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`a${i}`, 'x'])) },
+      { ...svg, attrs: ['x'] },
+      'rect',
+    ]) {
+      expect(parseCanvasMessage({ ...select, svg: bad })).toStrictEqual({ type: 'select', object: base });
+    }
+    const percent = { ...svg, paint: { ...svg.paint, strokeWidth: '10%' } };
+    expect(parseCanvasMessage({ ...select, svg: percent })).toStrictEqual({ type: 'select', object: { ...base, svg: percent } });
+    const full = parseCanvasMessage({ ...select, svg: { ...svg, attrs: Object.fromEntries(Object.entries(manyAttrs).slice(0, 32)) } });
+    expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
+  });
+
+  it('maps an svg message to setSvgAttrs, and drops a malformed one', () => {
+    const msg = { type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 5.25, stroke: '#000', fill: null } };
+    const parsed = parseCanvasMessage(msg);
+    expect(parsed).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parsed!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'dia>svg>g>rect', attrs: msg.attrs } });
+    for (const bad of [
+      { attrs: {} },
+      { attrs: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`data-a${i}`, 1])) },
+      { attrs: Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`a${i}`, 1])) },
+      { attrs: { ['x'.repeat(65)]: 1 } },
+      { attrs: { x: Infinity } },
+      { attrs: { x: NaN } },
+      { attrs: { d: 'M 0 0 '.repeat(1000) } },
+      { attrs: { x: true } },
+      { attrs: { x: { toString: 1 } } },
+      { attrs: ['x'] },
+      { attrs: 'x=1' },
+      { id: undefined },
+      { id: 'i'.repeat(1025) },
+    ]) {
+      expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
+    }
+  });
+
+  it('maps a wire message to the connector\'s setSvgAttrs and its heads\' d in one batch, and drops a malformed one', () => {
+    const msg = { type: 'wire', id: 'w1', end: 'to', attrs: { d: 'M 0 0 L 9 0', 'data-to': 'b', 'data-to-anchor': null }, heads: [{ id: 'w1-h', d: 'M 9 0 Z' }] };
+    const target = { op: 'setSvgAttrs', args: { id: 'w1', attrs: msg.attrs } } as const;
+    expect(parseCanvasMessage(msg)).toStrictEqual(msg);
+    expect(canvasMessageEditOp(parseCanvasMessage(msg)!)).toStrictEqual({ op: 'batch', args: { title: editOpTitle(target),
+      ops: [target, { op: 'setSvgAttrs', args: { id: 'w1-h', attrs: { d: 'M 9 0 Z' } } }] } });
+    expect(canvasMessageEditOp(parseCanvasMessage({ ...msg, heads: [] })!)).toStrictEqual(target);
+    for (const bad of [{ end: 'mid' }, { heads: undefined }, { heads: Array(5).fill(msg.heads[0]) }, { heads: [{ id: '', d: '' }] }, { attrs: {} }]) {
+      expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
+    }
+  });
+
+  it('words a refused press by its reason', () => {
+    expect(canvasRefusalStatus('blk', 'block-children')).toMatch(/^#blk holds other blocks/);
+    expect(canvasRefusalStatus('w1', 'connector-attached')).toBe('#w1 is attached at both ends: drag an end handle to move it.');
   });
 
   it('parses the format-bar messages', () => {
