@@ -1640,8 +1640,15 @@ describe('rotate handle (opts.build)', () => {
     expect(await rot(p)).toBeNull();
     expect((await C(p, 'info', 'arr')).rotatable).toBe(false);
     expect((await C(p, 'info', 'b')).rotatable).toBe(true);
-    await p.evaluate(() => { (window as any).SageCanvas.nodes = ['b']; (window as any).SageCanvas.select('b'); });
-    expect(await rot(p)).toBeNull();
+    // Node mode is entered after the select, since select() clears C.nodes for another key (C2.12).
+    // No update() here: drawing node handles on a div would need getScreenCTM.
+    const inNodes = await p.evaluate(() => {
+      const S = (window as any).SageCanvas;
+      S.select('b');
+      S.nodes = { key: 'b', attr: 'd', sel: null };
+      return S.rotatable(S.el('b'));
+    });
+    expect(inNodes).toBe(false);
     expect((await C(p, 'info', 'b')).rotatable).toBe(false);
     await p.close();
   });
