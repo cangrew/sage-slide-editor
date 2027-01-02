@@ -56,8 +56,10 @@ function fakeApp(reply: (method: string, params?: unknown) => Promise<unknown>, 
     },
   };
   const store = new Store(initialState);
+  const focusHandlers: (() => void)[] = [];
+  const window = { on: (event: string, fn: () => void) => { if (event === 'focus') focusHandlers.push(fn); }, focus: () => {} };
   const app = {
-    store, commands: new CommandRegistry(), window: null, editing: fakeEditing(store, builds, spine),
+    store, commands: new CommandRegistry(), window, editing: fakeEditing(store, builds, spine),
     talk: { addHooks: (h: TalkHooks) => hooks.push(h) },
     sidecar: { current: { client } },
     canvas: { overlay: fakeBridge() },
@@ -65,7 +67,8 @@ function fakeApp(reply: (method: string, params?: unknown) => Promise<unknown>, 
   installAnimations(app);
   const emit = (fn: (h: TalkHooks) => void) => hooks.forEach(fn);
   const bridge = (app.canvas as unknown as { overlay: ReturnType<typeof fakeBridge> }).overlay;
-  return { app, calls, emit, bridge, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
+  const focus = () => focusHandlers.forEach((fn) => fn());
+  return { app, calls, emit, bridge, focus, editing: app.editing as unknown as ReturnType<typeof fakeEditing> };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -138,12 +141,105 @@ describe('animations catalog loading', () => {
   it('clears the catalog when the talk closes, dropping a reply still in flight', async () => {
     let resolve: (v: unknown) => void = () => {};
     const { app, emit } = fakeApp(() => new Promise((r) => { resolve = r; }));
-    app.store.patch('animations', { selectedId: 'pop', catalog: [{ id: 'pop', name: 'Pop', category: 'emphasis', scope: 'talk', description: null }] });
+    app.store.patch('animations', { selectedId: 'pop', catalog: [{ id: 'pop', name: 'Pop', category: 'emphasis', scope: 'talk', description: null, made: null }] });
     emit((h) => h.opened?.(folder, film));
     emit((h) => h.closed?.());
     resolve(listed);
     await settle();
     expect(app.store.state.animations).toMatchObject({ catalog: [], selectedId: null, loading: false, status: null });
+  });
+
+  it('reloads on talk.changed touching talk.json, on Claude turn end and on focus', async () => {
+    const { calls, emit, focus } = fakeApp(async () => listed);
+    emit((h) => h.opened?.(folder, film));
+    await settle();
+    emit((h) => h.changedExternally?.({ paths: ['beats/intro.html'], source: 'external' }));
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'external' }));
+    await settle();
+    emit((h) => h.notification?.('claude.delta', { text: 'hi' }));
+    emit((h) => h.notification?.('claude.result', { ok: true }));
+    await settle();
+    focus();
+    await settle();
+    expect(calls).toEqual(['presets.list', 'presets.list', 'presets.list', 'presets.list']);
+  });
+
+  it("flags new talk-scope ids as New from Claude only after a talk.changed of author claude", async () => {
+    let reply = listed;
+    const { app, emit } = fakeApp(async () => reply);
+    emit((h) => h.opened?.(folder, film));
+    await settle();
+    const swing = { id: 'swing', scope: 'talk', name: 'Swing', category: 'entrance', dur: 0.6, made: 'claude' };
+    const drop = { id: 'drop', scope: 'talk', name: 'Drop', category: 'entrance', dur: 0.4 };
+    reply = { ...listed, presets: [...listed.presets, drop] };
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'external' }));
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual([]);
+    reply = { ...listed, presets: [...listed.presets, drop, swing] };
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'claude' }));
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual(['swing']);
+    expect(app.store.state.animations.catalog.find((c) => c.id === 'swing')).toMatchObject({ made: 'claude' });
+    emit((h) => h.closed?.());
+    expect(app.store.state.animations.newFromClaude).toEqual([]);
+  });
+
+  const swingPreset = { id: 'swing', scope: 'talk', name: 'Swing', category: 'entrance', dur: 0.6, made: 'claude' };
+  const withSwing = { ...listed, presets: [...listed.presets, swingPreset] };
+
+  it('flags nothing old when the load at open failed', async () => {
+    let fail = true;
+    const { app, emit } = fakeApp(async () => { if (fail) throw new Error('transient'); return withSwing; });
+    emit((h) => h.opened?.(folder, film));
+    await settle();
+    fail = false;
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'claude' }));
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual([]);
+  });
+
+  it('drops a flag once its preset leaves talk.json', async () => {
+    let reply: unknown = listed;
+    const { app, emit } = fakeApp(async () => reply);
+    emit((h) => h.opened?.(folder, film));
+    await settle();
+    reply = withSwing;
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'claude' }));
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual(['swing']);
+    reply = listed;
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'external' }));
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual([]);
+  });
+
+  it("flags Claude's new preset when the turn-end reload lists it before the talk.changed", async () => {
+    let reply: unknown = listed;
+    const { app, emit } = fakeApp(async () => reply);
+    emit((h) => h.opened?.(folder, film));
+    await settle();
+    reply = withSwing;
+    emit((h) => h.notification?.('claude.result', { ok: true }));
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual(['swing']);
+  });
+
+  it('keeps the session flags while the sidecar is briefly gone', async () => {
+    let reply: unknown = listed;
+    const { app, emit, focus } = fakeApp(async () => reply);
+    emit((h) => h.opened?.(folder, film));
+    await settle();
+    reply = withSwing;
+    emit((h) => h.changedExternally?.({ paths: ['talk.json'], source: 'claude' }));
+    await settle();
+    const sidecar = app.sidecar as { current: unknown };
+    const current = sidecar.current;
+    sidecar.current = undefined;
+    focus();
+    sidecar.current = current;
+    focus();
+    await settle();
+    expect(app.store.state.animations.newFromClaude).toEqual(['swing']);
   });
 
   it('puts a failed presets.list in status', async () => {

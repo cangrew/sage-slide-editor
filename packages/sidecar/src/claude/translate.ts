@@ -70,6 +70,12 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
     }
     case 'talk_theme_apply': return { summary: s(input.theme) };
     case 'talk_fonts_search': return { summary: `"${truncate(s(input.query), 40)}"${s(input.category) ? ` (${s(input.category)})` : ''}` };
+    case 'talk_preset_list': return { summary: s(input.scope) || 'all scopes' };
+    case 'talk_preset_get': return { summary: truncate(s(input.id), 40) + (s(input.scope) ? ` (${s(input.scope)})` : '') };
+    case 'talk_preset_save': {
+      const d = asObj(input.preset);
+      return { summary: `${truncate(s(d.id), 40)} "${truncate(s(d.name), 40)}"${input.replace === true ? ', replace' : ''}` };
+    }
     case 'talk_fonts_add': return { summary: s(input.id) + (Array.isArray(input.weights) ? ` ${input.weights.join(', ')}` : '') };
     default: {
       const first = Object.values(input).find((v) => typeof v === 'string') as string | undefined;
@@ -79,7 +85,7 @@ export function summarize(name: string, input: Record<string, unknown>, talkRoot
 }
 
 /** The app's spine tools; their result names the beat they changed (for the canvas to follow). */
-export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes']);
+export const SPINE_TOOLS = new Set(['talk_insert_beat', 'talk_set_notes', 'talk_preset_save']);
 export function spineToolBeat(result: string): string | undefined {
   return /^(?:Inserted beat|Set the notes of) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/.exec(result)?.[1];
 }
