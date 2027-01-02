@@ -146,15 +146,29 @@ describe('talk_element', () => {
   });
 });
 
+/** A temp talk whose tools.rr body gets `js` appended and whose builds become `builds`. */
+function rrWith(js: string, builds?: unknown[]) {
+  const root = talk();
+  const motion = path.join(root, 'beats/tools.js');
+  fs.writeFileSync(motion, fs.readFileSync(motion, 'utf8').replace('  B.lib.tools.tool(B, 0, 1.2);\n', `  B.lib.tools.tool(B, 0, 1.2);\n${js}`));
+  if (builds) {
+    const spinePath = path.join(root, 'talk.json');
+    const spine = JSON.parse(fs.readFileSync(spinePath, 'utf8')) as { chapters: { id: string; beats: { id: string; builds?: unknown[] }[] }[] };
+    const chapters = spine.chapters.map((c) => (c.id !== 'tools' ? c : { ...c, beats: c.beats.map((b) => (b.id === 'rr' ? { ...b, builds } : b)) }));
+    fs.writeFileSync(spinePath, JSON.stringify({ ...spine, chapters }, null, 2));
+  }
+  return root;
+}
+
 describe('talk_cues', () => {
   it('lists one beat\'s rows, marking literal and locked ones', async () => {
     const r = await appTool(talk(), 'talk_cues')({ beat: 'rr' });
     expect(r.isError, r.text).toBe(false);
     const lines = r.text.split('\n');
-    expect(lines[0]).toMatch(/^Motion rows of tools\.rr \("[^"]+", hold \d+\): \d+\. Columns: literal or locked, origin and method, beat time, source, editable fields or lock\.$/);
+    expect(lines[0]).toMatch(/^Motion rows of tools\.rr \("[^"]+", hold \d+\): \d+\. Columns: literal, locked or build, origin and method, beat time, source, editable fields or lock\.$/);
     expect(lines).toContainEqual(expect.stringMatching(/^literal\tjs in #c5-eye\t0\.4\.\.1\.2 s\tbeats\/tools\.js@\d+-\d+\teditable: t, method, dur[^\t]*$/));
     expect(lines).toContainEqual(expect.stringMatching(/^locked\tjs [^\t]+\t[^\t]+\tbeats\/tools\.js@\d+-\d+\thelper$/));
-    expect(lines.slice(1).every((l) => /^(literal|locked)\t/.test(l))).toBe(true);
+    expect(lines.slice(1).every((l) => /^(literal|locked|build)\t/.test(l))).toBe(true);
     expect(r.text).not.toContain('tools.ntr');
   });
 
@@ -167,6 +181,33 @@ describe('talk_cues', () => {
     expect(e.isError, e.text).toBe(false);
     expect(e.text).not.toContain('outside.js');
     expect(e.text).not.toContain('tools.rr');
+  });
+
+  it('escapes a selector\'s tabs and line breaks so it cannot forge a row', async () => {
+    const root = rrWith("  B.in('#c5-eye\\nliteral\\tjs in #forged\\t0..1 s\\tbeats/x.js@1-2\\teditable: t', 0.5, { dur: 1 });\n");
+    const r = await appTool(root, 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    const lines = r.text.split('\n');
+    expect(lines).toHaveLength(Number(/\): (\d+)\./.exec(lines[0]!)![1]) + 1);
+    expect(r.text).toContain('js in #c5-eye\\nliteral\\tjs in #forged\\t0..1 s');
+    expect(lines.some((l) => l.startsWith('literal\tjs in #forged'))).toBe(false);
+  });
+
+  it('marks a build step build, not literal', async () => {
+    const r = await appTool(rrWith('', [{ sel: '#c5-eye', effect: 'in', t: 0 }]), 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text.split('\n')).toContainEqual(expect.stringMatching(/^build\tbuild 0 \S+ #c5-eye\t[^\t]+\ttalk\.json builds\tedit with talk_builds$/));
+    expect(r.text).not.toMatch(/^literal\tbuild/m);
+  });
+
+  it('caps the rows it lists', async () => {
+    const r = await appTool(rrWith("  B.in('#tin', 0, { dur: 1 });\n".repeat(250)), 'talk_cues')({ beat: 'rr' });
+    expect(r.isError, r.text).toBe(false);
+    const lines = r.text.split('\n');
+    const n = Number(/\): (\d+)\./.exec(lines[0]!)![1]);
+    expect(n).toBeGreaterThan(250);
+    expect(lines).toHaveLength(202);
+    expect(lines[201]).toBe(`... ${n - 200} more rows; Read the motion file for the rest.`);
   });
 
   it('an unknown beat', async () => {
