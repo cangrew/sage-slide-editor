@@ -1346,6 +1346,25 @@ describe('setHidden (hide in editor, session only)', () => {
     await p.close();
   });
 
+  it('keeps a hidden selection through a revalidate and leaves activeRoot alone', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, `SageCanvas.select('a'); SageCanvas.setHidden(['a', 's1'])`);
+    await C(p, `SageCanvas.revalidate()`);
+    expect(await C(p, `SageCanvas.selection()`)).toBe('a');
+    expect(await C(p, `SageCanvas.activeRoot()`)).toBe('s1');
+    expect(await C(p, `getComputedStyle(document.getElementById('a')).visibility`)).toBe('hidden'); // sheet back on
+    await p.close();
+  });
+
+  it('does not change the layers probe bits', async () => {
+    const p = await open(path.join(tmp, 'build/index.html'));
+    const bits = () => p.evaluate(() => (window as any).SageCanvas.layers([5, 13.5]).rows.map((r: any) => `${r.id}:${r.bits}`));
+    const before = await bits();
+    await C(p, `SageCanvas.setHidden(['src1', 'c1-eye'])`);
+    expect(await bits()).toEqual(before);
+    await p.close();
+  });
+
   it('keeps hiding across a disable and enable, and refuses bad ids', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
     await C(p, `SageCanvas.setHidden(['a'])`);
