@@ -236,7 +236,7 @@ of the selected arrow reaches talk.compose.
 | A NaN or infinite vertex reaches the X and Y rows and their setSvgAttrs | the parser takes only finite x and y | "a NaN point", "an infinite point" |
 | A forged nodes message points the node inspector at another part | main takes an active nodes message only when its id equals the selection (fixed here) | "an unselected id" |
 | A forged convert rewires an arrow the person did not select | main passes convert on only for the selected id, and `convertArrow` checks again that it is a selected free arrow | "ignores a convert message for an unselected id" |
-| A convert names a target that is not on the page, an address, or an oversized or unknown end | the parser bounds ids at 1024 characters and ends to tail or head; the plan is read from the page, which finds no element for an unknown target, and `composeParamsSchema` checks the plan before talk.compose | "an unknown target", "a target that is an address", "an oversize target", "an unknown end" |
+| A convert names a target that is not on the page, an address, or an oversized or unknown end | the parser bounds ids at 1024 characters and ends to tail or head; the plan is read from the page, whose `getElementById` finds no element for an unknown target, so `CanvasBridge.convertPlan` refuses it (the tests run the real bridge and page script), and `composeParamsSchema` checks the plan before talk.compose | "an unknown target", "a target that is an address", "an oversize target", "an unknown end" |
 
 ## Claude tools, context, turns and rebase
 

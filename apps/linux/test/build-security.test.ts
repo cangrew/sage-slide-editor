@@ -14,7 +14,8 @@ import type { App } from '../src/main/app.ts';
 import { installBuild } from '../src/main/build/install.ts';
 import { installDiagram } from '../src/main/diagram/install.ts';
 import { DROP_REFUSED_STATUS } from '../src/main/build/images.ts';
-import type { CanvasBridge } from '../src/main/canvas/canvas-bridge.ts';
+import { CanvasBridge, type ConvertDrop } from '../src/main/canvas/canvas-bridge.ts';
+import type { FilmHost } from '../src/main/films/film-host.ts';
 import { EditingController, type EditingOptions } from '../src/main/canvas/editing-controller.ts';
 import { Store } from '../src/main/state/store.ts';
 import { initialState, type AppState } from '../src/shared/state.ts';
@@ -40,15 +41,31 @@ const NODES = { kind: 'canvas', type: 'nodes', id: 'c5-eye', active: true, count
 const uninstalls: (() => void)[] = [];
 afterEach(() => { uninstalls.splice(0).forEach((off) => off()); });
 
-/** canvas.js convertPlan as the page answers it: a plan for a target it holds, else no arrow plan (null). */
-async function convertPlan(_id: string, drop?: { target: string }) {
-  if (drop && !PAGE_IDS.has(drop.target)) return 'the canvas cannot read it as a free arrow';
-  return { to: 'bugchip', anchors: { to: 'left' }, d: 'M 0 0 L 9 0', heads: ['to' as const] };
-}
+/**
+ * A page film that runs the real CONVERT_PLAN_JS over a fake SageCanvas: both arrow ends are over
+ * #bugchip, and document.getElementById finds only the ids in PAGE_IDS, so an unknown or address
+ * target finds nothing and the real bridge refuses it ('neither end is over an object with an id').
+ */
+const page = {
+  call: async (body: string, args: Record<string, unknown>) => {
+    const chip = { id: 'bugchip' };
+    const C = {
+      on: true, el: () => ({ dataset: {} }), isArrow: () => true, arrowEnds: () => ({ from: { x: 890, y: 480 }, to: { x: 950, y: 500 } }),
+      objectAt: () => chip, anchorAt: () => 'left', wires: { anchorPoint: () => ({ x: 885, y: 490 }) },
+    };
+    const document = { getElementById: (id: string) => (PAGE_IDS.has(id) ? chip : null) };
+    return new Function('window', 'document', ...Object.keys(args), body)({ SageCanvas: C }, document, ...Object.values(args));
+  },
+} as unknown as FilmHost;
+const realBridge = new CanvasBridge(page);
+/** Every answer the real bridge's convertPlan gave in a case. */
+const plans: unknown[] = [];
+const convertPlan = async (id: string, drop?: ConvertDrop) => { const r = await realBridge.convertPlan(id, drop); plans.push(r); return r; };
 
 /** The real editing controller and build feature, over a fake bridge, sidecar and edit service. */
 function harness() {
   popped.menus = [];
+  plans.splice(0);
   const store = new Store<AppState>(initialState);
   const rpc: string[] = [];
   const edits: EditOp[] = [];
@@ -145,17 +162,20 @@ describe('canvas page messages (security review)', () => {
     expect([rpc, edits]).toEqual([[], []]);
   });
 
+  // The plans the real bridge gave: none when main refuses first, its refusal when the page finds no target.
+  const NO_TARGET = ['neither end is over an object with an id'];
   it.each([
-    ['an unselected id', { id: 'c5-other' }],
-    ['an unknown target', { target: 'nope' }],
-    ['a target that is an address', { target: 'bugchip>div' }],
-    ['an oversize target', { target: 'x'.repeat(1025) }],
-    ['an unknown end', { end: 'middle' }],
-  ])('ignores a convert message for %s', async (_what, change) => {
+    ['an unselected id', { id: 'c5-other' }, []],
+    ['an unknown target', { target: 'nope' }, NO_TARGET],
+    ['a target that is an address', { target: 'bugchip>div' }, NO_TARGET],
+    ['an oversize target', { target: 'x'.repeat(1025) }, []],
+    ['an unknown end', { end: 'middle' }, []],
+  ])('ignores a convert message for %s', async (_what, change, refusals) => {
     const { store, rpc, edits, post } = harness();
     store.update((s) => ({ ...s, editing: { ...s.editing, selection: ARROW } }));
     await post({ ...CONVERT, ...change });
     expect([rpc, edits]).toEqual([[], []]);
+    expect(plans).toEqual(refusals);
     expect(store.state.editing.selection?.id).toBe('c5-eye');
   });
 });
