@@ -154,6 +154,11 @@ export class CanvasBridge {
     try { return parseCanvasStack(JSON.parse(r)) ?? null; } catch { return null; }
   }
 
+  /** Enters (on) or leaves node mode on the selected part; true when node mode is on after an enter. */
+  async editPoints(on: boolean): Promise<boolean> {
+    return (await this.safe('if (!window.SageCanvas || !SageCanvas.on) return false; if (!on) { SageCanvas.exitNodes(); return true; } return SageCanvas.enterNodes();', { on })) === true;
+  }
+
   /** Arms a draw-to-place kind on the overlay (null disarms); false when the overlay is off. */
   async setTool(kind: CanvasToolKind | null): Promise<boolean> {
     return (await this.safe('if (!window.SageCanvas || !SageCanvas.on) return false; SageCanvas.setTool(kind); return true;', { kind })) === true;

@@ -3,7 +3,7 @@
 // one slice; slices are replaced, never mutated.
 import type { Diagnostic } from '@sage/app-core/sidecar-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
-import type { CanvasObject, CanvasTextState, CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import type { CanvasNodes, CanvasObject, CanvasTextState, CanvasToolKind } from '@sage/app-core/inspector-canvas';
 import type { ElementResult } from '@sage/app-core/build-protocol';
 
 export type { CanvasObject, CanvasTextState, CanvasToolKind, Diagnostic, Hold };
@@ -67,6 +67,8 @@ export interface EditingState {
   multi: readonly SelectionItem[];
   /** The entered drawing's key (the canvas's drawing scope), null outside any drawing. */
   scope: string | null;
+  /** Node mode (Edit Points) on a path, polyline or polygon, else null. */
+  nodes: CanvasNodes | null;
   /** The id whose text has the caret. */
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
@@ -117,7 +119,7 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, element: null, multi: [], scope: null, textEditing: null, textState: null, tool: null,
+  canEdit: false, selection: null, element: null, multi: [], scope: null, nodes: null, textEditing: null, textState: null, tool: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
 

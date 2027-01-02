@@ -2,6 +2,7 @@
 // and the entered drawing (the scope).
 import { describe, expect, it, vi } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
+import type { CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 
 vi.mock('electron', () => ({ Menu: {} }));
 
@@ -21,7 +22,7 @@ const withEditing = (p: Partial<AppState['editing']>): AppState => ({ ...initial
 const enabled = (s: AppState) => (diagramMenu(host, s).edit ?? []).map((i) => i.enabled);
 
 describe('diagram commands', () => {
-  it.each([{ type: 'diagram.enterDrawing' }, { type: 'diagram.leaveDrawing' }])('accepts $type', (cmd) => {
+  it.each([{ type: 'diagram.enterDrawing' }, { type: 'diagram.leaveDrawing' }, { type: 'diagram.editPoints' }, { type: 'diagram.editPoints', done: true }])('accepts $type', (cmd) => {
     // Act
     const parsed = commandSchema.safeParse(cmd);
     // Assert
@@ -32,7 +33,10 @@ describe('diagram commands', () => {
     // Arrange
     const commands = new CommandRegistry();
     const asked: string[] = [];
-    const editing = { enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); } };
+    const editing = {
+      enterDrawing: async () => { asked.push('enter'); }, leaveDrawing: async () => { asked.push('leave'); },
+      editPoints: async (on: boolean) => { asked.push(on ? 'points' : 'done'); },
+    };
     // Act
     installDiagram({ commands, editing } as unknown as Parameters<typeof installDiagram>[0]);
     // Assert
@@ -40,12 +44,14 @@ describe('diagram commands', () => {
     expect(commands.has('diagram.leaveDrawing')).toBe(true);
     await expect(commands.dispatch({ type: 'diagram.enterDrawing' })).resolves.toBeUndefined();
     await expect(commands.dispatch({ type: 'diagram.leaveDrawing' })).resolves.toBeUndefined();
-    expect(asked).toEqual(['enter', 'leave']);
+    await commands.dispatch({ type: 'diagram.editPoints' });
+    await commands.dispatch({ type: 'diagram.editPoints', done: true });
+    expect(asked).toEqual(['enter', 'leave', 'points', 'done']);
   });
 });
 
 describe('diagram menu', () => {
-  it('adds Enter Drawing and Leave Drawing to Edit, disabled, with no bare accelerator', () => {
+  it('adds Enter Drawing, Leave Drawing and Edit Points to Edit, disabled, with no bare accelerator', () => {
     // Act
     const items = diagramMenu(host, initialState).edit ?? [];
     // Assert
@@ -60,21 +66,32 @@ describe('diagram menu', () => {
     // Act
     const state = withEditing({ selection: SELECTED });
     // Assert
-    expect(enabled(state)).toEqual([true, false]);
+    expect(enabled(state)).toEqual([true, false, false]);
   });
 
   it('enables Leave Drawing, not Enter Drawing, inside a drawing', () => {
     // Act
     const state = withEditing({ selection: { ...SELECTED, id: 'dia>svg>rect' }, scope: 'dia>svg' });
     // Assert
-    expect(enabled(state)).toEqual([false, true]);
+    expect(enabled(state)).toEqual([false, true, false]);
   });
 
   it('disables both without editing, without a selection, or while text is edited', () => {
     // Assert
-    expect(enabled({ ...initialState, editing: { ...initialState.editing, selection: SELECTED, scope: 'dia>svg' } })).toEqual([false, false]);
-    expect(enabled(withEditing({}))).toEqual([false, false]);
-    expect(enabled(withEditing({ selection: SELECTED, textEditing: 'dia' }))).toEqual([false, false]);
+    expect(enabled({ ...initialState, editing: { ...initialState.editing, selection: SELECTED, scope: 'dia>svg' } })).toEqual([false, false, false]);
+    expect(enabled(withEditing({}))).toEqual([false, false, false]);
+    expect(enabled(withEditing({ selection: SELECTED, textEditing: 'dia' }))).toEqual([false, false, false]);
+  });
+
+  it('enables Edit Points for a selected path, polyline or polygon outside node mode', () => {
+    // Arrange
+    const part = (kind: string) => ({ ...SELECTED, id: 'dia>svg>p', svg: { kind } as CanvasSvgInfo });
+    const inside = (kind: string, nodes: AppState['editing']['nodes'] = null) => withEditing({ selection: part(kind), scope: 'dia>svg', nodes });
+    // Assert
+    for (const kind of ['path', 'polyline', 'polygon']) expect(enabled(inside(kind))).toEqual([false, true, true]);
+    expect(enabled(inside('rect'))).toEqual([false, true, false]);
+    expect(enabled(inside('path', { id: 'dia>svg>p', count: 3, selected: null }))).toEqual([false, true, false]);
+    expect(diagramMenuKey(inside('path'))).not.toEqual(diagramMenuKey(inside('path', { id: 'dia>svg>p', count: 3, selected: null })));
   });
 
   it('rebuilds the menu when the scope or the selection changes', () => {

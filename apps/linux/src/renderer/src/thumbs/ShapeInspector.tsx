@@ -1,8 +1,12 @@
 // The inspector's Object tab for a selected SVG part (C2b): its geometry rows and its paint
-// (Fill, Stroke, width, dash and cap), each change one setSvgAttrs edit and one undo.
+// (Fill, Stroke, width, dash and cap), each change one setSvgAttrs edit and one undo. A path,
+// polyline or polygon also gets Edit Points; in node mode, the selected vertex's X and Y and Done.
 import { useReducer } from 'react';
-import type { CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
+import type { CanvasNodes, CanvasObject, CanvasSvgInfo } from '@sage/app-core/inspector-canvas';
 import { describeCanvasObject } from '@sage/app-core/inspector-canvas';
+import { InspectorFormat } from '@sage/app-core/inspector';
+import { POINT_KINDS } from '../../../shared/commands/diagram.ts';
+import { send, useAppState } from '../store.ts';
 import { applyEdit, Hint, NumberField, Row, Section, TextCommitField } from './inspector-controls.tsx';
 import { THEME_TOKENS } from './inspector-model.ts';
 import {
@@ -24,6 +28,7 @@ export function ShapeInspector({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo
         <span className="insp-tag">{svg.kind}</span>
       </div>
       <GeometrySection o={o} svg={svg} />
+      {POINT_KINDS.has(svg.kind) && <PointsSection />}
       <Section title="Paint">
         <PaintRow label="Fill" id="fill" value={p.fill} onChange={(fill) => set({ fill })} />
         <PaintRow label="Stroke" id="stroke" value={p.stroke} onChange={(stroke) => set({ stroke })} />
@@ -66,6 +71,28 @@ function GeometrySection({ o, svg }: { o: CanvasObject; svg: CanvasSvgInfo }) {
         </Row>
       ))}
       {g.hint && <Hint>{g.hint}</Hint>}
+    </Section>
+  );
+}
+
+/** Edit Points; in node mode, the selected vertex's place (user units) and Done. */
+function PointsSection() {
+  const nodes: CanvasNodes | null = useAppState().editing.nodes;
+  if (!nodes) {
+    return (
+      <Section title="Points">
+        <button type="button" data-id="inspector.editPoints" onClick={() => send({ type: 'diagram.editPoints' })}>Edit Points</button>
+      </Section>
+    );
+  }
+  const v = nodes.selected, num = InspectorFormat.number;
+  return (
+    <Section title="Points" detail={`${nodes.count}`}>
+      <Row label="Point">
+        {v ? <span className="insp-unit">{`${v.index + 1}   X ${num(v.x)}   Y ${num(v.y)}`}</span> : <span className="insp-unit">none selected</span>}
+      </Row>
+      <button type="button" data-id="inspector.pointsDone" onClick={() => send({ type: 'diagram.editPoints', done: true })}>Done</button>
+      <Hint>Drag a point to move it, double-click a segment to add one, Delete removes the selected point.</Hint>
     </Section>
   );
 }

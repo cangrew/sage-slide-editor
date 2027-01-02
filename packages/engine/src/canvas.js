@@ -104,7 +104,9 @@
 // or Backspace removes the pressed vertex (never the part). Each posts one svg message. The pressed
 // vertex shows its in and out handles (S and T ones too); dragging one keeps the other collinear
 // unless Alt is held, and an S or T whose implied control changes is written as a C or Q so the rest
-// of the path keeps its shape.
+// of the path keeps its shape. opts.reportNodes (off by default) posts {type: 'nodes', id, active,
+// count, selected: {index, x, y} in user units, or null} whenever node mode's state settles, and
+// {type: 'nodes', active: false} when it ends.
 // Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
 // and then leaves with the drawing selected, Tab cycles the drawing's parts.
 // opts.build (off by default; the Mac leaves it off) turns on building: Delete and Backspace ask
@@ -632,6 +634,7 @@
       this.drag = null;
       this.toolKind = null;
       this.nodes = null;
+      this._nodesSig = null;
       this.lastRect = '';
     },
 
@@ -1375,6 +1378,7 @@
       if (!el || !id) return false;
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
+      if (this.nodes?.key === key) this.nodes = { ...this.nodes, key: id }; // node mode stays on the adopted part
       if (this.hover === key) this.hover = id;
       if (this.scope) this.scope = this.keyOf(this.scopeEl()); // its key may pass through the adopted element
       return true;
@@ -1596,6 +1600,7 @@
       const ends = el instanceof SVGElement && !this.editing && this.svgLine(el) ? this.svgEnds(el) : [];
       o.querySelectorAll('.sc-end[data-h]').forEach((h, i) => Object.assign(h.style, ends[i] ? { display: 'block', left: `${ends[i].x}px`, top: `${ends[i].y}px` } : { display: 'none' }));
       this.placeNodes(o.querySelector('.sc-nodes'), this.nodes && el ? this.nodePoints(el) : []);
+      if (this.opts?.reportNodes && !this.drag) this.reportNodes(el);
       const cs = this.nodes?.sel != null && el ? this.ctlPoints(el) : {};
       o.querySelectorAll('.sc-ctl').forEach((h) => Object.assign(h.style, cs[h.dataset.c] ? { display: 'block', left: `${cs[h.dataset.c].x}px`, top: `${cs[h.dataset.c].y}px` } : { display: 'none' }));
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
@@ -2237,6 +2242,19 @@
       if (this.nodes?.key !== this.sel) this.nodes = { key: this.sel, attr, sel: null };
       this.update();
       return true;
+    },
+    /** (opts.reportNodes) Posts node mode's state when it changed since the last post. */
+    reportNodes(el) {
+      const n = el ? this.nodes : null;
+      let vs = [];
+      try { vs = n ? PATHD.nodes(el.getAttribute(n.attr), n.attr) : []; } catch (err) { /* a value the model cannot read: no vertices */ }
+      const v = n?.sel != null ? vs[n.sel] : null;
+      const m = n ? { type: 'nodes', id: this.keyOf(el), active: true, count: vs.length, selected: v ? { index: n.sel, x: r2(v.x), y: r2(v.y) } : null }
+        : { type: 'nodes', active: false };
+      const sig = JSON.stringify(m);
+      if (sig === (this._nodesSig ?? JSON.stringify({ type: 'nodes', active: false }))) return;
+      this._nodesSig = sig;
+      this.post(m);
     },
     exitNodes() {
       this.flushNudge();

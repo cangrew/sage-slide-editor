@@ -79,6 +79,13 @@ export interface CanvasSvgInfo {
   connector: null;
 }
 
+/** A part in node mode: its vertex count, and the selected vertex (user units) or null. */
+export interface CanvasNodes {
+  id: string;
+  count: number;
+  selected: { index: number; x: number; y: number } | null;
+}
+
 /** The selected object as the canvas reports it (stage px). */
 export interface CanvasObject {
   id: string;
@@ -202,6 +209,9 @@ export type CanvasMessage =
   | { type: 'format'; state: CanvasTextState }
   | { type: 'rect'; id: string; rect: CanvasRect }
   | { type: 'refused'; id: string; reason: string }
+  /** Node mode (Edit Points) on the part id: its vertex count and the selected vertex in user units; or off. */
+  | ({ type: 'nodes'; active: true } & CanvasNodes)
+  | { type: 'nodes'; active: false }
   /** Building: Delete or Backspace asked to delete the selected object. */
   | { type: 'delete'; id: string }
   /** Building: an arrow endpoint drag ended; from and to are stage px. The Linux host edits it with setArrow. */
@@ -253,6 +263,12 @@ const attrsFit = (svg: unknown): boolean =>
 // An svg message's bounds: an id or address, and one to SVG_MAX_ATTRS short names with finite
 // numbers, bounded strings or null. core's setSvgAttrs allowlist stays the final gate.
 const SVG_MAX_ID = 1024;
+const NODES_MAX = 100_000;
+const nodesSchema = z.object({
+  id: z.string().min(1).max(SVG_MAX_ID),
+  count: z.number().int().min(0).max(NODES_MAX),
+  selected: z.object({ index: z.number().int().min(0).max(NODES_MAX), x: z.number().finite(), y: z.number().finite() }).nullable(),
+});
 const svgMessageSchema = z.object({
   id: z.string().min(1).max(SVG_MAX_ID),
   attrs: z.record(z.string().max(SVG_MAX_NAME), z.union([z.number(), z.string().max(SVG_MAX_VALUE), z.null()]))
@@ -380,6 +396,11 @@ export function parseCanvasMessage(body: unknown): CanvasMessage | undefined {
     case 'refused':
       if (id === undefined) return body.reason === 'no-scene' ? { type: 'placeRefused' } : undefined;
       return { type: 'refused', id, reason: text(body.reason) ?? '' };
+    case 'nodes': {
+      if (body.active === false) return { type: 'nodes', active: false };
+      const n = body.active === true ? nodesSchema.safeParse(body) : undefined;
+      return n?.success ? { type: 'nodes', active: true, ...n.data } : undefined;
+    }
     case 'delete': return id === undefined ? undefined : { type: 'delete', id };
     case 'arrow': {
       const from = pointSchema.safeParse(body.from), to = pointSchema.safeParse(body.to);

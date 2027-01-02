@@ -296,6 +296,17 @@ describe('canvas messages', () => {
     }
   });
 
+  it('parses the nodes message, and drops a malformed one (C2.15)', () => {
+    const on = { type: 'nodes', id: 'need1>svg>path', active: true, count: 3, selected: { index: 1, x: 121, y: 88.5 } };
+    expect(parseCanvasMessage(on)).toStrictEqual(on);
+    expect(parseCanvasMessage({ ...on, selected: null })).toStrictEqual({ ...on, selected: null });
+    expect(parseCanvasMessage({ type: 'nodes', active: false })).toStrictEqual({ type: 'nodes', active: false });
+    for (const bad of [{ count: -1 }, { count: 1.5 }, { id: '' }, { id: undefined }, { selected: { index: 1, x: NaN, y: 0 } },
+      { selected: { index: -1, x: 0, y: 0 } }, { active: 'yes' }]) {
+      expect(parseCanvasMessage({ ...on, ...bad })).toBeUndefined();
+    }
+  });
+
   it('reloads the film after an svg move of a part with an inline dash (nl1)', () => {
     const moved = { type: 'svg', id: 'nl1', attrs: { transform: 'translate(1 0)' } };
     expect(canvasMessageNeedsReload(parseCanvasMessage(moved)!)).toBe(false);

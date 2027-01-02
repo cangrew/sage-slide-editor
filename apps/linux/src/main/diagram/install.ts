@@ -5,5 +5,6 @@ import type { App } from '../app.ts';
 export function installDiagram(app: Pick<App, 'commands' | 'editing'>): void {
   app.commands
     .on('diagram.enterDrawing', () => app.editing.enterDrawing())
-    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing());
+    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing())
+    .on('diagram.editPoints', (c) => app.editing.editPoints(c.done !== true));
 }

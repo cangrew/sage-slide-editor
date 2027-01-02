@@ -1040,3 +1040,24 @@ describe('Bezier control handles (C2.13)', () => {
     await p.close();
   });
 });
+
+describe('node mode report (C2.15)', () => {
+  it('opts.reportNodes posts the vertex count and selected vertex once per change, and the end of node mode', async () => {
+    const p = await open(path.join(tmp, 'diagram.html'), { diagram: true });
+    const c = await at(p, 382, 235);
+    await p.mouse.dblclick(c.x, c.y);
+    await p.evaluate(() => { const C = (window as any).SageCanvas; C.opts.reportNodes = true; document.querySelector('#dia svg > path')!.setAttribute('d', 'M 60 25 L 70 35.5 L 80 25'); C.update(); });
+    await msgs(p);
+    await p.keyboard.press('Enter');
+    const id = 'dia>svg>path';
+    expect(await msgs(p)).toEqual([{ type: 'nodes', id, active: true, count: 3, selected: null }]);
+    const h = await p.evaluate(() => { const r = document.querySelectorAll('.sage-canvas-overlay .sc-node')[1]!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await p.mouse.click(h.x, h.y);
+    expect((await msgs(p)).filter((m) => m.type === 'nodes')).toEqual([{ type: 'nodes', id, active: true, count: 3, selected: { index: 1, x: 70, y: 35.5 } }]);
+    await p.evaluate(() => (window as any).SageCanvas.update());
+    expect(await msgs(p)).toEqual([]);
+    await p.keyboard.press('Escape');
+    expect(await msgs(p)).toEqual([{ type: 'nodes', active: false }]);
+    await p.close();
+  });
+});
