@@ -3,6 +3,7 @@
 import { arrangeItem, arrangeOp, type ArrangeItem, unionOf } from '@sage/app-core/arrange';
 import type { EditOp } from '@sage/app-core/edit-protocol';
 import type { SelectionItem } from '../../../shared/state.ts';
+import { fillBorderOp, isBorderless, withVisibleBorder, type FillBorder } from '../thumbs/inspector-model.ts';
 
 /** A move ignores the stage size (only align to the slide reads it). */
 const MOVE_STAGE = { width: 0, height: 0 };
@@ -37,4 +38,19 @@ export function unionMoveOp(items: readonly SelectionItem[], to: { x?: number; y
   const movers = setMovers(items);
   if (!movers) throw new Error('the canvas did not report where every member sits on the stage');
   return arrangeOp(movers, { kind: 'move', ...to }, MOVE_STAGE);
+}
+
+/** The members Fill & Border styles: painted ones, less arrows (their stroke has its own section). */
+export const paintedMembers = (items: readonly SelectionItem[]): SelectionItem[] =>
+  items.filter((i) => i.paint && i.tag !== 'x-arrow');
+
+/**
+ * One undo step applying a Fill & Border change to every painted member. A border width or colour
+ * also sets solid when any member draws no border, as the single inspector does for that member,
+ * so no member gets an invisible border (a dashed member then turns solid too: one style for all).
+ */
+export function setFillBorderOp(items: readonly SelectionItem[], change: Partial<FillBorder>): EditOp | undefined {
+  const members = paintedMembers(items);
+  const anyBorderless = members.some((m) => isBorderless(m.paint?.borderStyle ?? 'none'));
+  return fillBorderOp(members.map((m) => m.id), anyBorderless ? withVisibleBorder('none', change) : change);
 }

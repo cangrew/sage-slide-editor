@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canvasObject } from '@sage/app-core/inspector-canvas';
-import { multiTitle, unionMoveOp, unionOrigin } from '../src/renderer/src/layout/multi-model.ts';
+import { multiTitle, setFillBorderOp, unionMoveOp, unionOrigin } from '../src/renderer/src/layout/multi-model.ts';
 
 /** A top-level absolute object: its CSS box is its stage box. */
 const top = (id: string, left: number, top: number) =>
@@ -67,5 +67,23 @@ describe('multi inspector model', () => {
 
   it('gives no edit when the union already starts there', () => {
     expect(unionMoveOp([need1, need2], { y: 160 })).toBeUndefined();
+  });
+});
+
+describe('set Fill & Border', () => {
+  const paint = (borderStyle: string) => ({ fill: '#ffffff', borderWidth: 2, borderStyle, borderColor: '#000000', radius: 0, opacity: 1 });
+  const solid = canvasObject({ id: 'need1', paint: paint('solid') });
+  const bare = canvasObject({ id: 'need2', paint: paint('none') });
+  const arrow = canvasObject({ id: 'a1', tag: 'x-arrow', paint: paint('none') });
+
+  it('sets solid with a border width when any painted member draws no border', () => {
+    const style = { borderWidth: 3, borderStyle: 'solid' };
+    expect(setFillBorderOp([solid, bare], { borderWidth: 3 })).toStrictEqual({ op: 'batch', args: { title: expect.any(String),
+      ops: ['need1', 'need2'].map((id) => ({ op: 'setStyle', args: { id, style } })) } });
+  });
+
+  it('leaves the style alone when every member has a border, and skips arrows', () => {
+    expect(setFillBorderOp([solid, arrow], { borderColor: '#ff0000' })).toStrictEqual(
+      { op: 'setStyle', args: { id: 'need1', style: { borderColor: '#ff0000' } } });
   });
 });

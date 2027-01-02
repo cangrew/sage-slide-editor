@@ -8,8 +8,8 @@ import type { SelectionItem } from '../../../shared/state.ts';
 import { send } from '../store.ts';
 import { applyEdit, Hint, NumberField, Row, Section } from '../thumbs/inspector-controls.tsx';
 import { FillBorderSection } from '../thumbs/FillBorderSection.tsx';
-import { fillBorderFromPaint, fillBorderOp, type FillBorder } from '../thumbs/inspector-model.ts';
-import { multiTitle, setMovers, unionMoveOp, unionOrigin } from './multi-model.ts';
+import { fillBorderFromPaint, type FillBorder } from '../thumbs/inspector-model.ts';
+import { multiTitle, paintedMembers, setFillBorderOp, setMovers, unionMoveOp, unionOrigin } from './multi-model.ts';
 
 /** Applies the edit `make` builds; the reason when it is refused (too many members for one edit, or one not placed). */
 function applyOrReason(make: () => EditOp | undefined): string | null {
@@ -22,9 +22,6 @@ function applyOrReason(make: () => EditOp | undefined): string | null {
   }
 }
 
-/** The members Fill & Border styles: painted ones, less arrows (their stroke has its own section). */
-const paintedMembers = (items: readonly SelectionItem[]) => items.filter((i) => i.paint && i.tag !== 'x-arrow');
-
 /** Fill & Border for the painted members, showing the primary's paint (else the first member's). */
 function SetFillBorder({ items, primary }: { items: readonly SelectionItem[]; primary?: string }) {
   const [refused, setRefused] = useState<string | null>(null);
@@ -32,7 +29,7 @@ function SetFillBorder({ items, primary }: { items: readonly SelectionItem[]; pr
   const shown = members.find((i) => i.id === primary) ?? members[0];
   if (!shown?.paint) return null;
   const ids = members.map((i) => i.id);
-  const commit = (change: Partial<FillBorder>) => setRefused(applyOrReason(() => fillBorderOp(ids, change)));
+  const commit = (change: Partial<FillBorder>) => setRefused(applyOrReason(() => setFillBorderOp(items, change)));
   return (
     <>
       {/* Opacity stays off: whether each member starts hidden (data-a) is known only for the primary. */}
