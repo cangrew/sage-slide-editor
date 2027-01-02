@@ -39,6 +39,15 @@ export interface CanvasSelection {
   items: SelectionItem[];
 }
 
+/** The page's primary and members, as [primary info JSON, items JSON]. */
+const SELECTION_JS = `const id = SageCanvas.selection();
+      return [id ? JSON.stringify(SageCanvas.info(id)) : null, ${ITEMS_JS}];`;
+
+const selectionFrom = (r: unknown): CanvasSelection | null => {
+  const items = Array.isArray(r) ? itemsFrom(r[1]) : null;
+  return items && Array.isArray(r) ? { object: objectFrom(r[0]), items } : null;
+};
+
 export class CanvasBridge {
   constructor(private readonly film: FilmHost) {}
 
@@ -64,12 +73,13 @@ export class CanvasBridge {
 
   /** Selects the objects (ids or addresses; the first is the primary); null when the overlay is off. */
   async selectMany(ids: readonly string[], silent = false): Promise<CanvasSelection | null> {
-    const body = `if (!window.SageCanvas || !SageCanvas.on || !SageCanvas.selectMany([...ids], { silent })) return null;
-      const id = SageCanvas.selection();
-      return [id ? JSON.stringify(SageCanvas.info(id)) : null, ${ITEMS_JS}];`;
-    const r = await this.safe(body, { ids, silent });
-    const items = Array.isArray(r) ? itemsFrom(r[1]) : null;
-    return items && Array.isArray(r) ? { object: objectFrom(r[0]), items } : null;
+    const body = `if (!window.SageCanvas || !SageCanvas.on || !SageCanvas.selectMany([...ids], { silent })) return null; ${SELECTION_JS}`;
+    return selectionFrom(await this.safe(body, { ids, silent }));
+  }
+
+  /** What the page has selected now (its primary and every member); null when the overlay is off. */
+  async selected(): Promise<CanvasSelection | null> {
+    return selectionFrom(await this.safe(`if (!window.SageCanvas || !SageCanvas.on) return null; ${SELECTION_JS}`));
   }
 
   /** The selected objects (the set, else the one selection); empty when the overlay is off or the page's answer is bad. */
