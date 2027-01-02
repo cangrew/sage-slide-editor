@@ -51,11 +51,16 @@ export interface PlaybackState {
   selectedHold: number | null;
 }
 
+/** One member of a multi-selection: its box in stage px and details, as the canvas's info(id) reports them. */
+export type SelectionItem = CanvasObject;
+
 export interface EditingState {
   /** The talk can be edited at all (beat-format, film loaded). */
   canEdit: boolean;
-  /** The object selected on the canvas (rect: where the format bar floats, in canvas px). */
+  /** The object selected on the canvas (rect: where the format bar floats, in canvas px); with a set, its primary. */
   selection: CanvasObject | null;
+  /** Every member when two or more objects are selected, else empty. */
+  multi: readonly SelectionItem[];
   /** The id whose text has the caret. */
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
@@ -96,9 +101,15 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, textEditing: null, textState: null,
+  canEdit: false, selection: null, multi: [], textEditing: null, textState: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
+
+/** The ids an action on the selection acts on: the set's members, else the one selected object. */
+export function selectedIds(e: EditingState): string[] {
+  if (e.multi.length) return e.multi.map((i) => i.id);
+  return e.selection ? [e.selection.id] : [];
+}
 
 export const initialState: AppState = {
   document: emptyDocument,

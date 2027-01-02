@@ -13,7 +13,7 @@
 
 import {
   CATEGORIES, KEYFRAME_PROPS, LOWERED_FNS, MADE_BY, MAX_SECONDS, MAX_SUB, PRESET_ID, PRIMITIVE_KINDS, RELATIVE_PROPS,
-  SUB_SELECTOR, checkBuildStep, cssProblem, parsePreset, parseTheme,
+  SUB_SELECTOR, checkBuildStep, cssProblem, parseAddress, parsePreset, parseTheme,
   type CueLock, type CueOptValue, type LoweredCall, type MadeBy, type Preset, type PresetScope, type PrimitiveBox,
   type PrimitiveKind, type Theme,
 } from '@sage/core';
@@ -307,12 +307,23 @@ export interface Inverse { patches: WirePatch[]; digests: Record<string, string>
  * Inline-style properties: numbers are px (fontWeight: unitless), strings are CSS values, null
  * removes. The text keys (color ... textDecoration) take strings only, fontWeight also a number.
  */
+export interface ArrowPoint { x: number; y: number }
+export type ArrowHead = 'end' | 'both' | 'none';
+export const ARROW_HEADS: readonly ArrowHead[] = ['end', 'both', 'none'];
+export const MIN_ARROW_WIDTH = 1;
+export const MAX_ARROW_WIDTH = 24;
+/** An insertElement arrow: endpoints in stage px, head (default end) and width (default 2). */
+export interface InsertArrow { from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number }
+
 export interface StyleArgs {
   left?: number | string | null; top?: number | string | null; width?: number | string | null; height?: number | string | null; fontSize?: number | string | null;
   color?: string | null; textAlign?: string | null; fontWeight?: number | string | null; fontStyle?: string | null; fontFamily?: string | null; textDecoration?: string | null;
   /** 'relative' when the canvas moves an object that sat in the page flow. */
   position?: string | null;
 }
+
+/** reorderElement's target: a direction, or the sibling index to take. */
+export type StackTo = 'front' | 'back' | 'forward' | 'backward' | { index: number };
 
 /**
  * talk.edit ops and their args. Element ops find the scene holding #id unless `scene` names it.
@@ -323,6 +334,11 @@ export interface LeafEditOps {
   setText: { id: string; html: string; scene?: string };
   setStyle: { id: string; style: StyleArgs; scene?: string };
   setAttr: { id: string; name: string; value: string | true | null; scene?: string };
+  /** Moves the endpoints of the x-arrow #id (stage px); head and width change only when given. */
+  setArrow: { id: string; from: ArrowPoint; to: ArrowPoint; head?: ArrowHead; width?: number; scene?: string };
+  deleteElement: { id: string; scene?: string };
+  /** Restack #id among its element siblings: a direction, or the sibling index to take. */
+  reorderElement: { id: string; to: StackTo; scene?: string };
   insertBeat: { chapter: string; index: number; beat: { id: string; label: string; notes?: string; hold?: number } };
   deleteBeat: { ref: string };
   duplicateBeat: { ref: string; newId: string; label?: string };
@@ -334,15 +350,25 @@ export interface LeafEditOps {
   stretchBeat: { ref: string; factor: number };
   setBeat: { ref: string; props: { label?: string; backup?: boolean | null; dark?: boolean | null } };
   setChapter: { chapter: string; props: { label?: string; dark?: boolean | null; private?: boolean | null; backup?: boolean | null } };
-  /** A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made. */
-  insertElement: { kind: PrimitiveKind; root: string; id: string; box: PrimitiveBox; text?: string; src?: string; alt?: string; made?: MadeBy };
+  /**
+   * A new x-<kind> element as the last child of the .scene #root; `made` (default 'app') is written as data-made.
+   * Kind arrow takes `arrow` and no box; every other kind takes `box` and no arrow.
+   */
+  insertElement: { kind: PrimitiveKind | 'arrow'; root: string; id: string; box?: PrimitiveBox; arrow?: InsertArrow; text?: string; src?: string; alt?: string; made?: MadeBy };
+  /**
+   * A copy of one element (`html`, at most MAX_PASTE_HTML bytes) as the last child of the
+   * .scene element #root, moved by dx, dy px: its id becomes `id`, each descendant id d becomes
+   * `${id}-${d}`, and data-made records `made` (default 'app').
+   */
+  pasteElement: { id: string; root: string; html: string; dx: number; dy: number; made?: MadeBy };
 }
 /** One build step as sent: a string `sel`, an optional `t` >= 0 (checkBuildStep needs it for beat starts), and keys checkBuildStep accepts. */
 export type BuildStepArgs = { sel: string; t?: number } & Record<string, unknown>;
 export type LeafOpName = keyof LeafEditOps;
 export type LeafEditParams = { [K in LeafOpName]: { op: K; args: LeafEditOps[K] } }[LeafOpName];
-export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement'];
+export const LEAF_OPS: readonly LeafOpName[] = ['setText', 'setStyle', 'setAttr', 'setArrow', 'deleteElement', 'reorderElement', 'insertBeat', 'deleteBeat', 'duplicateBeat', 'moveBeat', 'setHold', 'setNotes', 'setBuilds', 'stretchBeat', 'setBeat', 'setChapter', 'insertElement', 'pasteElement'];
 export const MAX_BATCH_OPS = 200;
+export const MAX_PASTE_HTML = 256 * 1024;
 
 /** `batch`: leaf ops applied in order across files as one edit, so one undo (titled `title`) takes them all back. */
 export interface EditOps extends LeafEditOps {
@@ -368,7 +394,7 @@ export interface EditResult {
   /** stretchBeat only: calls rewritten, and those left alone. */
   stretch?: { stretched: number; skipped: StretchSkip[] };
   /**
-   * setText/setStyle/setAttr on an element address (`g1>div.t`, an element without an id):
+   * setText/setStyle/setAttr/reorderElement on an element address (`g1>div.t`, an element without an id):
    * the id the edit gave the element, which the host selects from now on.
    */
   assigned?: string;
@@ -399,6 +425,13 @@ function checkArgsShape(a: unknown, at: string, spec: Record<string, [required: 
 const propsOf = (allowed: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
   isObj(v) && Object.entries(v).every(([k, x]) => k in allowed && allowed[k]!(x));
 const styleValue = (v: unknown) => v === null || isNum(v) || isStr(v);
+const isPoint = (v: unknown) => isObj(v) && keys(v, 'point', ['x', 'y']).length === 0 && isNum(v.x) && isNum(v.y);
+const isArrowWidth = (v: unknown) => isNum(v) && v >= MIN_ARROW_WIDTH && v <= MAX_ARROW_WIDTH;
+const isHead = (v: unknown) => (ARROW_HEADS as readonly unknown[]).includes(v);
+const isInsertArrow = (v: unknown) => isObj(v) && keys(v, 'arrow', ['from', 'to'], ['head', 'width']).length === 0 &&
+  isPoint(v.from) && isPoint(v.to) && (v.head === undefined || isHead(v.head)) && (v.width === undefined || isArrowWidth(v.width));
+const isBox = (v: unknown) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum);
+const INSERT_KINDS: readonly string[] = [...PRIMITIVE_KINDS, 'arrow'];
 const styleText = nullable((v) => isStr(v) && v.trim().length > 0);
 const STYLE_PROPS = {
   left: styleValue, top: styleValue, width: styleValue, height: styleValue, fontSize: styleValue,
@@ -415,11 +448,20 @@ const isFiniteJson = (v: unknown): boolean =>
 // t may be left out: checkBuildStep requires it only for beat starts (with and after steps anchor to the previous step).
 const isBuildStep = (v: unknown) => isObj(v) && isStr(v.sel) && (v.t === undefined || (isNum(v.t) && v.t >= 0))
   && isFiniteJson(v) && checkBuildStep(v).errors.length === 0;
+const STACK_DIRECTIONS: readonly unknown[] = ['front', 'back', 'forward', 'backward'];
+const isStackTo = (v: unknown) => STACK_DIRECTIONS.includes(v) || (isObj(v) && keys(v, 'to', ['index']).length === 0 && isInt(v.index) && v.index >= 0);
 
 const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boolean, string]>> = {
   setText: { id: [true, isStr, 'a string'], html: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
   setStyle: { id: [true, isStr, 'a string'], style: [true, propsOf(STYLE_PROPS), 'left/top/width/height/fontSize/fontWeight as number, string or null; color/textAlign/fontStyle/fontFamily/textDecoration as string or null; position as relative, absolute, static or null'], scene: [false, isStr, 'a string'] },
   setAttr: { id: [true, isStr, 'a string'], name: [true, isStr, 'a string'], value: [true, (v) => v === null || v === true || isStr(v), 'a string, true or null'], scene: [false, isStr, 'a string'] },
+  setArrow: {
+    id: [true, isStr, 'a string'], from: [true, isPoint, 'a point {x, y} of finite numbers'], to: [true, isPoint, 'a point {x, y} of finite numbers'],
+    head: [false, isHead, 'end, both or none'],
+    width: [false, isArrowWidth, `a number from ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`], scene: [false, isStr, 'a string'],
+  },
+  deleteElement: { id: [true, isStr, 'a string'], scene: [false, isStr, 'a string'] },
+  reorderElement: { id: [true, isStr, 'a string'], to: [true, isStackTo, 'front, back, forward, backward or {index}'], scene: [false, isStr, 'a string'] },
   insertBeat: {
     chapter: [true, isStr, 'a string'], index: [true, (v) => isInt(v) && v >= 0, 'a non-negative integer'],
     beat: [true, (v) => isObj(v) && keys(v, 'beat', ['id', 'label'], ['notes', 'hold']).length === 0 && isStr(v.id) && isStr(v.label) && optStr(v.notes) && (v.hold === undefined || (isNum(v.hold) && v.hold >= 0)), '{id, label, notes?, hold?}'],
@@ -434,9 +476,15 @@ const EDIT_ARGS: Record<LeafOpName, Record<string, [boolean, (v: unknown) => boo
   setBeat: { ref: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, backup: nullable(isBool), dark: nullable(isBool) }), '{label?, backup?, dark?}'] },
   setChapter: { chapter: [true, isStr, 'a string'], props: [true, propsOf({ label: isStr, dark: nullable(isBool), private: nullable(isBool), backup: nullable(isBool) }), '{label?, dark?, private?, backup?}'] },
   insertElement: {
-    kind: [true, isOneOf(PRIMITIVE_KINDS), PRIMITIVE_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
-    box: [true, (v) => isObj(v) && keys(v, 'box', ['x', 'y', 'w', 'h']).length === 0 && [v.x, v.y, v.w, v.h].every(isNum), '{x, y, w, h} as finite numbers'],
+    kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')], root: [true, isStr, 'a string'], id: [true, isId, 'an id (no spaces or >)'],
+    arrow: [false, isInsertArrow, `{from, to, head?, width?}: finite points, head end, both or none, width ${MIN_ARROW_WIDTH} to ${MAX_ARROW_WIDTH}`],
+    box: [false, isBox, '{x, y, w, h} as finite numbers'],
     text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], made: [false, isOneOf(MADE_BY), 'app or claude'],
+  },
+  pasteElement: {
+    id: [true, isStr, 'a string'], root: [true, isStr, 'a string'],
+    html: [true, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+    dx: [true, isNum, 'a finite number'], dy: [true, isNum, 'a finite number'], made: [false, (v) => v === 'app' || v === 'claude', "'app' or 'claude'"],
   },
 };
 
@@ -488,7 +536,15 @@ function checkEditOp(p: unknown, at: string, inBatch = false): Problems {
   const problems = keys(p, at, ['op', 'args']);
   if (p.op === 'batch') return [...problems, ...(inBatch ? [`${at}.op: a batch cannot contain a batch`] : checkBatchArgs(p.args, `${at}.args`))];
   if (!LEAF_OPS.includes(p.op as LeafOpName)) return [...problems, `${at}.op: expected one of ${(inBatch ? LEAF_OPS : EDIT_OPS).join(', ')}`];
-  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName])];
+  return [...problems, ...checkArgsShape(p.args, `${at}.args`, EDIT_ARGS[p.op as LeafOpName]), ...(p.op === 'insertElement' ? checkInsertGeometry(p.args, `${at}.args`) : [])];
+}
+
+/** insertElement: kind arrow takes `arrow` and no box, every other kind `box` and no arrow. */
+function checkInsertGeometry(a: unknown, at: string): Problems {
+  if (!isObj(a)) return [];
+  return a.kind === 'arrow'
+    ? want('arrow' in a && !('box' in a), `${at}: an arrow takes arrow {from, to} and no box`)
+    : want('box' in a && !('arrow' in a), `${at}: a ${String(a.kind)} takes a box and no arrow`);
 }
 
 function checkBatchArgs(a: unknown, at: string): Problems {
@@ -759,6 +815,29 @@ export interface AskParams {
 export type AskDecision = 'allow' | 'allowTalk' | 'deny';
 export interface AskResult { decision: AskDecision }
 
+/** A canvas box in CSS px, top-left origin. */
+export interface SelectedBox { x: number; y: number; w: number; h: number }
+/** A beat build step that targets the object (index into the beat's builds). */
+export interface SelectedBuildRef { beat: string; index: number }
+/** The most chars SelectedObject.text may carry (the producer caps it). */
+export const SELECTED_TEXT_MAX = 200;
+/** One selected object as talk_state reports it. */
+export interface SelectedObject {
+  id: string;
+  /** Lower-case tag name, e.g. "img". */
+  tag: string;
+  /** Scene file stem (scenes/<scene>.html). */
+  scene: string;
+  /** Id of the .scene root the object sits under. */
+  root: string;
+  box: SelectedBox;
+  /** Plain text, tags stripped, at most SELECTED_TEXT_MAX chars. */
+  text?: string;
+  /** The raw data-made value (usually 'app' or 'claude', but talk files are hand-editable). Omitted, never null, when absent. */
+  made?: string;
+  builds?: SelectedBuildRef[];
+}
+
 export interface AppStateResult {
   /** Canvas time in seconds. */
   t: number;
@@ -769,6 +848,10 @@ export interface AppStateResult {
   label?: string;
   /** Selected object ids on the canvas (Phase 3). */
   selection: string[];
+  /** The selected objects in detail, in selection order (producers send one per id; not checked here). */
+  selected?: SelectedObject[];
+  /** The 1-based hold the inspector shows, whenever it shows one (it may differ from hold). */
+  selectedHold?: number;
   /** True when the user pinned the canvas (it does not follow Claude). */
   pinned: boolean;
 }
@@ -855,15 +938,32 @@ export const appRequestParamCheckers: { [M in AppRequestName]: (p: unknown) => P
   ]),
 };
 
+const nonNeg = (v: unknown) => isNum(v) && v >= 0;
+const checkSelectedBox = (b: unknown, at: string) => shape(b, at, ['x', 'y', 'w', 'h'], [], (v) => [
+  ...want(isNum(v.x), `${at}.x: expected a number`), ...want(isNum(v.y), `${at}.y: expected a number`),
+  ...want(nonNeg(v.w), `${at}.w: expected a non-negative number`), ...want(nonNeg(v.h), `${at}.h: expected a non-negative number`),
+]);
+const checkBuildRef = (r: unknown, at: string) => shape(r, at, ['beat', 'index'], [], (v) => [
+  ...strs(v, ['beat'], at), ...want(isInt(v.index) && v.index >= 0, `${at}.index: expected a non-negative integer`),
+]);
+const checkSelectedObject = (o: unknown, at: string) => shape(o, at, ['id', 'tag', 'scene', 'root', 'box'], ['text', 'made', 'builds'], (v) => [
+  ...strs(v, ['id', 'tag', 'scene', 'root'], at), ...checkSelectedBox(v.box, `${at}.box`), ...optStrAt(v, 'text', at),
+  ...want(typeof v.text !== 'string' || v.text.length <= SELECTED_TEXT_MAX, `${at}.text: expected at most ${SELECTED_TEXT_MAX} chars`),
+  ...optStrAt(v, 'made', at),
+  ...(v.builds === undefined ? [] : checkList(v.builds, `${at}.builds`, checkBuildRef)),
+]);
+
 export const appRequestResultCheckers: { [M in AppRequestName]: (r: unknown) => Problems } = {
   'app.ask': (r) => shape(r, 'result', ['decision'], [], (v) => oneOf(v.decision, ['allow', 'allowTalk', 'deny'], 'result.decision')),
-  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label'], (v) => [
+  'app.state': (r) => shape(r, 'result', ['t', 'playing', 'selection', 'pinned'], ['hold', 'beat', 'label', 'selected', 'selectedHold'], (v) => [
     ...want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number'),
     ...want(typeof v.playing === 'boolean', 'result.playing: expected a boolean'),
     ...want(typeof v.pinned === 'boolean', 'result.pinned: expected a boolean'),
     ...checkList(v.selection, 'result.selection', (x, at) => want(typeof x === 'string', `${at}: expected a string`)),
     ...want(v.hold === undefined || (isInt(v.hold) && v.hold >= 1), 'result.hold: expected a positive integer'),
     ...optStrAt(v, 'beat', 'result'), ...optStrAt(v, 'label', 'result'),
+    ...(v.selected === undefined ? [] : checkList(v.selected, 'result.selected', checkSelectedObject)),
+    ...want(v.selectedHold === undefined || (isInt(v.selectedHold) && v.selectedHold >= 1), 'result.selectedHold: expected a positive integer'),
   ]),
   'app.goto': (r) => shape(r, 'result', ['t'], [], (v) => want(isNum(v.t) && v.t >= 0, 'result.t: expected a non-negative number')),
 };
@@ -1657,5 +1757,211 @@ export const presetResultCheckers: { [M in PresetMethodName]: (r: unknown) => Pr
   'presets.expand': (r) => shape(r, 'result', ['calls', 'problems'], [], (v) => [
     ...(v.calls === null ? [] : checkList(v.calls, 'result.calls', checkLoweredCall)),
     ...strList(v.problems, 'result.problems'),
+  ]),
+};
+
+// =======================================================================================
+// Build (docs/rpc.md "Build"): reading one element of the open talk, and adding image bytes
+// to its assets/, and talk.compose turning an intent into exact EditParams. Fixtures: tests/rpc/build/, checked
+// by build-protocol.test.ts. These are not in METHOD_NAMES; their failures are EditFailed
+// with a data.code (no-element, unsupported-image, unsafe-svg, unsafe-asset-dir).
+// =======================================================================================
+
+export interface ElementParams {
+  /** An element id in some scene file, without '#'. */
+  id: string;
+}
+/** A talk.json build step whose sel names the element or one of its descendants. */
+export interface ElementBuild {
+  /** `chapter.beat`. */
+  beat: string;
+  /** Index of the step in that beat's builds. */
+  index: number;
+  step: { sel: string; [key: string]: unknown };
+}
+export interface ElementResult {
+  /** Talk-relative scene file holding the element. */
+  scene: string;
+  /** Id of that scene's root element. */
+  root: string;
+  /** The element's outerHTML as written in the scene file. */
+  html: string;
+  /** The element's id and its descendants' ids, in document order. */
+  ids: string[];
+  /** Its data-made value: made in the app, by Claude, or by hand (null). */
+  made: 'app' | 'claude' | null;
+  builds: ElementBuild[];
+}
+
+export interface AssetsAddParams {
+  /** The original file name, used for the slug only; never read as a path. */
+  name: string;
+  /** The file's bytes, base64. The app reads the file the person chose. */
+  data: string;
+}
+export interface AssetsAddResult {
+  /** Talk-relative: assets/<slug>-<sha8>.<ext>. */
+  path: string;
+  /** Natural size in CSS pixels (an SVG may give fractions). */
+  width: number;
+  height: number;
+  /** The same bytes were already there; nothing was written. */
+  existed: boolean;
+}
+
+/** A new element, entering at `beat` and leaving at the first beat of the next chapter in its cut. */
+export interface ComposeInsertIntent {
+  intent: 'insert'; kind: PrimitiveKind | 'arrow';
+  /** `chapter.beat`; root defaults to the only .scene root of that chapter's scene. */
+  beat: string; root?: string; box?: PrimitiveBox;
+  /** Arrow only: both endpoints or neither. `at` centres a default box or arrow; `natural` fits an image. */
+  from?: ArrowPoint; to?: ArrowPoint; head?: ArrowHead; at?: ArrowPoint; natural?: { w: number; h: number };
+  text?: string; src?: string; alt?: string;
+}
+/** A fresh id for a new element of `kind` under `root`, unused in every scene. */
+export interface ComposeIdIntent { intent: 'id'; root: string; kind: PrimitiveKind | 'arrow' }
+/** Elements to delete: ids (one batch with their steps removed), or one address alone (a plain deleteElement). */
+export interface ComposeDeleteIntent { intent: 'delete'; ids: string[] }
+/**
+ * Copies pasted into a .scene root, moved by dx, dy (default PASTE_OFFSET each): the elements `ids`
+ * (root defaults to each one's own), or one `html` fragment into `root`. steps (default true) also
+ * copies the talk.json steps naming the source ids, remapped to the new ids.
+ */
+export interface ComposeDuplicateIntent { intent: 'duplicate'; ids?: string[]; html?: string; root?: string; dx?: number; dy?: number; steps?: boolean }
+export type ComposeIntent = ComposeInsertIntent | ComposeIdIntent | ComposeDeleteIntent | ComposeDuplicateIntent;
+/** Over RPC made is always 'app'; in-process callers (Claude's tools) may pass 'claude'. */
+export type ComposeParams = ComposeIntent & { made?: 'app' };
+/** op (insert and duplicate) is a talk.edit batch, one undo step, to apply before the next compose; ids are the new element ids. */
+export interface ComposeResult { op?: { op: 'batch'; args: EditOps['batch'] }; ids: string[] }
+/** A JS motion site that animates a deleted element; it stays in the motion file. */
+export interface JsRef { beat: string; file: string; range: [number, number]; method: string; sel: string | null }
+/** A build step an address delete leaves: it targets an id inside the element, or names a class in it. */
+export interface StepRef { beat: string; index: number; sel: string }
+export interface ComposeDeleteResult {
+  op: { op: 'batch'; args: EditOps['batch'] } | { op: 'deleteElement'; args: EditOps['deleteElement'] };
+  jsRefs: JsRef[];
+  /** An address only. */
+  stepRefs?: StepRef[];
+}
+
+export interface BuildMethods {
+  'talk.element': { params: ElementParams; result: ElementResult };
+  'assets.add': { params: AssetsAddParams; result: AssetsAddResult };
+  'talk.compose': { params: ComposeParams; result: ComposeResult | ComposeDeleteResult };
+}
+export type BuildMethodName = keyof BuildMethods;
+export const BUILD_METHOD_NAMES: readonly BuildMethodName[] = ['talk.element', 'assets.add', 'talk.compose'];
+
+const ELEMENT_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+// Linear on purpose: a grouped, repeated pattern overflows V8's stack on a few MB of input.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** The 20 MB decoded cap of an added asset. */
+export const ASSET_MAX_BYTES = 20 * 1024 * 1024;
+const decodedLength = (v: string) => (v.length / 4) * 3 - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0);
+const base64 = (v: unknown) =>
+  typeof v === 'string' && v.length > 0 && v.length % 4 === 0 && decodedLength(v) <= ASSET_MAX_BYTES && BASE64.test(v);
+/** An id the wire carries: at most 128 chars. */
+export const elementId = (v: unknown): v is string => typeof v === 'string' && ELEMENT_ID.test(v);
+const fileName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[/\\\0]/.test(v);
+const posNum = (v: unknown) => isNum(v) && v > 0;
+const checkElementBuild = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'step'], [], (b) => [
+  ...strs(b, ['beat'], at),
+  ...want(isInt(b.index) && b.index >= 0, `${at}.index: expected an index`),
+  ...(isObj(b.step) ? want(typeof b.step.sel === 'string', `${at}.step.sel: expected a string`) : [`${at}.step: expected an object`]),
+]);
+
+const isSize = (v: unknown) => isObj(v) && keys(v, 'size', ['w', 'h']).length === 0 && posNum(v.w) && posNum(v.h);
+type ArgSpec = Record<string, [boolean, (v: unknown) => boolean, string]>;
+const COMPOSE_COMMON: ArgSpec = {
+  intent: [true, isStr, 'insert or id'], kind: [true, isOneOf(INSERT_KINDS), INSERT_KINDS.join(', ')],
+  made: [false, (v) => v === 'app', "'app' (only in-process callers pass 'claude')"],
+};
+const COMPOSE_INSERT: ArgSpec = {
+  ...COMPOSE_COMMON, beat: [true, isStr, 'a beat ref'], root: [false, elementId, 'an element id'], box: [false, isBox, '{x, y, w, h} as finite numbers'],
+  from: [false, isPoint, 'a point {x, y}'], to: [false, isPoint, 'a point {x, y}'], head: [false, isHead, 'end, both or none'], at: [false, isPoint, 'a point {x, y}'],
+  text: [false, isStr, 'a string'], src: [false, isStr, 'a string'], alt: [false, isStr, 'a string'], natural: [false, isSize, '{w, h} as positive numbers'],
+};
+const COMPOSE_ID: ArgSpec = { ...COMPOSE_COMMON, root: [true, elementId, 'an element id'] };
+const isDeleteKey = (v: unknown) => elementId(v) || (isStr(v) && parseAddress(v) !== null);
+const COMPOSE_DELETE: ArgSpec = { intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, ids: [true, Array.isArray, 'an array'] };
+const checkComposeDelete = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DELETE),
+  ...(Array.isArray(v.ids) ? want(v.ids.length > 0, 'params.ids: expected at least one element id or address') : []),
+  ...(Array.isArray(v.ids) ? checkList(v.ids, 'params.ids', (x, at) => want(isDeleteKey(x), `${at}: expected an element id or address`)) : []),
+];
+const isJsRange = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isInt(n) && n >= 0) && v[0] <= v[1];
+const checkJsRef = (x: unknown, at: string) => shape(x, at, ['beat', 'file', 'range', 'method', 'sel'], [], (j) => [
+  ...strs(j, ['beat', 'file', 'method'], at), ...want(isJsRange(j.range), `${at}.range: expected [start, end]`),
+  ...want(j.sel === null || isStr(j.sel), `${at}.sel: expected a string or null`),
+]);
+const checkStepRef = (x: unknown, at: string) => shape(x, at, ['beat', 'index', 'sel'], [], (j) => [
+  ...strs(j, ['beat', 'sel'], at), ...want(isInt(j.index) && j.index >= 0, `${at}.index: expected an index`),
+]);
+const checkComposeDeleteResult = (r: unknown): Problems => shape(r, 'result', ['op', 'jsRefs'], ['stepRefs'], (v) => [
+  ...checkEditOp(v.op, 'result.op'),
+  ...want(isObj(v.op) && (v.op.op === 'batch' || v.op.op === 'deleteElement'), 'result.op: expected a batch or a deleteElement'),
+  ...(isObj(v.op) && v.op.op === 'batch' && isObj(v.op.args) && Array.isArray(v.op.args.ops) ? checkList(v.op.args.ops, 'result.op.args.ops', (o, at) => want(
+    isObj(o) && (o.op === 'setBuilds' || (o.op === 'deleteElement' && isObj(o.args) && elementId(o.args.id))), `${at}: expected a deleteElement by id or a setBuilds`)) : []),
+  ...checkList(v.jsRefs, 'result.jsRefs', checkJsRef),
+  ...(v.stepRefs === undefined ? [] : checkList(v.stepRefs, 'result.stepRefs', checkStepRef)),
+]);
+const COMPOSE_DUPLICATE: ArgSpec = {
+  intent: COMPOSE_COMMON.intent!, made: COMPOSE_COMMON.made!, root: [false, elementId, 'an element id'],
+  ids: [false, (v) => Array.isArray(v) && v.length > 0 && v.length <= MAX_BATCH_OPS && v.every(elementId), `1 to ${MAX_BATCH_OPS} element ids`],
+  html: [false, (v) => isStr(v) && Buffer.byteLength(v, 'utf8') <= MAX_PASTE_HTML, 'a string of at most 256 KB'],
+  dx: [false, isNum, 'a finite number'], dy: [false, isNum, 'a finite number'], steps: [false, isBool, 'a boolean'],
+};
+const checkComposeDuplicate = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_DUPLICATE),
+  ...want('ids' in v ? !('html' in v) : 'html' in v && 'root' in v, 'params: a duplicate takes ids or html with a root'),
+];
+const checkComposeInsert = (v: Record<string, unknown>): Problems => [
+  ...checkArgsShape(v, 'params', COMPOSE_INSERT),
+  ...want(v.kind === 'arrow' || !['from', 'to', 'head'].some((k) => k in v), 'params: only an arrow takes from, to and head'),
+  ...want(v.kind !== 'arrow' || !['box', 'natural'].some((k) => k in v), 'params: an arrow takes no box or natural'),
+  ...want(v.kind === 'image' || !['src', 'alt'].some((k) => k in v), 'params: only an image takes src and alt'),
+  ...want(v.kind !== 'image' || 'src' in v, 'params: an image needs a src'),
+  ...want(v.kind === 'text' || !('text' in v), 'params: only a text takes text'),
+];
+/** The ids of the elements a composed batch creates, in order. */
+const createdIds = (op: unknown): unknown[] => {
+  const ops = isObj(op) && isObj(op.args) && Array.isArray(op.args.ops) ? op.args.ops : [];
+  return ops.filter((o) => isObj(o) && (o.op === 'insertElement' || o.op === 'pasteElement') && isObj(o.args)).map((o) => (o.args as { id: unknown }).id);
+};
+/** The composed op exactly as talk.edit checks it, a batch, and `ids` naming the elements it creates. */
+const checkComposedBatch = (v: unknown, ids: unknown): Problems => [
+  ...checkEditOp(v, 'result.op'), ...want(isObj(v) && v.op === 'batch', 'result.op: expected a batch'),
+  ...want(JSON.stringify(createdIds(v)) === JSON.stringify(ids), 'result.ids: expected the ids of the new elements'),
+];
+
+export const buildParamCheckers: { [M in BuildMethodName]: (p: unknown) => Problems } = {
+  'talk.compose': (p) => !isObj(p) ? ['params: expected an object']
+    : p.intent === 'insert' ? checkComposeInsert(p)
+      : p.intent === 'id' ? checkArgsShape(p, 'params', COMPOSE_ID)
+        : p.intent === 'delete' ? checkComposeDelete(p)
+          : p.intent === 'duplicate' ? checkComposeDuplicate(p) : ['params.intent: expected insert, id, delete or duplicate'],
+  'talk.element': (p) => shape(p, 'params', ['id'], [], (v) => want(elementId(v.id), 'params.id: expected an element id')),
+  'assets.add': (p) => shape(p, 'params', ['name', 'data'], [], (v) => [
+    ...want(fileName(v.name), "params.name: expected a file name without '/'"),
+    ...want(base64(v.data), 'params.data: expected base64 of at most 20 MB'),
+  ]),
+};
+
+export const buildResultCheckers: { [M in BuildMethodName]: (r: unknown) => Problems } = {
+  'talk.compose': (r) => isObj(r) && 'jsRefs' in r ? checkComposeDeleteResult(r) : shape(r, 'result', ['ids'], ['op'], (v) => [
+    ...checkList(v.ids, 'result.ids', (x, at) => want(elementId(x), `${at}: expected an element id`)),
+    ...(v.op === undefined ? [] : checkComposedBatch(v.op, v.ids)),
+  ]),
+  'talk.element': (r) => shape(r, 'result', ['scene', 'root', 'html', 'ids', 'made', 'builds'], [], (v) => [
+    ...strs(v, ['scene', 'root', 'html'], 'result'),
+    ...checkList(v.ids, 'result.ids', (x, at) => want(typeof x === 'string' && x.length > 0, `${at}: expected a non-empty id`)),
+    ...want(v.made === null || v.made === 'app' || v.made === 'claude', "result.made: expected 'app', 'claude' or null"),
+    ...checkList(v.builds, 'result.builds', checkElementBuild),
+  ]),
+  'assets.add': (r) => shape(r, 'result', ['path', 'width', 'height', 'existed'], [], (v) => [
+    ...want(typeof v.path === 'string' && /^assets\/[^/]+$/.test(v.path) && !v.path.includes('..'), 'result.path: expected assets/<file>'),
+    ...want(posNum(v.width), 'result.width: expected a positive number'),
+    ...want(posNum(v.height), 'result.height: expected a positive number'),
+    ...want(typeof v.existed === 'boolean', 'result.existed: expected a boolean'),
   ]),
 };

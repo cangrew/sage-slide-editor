@@ -29,6 +29,8 @@ import { installThemes } from './themes/install.ts';
 import { installPublish } from './publish/install.ts';
 import { installPresent } from './present/install.ts';
 import { installAnimations } from './animations/install.ts';
+import { installBuild } from './build/install.ts';
+import { setObjectEditHandler } from './build/clipboard.ts';
 
 import { runSelfTest } from './selftest/index.ts';
 
@@ -96,6 +98,12 @@ export class App {
     installPublish(this);
     installPresent(this);
     installAnimations(this);
+    installBuild(this);
+    setObjectEditHandler({
+      run: (cmd) => this.dispatch({ type: `edit.${cmd}` }),
+      textFieldFocused: () => this.textFieldFocused(),
+      focusedElsewhere: () => this.otherWindowFocused() !== null,
+    });
   }
 
   private registerCommands(): void {
@@ -118,6 +126,7 @@ export class App {
       .on('canvas.key', (m) => canvas.key(m.name, m.shift))
       .on('canvas.format', (m) => editing.format(m.format))
       .on('canvas.selectObject', (m) => editing.selectObject(m.id))
+      .on('canvas.selectMany', (m) => editing.selectMany(m.ids))
       .on('edit.apply', async (m) => { await editing.apply(m.op); })
       // Ctrl+Z in another app window (Themes, Settings, the presenter) undoes typing there; only
       // the talk window undoes the talk's edits.
@@ -216,10 +225,16 @@ export class App {
 
   /** Runs native undo in the focused app window when it is not the talk window; true if it did. */
   private undoElsewhere(redo: boolean): boolean {
-    const focused = BrowserWindow.getFocusedWindow();
-    if (!focused || focused === this.window || !focused.isVisible() || ![...this.views.values()].includes(focused)) return false;
+    const focused = this.otherWindowFocused();
+    if (!focused) return false;
     if (redo) focused.webContents.redo(); else focused.webContents.undo();
     return true;
+  }
+
+  /** The focused app window (Themes, Settings, the presenter) when it is not the talk window. */
+  private otherWindowFocused(): BrowserWindow | null {
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused && focused !== this.window && focused.isVisible() && [...this.views.values()].includes(focused) ? focused : null;
   }
 
   private async nativeUndo(target: 'window' | 'canvas', redo: boolean): Promise<void> {
