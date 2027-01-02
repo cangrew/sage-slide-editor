@@ -44,6 +44,15 @@ export const BAD_CONNECT_ID_STATUS = "That element's id cannot hold a connector 
 /** The canvas's items as EditingState.multi: a set only when two or more are selected. */
 const multiOf = (items: readonly SelectionItem[]): readonly SelectionItem[] => (items.length > 1 ? items : []);
 
+export const EDIT_POINTS_STATUS = 'Drag a point to move it, double-click a segment to add one, Delete removes the selected point; Escape or Done when finished.';
+export const NOT_POINTS_STATUS = 'Select a path, polyline or polygon to edit its points.';
+/** Status lines for the canvas's node mode refusals, by reason. */
+const NODE_REFUSALS: Readonly<Record<string, string>> = {
+  arc: 'Arc segments cannot be split or merged yet.',
+  smooth: 'Smooth (S or T) segments cannot be split or merged yet.',
+  'min-vertices': 'A shape keeps at least two points.',
+};
+
 export class EditingController implements CanvasListener, TalkHooks {
   readonly edits = new EditSession();
   private spine: SpineSnapshot | undefined;
@@ -189,7 +198,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     if (!src) { this.opts.store.set('status', 'The editing overlay (canvas.js) was not found.'); return; }
     const ids = pending ? [pending.id] : this.restoreIds();
     const scope = this.state.scope;
-    this.patch({ scope: null, textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
+    this.patch({ scope: null, nodes: null, textEditing: null, textState: null, tool: null }); // a reload ends text editing and the fresh page is disarmed
     const picked = await bridge.enable(src, ids.length === 1 ? ids[0]! : null, scope); // and re-enters the drawing
     const obj = picked?.object ?? null;
     if (!ids.length || this.suspended) return;
@@ -281,8 +290,14 @@ export class EditingController implements CanvasListener, TalkHooks {
       case 'rebind':
         this.opts.canvas.reload();
         return;
+      case 'nodes':
+        this.patch({ nodes: msg.active ? { id: msg.id, count: msg.count, selected: msg.selected } : null });
+        if (!msg.active && this.opts.store.state.status === EDIT_POINTS_STATUS) this.opts.store.set('status', null); // the hint ends with node mode
+        return;
       case 'refused':
         if (msg.reason === 'bad-id') return this.opts.store.set('status', BAD_CONNECT_ID_STATUS);
+        // An own key only: the reason is any string the page posts, and 'constructor' is in every object.
+        if (Object.hasOwn(NODE_REFUSALS, msg.reason)) { this.opts.store.set('status', NODE_REFUSALS[msg.reason]!); return; }
         this.opts.store.set('status', `${describeCanvasObject(msg.id)} holds other blocks: click it again to select the text inside, or double-click the text.`);
         return;
       default: {
@@ -468,6 +483,13 @@ export class EditingController implements CanvasListener, TalkHooks {
     this.patch({ scope: null });
   }
 
+  /** Edit > Edit Points (on) or the Shape inspector's Done: node mode on the selected part. */
+  async editPoints(on: boolean): Promise<void> {
+    if (!this.editable || this.state.textEditing !== null || !this.bridge) return;
+    const ok = await this.bridge.editPoints(on);
+    if (on) this.opts.store.set('status', ok ? EDIT_POINTS_STATUS : NOT_POINTS_STATUS);
+  }
+
   /** Selects the objects as one set (the first is the primary); fewer than two is a plain selection. */
   async selectMany(ids: readonly string[]): Promise<void> {
     if (!this.state.canEdit || !this.bridge) return;
@@ -501,7 +523,7 @@ export class EditingController implements CanvasListener, TalkHooks {
     // Presenting may have ended while the text was being saved: then the overlay stays.
     if (generation !== this.suspendGeneration || !this.suspended) return;
     this.bridge?.disable();
-    this.patch({ selection: null, multi: [], scope: null, textEditing: null, textState: null, tool: null });
+    this.patch({ selection: null, multi: [], scope: null, nodes: null, textEditing: null, textState: null, tool: null });
   }
 
   /** Presenting ended: the overlay comes back. */

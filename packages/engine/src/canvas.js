@@ -22,9 +22,12 @@
 //                                 axisAligned, textEditable, connector}; connector: a path with
 //                                 data-from or data-to gives {from, to, fromAnchor, toAnchor, route}, else null
 //   {type: 'move', id, left, top[, position]}                   drag ended, or nudges settled
-//   {type: 'svg', id, attrs}                                    a drawing part's drag or nudges
-//                                                               settled (opts.diagram): setSvgAttrs
-//                                                               attrs in its user units ({x, y}, ...)
+//   {type: 'svg', id, attrs[, reload]}                          a drawing part's drag, nudges or
+//                                                               handle drag settled (opts.diagram):
+//                                                               setSvgAttrs attrs in its user units
+//                                                               ({x, y}, {width, height}, {r}, ...,
+//                                                               or {transform}); reload true: it
+//                                                               has an inline dash, reload the film
 //   {type: 'resize', id, left, top, width, height[, position]}  handle drag ended
 //                                                               position 'relative': the object
 //                                                               was in the page flow
@@ -41,7 +44,9 @@
 //                                                               or typed back: reload the film
 //   {type: 'refused', id, reason}                               'block-children': text edit refused;
 //                                                               'no-scene' (id null): a tool draw
-//                                                               outside every visible .scene[id]
+//                                                               outside every visible .scene[id];
+//                                                               in node mode 'arc', 'smooth' (S, T)
+//                                                               or 'min-vertices' (C2.14)
 //   {type: 'delete', id}                                        (opts.build) Delete or Backspace with
 //                                                               #id selected and no text being edited
 //                                                               (once per press; then selects nothing)
@@ -100,6 +105,21 @@
 // Space is never taken from the engine unless the caret is in text.
 // Drawings (opts.diagram): a double-click on an svg drawing enters it (the scope) and selects the
 // part under the pointer; inside, clicks select its parts by address, and a press outside it leaves.
+// An axis-aligned rect, image, ellipse or circle there shows handles (a circle only its corners,
+// always keeping its aspect) that rewrite its sizing attributes. A line shows a round handle on
+// each end (Shift keeps its angle to 45 degree steps); a path, polyline, polygon or g shows handles
+// that scale it about the opposite edge (or, with Alt, its centre) by a merged transform.
+// Enter or a double-click on a selected path, polyline or polygon enters node mode (C.nodes): a
+// handle on each vertex, placed through its screen matrix. A vertex drag moves it with its own
+// controls (Shift keeps the move on LINE_ANGLE_STEP steps; it snaps to the other vertices within
+// NODE_SNAP px), arrows nudge the vertex pressed last, and a release posts one svg message with
+// the new d or points. Escape leaves node mode. A double-click on a segment splits it there; Delete
+// or Backspace removes the pressed vertex (never the part). Each posts one svg message. The pressed
+// vertex shows its in and out handles (S and T ones too); dragging one keeps the other collinear
+// unless Alt is held, and an S or T whose implied control changes is written as a C or Q so the rest
+// of the path keeps its shape. opts.reportNodes (off by default) posts {type: 'nodes', id, active,
+// count, selected: {index, x, y} in user units, or null} whenever node mode's state settles, and
+// {type: 'nodes', active: false} when it ends.
 // Keys there: Enter enters the selected drawing (or a g) at its first part, Escape climbs a level
 // and then leaves with the drawing selected, Tab cycles the drawing's parts.
 // Connectors (SageCanvas.wires, usable without enable()): a <path data-from data-to [data-from-anchor
@@ -149,8 +169,17 @@
   /** The attribute pairs that place a part, by tag: a move shifts each pair (C2.3). */
   const SVG_MOVE = { rect: [['x', 'y']], image: [['x', 'y']], use: [['x', 'y']], text: [['x', 'y']],
     circle: [['cx', 'cy']], ellipse: [['cx', 'cy']], line: [['x1', 'y1'], ['x2', 'y2']] };
+  /** The parts a move places by a merged transform instead (C2.8). */
+  const SVG_BY_TRANSFORM = new Set(['path', 'polyline', 'polygon', 'g']);
+  const SVG_MIN_SCALE_PX = 1; // resizeTo never sizes an axis below 1 stage px
+  /** The attributes that size a part, by tag: its handles rewrite them with the box's place (C2.4). */
+  const SVG_SIZE = { rect: ['x', 'y', 'width', 'height'], image: ['x', 'y', 'width', 'height'],
+    ellipse: ['cx', 'cy', 'rx', 'ry'], circle: ['cx', 'cy', 'r'] };
   /** A plain user-unit number (no unit, percentage or list), the only kind a move rewrites. */
   const SVG_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+  /** A transform attribute that is one translate(tx [ty]), or empty. */
+  const SVG_NUM = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?';
+  const SVG_TRANSLATE = new RegExp(`^\\s*(?:translate\\(\\s*(${SVG_NUM})(?:(?:\\s*,\\s*|\\s+)(${SVG_NUM}))?\\s*\\)\\s*)?$`);
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN_OPACITY = 0.05;
   /** SVG containers whose contents are never drawn where they stand. */
@@ -162,7 +191,11 @@
   const LINE_KINDS = new Set(['arrow']);
   const TOOL_KINDS = new Set(['text', 'box', 'ellipse', 'image', 'connect', ...LINE_KINDS]);
   const CONNECT_ID = /^[A-Za-z_][\w-]{0,127}$/; // ids talk.compose connect accepts
-  const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line (not the 45 degree endpoint handles)
+  const LINE_ANGLE_STEP = 15; // degrees: Shift steps while the arrow tool draws a line or a vertex moves (not the 45 degree endpoint handles)
+  const NODE_SNAP = 6; // screen px: a dragged vertex snaps onto another vertex of its part this close
+  const CTL_HIDE = 7; // screen px: a control handle this close to its vertex is hidden, so a press there moves the vertex
+  const NODE_ATTR = { path: 'd', polyline: 'points', polygon: 'points' };
+  const SPLIT_STEPS = 64; // samples per segment when a double-click looks for the nearest point to split
   /** Within this many px a trial keeps a rect or a length. */
   const TRIAL_PX = 0.5;
   /** Computed style a group or ungroup trial changes by design (the members' placement). */
@@ -194,7 +227,14 @@
   };
 
   const round = (v) => Math.round(v);
+  /** True when a part's computed CSS value for n (cs may be null) is absent or the attribute's own px. */
+  const svgCssKept = (el, cs, n) => {
+    const v = cs && cs.getPropertyValue(n), a = parseFloat(el.getAttribute(n)) || 0;
+    return !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
+  };
   const r2 = (v) => Math.round(v * 100) / 100;
+  /** A transform number to 6 decimals (-0 writes as 0). */
+  const svgRound = (v) => Number(v.toFixed(6)) || 0;
   /** p turned about o to the nearest ANGLE_STEP, keeping its distance. */
   const snapAngle = (o, p) => {
     const len = Math.hypot(p.x - o.x, p.y - o.y), a = Math.round(Math.atan2(p.y - o.y, p.x - o.x) / ANGLE_STEP) * ANGLE_STEP;
@@ -433,7 +473,335 @@
     },
   };
 
+  // --- path data (C2.11): pure, so SageCanvas.pathd works without enable() --------------
+  /** The numbers each path command takes; a points list reads as one M and its implicit Ls. */
+  const PD_ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+  const PD_TOKEN = /([MLHVCSQTAZ])|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|([ \t\n\r\f]*,[ \t\n\r\f]*|[ \t\n\r\f]+)/iy;
+  const PD_FLAG = /[01]/y; // an arc flag is one digit, so "0110" is two flags and a 10
+  /** The point a vertex's in and out handles are, by command: the index into its points. */
+  const PD_IN = { C: 1, S: 0, Q: 0 }, PD_OUT = { C: 0, Q: 0 };
+  const PD_EPS = 1e-6;
+  const pdRead = (re, s, i) => {
+    re.lastIndex = i;
+    const m = re.exec(s);
+    if (!m) throw new Error(`pathd: cannot read "${s.slice(i, i + 12)}" at ${i}`);
+    return m;
+  };
+  /** True when number text b written right after a needs a space to stay apart from it. */
+  const pdGap = (a, b) => !(/^[-+]/.test(b) || (b[0] === '.' && a.includes('.') && !/e/i.test(a)));
+  /** v as path text in old's style (no leading zero if old had none), apart from its neighbours. */
+  const pdNum = (v, old, prev, next) => {
+    if (!Number.isFinite(v)) throw new Error(`pathd: the edit gives a number out of range for "${old}"`);
+    let s = String(svgRound(v));
+    if (/^[-+]?\./.test(old)) s = s.replace(/^(-?)0\./, '$1.');
+    return (prev && !/\s$/.test(prev) && pdGap(prev, s) ? ' ' : '') + s + (next && pdGap(s, next) ? ' ' : '');
+  };
+  /** Each segment's command (U upper, rel) and its points in absolute user units. */
+  const pdGeom = (p) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return p.segs.map((sg) => {
+      const v = sg.nums.map((i) => p.tokens[i].v), U = sg.cmd.toUpperCase(), rel = sg.cmd !== U;
+      const at = (x, y) => ({ x: (rel ? cur.x : 0) + x, y: (rel ? cur.y : 0) + y });
+      const pts = U === 'Z' ? [start] : U === 'H' ? [{ x: (rel ? cur.x : 0) + v[0], y: cur.y }]
+        : U === 'V' ? [{ x: cur.x, y: (rel ? cur.y : 0) + v[0] }] : U === 'A' ? [at(v[5], v[6])]
+        : v.flatMap((_, k) => (k % 2 ? [] : [at(v[k], v[k + 1])]));
+      cur = pts[pts.length - 1], start = U === 'M' ? cur : start;
+      return { U, rel, pts };
+    });
+  };
+  /** Rewrites an H or V segment as an L to (x, y), given relative when it is. An implicit
+   *  repeat after a converted one continues its L run; a kept repeat gets its letter back. */
+  const pdToL = (p, texts, conv, i, x, y) => {
+    const sg = p.segs[i], ti = sg.nums[0], old = p.tokens[ti].text, L = sg.cmd === sg.cmd.toUpperCase() ? 'L' : 'l';
+    const rep = (j) => p.segs[j]?.letter === -1 && p.segs[j].cmd === sg.cmd;
+    const more = rep(i + 1) && !conv.has(i + 1), joins = rep(i + 1) && conv.has(i + 1), cont = rep(i) && conv.has(i - 1);
+    const prev = cont && p.tokens[ti - 1]?.t === 'num' ? texts[ti - 1].split(' ').pop() : null, next = p.tokens[ti + 1];
+    if (sg.letter >= 0) texts[sg.letter] = L;
+    texts[ti] = (sg.letter >= 0 || cont ? '' : L) + pdNum(x, old, prev) + ' '
+      + pdNum(y, old, null, !more && !joins && next?.t === 'num' ? next.text : null) + (more ? ' ' + sg.cmd : '');
+  };
+  /** The indices of the H and V segments whose vertex g moves off their axis. */
+  const pdOffAxis = (g) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return new Set(g.flatMap(({ U, pts }, i) => {
+      const end = U === 'Z' ? start : pts[pts.length - 1];
+      const off = (U === 'H' && Math.abs(end.y - cur.y) > PD_EPS) || (U === 'V' && Math.abs(end.x - cur.x) > PD_EPS);
+      cur = end, start = U === 'M' ? end : start;
+      return off ? [i] : [];
+    }));
+  };
+  /** The control an S (U C) or T (U Q) after segment prev, ending at cur, implies: prev's last control reflected. */
+  const pdRefl = (prev, cur, U) => {
+    const c = prev?.U === U && prev.pts[prev.pts.length - 2];
+    return c ? { x: 2 * cur.x - c.x, y: 2 * cur.y - c.y } : cur;
+  };
+  /** g with each S as a C and each T as a Q (was keeps the letter), their implied controls made explicit. */
+  const pdFull = (g) => {
+    let cur = { x: 0, y: 0 }, prev = null;
+    return g.map((s) => {
+      const Q = { S: 'C', T: 'Q' }[s.U], f = Q ? { ...s, U: Q, was: s.U, pts: [pdRefl(prev, cur, Q), ...s.pts] } : s;
+      cur = s.pts[s.pts.length - 1], prev = f;
+      return f;
+    });
+  };
+  /** The inverse of pdFull, keeping as a C or Q each S or T whose control no longer is the implied one. */
+  const pdFold = (f) => f.map((s, i) => {
+    const q = s.was && pdRefl(f[i - 1], f[i - 1]?.pts.at(-1) ?? { x: 0, y: 0 }, s.U), c = s.pts[0];
+    return q && Math.hypot(q.x - c.x, q.y - c.y) <= PD_EPS ? { ...s, U: s.was, pts: s.pts.slice(1) } : s;
+  });
+  /** Gives an S written as a C (or a T as a Q) its letter and first control, and a repeat after one its own letter. */
+  const pdLetter = (p, g, texts, i, want) => {
+    const sg = p.segs[i], up = sg.cmd.toUpperCase(), ext = g[i].U !== up, ti = sg.nums[0];
+    if (!ext && (sg.letter >= 0 || !i || g[i - 1].U === p.segs[i - 1].cmd.toUpperCase())) return;
+    const L = ext ? (sg.cmd === up ? g[i].U : g[i].U.toLowerCase()) : sg.cmd, old = p.tokens[ti].text;
+    if (sg.letter >= 0) texts[sg.letter] = L;
+    else if (p.tokens[ti - 1]?.t === 'sep') texts[ti - 1] = texts[ti - 1].replace(/,/g, ' '); // no comma before a letter
+    texts[ti] = (sg.letter >= 0 ? '' : L) + (ext ? pdNum(want[0], old) + ' ' + pdNum(want[1], old) + ' ' : '') + texts[ti];
+  };
+  /** The text of p with geometry g, rewriting only the numbers whose values change. */
+  const pdWrite = (p, g) => {
+    const texts = p.tokens.map((t) => t.text), conv = pdOffAxis(g);
+    let cur = { x: 0, y: 0 }, start = cur;
+    p.segs.forEach((sg, i) => {
+      const { U, rel, pts } = g[i], end = U === 'Z' ? start : pts[pts.length - 1];
+      const d = (q) => (rel ? [q.x - cur.x, q.y - cur.y] : [q.x, q.y]);
+      if (conv.has(i)) pdToL(p, texts, conv, i, ...d(end));
+      else {
+        const want = U === 'H' ? [d(end)[0]] : U === 'V' ? [d(end)[1]]
+          : U === 'A' ? [...sg.nums.slice(0, 5).map((ti) => p.tokens[ti].v), ...d(end)] : pts.flatMap(d);
+        const ext = U === sg.cmd.toUpperCase() ? 0 : 2; // an S written as a C, or a T as a Q
+        sg.nums.forEach((ti, k) => {
+          if (Math.abs(want[k + ext] - p.tokens[ti].v) <= PD_EPS) return;
+          const prev = p.tokens[ti - 1], next = p.tokens[ti + 1], num = (t) => t?.t === 'num' && !t.flag;
+          texts[ti] = pdNum(want[k + ext], p.tokens[ti].text, num(prev) ? texts[ti - 1] : null, num(next) ? next.text : null);
+        });
+        pdLetter(p, g, texts, i, want);
+      }
+      cur = end, start = U === 'M' ? end : start;
+    });
+    return texts.join('');
+  };
+  /** An Error a refused vertex edit throws, with the reason the canvas posts. */
+  const pdRefuse = (reason) => Object.assign(new Error(`pathd: refused (${reason})`), { reason });
+  const pdLerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  /** The pen before each segment of geometry g. */
+  const pdFroms = (g) => {
+    let cur = { x: 0, y: 0 }, start = cur;
+    return g.map(({ U, pts }) => { const f = cur; cur = U === 'Z' ? start : pts[pts.length - 1]; start = U === 'M' ? cur : start; return f; });
+  };
+  /** The control polygon of segment s from pen f (Z closes to its start), or null when it cannot be split (arcs, S, T). */
+  const pdPoly = (s, f) => ('LHVZ'.includes(s.U) ? [f, s.pts[0]] : 'QC'.includes(s.U) ? [f, ...s.pts] : null);
+  /** De Casteljau: the levels of polygon q at t (the last level is the point on the curve). */
+  const pdCast = (q, t) => (q.length === 1 ? [q] : [q, ...pdCast(q.slice(1).map((b, k) => pdLerp(q[k], b, t)), t)]);
+  const pdAt = (s, f, t) => { const q = pdPoly(s, f); return q && pdCast(q, t).at(-1)[0]; };
+  const pdRound = (dp) => (q) => ({ x: Number(q.x.toFixed(dp)) || 0, y: Number(q.y.toFixed(dp)) || 0 });
+  /** The point at t on an arc from f to e with numbers v (rx ry rotation large sweep), as SVG's F.6.5. */
+  const pdArcAt = (f, [rx0, ry0, rot, large, sweep], e, t) => {
+    const c = Math.cos((rot * Math.PI) / 180), sn = Math.sin((rot * Math.PI) / 180), dx = (f.x - e.x) / 2, dy = (f.y - e.y) / 2;
+    const x1 = c * dx + sn * dy, y1 = c * dy - sn * dx, l = Math.hypot(x1 / rx0, y1 / ry0);
+    if (!rx0 || !ry0 || !(l > 0)) return pdLerp(f, e, t);
+    const rx = Math.abs(rx0) * Math.max(1, l), ry = Math.abs(ry0) * Math.max(1, l), u = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+    const k = (large !== sweep ? 1 : -1) * Math.sqrt(Math.max(0, (rx * rx * ry * ry - u) / u)), cx = (k * rx * y1) / ry, cy = (-k * ry * x1) / rx;
+    const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    const th = ang(1, 0, (x1 - cx) / rx, (y1 - cy) / ry), d = ang((x1 - cx) / rx, (y1 - cy) / ry, (-x1 - cx) / rx, (-y1 - cy) / ry);
+    const a = th + t * (!sweep && d > 0 ? d - 2 * Math.PI : sweep && d < 0 ? d + 2 * Math.PI : d), px = rx * Math.cos(a), py = ry * Math.sin(a);
+    return { x: c * px - sn * py + (f.x + e.x) / 2 + c * cx - sn * cy, y: sn * px + c * py + (f.y + e.y) / 2 + sn * cx + c * cy };
+  };
+  /** The first control each S and T of g implies (the reflection of the control before it), else null. */
+  const pdImplied = (g) => {
+    const fs = pdFroms(g);
+    let last = null;
+    return g.map((s, i) => {
+      const f = fs[i], pu = g[i - 1]?.U ?? '', fam = s.U === 'S' ? 'CS' : 'QT';
+      const imp = 'ST'.includes(s.U) ? (pu && fam.includes(pu) ? { x: 2 * f.x - last.x, y: 2 * f.y - last.y } : f) : null;
+      last = s.U === 'C' ? s.pts[1] : 'SQ'.includes(s.U) ? s.pts[0] : imp;
+      return imp;
+    });
+  };
+  /** Refuses (smooth) an edit from g to h whose last n segments are an S or T with a moved implied control. */
+  const pdKeepSmooth = (g, h, n) => {
+    const a = pdImplied(g).slice(g.length - n), b = pdImplied(h).slice(h.length - n);
+    if (a.some((q, k) => q && Math.hypot(q.x - b[k].x, q.y - b[k].y) > PD_EPS)) throw pdRefuse('smooth');
+  };
+  /** Segment text for command U (cased by rel) through absolute points pts from pen f. */
+  const pdSegText = (kind, U, rel, f, pts, sep) => {
+    const n = (v, o) => String(svgRound(rel ? v - o : v));
+    const end = pts[pts.length - 1];
+    const nums = U === 'H' ? [n(end.x, f.x)] : U === 'V' ? [n(end.y, f.y)] : pts.flatMap((q) => [n(q.x, f.x), n(q.y, f.y)]);
+    return kind === 'points' ? nums.join(sep) : `${rel ? U.toLowerCase() : U} ${nums.join(' ')}`;
+  };
+  /** Replaces segments a..b (inclusive) of p with text, whose last command is last; an implicit
+   *  repeat after them gets its letter back when it would read as another command. */
+  const pdSplice = (p, a, b, text, last) => {
+    const first = p.segs[a], next = p.segs[b + 1], tk = p.tokens;
+    let i = first.letter >= 0 ? first.letter : first.nums[0];
+    let j = (p.segs[b].nums.at(-1) ?? p.segs[b].letter) + 1;
+    if (!text && tk[i - 1]?.t === 'sep') i -= 1; // a removal takes its separator along
+    else if (!text && i === 0 && tk[j]?.t === 'sep') j += 1;
+    const implied = last === 'M' ? 'L' : last === 'm' ? 'l' : last;
+    const mid = text + (p.kind === 'd' && next?.letter === -1 && implied !== next.cmd ? ` ${next.cmd}` : '');
+    const before = mid || tk[i - 1]?.text || '', after = tk[j];
+    const gap = after?.t === 'num' && /[\d.]$/.test(before) && pdGap(before.split(/[\s,]/).pop(), after.text) ? ' ' : '';
+    return tk.slice(0, i).map((t) => t.text).join('') + mid + gap + tk.slice(j).map((t) => t.text).join('');
+  };
+  /** The separator inside a points pair of p (the first one there), else a space. */
+  const pdPairSep = (p) => (p.kind === 'points' && p.tokens[p.segs[0].nums[0] + 1]?.t === 'sep' ? p.tokens[p.segs[0].nums[0] + 1].text : ' ');
+  /** A curve's handle off its start (from pen f) or, with end, into its end, as a cubic's. */
+  const pdHandle = (s, f, end) => (s.U === 'C' ? s.pts[end ? 1 : 0]
+    : s.U === 'Q' ? pdLerp(end ? s.pts[1] : f, s.pts[0], 2 / 3) : end ? s.pts[s.pts.length - 1] : f);
+
+  const PATHD = {
+    /** Tokens ({t: cmd|num|sep, text, v}) and segments ({cmd, letter: token index or -1, nums}) of a d or points value. */
+    parse(text, kind = 'd') {
+      const s = String(text), tokens = [], segs = [], pts = kind === 'points';
+      let seg = null;
+      const full = () => !seg || seg.nums.length === PD_ARGS[seg.cmd.toUpperCase()];
+      for (let i = 0; i < s.length;) {
+        const m = pdRead(PD_TOKEN, s, i);
+        if (m[3]) tokens.push({ t: 'sep', text: m[3] });
+        else if (m[1]) {
+          if (pts || !full()) throw new Error(`pathd: unexpected "${m[1]}" at ${i}`);
+          seg = { cmd: m[1], letter: tokens.length, nums: [] };
+          segs.push(seg);
+          tokens.push({ t: 'cmd', text: m[1] });
+        } else {
+          if (full()) {
+            const last = seg ? seg.cmd : pts ? null : undefined;
+            if (last === undefined || /z/i.test(last)) throw new Error(`pathd: a number with no command at ${i}`);
+            seg = { cmd: last === null ? 'M' : last === 'M' ? 'L' : last === 'm' ? 'l' : last, letter: -1, nums: [] };
+            segs.push(seg);
+          }
+          const flag = /a/i.test(seg.cmd) && (seg.nums.length === 3 || seg.nums.length === 4);
+          const t = flag ? pdRead(PD_FLAG, s, i)[0] : m[2];
+          seg.nums.push(tokens.length);
+          tokens.push({ t: 'num', text: t, v: +t, ...(flag ? { flag } : {}) });
+        }
+        i += tokens[tokens.length - 1].text.length;
+      }
+      if (!full()) throw new Error('pathd: the last command is missing numbers');
+      const bad = tokens.findIndex((t, k) => t.text.includes(',') && (tokens[k - 1]?.t !== 'num' || tokens[k + 1]?.t !== 'num'));
+      if (bad >= 0) throw new Error(`pathd: a comma must sit between two numbers (token ${bad})`);
+      return { kind, tokens, segs };
+    },
+    serialize(p) { return p.tokens.map((t) => t.text).join(''); },
+    /** The vertices ({seg, x, y, in, out}, handles null where there are none) in user units.
+     *  The first control of an S or T reflects the one before it and has no handle, so moving
+     *  a vertex before an S or T reshapes it while its bytes stay the same. */
+    nodes(text, kind) { return this.nodesOf(pdGeom(this.parse(text, kind))); },
+    /** As nodes, with the implied handles of S and T segments too. */
+    handles(text, kind) { return this.nodesOf(pdFull(pdGeom(this.parse(text, kind)))); },
+    nodesOf(g) {
+      return g.flatMap((s, i) => {
+        if (s.U === 'Z') return [];
+        const n = g[i + 1], e = s.pts[s.pts.length - 1];
+        return [{ seg: i, x: e.x, y: e.y, in: s.U in PD_IN ? { ...s.pts[PD_IN[s.U]] } : null, out: n && n.U in PD_OUT ? { ...n.pts[PD_OUT[n.U]] } : null }];
+      });
+    },
+    /** Applies edit(g, node) to the geometry of text and writes the result. */
+    edit(text, kind, n, x, y, edit) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('pathd: a point needs finite x and y');
+      if (!Number.isInteger(n) || n < 0) throw new Error(`pathd: no vertex ${n}`);
+      const p = this.parse(text, kind), g = pdGeom(p), node = this.nodesOf(g)[n];
+      if (!node) throw new Error(`pathd: no vertex ${n}`);
+      return pdWrite(p, edit(g, node));
+    },
+    /** Moves vertex n to (x, y) with its handles. */
+    setNode(text, n, x, y, kind) {
+      return this.edit(text, kind, n, x, y, (g, v) => g.map((s, i) => {
+        const k = i === v.seg ? s.pts.length - 1 : i === v.seg + 1 ? PD_OUT[s.U] : undefined;
+        const at = (j) => j === k || (i === v.seg && j === PD_IN[s.U]);
+        return k === undefined ? s : { ...s, pts: s.pts.map((q, j) => (at(j) ? { x: q.x + x - v.x, y: q.y + y - v.y } : q)) };
+      }));
+    },
+    /** Moves the in or out handle of vertex n to (x, y). */
+    setControl(text, n, which, x, y, kind) {
+      return this.edit(text, kind, n, x, y, (g, v) => {
+        const i = which === 'in' ? v.seg : v.seg + 1, k = g[i] && (which === 'in' ? PD_IN : PD_OUT)[g[i].U];
+        if (which !== 'in' && which !== 'out') throw new Error(`pathd: no handle "${which}"`);
+        if (k === undefined) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
+        return g.map((s, j) => (j === i ? { ...s, pts: s.pts.map((q, m) => (m === k ? { x, y } : q)) } : s));
+      });
+    },
+    /** Geometry of p; closed (a polygon) adds its implicit closing edge as a Z. */
+    geomOf(p, closed) { const g = pdGeom(p); return closed ? [...g, { U: 'Z', rel: false, pts: [g[0].pts[0]] }] : g; },
+    /** The segment count and at(seg, t): a point in user units, or null where it cannot be split. */
+    sampler(text, kind, closed) {
+      const p = this.parse(text, kind), g = this.geomOf(p, closed), fs = pdFroms(g), imp = pdImplied(g);
+      const at = (seg, t) => { // S and T through their implied controls, so the nearest one refuses
+        const s = g[seg];
+        if (s?.U === 'A') return pdArcAt(fs[seg], p.segs[seg].nums.map((i) => p.tokens[i].v), s.pts[0], t);
+        return s ? pdAt('ST'.includes(s.U) ? { U: s.U === 'S' ? 'C' : 'Q', pts: [imp[seg], ...s.pts] } : s, fs[seg], t) : null;
+      };
+      return { count: g.length, at };
+    },
+    /** Splits segment seg at t (de Casteljau for C and Q), new numbers to dp decimals. */
+    split(text, kind, seg, t, dp = 2, closed = false) {
+      const p = this.parse(text, kind), g = this.geomOf(p, closed), s = g[seg], f = pdFroms(g)[seg];
+      if (!s || !(t > 0 && t < 1)) throw new Error(`pathd: cannot split segment ${seg} at ${t}`);
+      if (s.U === 'A') throw pdRefuse('arc');
+      if (!pdAt(s, f, t)) throw pdRefuse('smooth');
+      const lv = pdCast(pdPoly(s, f), t).map((l) => l.map(pdRound(dp))), m = lv.at(-1)[0];
+      if ([f, s.pts.at(-1)].some((q) => Math.hypot(q.x - m.x, q.y - m.y) < 10 ** -dp)) throw new Error('pathd: the split point rounds onto an end');
+      const halves = [lv.slice(1).map((l) => l[0]), [...lv.slice(1, -1).map((l) => l.at(-1)).reverse(), s.pts.at(-1)]];
+      const sep = pdPairSep(p), w = (h, from) => pdSegText(kind, s.U, s.rel, from, h, sep);
+      if (s.U === 'Z') { // a line to m before the close, or a last point before a polygon's implicit one
+        const L = pdSegText(kind, 'L', s.rel, f, [m], sep), v = String(text), end = v.trimEnd().length;
+        return p.segs[seg] ? pdSplice(p, seg, seg, `${L} ${p.segs[seg].cmd}`, p.segs[seg].cmd) : `${v.slice(0, end)} ${L}${v.slice(end)}`;
+      }
+      const out = pdSplice(p, seg, seg, `${w(halves[0], f)} ${w(halves[1], m)}`, p.segs[seg].cmd);
+      if (kind === 'd') pdKeepSmooth(g, pdGeom(this.parse(out, kind)), g.length - seg - 1);
+      return out;
+    },
+    /** Removes vertex n; curves on both sides merge into one C from the outer handles. The
+     *  segments after the edit keep their absolute points: a relative one whose pen moved is rewritten. */
+    remove(text, kind, n, dp = 6) {
+      const p = this.parse(text, kind), g = pdGeom(p), fs = pdFroms(g), all = this.nodesOf(g), v = all[n];
+      if (!v) throw new Error(`pathd: no vertex ${n}`);
+      const sub = (u) => g.slice(0, u.seg + 1).filter((s) => s.U === 'M').length; // the subpath u is in
+      if (all.length - 1 < 2 || all.filter((u) => sub(u) === sub(v)).length === 2) throw pdRefuse('min-vertices');
+      const i = v.seg, s = g[i], nx = g[i + 1], drawn = nx && !'MZ'.includes(nx.U);
+      const sep = pdPairSep(p), w = (U, rel, pts) => pdSegText(kind, U, rel, fs[i], pts, sep);
+      const cut = (a, b, text, last) => { // the tail after b keeps its geometry
+        const q = this.parse(pdSplice(p, a, b, text, last), kind), h = pdGeom(q), tail = g.slice(b + 1);
+        const out = [...h.slice(0, h.length - tail.length), ...tail];
+        pdKeepSmooth(g, out, tail.length);
+        return pdWrite(q, out);
+      };
+      if (!drawn) return cut(i, s.U === 'M' && nx?.U === 'Z' ? i + 1 : i, '', p.segs[i - 1]?.cmd); // an end vertex goes
+      const ne = nx.pts[nx.pts.length - 1];
+      if (s.U === 'M') return cut(i, i + 1, w('M', s.rel, [ne]), p.segs[i].cmd);
+      if (s.U === 'A' || nx.U === 'A') throw pdRefuse('arc');
+      if ('ST'.includes(s.U) || 'ST'.includes(nx.U)) throw pdRefuse('smooth');
+      const line = 'LHV'.includes(s.U) && 'LHV'.includes(nx.U);
+      if (line && nx.U === 'L' && !nx.rel) return cut(i, i, '', p.segs[i - 1].cmd); // the next line keeps its bytes
+      const hd = (u, f, end) => (u.U === 'Q' ? pdRound(dp)(pdHandle(u, f, end)) : pdHandle(u, f, end)); // a Q's new cubic handle
+      const pts = line ? [ne] : [hd(s, fs[i], false), hd(nx, fs[i + 1], true), ne];
+      const U = line ? 'L' : 'C';
+      return cut(i, i + 1, w(U, nx.rel, pts), nx.rel ? U.toLowerCase() : U);
+    },
+    /** Moves the in or out handle of vertex n (an S or T one too) to (x, y). smooth turns the opposite
+     *  handle onto the same line at its own length. An S or T whose implied control would change is
+     *  written as a C or Q, so no other segment changes shape. The turned handle is rounded to dp decimals. */
+    setHandle(text, n, which, x, y, kind, smooth = true, dp = 6) {
+      if (which !== 'in' && which !== 'out') throw new Error(`pathd: no handle "${which}"`);
+      return this.edit(text, kind, n, x, y, (g, v) => {
+        const f = pdFull(g), at = (w) => {
+          const i = w === 'in' ? v.seg : v.seg + 1, k = f[i] && (w === 'in' ? PD_IN : PD_OUT)[f[i].U];
+          return k === undefined ? null : { i, k };
+        };
+        const h = at(which), o = smooth && at(which === 'in' ? 'out' : 'in');
+        if (!h) throw new Error(`pathd: vertex ${n} has no ${which} handle`);
+        const q = o && f[o.i].pts[o.k], r = Math.hypot(x - v.x, y - v.y), len = q && Math.hypot(q.x - v.x, q.y - v.y) / r;
+        const t = (a, b) => Number((a + (a - b) * len).toFixed(dp));
+        const moves = [{ ...h, to: { x, y } }, ...(q && r > PD_EPS ? [{ ...o, to: { x: t(v.x, x), y: t(v.y, y) } }] : [])];
+        return pdFold(f.map((s, i) => ({ ...s, pts: s.pts.map((p, k) => moves.find((m) => m.i === i && m.k === k)?.to ?? p) })));
+      });
+    },
+  };
+
   const C = {
+    /** The path data model (C2.11), pure: parse, nodes, setNode, setControl. */
+    pathd: PATHD,
     on: false,
     /** The film is playing: the overlay is hidden and every event goes to the engine. */
     suspended: false,
@@ -447,6 +815,8 @@
     scope: null,
     /** Connector geometry (C5b). */
     wires,
+    /** Node mode: {key, attr (d or points), sel (the vertex arrows nudge, or null)}, else null. */
+    nodes: null,
     opts: null,
     stage: null,
     film: null,
@@ -510,6 +880,8 @@
       this.hover = null;
       this.drag = null;
       this.toolKind = null;
+      this.nodes = null;
+      this._nodesSig = null;
       this.lastRect = '';
     },
 
@@ -719,23 +1091,37 @@
     },
     /**
      * True when a drawing part (opts.diagram) is placed by plain-number attributes (rect, image,
-     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) and its screen matrix
-     * inverts, so a stage delta maps to its user units. A text whose tspans or textPath place it,
-     * or a shape whose CSS x, y, cx or cy overrides the attribute, does not follow its own
-     * attributes, so it is left to a transform.
+     * use and text by x/y, circle and ellipse by cx/cy, line by both ends) or by its transform
+     * attribute (path, polyline, polygon and g), and its screen matrix inverts, so a stage delta
+     * maps to its user units. A text whose tspans or textPath place it, a shape whose CSS x, y, cx
+     * or cy overrides the attribute, or a by-transform part whose rendered transform is not its
+     * attribute (inline, stylesheet or animated CSS, or SMIL), does not follow its own attributes.
      */
     svgMovable(el) {
-      const pairs = this.opts?.diagram && el instanceof SVGElement && SVG_MOVE[el.tagName.toLowerCase()];
+      const byT = el instanceof SVGElement && SVG_BY_TRANSFORM.has(el.tagName.toLowerCase());
+      if (byT && !this.rendersOwnTransform(el)) return false; // CSS or SMIL overrides the attribute
+      const pairs = this.opts?.diagram && el instanceof SVGElement && (byT ? [] : SVG_MOVE[el.tagName.toLowerCase()]);
       const m = pairs && el.getScreenCTM?.(), det = m ? m.a * m.d - m.b * m.c : 0;
       const plain = (n) => !el.hasAttribute(n) || SVG_NUMBER.test(el.getAttribute(n));
       const text = el.tagName.toLowerCase() === 'text', cs = !text && pairs && getComputedStyle(el);
       const tspansPlaced = text && !!el.querySelector('[x],[y],[dx],[dy],textPath');
-      const css = (n) => cs && /^c?[xy]$/.test(n) && cs.getPropertyValue(n);
-      const cssKept = (n, v = css(n), a = parseFloat(el.getAttribute(n)) || 0) => !v || (/px$/.test(v) && Math.abs(parseFloat(v) - a) <= 1e-4 * (1 + Math.abs(a)));
-      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && cssKept(n)) && !tspansPlaced;
+      return Number.isFinite(det) && det !== 0 && pairs.flat().every((n) => plain(n) && svgCssKept(el, cs, n)) && !tspansPlaced;
+    },
+    /** True when what renders el is its transform attribute: no CSS or SMIL transform beats it. */
+    rendersOwnTransform(el) {
+      if (el.style.transform || this.animatesTransform(el)) return false;
+      if (el.querySelector(':scope > animateTransform, :scope > animateMotion')) return false;
+      const m = el.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix();
+      const cs = getComputedStyle(el).transform, r = cs && cs !== 'none' ? new DOMMatrix(cs) : new DOMMatrix();
+      return ['a', 'b', 'c', 'd', 'e', 'f'].every((k) => Math.abs(m[k] - r[k]) <= 1e-4 * (1 + Math.abs(m[k])));
+    },
+    /** True when a film animation (talk.js anim, as B.in and B.out use) drives el's CSS transform. */
+    animatesTransform(el) {
+      return (el.getAnimations?.() ?? []).some((a) => (a.effect?.getKeyframes?.() ?? []).some((k) => 'transform' in k));
     },
     /** A movable part's placing attributes as numbers (an absent one is 0). */
     svgPos(el) {
+      if (SVG_BY_TRANSFORM.has(el.tagName.toLowerCase())) return { transform: el.getAttribute('transform') };
       return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flat().map((n) => [n, parseFloat(el.getAttribute(n)) || 0]));
     },
     /**
@@ -746,12 +1132,111 @@
      */
     svgMoveAttrs(el, dx, dy, from = null) {
       if (!this.svgMovable(el)) return null;
-      const inv = el.getScreenCTM().inverse(), k = this.geom().k, base = from ?? this.svgPos(el);
+      const byT = SVG_BY_TRANSFORM.has(el.tagName.toLowerCase()), base = from ?? this.svgPos(el);
+      // a transform moves in its parent's user units, so the delta maps through the parent's matrix
+      const inv = (byT ? el.parentNode : el).getScreenCTM().inverse(), k = this.geom().k;
       const ux = (inv.a * dx + inv.c * dy) * k, uy = (inv.b * dx + inv.d * dy) * k;
-      const dp = Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k))));
+      const dp = this.svgDp(inv, k);
       const add = (n, u) => (u === 0 ? [] : [[n, Number((base[n] + u).toFixed(6))]]);
       const q = (u) => Number(u.toFixed(dp));
+      if (byT) return this.svgTranslate(base.transform, q(ux), q(uy));
       return Object.fromEntries(SVG_MOVE[el.tagName.toLowerCase()].flatMap(([x, y]) => [...add(x, q(ux)), ...add(y, q(uy))]));
+    },
+    /** Decimals that resolve 0.01 stage px in a part's user units (2 to 6). */
+    svgDp(inv, k) { return Math.min(6, Math.max(2, Math.ceil(2 - Math.log10(Math.hypot(inv.a, inv.b) * k)))); },
+    /**
+     * True when a movable rect, image, ellipse or circle maps to the stage without rotation or skew
+     * and every size (width, height, r, rx, ry) is there as a plain number that no CSS overrides, so
+     * its handles can rewrite them. An absent x, y, cx or cy is 0, as for a move.
+     */
+    svgResizable(el) {
+      const names = this.svgMovable(el) && SVG_SIZE[el.tagName.toLowerCase()], cs = names && getComputedStyle(el);
+      const sized = (n) => /^c?[xy]$/.test(n) || (el.hasAttribute(n) && SVG_NUMBER.test(el.getAttribute(n)) && svgCssKept(el, cs, n));
+      return !!names && this.axisAligned(el) && names.every(sized);
+    },
+    /** A resizable part's sizing attributes as numbers (an absent place is 0). */
+    svgSize(el) { return Object.fromEntries(SVG_SIZE[el.tagName.toLowerCase()].map((n) => [n, parseFloat(el.getAttribute(n)) || 0])); },
+    /**
+     * The setSvgAttrs attrs that fit a part (sized `from` at stage box R) to the unrounded stage box r
+     * from resizeTo, so an edge the gesture leaves and an Alt centre stay exact: each edge moves by its stage delta through the part's scale (a flipped axis swaps
+     * its edges). Like svgMoveAttrs it rounds each delta, not the total, so an attribute whose edge
+     * does not move is left out and a moved one keeps its source precision.
+     */
+    svgResizeAttrs(el, from, R, r) {
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
+      const axis = (s, lo, hi) => ({ lo: (s > 0 ? lo : hi) * s, grow: (hi - lo) * Math.abs(s) });
+      const ax = axis(inv.a * k, r.left - R.x, r.left + r.width - (R.x + R.w));
+      const ay = axis(inv.d * k, r.top - R.y, r.top + r.height - (R.y + R.h));
+      const q = (v) => Number(v.toFixed(dp)), f = from;
+      const mid = (a) => a.lo + a.grow / 2;
+      const deltas = 'width' in f ? { x: ax.lo, y: ay.lo, width: ax.grow, height: ay.grow }
+        : 'r' in f ? { cx: mid(ax), cy: mid(ay), r: ax.grow / 2 }
+        : { cx: mid(ax), cy: mid(ay), rx: ax.grow / 2, ry: ay.grow / 2 };
+      return Object.fromEntries(Object.entries(deltas).map(([n, d]) => [n, q(d)]).filter(([, d]) => d !== 0)
+        .map(([n, d]) => [n, Number((f[n] + d).toFixed(6))]));
+    },
+    /**
+     * The transform attrs that put a parent-space (ux, uy) translate ahead of `transform`: one merged
+     * translate() while it stays a translate, matrix() otherwise. {} when it does not move.
+     */
+    svgTranslate(transform, ux, uy) {
+      if (ux === 0 && uy === 0) return {};
+      const t = SVG_TRANSLATE.exec(transform ?? ''), num = (v) => parseFloat(v) || 0; // double precision, as written
+      if (t) return { transform: `translate(${svgRound(num(t[1]) + ux)} ${svgRound(num(t[2]) + uy)})` };
+      return this.svgPrepend(transform, new DOMMatrix([1, 0, 0, 1, ux, uy]));
+    },
+    /**
+     * The transform attrs that put parent-space matrix m ahead of `transform`, merged into one
+     * translate() or matrix(); {} when m rounds to no change.
+     */
+    svgPrepend(transform, m) {
+      if ([m.a - 1, m.b, m.c, m.d - 1, m.e, m.f].every((v) => svgRound(v) === 0)) return {};
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      if (transform) g.setAttribute('transform', transform);
+      const t = m.multiply(g.transform.baseVal.consolidate()?.matrix ?? new DOMMatrix());
+      const [a, b, c, d, e, f] = [t.a, t.b, t.c, t.d, t.e, t.f].map(svgRound);
+      const plain = a === 1 && b === 0 && c === 0 && d === 1;
+      return { transform: plain ? `translate(${e} ${f})` : `matrix(${a} ${b} ${c} ${d} ${e} ${f})` };
+    },
+    /** True when a path, polyline, polygon or g moves by its transform, so its handles scale it. */
+    svgScalable(el) { return SVG_BY_TRANSFORM.has(el.tagName.toLowerCase()) && this.svgMovable(el); },
+    /** True when a line moves by its ends, so it shows end handles. */
+    svgLine(el) { return el.tagName.toLowerCase() === 'line' && this.svgMovable(el); },
+    /** What a press on el (or its handle h) drags from: svgPos, svgSize, or null for no drawing drag. */
+    svgDragFrom(el, h) {
+      if (!h) return this.svgMovable(el) ? this.svgPos(el) : null;
+      if (h.startsWith('end')) return this.svgLine(el) ? this.svgPos(el) : null;
+      return this.svgResizable(el) ? this.svgSize(el) : this.svgScalable(el) ? this.svgPos(el) : null;
+    },
+    /** A line's two ends in stage px. */
+    svgEnds(el) {
+      const m = el.getScreenCTM(), p = this.svgPos(el);
+      return [1, 2].map((n) => { const c = new DOMPoint(p[`x${n}`], p[`y${n}`]).matrixTransform(m); return this.toStage(c.x, c.y); });
+    },
+    /** The setSvgAttrs attrs that move line end n (1 or 2) of svgPos `from` by (dx, dy) stage px. */
+    svgEndAttrs(el, n, dx, dy, from) {
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
+      const u = [[`x${n}`, (inv.a * dx + inv.c * dy) * k], [`y${n}`, (inv.b * dx + inv.d * dy) * k]].map(([a, v]) => [a, Number(v.toFixed(dp))]);
+      return Object.fromEntries(u.filter(([, v]) => v !== 0).map(([a, v]) => [a, Number((from[a] + v).toFixed(6))]));
+    },
+    /**
+     * The transform attrs that scale a by-transform part from stage box R to the unrounded stage box
+     * r from resizeTo (so the edges the gesture leaves stay put): the stage-space scale, taken into
+     * its parent's user units, merged ahead of `transform`.
+     */
+    svgScaleAttrs(el, transform, R, r) {
+      const g = this.geom(), mp = DOMMatrix.fromMatrix(el.parentNode.getScreenCTM()); // an SVGMatrix does not multiply a DOMMatrix
+      // an axis thinner than resizeTo's 1 px clamp cannot scale (the clamp alone would grow it), so it keeps its place
+      const canX = R.w >= SVG_MIN_SCALE_PX, canY = R.h >= SVG_MIN_SCALE_PX;
+      const sx = canX ? r.width / R.w : 1, sy = canY ? r.height / R.h : 1;
+      const ox = canX ? r.left : R.x, oy = canY ? r.top : R.y;
+      const c = new DOMMatrix().translate(g.x + ox * g.k, g.y + oy * g.k).scale(sx, sy).translate(-(g.x + R.x * g.k), -(g.y + R.y * g.k));
+      return this.svgPrepend(transform, mp.inverse().multiply(c).multiply(mp));
+    },
+    /** Posts a settled drawing move; a part with an inline dash (B.draw's) asks the host to reload. */
+    postSvg(el, attrs) {
+      const dashed = [el, ...el.querySelectorAll('*')].some((n) => n.style?.strokeDasharray);
+      this.post({ type: 'svg', id: this.keyOf(el), attrs, ...(dashed ? { reload: true } : {}) });
     },
     /**
      * Shows a move from svgPos `from` now (the host writes the source from the svg message); an
@@ -760,6 +1245,7 @@
     applySvgAttrs(el, attrs, from) {
       for (const [n, v] of Object.entries(from)) {
         if (n in attrs) el.setAttribute(n, String(attrs[n]));
+        else if (v === null) el.removeAttribute(n); // a transform the part did not have
         else if (el.hasAttribute(n)) el.setAttribute(n, String(v));
       }
     },
@@ -1045,6 +1531,7 @@
       if (id && id.includes('>') && this.el(id).id) id = this.el(id).id; // it has an id now (after a reload)
       if (id && this.scope && !this.inScope(this.el(id))) this.exitScope(); // a selection outside the drawing leaves it
       if (id !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      if (this.nodes && id !== this.nodes.key) this.nodes = null;
       this.sel = id;
       this.set = [];
       this.redraw();
@@ -1120,6 +1607,7 @@
     selectSet(ids, primary, { silent = false } = {}) {
       if (ids.length < 2) return this.select(ids[0] ?? null, { silent });
       if (primary !== this.sel) { this.flushNudge(); if (this.editing) this.commitText(); }
+      this.nodes = null; // node mode edits one part
       this.sel = primary;
       this.set = ids;
       this.redraw();
@@ -1139,6 +1627,7 @@
       if (!el || !id) return false;
       if (!el.id) el.id = id;
       if (this.sel === key) { this.sel = id; this._lastInfo = ''; this.lastRect = ''; }
+      if (this.nodes?.key === key) this.nodes = { ...this.nodes, key: id }; // node mode stays on the adopted part
       if (this.hover === key) this.hover = id;
       if (this.scope) this.scope = this.keyOf(this.scopeEl()); // its key may pass through the adopted element
       return true;
@@ -1297,6 +1786,7 @@
       o.setAttribute('aria-hidden', 'true');
       o.style.cssText = `position:absolute;left:50%;top:50%;width:${W}px;height:${H}px;transform-origin:50% 50%;pointer-events:none;z-index:2147483646;overflow:visible`;
       o.innerHTML = '<div class="sc-hover"></div><div class="sc-box"></div>' + HANDLES.map((h) => `<div class="sc-h" data-h="${h}"></div>`).join('') +
+        '<div class="sc-end" data-h="end1"></div><div class="sc-end" data-h="end2"></div><div class="sc-nodes"></div><div class="sc-ctl" data-c="in"></div><div class="sc-ctl" data-c="out"></div>' +
         `<svg class="sc-prev" width="${W}" height="${H}"><line/></svg><div class="sc-end" data-end="from"></div><div class="sc-end" data-end="to"></div>` +
         '<div class="sc-gx"></div><div class="sc-gy"></div><div class="sc-draw"></div>' +
         `<svg class="sc-line" width="${W}" height="${H}"><line></line></svg><div class="sc-hud"></div>`;
@@ -1311,9 +1801,13 @@
         .sage-canvas-overlay .sc-box { outline:var(--sc-px) solid var(--sc-accent); }
         .sage-canvas-overlay .sc-box.sc-editing { outline-style:dashed; outline-color:rgba(10,132,255,0.75); }
         .sage-canvas-overlay .sc-hover { outline:var(--sc-px) solid rgba(10,132,255,0.45); }
-        .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
-        .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
-        .sage-canvas-overlay .sc-end { cursor:crosshair; } .sage-canvas-overlay .sc-end::after { border-radius:50%; }
+        .sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl { position:absolute; display:none; box-sizing:border-box; width:calc(var(--sc-px) * 14); height:calc(var(--sc-px) * 14); margin:calc(var(--sc-px) * -7) 0 0 calc(var(--sc-px) * -7); pointer-events:auto; }
+        .sage-canvas-overlay .sc-h::after, .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after, .sage-canvas-overlay .sc-ctl::after { content:''; position:absolute; box-sizing:border-box; left:50%; top:50%; width:calc(var(--sc-px) * 7); height:calc(var(--sc-px) * 7); transform:translate(-50%, -50%); background:#fff; border:var(--sc-px) solid var(--sc-accent); border-radius:calc(var(--sc-px) * 1); box-shadow:0 0 calc(var(--sc-px) * 2) rgba(0,0,0,0.35); }
+        .sage-canvas-overlay .sc-end, .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl { cursor:move; }
+        .sage-canvas-overlay .sc-ctl::after { transform:translate(-50%, -50%) rotate(45deg); }
+        .sage-canvas-overlay .sc-end::after, .sage-canvas-overlay .sc-node::after { border-radius:50%; }
+        .sage-canvas-overlay .sc-node.sc-on::after { background:var(--sc-accent); }
+        .sage-canvas-overlay .sc-end[data-end] { cursor:crosshair; }
         .sage-canvas-overlay .sc-prev { position:absolute; left:0; top:0; display:none; overflow:visible; }
         .sage-canvas-overlay .sc-prev line { stroke:var(--sc-accent); stroke-width:calc(var(--sc-px) * 1.5); stroke-dasharray:calc(var(--sc-px) * 6) calc(var(--sc-px) * 4); }
         .sage-canvas-overlay .sc-h[data-h=nw], .sage-canvas-overlay .sc-h[data-h=se] { cursor:nwse-resize; }
@@ -1353,10 +1847,17 @@
       const drawTarget = this.drag?.kind === 'connect'; // a connect draw outlines the head's target, even the selection
       const hv = this.hover && !this.editing && (drawTarget || (this.hover !== this.sel && !this.drag)) ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
+      const ends = el instanceof SVGElement && !this.editing && this.svgLine(el) ? this.svgEnds(el) : [];
+      o.querySelectorAll('.sc-end[data-h]').forEach((h, i) => Object.assign(h.style, ends[i] ? { display: 'block', left: `${ends[i].x}px`, top: `${ends[i].y}px` } : { display: 'none' }));
+      this.placeNodes(o.querySelector('.sc-nodes'), this.nodes && el ? this.nodePoints(el) : []);
+      if (this.opts?.reportNodes && !this.drag) this.reportNodes(el);
+      const cs = this.nodes?.sel != null && el ? this.ctlPoints(el) : {};
+      o.querySelectorAll('.sc-ctl').forEach((h) => Object.assign(h.style, cs[h.dataset.c] ? { display: 'block', left: `${cs[h.dataset.c].x}px`, top: `${cs[h.dataset.c].y}px` } : { display: 'none' }));
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.drawEnds(null); this.reportRect(null); return; }
       const r = this.place(box, el);
       box.classList.toggle('sc-editing', !!this.editing);
-      const show = this.movable(el) && !(el instanceof SVGElement && !this.isArrow(el)) && !this.editing, arrow = show && this.isArrow(el);
+      const svgEl = el instanceof SVGElement, cornersOnly = svgEl && el.tagName.toLowerCase() === 'circle';
+      const show = !this.editing && !this.nodes && (svgEl && !this.isArrow(el) ? this.svgResizable(el) || this.svgScalable(el) : this.movable(el)), arrow = show && this.isArrow(el);
       this.drawEnds(arrow ? (this.drag?.end && this.drag.result) || this.arrowEnds(el) : null);
       // a small object keeps only its corner handles, so the middle ones do not crowd it
       const small = r.w * k < 28 || r.h * k < 28;
@@ -1364,7 +1865,7 @@
         const k2 = h.dataset.h;
         const x = k2.includes('w') ? r.x : k2.includes('e') ? r.x + r.w : r.x + r.w / 2;
         const y = k2.includes('n') ? r.y : k2.includes('s') ? r.y + r.h : r.y + r.h / 2;
-        Object.assign(h.style, { display: show && !arrow && (k2.length === 2 || !small) ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
+        Object.assign(h.style, { display: show && (k2.length === 2 || (!small && !cornersOnly)) && !arrow ? 'block' : 'none', left: `${x}px`, top: `${y}px` });
       });
       if (!this.suspended && !this._selecting) this.reportRect(el);
     },
@@ -1372,7 +1873,7 @@
     /** Draws an arrow's endpoint handles (null hides them), and the shaft preview while one is dragged. */
     drawEnds(ends) {
       const o = this.overlay, prev = o.querySelector('.sc-prev'), live = !!(ends && this.drag?.end && this.drag.result);
-      o.querySelectorAll('.sc-end').forEach((n) => {
+      o.querySelectorAll('.sc-end[data-end]').forEach((n) => {
         const p = ends?.[n.dataset.end];
         Object.assign(n.style, p ? { display: 'block', left: `${p.x}px`, top: `${p.y}px` } : { display: 'none' });
       });
@@ -1461,7 +1962,7 @@
 
     onDown(e) {
       if (e.button !== 0 || this.suspended) return;
-      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h'), end = e.target?.closest?.('.sage-canvas-overlay .sc-end');
+      const handle = e.target?.closest?.('.sage-canvas-overlay .sc-h, .sage-canvas-overlay .sc-end[data-h], .sage-canvas-overlay .sc-node, .sage-canvas-overlay .sc-ctl'), end = e.target?.closest?.('.sage-canvas-overlay .sc-end[data-end]');
       if (this.editing) {
         if (this.overText(this.editing.el, e.clientX, e.clientY)) return this.startTextDrag(e);
         this.commitText();
@@ -1472,6 +1973,8 @@
       this.flushNudge();
       this.setHover(null);
       if (this.toolKind) return this.startDraw(e);
+      if (handle?.classList.contains('sc-ctl') && this.nodes) return this.startCtlDrag(e, handle.dataset.c);
+      if (handle?.classList.contains('sc-node') && this.nodes) return this.startNodeDrag(e, +handle.dataset.n);
       if (handle && this.sel) return this.startDrag(e, this.el(this.sel), handle.dataset.h, { was: true });
       if (end && this.sel) return this.startEndDrag(e, this.el(this.sel), end.dataset.end);
       const p = this.toStage(e.clientX, e.clientY);
@@ -1586,8 +2089,11 @@
       this.drag = {
         el, handle, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, wasSelected: was, deeper, toggle,
         box: this.box(el), rect: this.rectOf(el), unit: this.unit(el), canMove: this.movable(el), flow: this.inFlow(el),
-        svg: this.svgMovable(el) ? this.svgPos(el) : null,
+        svg: this.svgDragFrom(el, handle),
       };
+      if (handle && this.drag.svg && handle.startsWith('end')) this.drag.ends = this.svgEnds(el);
+      // a part's handles size its stage box, whose edges map to its attributes
+      if (handle && this.drag.svg) { const R = this.drag.rect; Object.assign(this.drag, { box: { left: R.x, top: R.y, width: R.w, height: R.h }, unit: 1 }); }
       try { e.target.setPointerCapture?.(e.pointerId); } catch (err) { /* synthetic events */ }
     },
 
@@ -1620,7 +2126,11 @@
       const dx = (e.clientX - d.x0) / k, dy = (e.clientY - d.y0) / k; // stage px
       const mods = { snap: !e[this.opts.noSnapKey], shift: e.shiftKey, alt: e.altKey };
       if (d.end) return this.dragEnd(d, dx, dy, mods, e);
+      if (d.ctl) return this.dragCtl(d, dx, dy, mods, e);
+      if (d.node != null) return this.dragNode(d, dx, dy, mods, e);
       if (d.svg && !d.handle) return this.dragSvg(d, dx, dy, mods, e);
+      if (d.svg && d.handle.startsWith('end')) return this.endSvg(d, dx, dy, mods, e);
+      if (d.svg) return this.resizeSvg(d, dx, dy, mods, e);
       const r = d.handle ? this.resizeTo(d, dx, dy, mods) : this.moveTo(d, dx, dy, mods);
       d.result = r;
       const s = d.el.style;
@@ -1631,6 +2141,40 @@
       this.update();
     },
 
+    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
+    dragSvg(d, dx, dy, mods, e) {
+      const m = this.moveDelta(d, dx, dy, mods);
+      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
+      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
+      this.update();
+    },
+
+    /**
+     * A drawing part's handle drag: its sizing attributes follow (a circle always keeps its aspect),
+     * or, for a part placed by its transform, a scale merges into it.
+     */
+    resizeSvg(d, dx, dy, mods, e) {
+      const r = this.resizeTo(d, dx, dy, { ...mods, shift: mods.shift || 'r' in d.svg, exact: true });
+      d.attrs = 'transform' in d.svg ? this.svgScaleAttrs(d.el, d.svg.transform, d.rect, r) : this.svgResizeAttrs(d.el, d.svg, d.rect, r);
+      this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(`W ${round(r.width)}   H ${round(r.height)}`, e.clientX, e.clientY);
+      this.update();
+    },
+
+    /** A line end handle's drag: that end follows the pointer; Shift keeps the line to 45 degree steps. */
+    endSvg(d, dx, dy, mods, e) {
+      const n = d.handle === 'end1' ? 1 : 2, p = d.ends[n - 1], o = d.ends[2 - n];
+      if (mods.shift) {
+        const vx = p.x + dx - o.x, vy = p.y + dy - o.y, len = Math.hypot(vx, vy);
+        const t = Math.round(Math.atan2(vy, vx) / (Math.PI / 4)) * (Math.PI / 4);
+        dx = o.x + len * Math.cos(t) - p.x; dy = o.y + len * Math.sin(t) - p.y;
+      }
+      d.attrs = this.svgEndAttrs(d.el, n, dx, dy, d.svg);
+      this.applySvgAttrs(d.el, d.attrs, d.svg);
+      this.hud(Object.entries(d.attrs).map(([a, v]) => `${a} ${v}`).join('   ') || null, e.clientX, e.clientY);
+      this.update();
+    },
     /** An endpoint drag step: the new ends, shown as a preview over the arrow (it changes on reload). */
     dragEnd(d, dx, dy, mods, e) {
       d.result = this.endTo(d, dx, dy, mods);
@@ -1662,14 +2206,6 @@
       if (r2(from.x) === r2(to.x) && r2(from.y) === r2(to.y)) return; // a zero-length arrow is refused
       this.post({ type: 'arrow', id: this.keyOf(d.el), from: at(from), to: at(to) });
     },
-    /** A drawing part's drag: its placing attributes follow the pointer (shown now, posted on release). */
-    dragSvg(d, dx, dy, mods, e) {
-      const m = this.moveDelta(d, dx, dy, mods);
-      d.attrs = this.svgMoveAttrs(d.el, m.dx, m.dy, d.svg);
-      if (d.attrs) this.applySvgAttrs(d.el, d.attrs, d.svg);
-      this.hud(d.attrs ? Object.entries(d.attrs).map(([n, v]) => `${n} ${v}`).join('   ') : null, e.clientX, e.clientY);
-      this.update();
-    },
 
     /** New left/top for a move by (dx, dy) stage px: Shift keeps to one axis; smart guides snap. */
     moveTo(d, dx, dy, mods = {}) {
@@ -1695,9 +2231,9 @@
     /**
      * New box for dragging handle d.handle by (dx, dy) stage px; the opposite edges stay put
      * (Option: the centre stays put). A corner keeps the aspect ratio with Shift, and always
-     * for an image. The moving edges snap to smart guides.
+     * for an image. The moving edges snap to smart guides. exact: the box is not rounded to whole px.
      */
-    resizeTo(d, dx, dy, { snap = true, shift = false, alt = false } = {}) {
+    resizeTo(d, dx, dy, { snap = true, shift = false, alt = false, exact = false } = {}) {
       const u = d.unit, b = d.box, R = d.rect, h = d.handle;
       const t = snap ? this.targets(d.el) : null;
       let gx = null, gy = null;
@@ -1727,6 +2263,7 @@
       if (!sx) { w = b.width; left = b.left; }
       if (!sy) { hh = b.height; top = b.top; }
       this.guides(gx, gy);
+      if (exact) return { left, top, width: w, height: hh };
       left = round(left); top = round(top);
       return { left, top, width: Math.max(1, round(left + w) - left), height: Math.max(1, round(top + hh) - top) };
     },
@@ -1746,8 +2283,8 @@
       this.guides(null, null);
       this.hud(null);
       if (d.draw) return this.endDraw(d);
-      if (d.svg && d.moved && !d.handle) {
-        if (d.attrs && this.svgMoved(d.attrs)) this.post({ type: 'svg', id: this.keyOf(d.el), attrs: d.attrs });
+      if (d.svg && d.moved) {
+        if (d.attrs && this.svgMoved(d.attrs)) this.postSvg(d.el, d.attrs);
         else this.applySvgAttrs(d.el, {}, d.svg); // a drag that could not move puts the part back
         this.update();
         return;
@@ -1783,6 +2320,8 @@
       e.stopPropagation();
       if (this.editing) { this.selectWordAt(e.clientX, e.clientY); return; }
       const p = this.toStage(e.clientX, e.clientY);
+      if (this.nodes && (e.target?.closest?.('.sage-canvas-overlay .sc-node') || this.splitAt(p))) return;
+      if (this.sel && this.chainAt(p.x, p.y).at(-1) === this.el(this.sel) && this.enterNodes()) return;
       if (this.diveAt(p)) return;
       const chain = this.chainAt(p.x, p.y);
       if (!chain.length) return;
@@ -2003,6 +2542,187 @@
       this.post({ type: 'place', tool: d.kind, root: d.root, box: flat ? { left: round(d.a.x), top: round(d.a.y), width: 0, height: 0 } : b });
     },
 
+    // --- node mode (C2.12) -------------------------------------------------------------------
+
+    /** The attribute (d or points) whose vertices a drawing part's node mode edits, or null. */
+    nodeAttr(el) {
+      const a = this.opts.diagram && el instanceof SVGElement && NODE_ATTR[el.tagName.toLowerCase()];
+      const m = a && el.hasAttribute(a) && el.getScreenCTM?.();
+      if (!m || !(m.a * m.d - m.b * m.c)) return null;
+      try { return PATHD.nodes(el.getAttribute(a), a).length ? a : null; } catch (err) { return null; }
+    },
+    /** Enters node mode on the selected path, polyline or polygon. True when it is (or already was) on. */
+    enterNodes() {
+      const el = this.el(this.sel), attr = !this.editing && this.nodeAttr(el);
+      if (!attr) return false;
+      if (this.nodes?.key !== this.sel) this.nodes = { key: this.sel, attr, sel: null };
+      this.update();
+      return true;
+    },
+    /** (opts.reportNodes) Posts node mode's state when it changed since the last post. */
+    reportNodes(el) {
+      const n = el ? this.nodes : null;
+      let vs = [];
+      try { vs = n ? PATHD.nodes(el.getAttribute(n.attr), n.attr) : []; } catch (err) { /* a value the model cannot read: no vertices */ }
+      const v = n?.sel != null ? vs[n.sel] : null;
+      const m = n ? { type: 'nodes', id: this.keyOf(el), active: true, count: vs.length, selected: v ? { index: n.sel, x: r2(v.x), y: r2(v.y) } : null }
+        : { type: 'nodes', active: false };
+      const sig = JSON.stringify(m);
+      if (sig === (this._nodesSig ?? JSON.stringify({ type: 'nodes', active: false }))) return;
+      this._nodesSig = sig;
+      this.post(m);
+    },
+    exitNodes() {
+      this.flushNudge();
+      this.nodes = null;
+      this.update();
+    },
+    /** The selected part's vertices in stage px, through its screen matrix (so its transform counts). */
+    nodePoints(el) {
+      const m = el.getScreenCTM(), a = this.nodes.attr;
+      if (!m || !el.hasAttribute(a)) return [];
+      try {
+        return PATHD.nodes(el.getAttribute(a), a).map((v) => this.userToStage(m, v));
+      } catch (err) { return []; } // the host wrote a value the model cannot read
+    },
+    userToStage(m, v) { const c = new DOMPoint(v.x, v.y).matrixTransform(m); return this.toStage(c.x, c.y); },
+    /** The pressed vertex's in and out handles ({in, out}, each a stage point or null), S and T ones too.
+     *  One on top of its vertex is null (unless it is being dragged), so it does not catch the vertex's presses. */
+    ctlPoints(el) {
+      const m = el.getScreenCTM(), a = this.nodes.attr, lim = CTL_HIDE / this.geom().k;
+      try {
+        const v = m && PATHD.handles(el.getAttribute(a), a)[this.nodes.sel], at = v && this.userToStage(m, v);
+        const show = (c, w) => {
+          const q = c && this.userToStage(m, c);
+          return q && (this.drag?.ctl === w || Math.hypot(q.x - at.x, q.y - at.y) >= lim) ? q : null;
+        };
+        return v ? { in: show(v.in, 'in'), out: show(v.out, 'out') } : {};
+      } catch (err) { return {}; }
+    },
+    /** Shows a handle on each point, reusing the ones there (a dragged handle keeps its capture). */
+    placeNodes(box, pts) {
+      while (box.children.length > pts.length) box.lastChild.remove();
+      while (box.children.length < pts.length) box.insertAdjacentHTML('beforeend', `<div class="sc-node" data-n="${box.children.length}"></div>`);
+      pts.forEach((q, i) => {
+        const h = box.children[i];
+        Object.assign(h.style, { display: 'block', left: `${q.x}px`, top: `${q.y}px` });
+        h.classList.toggle('sc-on', this.nodes.sel === i);
+      });
+    },
+    /** The d or points text `from` with vertex n moved by (dx, dy) stage px, at the source precision. */
+    nodeText(el, from, n, dx, dy, a) {
+      const q = this.userMove(el, PATHD.nodes(from, a)[n], dx, dy);
+      return PATHD.setNode(from, n, q.x, q.y, a);
+    },
+    /** User point v moved by (dx, dy) stage px through el's screen matrix, at the source precision. */
+    userMove(el, v, dx, dy) {
+      const inv = el.getScreenCTM().inverse(), k = this.geom().k, dp = this.svgDp(inv, k);
+      const u = (x, y) => Number((x + Number(y.toFixed(dp))).toFixed(6));
+      return { x: u(v.x, (inv.a * dx + inv.c * dy) * k), y: u(v.y, (inv.b * dx + inv.d * dy) * k) };
+    },
+    /** A press on vertex n's handle: it becomes the nudged vertex, and a drag moves it. */
+    startNodeDrag(e, n) {
+      const el = this.el(this.sel), a = this.nodes.attr, pts = this.nodePoints(el);
+      if (!pts[n]) return;
+      this.nodes = { ...this.nodes, sel: n };
+      this.startDrag(e, el, null, { was: true });
+      Object.assign(this.drag, { node: n, attr: a, pts, canMove: true, svg: { [a]: el.getAttribute(a) } });
+      this.update();
+    },
+    /** A vertex drag: Shift keeps it on the shared angle step, else it snaps onto another vertex. */
+    dragNode(d, dx, dy, mods, e) {
+      const o = d.pts[d.node], p = { x: o.x + dx, y: o.y + dy }, lim = NODE_SNAP / this.geom().k;
+      const near = mods.snap && !mods.shift && d.pts.filter((q, i) => i !== d.node && Math.hypot(q.x - p.x, q.y - p.y) <= lim)
+        .sort((q, r) => Math.hypot(q.x - p.x, q.y - p.y) - Math.hypot(r.x - p.x, r.y - p.y))[0];
+      const q = mods.shift ? this.stepHead(o, p) : near || p, a = d.attr, from = d.svg[a];
+      this.guides(near ? near.x : null, near ? near.y : null);
+      this.nodeSet(d, this.nodeText(d.el, from, d.node, q.x - o.x, q.y - o.y, a), q, e);
+    },
+    /** Writes a node drag's new d or points text, kept in d.attrs for the release. */
+    nodeSet(d, text, q, e) {
+      d.attrs = text === d.svg[d.attr] ? {} : { [d.attr]: text };
+      d.el.setAttribute(d.attr, text);
+      this.hud(`X ${round(q.x)}   Y ${round(q.y)}`, e.clientX, e.clientY);
+      this.update();
+    },
+    /** Writes the d or points edit() gives as one svg message, with sel(text) the nudged vertex;
+     *  an edit that throws a reason posts refused instead. */
+    applyNodeEdit(el, a, edit, sel) {
+      let text;
+      try { text = edit(); } catch (err) { // a reason is a refusal; else the host rewrote the value under a stale vertex
+        if (err.reason) this.post({ type: 'refused', id: this.keyOf(el), reason: err.reason });
+        else { this.nodes = { ...this.nodes, sel: null }; this.update(); }
+        return true;
+      }
+      el.setAttribute(a, text);
+      this.nodes = { ...this.nodes, sel: sel(text) };
+      this.postSvg(el, { [a]: text });
+      this.update();
+      return true;
+    },
+    /** A double-click near a segment of the part in node mode splits it there. True when it did or was refused. */
+    splitAt(p) {
+      const el = this.el(this.sel), a = this.nodes.attr, from = el.getAttribute(a), m = el.getScreenCTM();
+      const closed = el.localName === 'polygon';
+      if (this.drag || !m) return false;
+      let sm;
+      try { sm = PATHD.sampler(from, a, closed); } catch (err) { return false; } // the host wrote a value the model cannot read
+      const k = this.geom().k, dist = (seg, t) => {
+        const q = sm.at(seg, t), c = q && new DOMPoint(q.x, q.y).matrixTransform(m), s = c && this.toStage(c.x, c.y);
+        return s ? Math.hypot(s.x - p.x, s.y - p.y) : Infinity;
+      };
+      if (Array.from({ length: sm.count }, (_, seg) => [dist(seg, 0), dist(seg, 1)]).flat().some((d) => d < NODE_SNAP / k)) return true; // on a vertex
+      let best = { d: NODE_SNAP / k, seg: -1, t: 0 };
+      for (let seg = 0; seg < sm.count; seg++) {
+        for (let i = 1; i < SPLIT_STEPS; i++) { const d = dist(seg, i / SPLIT_STEPS); if (d < best.d) best = { d, seg, t: i / SPLIT_STEPS }; }
+      }
+      for (let h = 1 / SPLIT_STEPS; h > 1e-4; h /= 2) { // refine about the best sample
+        for (const t of [best.t - h, best.t + h]) { const d = t > 0 && t < 1 ? dist(best.seg, t) : Infinity; if (d < best.d) best = { ...best, d, t }; }
+      }
+      if (best.seg < 0) return false;
+      const dp = this.svgDp(m.inverse(), k);
+      return this.applyNodeEdit(el, a, () => PATHD.split(from, a, best.seg, best.t, dp, closed),
+        (text) => PATHD.nodes(text, a).findIndex((v) => v.seg === best.seg));
+    },
+    /** Delete or Backspace in node mode removes the selected vertex (else nothing); never the part. */
+    removeNode() {
+      const el = this.el(this.sel), { attr: a, sel: n } = this.nodes;
+      if (this.drag || n == null) return true;
+      this.flushNudge();
+      const m = el.getScreenCTM(), dp = m ? this.svgDp(m.inverse(), this.geom().k) : undefined;
+      return this.applyNodeEdit(el, a, () => PATHD.remove(el.getAttribute(a), a, n, dp), () => null);
+    },
+    /** A press on the pressed vertex's in or out handle (C2.13). */
+    startCtlDrag(e, which) {
+      const el = this.el(this.sel), a = this.nodes.attr, c = this.ctlPoints(el)[which];
+      if (!c) return;
+      this.startDrag(e, el, null, { was: true });
+      Object.assign(this.drag, { ctl: which, node: this.nodes.sel, attr: a, c, canMove: true, svg: { [a]: el.getAttribute(a) } });
+    },
+    /** A handle drag: the opposite handle stays collinear with it unless Alt is held. */
+    dragCtl(d, dx, dy, mods, e) {
+      const from = d.svg[d.attr], u = this.userMove(d.el, PATHD.handles(from, d.attr)[d.node][d.ctl], dx, dy);
+      const dp = this.svgDp(d.el.getScreenCTM().inverse(), this.geom().k);
+      this.nodeSet(d, PATHD.setHandle(from, d.node, d.ctl, u.x, u.y, d.attr, !mods.alt, dp), { x: d.c.x + dx, y: d.c.y + dy }, e);
+    },
+    /** Moves the nudged vertex by (dx, dy) stage px now; one svg message once the keys settle. */
+    nudgeNode(dx, dy) {
+      const el = this.el(this.sel), a = this.nodes.attr, i = this.nodes.sel;
+      const n = this.nudge?.el === el && this.nudge.node === i ? this.nudge : { el, node: i, svg: { [a]: el.getAttribute(a) }, dx: 0, dy: 0 };
+      try { if (!PATHD.nodes(n.svg[a], a)[i]) throw new RangeError('no vertex'); } catch (err) { // the host rewrote the value
+        this.nodes = { ...this.nodes, sel: null };
+        return this.update();
+      }
+      n.dx += dx; n.dy += dy;
+      const text = this.nodeText(el, n.svg[a], i, n.dx, n.dy, a);
+      n.attrs = text === n.svg[a] ? {} : { [a]: text };
+      el.setAttribute(a, text);
+      clearTimeout(n.timer);
+      n.timer = setTimeout(() => this.flushNudge(), this.opts.nudgeDelay);
+      this.nudge = n;
+      this.update();
+    },
+
     // --- keyboard -------------------------------------------------------------------------
 
     onKey(e) {
@@ -2043,14 +2763,19 @@
         }
         return false;
       }
+      // node mode takes Escape and Enter before any scope handling does
+      if (name === 'Escape' && this.nodes) { if (!this.drag) this.exitNodes(); return true; }
+      if (name === 'Enter' && this.sel && this.enterNodes()) return true;
       if (this.diagramKey(name, shift)) return true;
       if (name === 'Tab') return this.cycle(this.objects(), shift);
       if (!this.sel) return false;
+      if ((name === 'Delete' || name === 'Backspace') && this.nodes) return this.removeNode();
       if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
+      if (dir && this.nodes?.sel != null) { this.nudgeNode(dir[0], dir[1]); return true; }
       if (!dir || !this.movable(this.el(this.sel))) return false; // arrows drive the film then
       this.nudgeBy(dir[0], dir[1]);
       return true;
@@ -2165,7 +2890,7 @@
       clearTimeout(n.timer);
       this.nudge = null;
       if (n.svg) {
-        if (n.attrs && this.svgMoved(n.attrs)) this.post({ type: 'svg', id: this.keyOf(n.el), attrs: n.attrs });
+        if (n.attrs && this.svgMoved(n.attrs)) this.postSvg(n.el, n.attrs);
         return;
       }
       if (n.left !== round(n.from.left) || n.top !== round(n.from.top)) {

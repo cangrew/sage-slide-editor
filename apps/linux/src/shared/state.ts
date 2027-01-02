@@ -3,7 +3,8 @@
 // one slice; slices are replaced, never mutated.
 import type { Diagnostic } from '@sage/app-core/sidecar-protocol';
 import type { Hold } from '@sage/app-core/talk-folder';
-import type { CanvasObject, CanvasTextState, CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import type { CanvasNodes, CanvasObject, CanvasTextState, CanvasToolKind } from '@sage/app-core/inspector-canvas';
+import type { ElementResult } from '@sage/app-core/build-protocol';
 
 export type { CanvasObject, CanvasTextState, CanvasToolKind, Diagnostic, Hold };
 import { initialThumbs, type ThumbsState } from './state/thumbs.ts';
@@ -60,10 +61,14 @@ export interface EditingState {
   canEdit: boolean;
   /** The object selected on the canvas (rect: where the format bar floats, in canvas px); with a set, its primary. */
   selection: CanvasObject | null;
+  /** talk.element for the selection (its source, scene and build steps); null while fetching or when unknown. */
+  element: ElementResult | null;
   /** Every member when two or more objects are selected, else empty. */
   multi: readonly SelectionItem[];
   /** The entered drawing's key (the canvas's drawing scope), null outside any drawing. */
   scope: string | null;
+  /** Node mode (Edit Points) on a path, polyline or polygon, else null. */
+  nodes: CanvasNodes | null;
   /** The id whose text has the caret. */
   textEditing: string | null;
   /** The formatting at the text selection while editing. */
@@ -114,7 +119,7 @@ export const emptyDocument: DocumentState = {
 };
 
 export const emptyEditing: EditingState = {
-  canEdit: false, selection: null, multi: [], scope: null, textEditing: null, textState: null, tool: null,
+  canEdit: false, selection: null, element: null, multi: [], scope: null, nodes: null, textEditing: null, textState: null, tool: null,
   canUndo: false, canRedo: false, undoTitle: 'Undo', redoTitle: 'Redo', busy: false, changedBeats: [],
 };
 

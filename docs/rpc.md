@@ -294,6 +294,7 @@ element without an id that the user drilled into (a card's title), its element a
 | `editing` | `{id}` (the caret went into #id's text) or `{id: null}` (left it) | routes ⌘Z to the text's own undo |
 | `format` | `{id, bold, italic, underline, color, range}` (the text selection's formatting while editing) | the format bar's state |
 | `rect` | `{id, rect}` (the selection's box on screen changed) | moves the format bar |
+| `svg` | `{id, attrs, reload?}` (a drawing part's drag or nudges settled; `attrs` are in user units, `{x, y, ...}` or `{transform}`; `reload: true` when the part or a descendant has an inline `stroke-dasharray`, B.draw's state) | `setSvgAttrs`; with `reload` the film reloads after the rebuild |
 | `rebind` | `{}` (an edit that replaced animated parts was cancelled or typed back) | reloads the film |
 | `refused` | `{id, reason: 'block-children'}` | says to click again to select the text inside |
 

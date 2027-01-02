@@ -4,6 +4,7 @@ import { addAsset, compose, element } from '@sage/app-core/build-protocol';
 import { Menu, type MenuItemConstructorOptions } from 'electron';
 import type { App } from '../app.ts';
 import type { Command } from '../../shared/commands.ts';
+import { SidecarError } from '@sage/app-core/sidecar-client';
 import type { PlaceMessage } from '../canvas/editing-controller.ts';
 import { contextMenuItems, menuShown, type ContextMenuItem } from './context-menu.ts';
 import { ObjectClipboard, objectsHaveFocus, systemClipboardPng } from './clipboard.ts';
@@ -38,7 +39,12 @@ export function installBuild(app: App): void {
     compose: async (p) => compose(sidecar(), p),
     composeInsert: async (p) => compose(sidecar(), p),
     composeDuplicate: async (p) => compose(sidecar(), p),
-    element: async (id) => element(sidecar(), id),
+    // A missing sidecar rejects as notRunning, so the selection fetch does not log it.
+    element: (id) => {
+      const client = app.sidecar.current?.client;
+      return client ? element(client, id) : Promise.reject(new SidecarError({ kind: 'notRunning' }));
+    },
+    log: app.opts.log,
     clipboard,
     activeRoot: async () => (await app.canvas.overlay?.activeRoot()) ?? null,
     stack: async (id) => (await app.canvas.overlay?.stack(id)) ?? null,
@@ -50,6 +56,7 @@ export function installBuild(app: App): void {
     systemImage: systemClipboardPng,
   });
   features.set(app, build);
+  build.watchSelection();
   app.editing.onDelete((ids) => { void build.delete(ids); });
   app.editing.onPlace((p) => { void routePlace(build, p); });
   app.editing.onDrop((raw) => { void build.drop(raw); });

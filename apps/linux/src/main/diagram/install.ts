@@ -61,5 +61,6 @@ export function installDiagram(app: Pick<App, 'commands' | 'editing' | 'store' |
   app.editing.onConnect((m) => { void connectDrawn(deps, m); });
   app.commands
     .on('diagram.enterDrawing', () => app.editing.enterDrawing())
-    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing());
+    .on('diagram.leaveDrawing', () => app.editing.leaveDrawing())
+    .on('diagram.editPoints', (c) => app.editing.editPoints(c.done !== true));
 }

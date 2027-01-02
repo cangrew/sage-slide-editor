@@ -308,27 +308,6 @@ describe('canvas messages', () => {
     expect(full?.type === 'select' && Object.keys(full.object?.svg?.attrs ?? {}).length).toBe(32);
   });
 
-  it('parses the build info and stack (opts.build)', () => {
-    const base = { type: 'select', id: 'a', tag: 'div', left: 1, top: 2, width: 3, height: 4, fontSize: 16, movable: true, editable: false };
-    const paint = { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 };
-    expect(parseCanvasMessage({ ...base, cls: 'x-box', made: 'app', paint, root: 's1' })).toStrictEqual({
-      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: 'x-box', made: 'app', paint, root: 's1' }),
-    });
-    // made and root null: left out
-    expect(parseCanvasMessage({ ...base, cls: '', made: null, paint, root: null })).toStrictEqual({
-      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
-    });
-    expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
-    const elliptical = { ...paint, radius: null };
-    expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
-      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
-    });
-    const stack = [{ id: 'a', z: 'auto', position: 'absolute' }, { id: 'b', z: 2, position: 'absolute' }, { id: null, z: 'auto', position: 'static' }];
-    expect(parseCanvasStack(stack)).toStrictEqual(stack);
-    expect(parseCanvasStack([{ id: 'a', z: 'top', position: 'static' }])).toBeUndefined();
-    expect(parseCanvasStack(null)).toBeUndefined();
-  });
-
   it('maps an svg message to setSvgAttrs, and drops a malformed one', () => {
     const msg = { type: 'svg', id: 'dia>svg>g>rect', attrs: { x: 10, y: 5.25, stroke: '#000', fill: null } };
     const parsed = parseCanvasMessage(msg);
@@ -348,9 +327,52 @@ describe('canvas messages', () => {
       { attrs: 'x=1' },
       { id: undefined },
       { id: 'i'.repeat(1025) },
+      { reload: 'yes' },
     ]) {
       expect(parseCanvasMessage({ ...msg, ...bad })).toBeUndefined();
     }
+  });
+
+  it('parses the nodes message, and drops a malformed one (C2.15)', () => {
+    const on = { type: 'nodes', id: 'need1>svg>path', active: true, count: 3, selected: { index: 1, x: 121, y: 88.5 } };
+    expect(parseCanvasMessage(on)).toStrictEqual(on);
+    expect(parseCanvasMessage({ ...on, selected: null })).toStrictEqual({ ...on, selected: null });
+    expect(parseCanvasMessage({ type: 'nodes', active: false })).toStrictEqual({ type: 'nodes', active: false });
+    for (const bad of [{ count: -1 }, { count: 1.5 }, { id: '' }, { id: undefined }, { selected: { index: 1, x: NaN, y: 0 } },
+      { selected: { index: -1, x: 0, y: 0 } }, { active: 'yes' }]) {
+      expect(parseCanvasMessage({ ...on, ...bad })).toBeUndefined();
+    }
+  });
+
+  it('reloads the film after an svg move of a part with an inline dash (nl1)', () => {
+    const moved = { type: 'svg', id: 'nl1', attrs: { transform: 'translate(1 0)' } };
+    expect(canvasMessageNeedsReload(parseCanvasMessage(moved)!)).toBe(false);
+    const dashed = parseCanvasMessage({ ...moved, reload: true });
+    expect(dashed).toStrictEqual({ ...moved, reload: true });
+    expect(canvasMessageNeedsReload(dashed!)).toBe(true);
+    expect(canvasMessageEditOp(dashed!)).toStrictEqual({ op: 'setSvgAttrs', args: { id: 'nl1', attrs: moved.attrs } });
+    expect(parseCanvasMessage({ ...moved, reload: false })).toStrictEqual(moved);
+  });
+
+  it('parses the build info and stack (opts.build)', () => {
+    const base = { type: 'select', id: 'a', tag: 'div', left: 1, top: 2, width: 3, height: 4, fontSize: 16, movable: true, editable: false };
+    const paint = { fill: '#cc3333', borderWidth: 3, borderStyle: 'dashed', borderColor: '#00ff00', radius: 12, opacity: 0.5 };
+    expect(parseCanvasMessage({ ...base, cls: 'x-box', made: 'app', paint, root: 's1' })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: 'x-box', made: 'app', paint, root: 's1' }),
+    });
+    // made and root null: left out
+    expect(parseCanvasMessage({ ...base, cls: '', made: null, paint, root: null })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint }),
+    });
+    expect(parseCanvasMessage({ ...base, paint: { fill: 1 } })).toBeUndefined();
+    const elliptical = { ...paint, radius: null };
+    expect(parseCanvasMessage({ ...base, cls: '', paint: elliptical })).toStrictEqual({
+      type: 'select', object: canvasObject({ id: 'a', left: 1, top: 2, width: 3, height: 4, cls: '', paint: elliptical }),
+    });
+    const stack = [{ id: 'a', z: 'auto', position: 'absolute' }, { id: 'b', z: 2, position: 'absolute' }, { id: null, z: 'auto', position: 'static' }];
+    expect(parseCanvasStack(stack)).toStrictEqual(stack);
+    expect(parseCanvasStack([{ id: 'a', z: 'top', position: 'static' }])).toBeUndefined();
+    expect(parseCanvasStack(null)).toBeUndefined();
   });
 
   it('parses the format-bar messages', () => {
