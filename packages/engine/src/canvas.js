@@ -647,7 +647,7 @@
       const hs = o.querySelectorAll('.sc-h');
       const hv = this.hover && this.hover !== this.sel && !this.editing && !this.drag ? this.el(this.hover) : null;
       this.place(o.querySelector('.sc-hover'), hv);
-      const members = this.set.map((m) => this.el(m)).filter(Boolean);
+      const members = this.set.map((m) => this.el(m)).filter((m) => m && this.visible(m)); // a hidden member has no box
       this.placeMembers(members);
       if (!el) { box.style.display = 'none'; hs.forEach((h) => (h.style.display = 'none')); this.reportRect(null); return; }
       // a set's box and handles go around the union of its members; they resize only if all move
@@ -1109,7 +1109,7 @@
       if (!el || this.suspended) return false;
       if (this.editing) { if (this.editing.el === el) return true; this.commitText(); }
       if (!this.editable(el)) { this.post({ type: 'refused', id, reason: 'block-children' }); return false; }
-      if (id !== this.sel) this.select(id);
+      if (id !== this.sel || this.set.length) this.select(id); // text is edited in a single selection
       this.flushNudge();
       const before = new Set(el.querySelectorAll('*'));
       const ed = {

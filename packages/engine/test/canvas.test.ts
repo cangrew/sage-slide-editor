@@ -1059,6 +1059,30 @@ describe('multi-selection (opts.build)', () => {
     await p.close();
   });
 
+  it('collapses the set to the primary when its text is edited', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['h', 'a']);
+    await p.keyboard.press('Enter');
+    const c = await chrome(p);
+    expect(c.m).toEqual([]);
+    expect(c.box).toHaveLength(1);
+    expect(c.box[0]!.slice(0, 2)).toEqual([1000, 700]);
+    expect(await p.evaluate(() => document.querySelector('.sc-box')!.classList.contains('sc-editing'))).toBe(true);
+    await p.keyboard.press('Escape');
+    expect((await C(p, 'items')).map((i: { id: string }) => i.id)).toEqual(['h']);
+    await p.close();
+  });
+
+  it('leaves a hidden member out of the union box and the outlines', async () => {
+    const p = await open(path.join(tmp, 'synthetic.html'), { build: true });
+    await C(p, 'selectMany', ['a', 'b']);
+    await p.evaluate(() => { document.getElementById('b')!.style.display = 'none'; (window as any).SageCanvas.update(); });
+    const c = await chrome(p);
+    expect(c.m).toEqual([[100, 100, 200, 100]]);
+    expect(c.box).toEqual([[100, 100, 200, 100]]);
+    await p.close();
+  });
+
   it('keeps one selection and the old messages without opts.build', async () => {
     const p = await open(path.join(tmp, 'synthetic.html'));
     await click(p, 150, 150);
