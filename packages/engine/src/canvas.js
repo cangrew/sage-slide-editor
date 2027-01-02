@@ -1837,6 +1837,9 @@
         }
         return false;
       }
+      // node mode takes Escape and Enter before any scope handling does
+      if (name === 'Escape' && this.nodes) { if (!this.drag) this.exitNodes(); return true; }
+      if (name === 'Enter' && this.sel && this.enterNodes()) return true;
       if (name === 'Tab') {
         const objs = this.objects();
         if (!objs.length) return true;
@@ -1847,9 +1850,7 @@
       }
       if (!this.sel) return false;
       if ((name === 'Delete' || name === 'Backspace') && this.opts.build) return this.deleteSelection();
-      if (name === 'Escape' && this.nodes) { if (!this.drag) this.exitNodes(); return true; }
       if (name === 'Escape') { this.select(this.keyOf(this.parentCandidate(this.el(this.sel)))); return true; }
-      if (name === 'Enter' && this.enterNodes()) return true;
       if (name === 'Enter') return this.beginText(this.sel, 'all') || true;
       const step = shift ? 10 : 1;
       const dir = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[name];
