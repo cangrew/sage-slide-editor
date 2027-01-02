@@ -6,6 +6,7 @@
 //   file-missing (error)           talk.json or a file it names does not exist
 //   schema-invalid (error)         talk.json fails the sage-talk/1 schema
 //   schema-unknown-key (warning)   a key the schema does not know
+//   schema-ignored (warning)       talk.json content the schema drops (a non-object presets member, a reserved preset name)
 // From record.ts:
 //   record-script-failed (warning) a lib/motion script could not run headless
 //   record-beat-failed (warning)   a beat function threw while recording
